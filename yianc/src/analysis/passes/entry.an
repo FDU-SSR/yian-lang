@@ -1,5 +1,4 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration;
-from yianc.analysis.session.output import AnalysisOptions;
 from yianc.analysis.ty.display import type_text;
 from yianc.common.ids import UnitId, TypeId;
 from yianc.common.location import SourceSpan;
@@ -55,7 +54,7 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<Option
     Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(type_id))
 }
 
-pub fn select_entry(ctx: ResolutionContext&, options: AnalysisOptions&) -> Result<Option<TypeId>, AnalysisError> {
+pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisError> {
     match ctx.packages {
         Some(map) => match map.root_name() {
             Some(root) => {
@@ -63,7 +62,6 @@ pub fn select_entry(ctx: ResolutionContext&, options: AnalysisOptions&) -> Resul
                 let entry = match &spec.entry {
                     Some(path) => path.as_str(),
                     None => {
-                        if !options.require_entry { return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None); }
                         let message = String.from(&"Package '");
                         defer message.drop();
                         message.push_str(root);
@@ -80,12 +78,10 @@ pub fn select_entry(ctx: ResolutionContext&, options: AnalysisOptions&) -> Resul
                         return match main_in(ctx, unit.id) {
                             Some(declaration) => register(ctx, declaration),
                             None => {
-                                if options.entry_optional { Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None) } else {
-                                    let message = String.from(&"No 'main' function found in the program entry ");
-                                    defer message.drop();
-                                    message.push_str(entry);
-                                    Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()))
-                                }
+                                let message = String.from(&"No 'main' function found in the program entry ");
+                                defer message.drop();
+                                message.push_str(entry);
+                                Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()))
                             },
                         };
                     }
@@ -125,11 +121,9 @@ pub fn select_entry(ctx: ResolutionContext&, options: AnalysisOptions&) -> Resul
         }
     }
     if candidates.len() == 0 {
-        if options.entry_optional { return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None); }
         return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
     }
     if candidates.len() > 1 {
-        if options.entry_optional { return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None); }
         let declaration = candidates[1];
         return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "Multiple 'main' functions found"));
     }

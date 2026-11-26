@@ -29,7 +29,7 @@ Test inputs are discovered from ``tests/input/<suite>``:
   - <name>.compile.json → optional compiler variants and pointer-mode applicability.
     A top-level ``compiler_args`` array supplies arguments for every selected mode;
     a compile-error test whose arguments include ``-t``/``--target`` is compiled
-    with that target instead of ``--check``, so entry-point errors can be tested.
+    with that target instead of ``--check``.
 
 Usage:
     python scripts/run_tests.py                  # basic suite, fat + raw
@@ -782,7 +782,7 @@ def run_package_test(
     """Drive a package fixture through native anx, then run its executable.
 
     The subcommand defaults to ``build`` (or ``check`` under ``--no-run``); a
-    fixture may override it — for example a ``lib`` root can only be checked,
+    fixture may override it to select a specific command,
     and a fixture with project tests is driven through ``anx test``. Only a
     ``build`` fixture produces an executable to run.
     """

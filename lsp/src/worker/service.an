@@ -23,7 +23,7 @@ from std.core.text import LineIndex;
 from std.core.time import monotonic_now;
 from yianc.diagnostics.model import Severity;
 from lsp.analysis.diagnostic import LspDiagnostic;
-from yianc.frontend.source import Span, collect_sources;
+from yianc.frontend.source import Position as SourcePosition, Span, collect_sources;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
@@ -1031,9 +1031,18 @@ fn append_grouped(groups: Object&, uri: str, diagnostic: Value) {
     }
 }
 
-fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, groups: Object&) {
-    let span = match &diagnostic.span { Some(value) => *value, None => { return; }, };
-    let source_path = match &diagnostic.path { Some(value) => value.as_str(), None => { return; }, };
+fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, groups: Object&,
+    global_path: Option<str>) {
+    let (source_path, span) = match &diagnostic.path {
+        Some(path) => match &diagnostic.span {
+            Some(span) => (path.as_str(), *span),
+            None => { return; },
+        },
+        None => match global_path {
+            Some(path) => (path, Span(SourcePosition(0, 0), SourcePosition(0, 0))),
+            None => { return; },
+        },
+    };
     let path = String.from(&source_path);
     let text = match snapshot.text_for_path(source_path) {
         Some(value) => String.from(&value),
@@ -1056,13 +1065,13 @@ fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, grou
     uri.drop();
 }
 
-fn snapshot_diagnostics(snapshot: Snapshot&, open: Vec<OpenInput>&, project_diagnostics: Value)
--> Value {
+fn snapshot_diagnostics(snapshot: Snapshot&, open: Vec<OpenInput>&, project_diagnostics: Value,
+    global_path: Option<str>) -> Value {
     let groups = Object.new();
     let failure_index = 0u64;
     while failure_index < snapshot.failure_count() {
         match snapshot.failure_diagnostic(failure_index) {
-            Some(diagnostic) => add_analysis_diagnostic(snapshot, diagnostic, &groups),
+            Some(diagnostic) => add_analysis_diagnostic(snapshot, diagnostic, &groups, global_path),
             None => {},
         }
         failure_index += 1u64;
@@ -1072,7 +1081,7 @@ fn snapshot_diagnostics(snapshot: Snapshot&, open: Vec<OpenInput>&, project_diag
             let warning_index = 0u64;
             while warning_index < query.warnings_len() {
                 match query.warning(warning_index) {
-                    Some(warning) => add_analysis_diagnostic(snapshot, warning, &groups),
+                    Some(warning) => add_analysis_diagnostic(snapshot, warning, &groups, Option<str>.None),
                     None => {},
                 }
                 warning_index += 1u64;
@@ -1539,7 +1548,19 @@ impl WorkerState {
                         full_analysis = true;
                         reuse_kind = "analyzed";
                     }
-                    let result = snapshot_diagnostics(&snapshot, &primary_open, self.project_diagnostics.clone());
+                    // Global diagnostics are attributed to the entry or its manifest.
+                    let global_path = match &self.project {
+                        Some(project) => match project.package_by_name(project.root_package()) {
+                            Some(root) => match root.entry() {
+                                Some(path) => Option<str>.Some(path),
+                                None => Option<str>.Some(root.manifest_path()),
+                            },
+                            _ => Option<str>.None,
+                        },
+                        None => Option<str>.None,
+                    };
+                    let result = snapshot_diagnostics(&snapshot, &primary_open,
+                        self.project_diagnostics.clone(), global_path);
                     let groups = diagnostics_from_result(result);
                     ready = snapshot.ready();
                     if !ready { all_ready = false; }
@@ -1663,7 +1684,7 @@ impl WorkerState {
                 }
             };
             identity.drop();
-            let result = snapshot_diagnostics(&snapshot, &standalone_open, empty_array());
+            let result = snapshot_diagnostics(&snapshot, &standalone_open, empty_array(), Option<str>.Some(input.path.as_str()));
             let diagnostics = diagnostics_from_result(result);
             append_diagnostic_groups(&all_diagnostics, &diagnostics);
             let ready = snapshot.ready();

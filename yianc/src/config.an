@@ -239,7 +239,7 @@ pub fn parse_args() -> CompilerConfig {
 
     parser.add_argument("check")
     .long("check").action(Action.StoreTrue)
-    .help("type-check sources without generating an artifact");
+    .help("check a program's entry and types without generating an artifact");
 
     parser.add_argument("compiler-root")
     .long("compiler-root").metavar("PATH")

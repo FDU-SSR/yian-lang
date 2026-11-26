@@ -41,7 +41,7 @@ pub fn check_procedures(ctx: ResolutionContext&, options: AnalysisOptions&) -> R
         Some(trace) => trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass),
         None => {},
     };
-    let entry_result = select_entry(ctx, options);
+    let entry_result = select_entry(ctx);
     match options.trace {
         Some(trace) => match &entry_result {
             Ok(_) => trace.finish("analysis.select_entry"),

@@ -69,6 +69,8 @@ demo/
 | 打印依赖图 | `anx graph` / `anx graph --json` |
 | 提高优化级别 | `anx build --release` 或 `anx build -O 3` |
 
+`anx check` 要求根包具有有效程序入口；纯 `lib` 根包报告 `E599`。纯库可以作为依赖，或通过带 `main` 的测试程序检查使用到的代码。
+
 命令可以在项目的任意子目录里执行：`anx` 会向上查找最近的 `package.anx`（找不到报
 `AX001`），也可以显式传项目根目录，例如 `anx build path/to/demo`。
 

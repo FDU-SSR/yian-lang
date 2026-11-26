@@ -43,14 +43,16 @@ fn main() {
     // Name interner is used to manage all immutable strings in the compiler
     let names = NameInterner.new();
 
-    // Load packages, build trust, and collect source files
     trace.start_pass("preprocessing", "main", "preprocessing", ProfileKind.Stage);
+    // Load the package graph when compiling a package.
     let packages = load_packages(&config, &trace);
+    // Establish source roots used to classify trusted code.
     let trust = build_trust(&config, &trace, packages.as_ref());
+    // Collect and read source files into the source table.
     let sources = collect_sources(&config, &trace, &names);
     trace.finish("preprocessing");
 
-    // Run the frontend driver
+    // Run the frontend
     trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
     let frontend = FrontendDriver.new(sources, config.dump, &trace, &names);
     let units = match frontend.run() {
@@ -67,7 +69,7 @@ fn main() {
     let types = TypeSpace.new();
     let symbols = SymbolSpace.new();
 
-    // The target layout uses the same type table as semantic analysis.
+    // Provide target-specific type sizes and the LLVM module for code generation.
     let layout = match TargetLayout.new(&types, config.raw_pointers, config.optimization, &trace) {
         Ok(value) => value,
         Err(problem) => {
@@ -77,8 +79,6 @@ fn main() {
     };
 
     let options = AnalysisOptions.new();
-    options.require_entry = !check;
-    options.entry_optional = check;
     options.verify_hir = true;
     options.sizes = Option<TypeSizeProvider&>.Some(layout.backend_types());
     options.trace = Option<CompilerTrace&>.Some(&trace);

@@ -10,7 +10,7 @@ yianc [options] <paths...>
 
 - `paths`：一个或多个 `.an` 源文件路径或包含源文件的目录。编译器会递归查找 `.an` 文件。
 - 如果用到了标准库，需要把源码根 `lib/src` 也放进路径列表。
-- 生成可执行文件需要唯一程序入口；分析模式和库包检查可不要求入口。
+- 编译和检查均要求有效程序入口，并使用相同的入口选择和验证规则。
 
 ```bash
 # Compile one test file, including the standard library.
@@ -197,7 +197,7 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程，
 区别仅是不构造后端、不生成产物。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
-位置带 `--> path:line:column` 与源码摘录。不要求 `main`，存在时校验其签名。
+位置带 `--> path:line:column` 与源码摘录。独立输入需要唯一的非标准库 `main`；包模式使用根包指定的入口文件。缺失、歧义或无效入口会报错。
 `--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-O`、`--dump`、
 `--profile`、`--profile-output` 和日志选项；显式 `-t`、`-o`、`--link-lib`、`--link-search` 会报配置错误。
 `--dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。

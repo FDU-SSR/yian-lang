@@ -303,6 +303,92 @@ class LspProtocolTests(unittest.TestCase):
             finally:
                 client.shutdown()
 
+    def test_standalone_missing_main_reports_and_clears(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "helper.an"
+            text = "fn helper() {}\n"
+            source.write_text(text, encoding="utf-8")
+            uri = source.as_uri()
+            client = StdioClient()
+            try:
+                self.__initialize(client, root)
+                client.send({
+                    "jsonrpc": "2.0", "method": "textDocument/didOpen",
+                    "params": {"textDocument": {
+                        "uri": uri, "languageId": "yian", "version": 1, "text": text,
+                    }},
+                })
+                published = client.until(lambda message: (
+                    message.get("method") == "textDocument/publishDiagnostics"
+                    and message.get("params", {}).get("uri") == uri
+                    and bool(message.get("params", {}).get("diagnostics"))
+                ))
+                self.assertEqual(published["params"]["diagnostics"][0]["message"], "No 'main' function found")
+                client.send({
+                    "jsonrpc": "2.0", "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": "fn main() {}\n"}],
+                    },
+                })
+                client.until(lambda message: (
+                    message.get("method") == "textDocument/publishDiagnostics"
+                    and message.get("params", {}).get("uri") == uri
+                    and message.get("params", {}).get("version") == 2
+                    and message.get("params", {}).get("diagnostics") == []
+                ))
+            finally:
+                client.shutdown()
+
+    def test_pure_library_root_reports_missing_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "package.anx"
+            manifest.write_text(
+                '[package]\nname = "example"\nkind = "lib"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            source = root / "src" / "helper.an"
+            source.parent.mkdir()
+            text = "fn helper() { let value: i32 = 1; value; }\n"
+            source.write_text(text, encoding="utf-8")
+            uri = source.as_uri()
+            client = StdioClient()
+            try:
+                self.__initialize(client, root)
+                client.send({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": uri, "languageId": "yian", "version": 1, "text": text,
+                        },
+                    },
+                })
+                published = client.until(lambda message: (
+                    message.get("method") == "textDocument/publishDiagnostics"
+                    and message.get("params", {}).get("uri") == manifest.as_uri()
+                    and bool(message.get("params", {}).get("diagnostics"))
+                ))
+                diagnostics = published["params"]["diagnostics"]
+                self.assertEqual(len(diagnostics), 1)
+                self.assertEqual(diagnostics[0]["code"], "E599")
+                self.assertEqual(diagnostics[0]["message"], "Package 'example' has no program entry (kind 'lib')")
+                client.send({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/definition",
+                    "params": {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": 0, "character": text.rfind("value;")},
+                    },
+                })
+                response = client.until(lambda message: message.get("id") == 2)
+                self.assertIsNone(response["result"])
+            finally:
+                client.shutdown()
+
     def test_shutdown_waits_for_worker_reaping(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
