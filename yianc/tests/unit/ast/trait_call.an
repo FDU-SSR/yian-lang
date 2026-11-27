@@ -16,6 +16,8 @@ impl AstRewriter for Rewriter {
     pub fn rewrite_type_syntax(node: TypeSyntax&) -> TypeSyntax& { self.types += 1; self.replacement }
 }
 fn main() {
+    let names = NameInterner.new();
+    defer names.drop();
     let arena = AstArena.new(); defer arena.drop();
     let span = Span(Position(0u64, 0u64), Position(0u64, 1u64));
     let name = arena.alloc_identifier(IdentifierData(names.intern_text("trait_name"), true), span);

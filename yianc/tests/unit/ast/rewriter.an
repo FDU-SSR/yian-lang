@@ -18,6 +18,8 @@ impl AstRewriter for Rewriter {
     }
 }
 fn main() {
+    let names = NameInterner.new();
+    defer names.drop();
     let arena = AstArena.new(); defer arena.drop();
     let span = Span(Position(0, 0), Position(0, 0));
     let old = arena.alloc_expr(ExprData.Identifier(arena.alloc_identifier(IdentifierData(names.intern_text("old"), false), span)), span);
