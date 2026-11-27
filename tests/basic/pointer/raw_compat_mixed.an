@@ -82,13 +82,7 @@ fn case_raw_compat_alloc() {
     del arr;
 }
 
-// raw_compat_arith.an: raw-pointer arithmetic p+n/p-n, ordering, and assertions.
-//
-// Covers same-object pointer arithmetic, differences, ordering comparisons,
-// and zero-offset identity. The negative-offset case is covered separately by
-// `tests/safety/fat_subslice_underflow.an`.
-//
-
+// Covers same-object pointer arithmetic, differences, ordering, and zero-offset identity.
 fn case_raw_compat_arith() {
     let arr: i32[6] = [10, 20, 30, 40, 50, 60];
     let p: i32* = &arr[0];
@@ -97,7 +91,7 @@ fn case_raw_compat_arith() {
     assert *(p + 2) == 30: "*(p+2) == arr[2]";
     assert *(p + 5) == 60: "*(p+5) == arr[5]";
 
-    // Subslice q=p+4 and identity when n==0.
+    // Moving by zero preserves both the base pointer and the offset pointer.
     let q: i32* = p + 4;
     let r: i32* = p + 0;
     assert r == p: "p+0 == p";
