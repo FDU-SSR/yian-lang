@@ -82,7 +82,6 @@ impl HirVisitor for TypeFinalizer {
     }
 }
 
-// Runs on every successfully checked output, independently of optional HIR verification.
 pub fn finalize_hir_types(ctx: ResolutionContext&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
     for procedure in output.procedures {
         for index in 0u64..procedure.parameters.len() {

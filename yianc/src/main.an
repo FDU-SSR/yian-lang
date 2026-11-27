@@ -79,7 +79,6 @@ fn main() {
     };
 
     let options = AnalysisOptions.new();
-    options.verify_hir = true;
     options.sizes = Option<TypeSizeProvider&>.Some(layout.backend_types());
     options.trace = Option<CompilerTrace&>.Some(&trace);
 

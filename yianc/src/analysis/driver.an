@@ -21,7 +21,6 @@ from yianc.analysis.ty.impl_check import check_impls;
 from yianc.analysis.ty.validation import validate_declarations;
 from yianc.analysis.passes.definite_assignment import check_assignment;
 from yianc.analysis.passes.coverage import check_coverage;
-from yianc.analysis.passes.verify_hir import verify_hir;
 from yianc.analysis.passes.address_storage import normalize_address_storage;
 from yianc.analysis.passes.finalize_hir_types import finalize_hir_types;
 from yianc.diagnostics.model import AnalysisError, AnalysisStage, DiagnosticReporter;
@@ -188,13 +187,6 @@ impl MiddleEndDriver {
         match finalized {
             Ok(_) => {},
             Err(problem) => return Result<AnalysisOutput, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
-        }
-        // A callee failure leaves a partial call graph. It is never exported to the backend.
-        if options.verify_hir {
-            start_stage(&options, "analysis.verify_hir", AnalysisStage.TypeCheck);
-            at_stage(verify_hir(&context, &output), "analysis.verify_hir", AnalysisStage.TypeCheck, &options)?;
-        } else {
-            match options.trace { Some(trace) => trace.skip("analysis.verify_hir", "disabled by analysis configuration"), None => {}, }
         }
         start_stage(&options, "analysis.check_coverage", AnalysisStage.Coverage);
         at_stage(check_coverage(&context, &output), "analysis.check_coverage", AnalysisStage.Coverage, &options)?;

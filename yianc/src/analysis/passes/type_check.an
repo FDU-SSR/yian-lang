@@ -86,19 +86,7 @@ fn drain(ctx: ResolutionContext&, options: AnalysisOptions&, output: AnalysisOut
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
         };
-        let definition = checked.definition;
         output.procedures.push(checked);
-        let recorded = false;
-
-        for id in output.checked {
-            if *id == definition {
-                recorded = true;
-            }
-        }
-
-        if !recorded {
-            output.checked.push(definition);
-        }
 
         ctx.worklist.finish(type_id, false)?;
         finished = true;

@@ -8,7 +8,6 @@ from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
 
 pub struct AnalysisOptions {
-    pub verify_hir: bool,
     // The caller keeps this provider alive for the entire synchronous analysis call.
     pub sizes: Option<TypeSizeProvider&>,
     pub trace: Option<CompilerTrace&>,
@@ -16,7 +15,7 @@ pub struct AnalysisOptions {
 
 impl AnalysisOptions {
     static pub fn new() -> Self {
-        Self(true, Option<TypeSizeProvider&>.None, Option<CompilerTrace&>.None)
+        Self(Option<TypeSizeProvider&>.None, Option<CompilerTrace&>.None)
     }
 }
 
@@ -37,10 +36,9 @@ impl Drop for AnalyzedProcedure {
     }
 }
 
-// The output owns its procedure and definition lists. A successful
+// The output owns its procedure list. A successful
 // MiddleEndDriver.run transfers the middle-end HIR store into the output.
 pub struct AnalysisOutput {
-    pub checked: Vec<DefId>,
     pub procedures: Vec<AnalyzedProcedure>,
     pub entry: Option<TypeId>,
     hir_store: Option<HirStore>,
@@ -49,7 +47,7 @@ pub struct AnalysisOutput {
 
 impl AnalysisOutput {
     static pub fn new(raw_pointers: bool) -> Self {
-        Self(Vec<DefId>.new(), Vec<AnalyzedProcedure>.new(), Option<TypeId>.None,
+        Self(Vec<AnalyzedProcedure>.new(), Option<TypeId>.None,
             Option<HirStore>.None, raw_pointers)
     }
 
@@ -77,7 +75,6 @@ impl Drop for AnalysisOutput {
             procedure.drop();
         }
 
-        self.checked.drop();
         self.procedures.drop();
         match self.hir_store.take() { Some(value) => value.drop(), None => {}, }
     }

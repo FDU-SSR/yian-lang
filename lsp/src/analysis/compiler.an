@@ -180,7 +180,6 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
     let reporter = LspReporter(&units, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
     let options = AnalysisOptions.new();
-    options.verify_hir = true;
     options.sizes = Option<TypeSizeProvider&>.Some(layout.backend_types());
     let middle = MiddleEndDriver.new(&units, packages.as_ref(), &names, &*types, &symbols,
         trust, raw_pointers, options, &reporter);
