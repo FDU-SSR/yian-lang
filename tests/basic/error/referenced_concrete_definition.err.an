@@ -1,0 +1,2 @@
+fn target() { let value: i32; value; }
+fn main() { let f = target; }

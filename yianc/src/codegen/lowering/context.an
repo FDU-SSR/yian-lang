@@ -2,14 +2,13 @@ from yianc.analysis.session.output import AnalysisOutput, AnalyzedProcedure;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.types import BackendTypes;
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
+from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, ValueKind, Operation, Terminator;
 from yianc.codegen.cfg.type_contract import assert_cfg_type;
 from yianc.codegen.error import CodegenError;
 from yianc.common.ids import HirId, TypeId, SymbolId;
 from yianc.common.location import SourceSpan;
 from std.collections.hash_map import HashMap;
-from std.collections.hash_set import HashSet;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
@@ -44,14 +43,13 @@ pub struct Lowering {
     pub captured_places: HashMap<SymbolId, ValueId>,
     pub scopes: Vec<CleanupScope>,
     pub loops: Vec<LoopTarget>,
-    pub dependencies: Vec<TypeId>&,
 }
 
 impl Lowering {
     static pub fn new(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&,
-        function: CfgFunction&, dependencies: Vec<TypeId>&) -> Self {
+        function: CfgFunction&) -> Self {
         Self(hir, symbols, types, function, Option<BlockId>.Some(function.add_block()),
-            HashMap<SymbolId, LocalId>.new(), HashMap<SymbolId, ValueId>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new(), dependencies)
+            HashMap<SymbolId, LocalId>.new(), HashMap<SymbolId, ValueId>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new())
     }
 
     pub fn zero(type_id: TypeId) -> ValueId {
@@ -192,38 +190,9 @@ pub fn lower_module(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&,
     let module = CfgModule.new(types.semantic_store(), output.entry);
     let accepted = false;
     defer { if !accepted { module.drop(); } };
-    let pending = Vec<TypeId>.new();
-    defer pending.drop();
-    let seen = HashSet<TypeId>.new();
-    defer seen.drop();
-    let procedures = HashMap<TypeId, u64>.new();
-    defer procedures.drop();
-    for index in 0u64..output.procedures.len() {
-        let callable = output.procedures[index].type_id;
-        if procedures.contains(&callable) {
-            @panic("duplicate checked procedure");
-        }
-        procedures.insert(callable, index);
-    }
-
-    match output.entry {
-        Some(value) => pending.push(value),
-        None => {
-            for procedure in output.procedures { pending.push(procedure.type_id); }
-        },
-    }
-
-    while !pending.is_empty() {
-        let callable = *pending.pop().unwrap();
-        if !seen.insert(callable) { continue; }
+    for body in output.procedures {
+        let callable = body.type_id;
         let signature = types.signature(callable)?;
-
-        if signature.is_header { continue; }
-        let position = match procedures.get(&callable) {
-            Some(value) => *value,
-            None => @panic("checked callable has no exported procedure"),
-        };
-        let body: AnalyzedProcedure& = &output.procedures[position];
 
         let parameters = Vec<TypeId>.new();
         let start = 0u64;
@@ -247,7 +216,7 @@ pub fn lower_module(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&,
         let function = CfgFunction.new(callable, signature.result, parameters);
         let owns_function = true;
         defer { if owns_function { function.drop(); } };
-        let lowering = Lowering.new(hir, symbols, types, &function, &pending);
+        let lowering = Lowering.new(hir, symbols, types, &function);
         defer lowering.drop();
         lowering.finish(body)?;
         // Module receives the function after lowering has relinquished its borrowed state.

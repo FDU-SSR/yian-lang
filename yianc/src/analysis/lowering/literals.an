@@ -1,6 +1,8 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.resolution.types import scalar_name;
 from yianc.types.model import TypeData;
+from yianc.types.substitution import has_generic;
+from yianc.analysis.ty.callable import schedule, signature;
 from yianc.analysis.hir.node import HirKind;
 from yianc.common.integer_value import IntegerValue, IntegerWidth;
 from yianc.common.integer import cast_integer, integer_fits;
@@ -84,6 +86,23 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(result)
     }
 
+    fn type_item_node(span: Span, type_id: TypeId) -> Result<HirId, AnalysisError> {
+        match self.ctx.types.require(type_id)? {
+            Nominal(definition, _) => match self.ctx.types.definition(*definition).unwrap().header().kind {
+                Function | Method => {
+                    if !has_generic(self.ctx.types, type_id) {
+                        let callable = signature(self.ctx, type_id)?;
+                        defer callable.drop();
+                        if !callable.is_header { schedule(self.ctx, type_id)?; }
+                    }
+                },
+                _ => {},
+            },
+            _ => {},
+        }
+        Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty))
+    }
+
     fn identifier(span: Span, name: str, synthetic: bool) -> Result<HirId, AnalysisError> {
         if name == "c_int" || name == "c_uint" || name == "c_size" || name == "c_char" {
             if !self.ffi_allowed {
@@ -99,11 +118,11 @@ impl ExprChecker {
             } else {
                 TypeId(C_INT_TYPE_ID)
             };
-            return Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty));
+            return self.type_item_node(span, type_id);
         }
 
         match scalar_name(self.ctx, name) {
-            Some(type_id) => return Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty)),
+            Some(type_id) => return self.type_item_node(span, type_id),
             None => {},
         }
 
@@ -119,7 +138,7 @@ impl ExprChecker {
         match &record.kind {
             Variable => Result<HirId, AnalysisError>.Ok(self.node(span, type_id, true, HirKind.Var(symbol))),
             Parameter => Result<HirId, AnalysisError>.Ok(self.node(span, type_id, true, HirKind.Var(symbol))),
-            Function => Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty)),
+            Function => self.type_item_node(span, type_id),
             Type => {
                 match self.ctx.types.require(type_id)? {
                     LiteralValue(bits, negative, value_type) => {
@@ -141,13 +160,13 @@ impl ExprChecker {
                     _ => {},
                 }
 
-                Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty))
+                self.type_item_node(span, type_id)
             },
             Alias => {
                 if !self.ffi_allowed && contains_ffi(self.ctx.types, type_id, false) {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "C ABI alias requires an ffi function"));
                 }
-                Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty))
+                self.type_item_node(span, type_id)
             },
             Constant => evaluate_constant(self.ctx, symbol),
             Module => Result<HirId, AnalysisError>.Err(self.error(span, "module is not a value")),

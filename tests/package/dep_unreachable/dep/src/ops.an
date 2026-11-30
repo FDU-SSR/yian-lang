@@ -1,5 +1,7 @@
 pub fn helper() -> i32 { return 42; }
 
+pub fn callback() -> i32 { return 73; }
+
 fn never_called() -> i32 {
     let x: i32 = "hello"
     return x

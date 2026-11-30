@@ -242,7 +242,7 @@ def __analyze(args: argparse.Namespace) -> int:
         raw_pointers=args.raw_pointers,
         type_size_factory=type_size_provider,
     )
-    result = session.analyze(args.paths, require_entry=False)
+    result = session.analyze(args.paths)
 
     if args.json:
         print(json.dumps(__analyze_payload(result), ensure_ascii=False, indent=2))
@@ -544,8 +544,6 @@ def __run(argv: list[str] | None = None) -> int:
         return 1
     analysis = session.analyze(
         args.paths,
-        require_entry=args.target != "none",
-        entry_optional=False,
         recover=False,
         capture_ast_dump=args.dump is not None,
     )
@@ -584,18 +582,18 @@ def __run(argv: list[str] | None = None) -> int:
     assert type_ctx is not None
     src_files = list(analysis.sources)
     unit_names = dict(analysis.unit_names)
-    generated_def_points = dict(analysis.generated_def_points)
+    def_points = dict(analysis.def_points)
     ch_main.debug(f"type-checked {len(analysis.def_points)} definitions")
     if args.profile:
         timings.update(analysis.timings)
 
     # HIR → CFG IR pass
     cfg_start = time.perf_counter() if args.profile else 0.0
-    cfg_functions = __cfg(type_ctx, args.raw_pointers, generated_def_points)
+    cfg_functions = __cfg(type_ctx, args.raw_pointers, def_points)
     ch_main.debug(f"generated {len(cfg_functions)} CFG functions")
     if dump_dir is not None:
         (dump_dir / "hir.txt").write_text(
-            format_hir_output(dict(analysis.units), generated_def_points, type_ctx), encoding="utf-8"
+            format_hir_output(dict(analysis.units), def_points, type_ctx), encoding="utf-8"
         )
         (dump_dir / "cfg.txt").write_text(format_cfg_output(cfg_functions), encoding="utf-8")
     if args.profile:

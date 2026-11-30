@@ -1,9 +1,7 @@
 """Worklist-driven type checking — lowers AST function/method bodies to HIR.
 
 With ``recover=True`` the pass records recoverable diagnostics and continues with
-independent top-level definitions. The analysis session used by ``--analyze`` and
-the language server enables recovery; build compilation stops at the first error,
-because code generation requires well-typed definitions.
+other queued entry-reachable definitions. Strict compilation stops at the first error.
 """
 
 from __future__ import annotations
@@ -33,18 +31,8 @@ RECOVERABLE_ERRORS = (AnalysisError, CompilerError)
 
 
 class TypeCheck:
-    def __init__(self, ctx: DefinitionState, require_entry: bool = True,
-                 entry_optional: bool = False, recover: bool = False):
+    def __init__(self, ctx: DefinitionState, recover: bool = False):
         self.__ctx = ctx
-        # A library root has no program entry; `-t none` still checks its
-        # definitions, but a codegen run without an entry is a user error.
-        self.__require_entry = require_entry
-        # ``entry_optional`` is for callers that analyze *text* rather than build
-        # a program (the analysis session behind `--analyze` and the language
-        # server): a file set with no `main` at all, or whose `main` is being
-        # edited, is not an error there.  The command line keeps its stricter
-        # behaviour because a build needs exactly one program entry.
-        self.__entry_optional = entry_optional
         self.__recover = recover
         self.__errors: list[Diagnostic] = []
         # One condition at one position is one diagnostic: a generic body that
@@ -54,10 +42,6 @@ class TypeCheck:
 
         self.__worklist: list[DefPoint] = []
         self.__def_points: dict[int, DefPoint] = {}  # type_id -> DefPoint
-        # The generated set is the subset of checked definitions reachable from
-        # the program entry and passed on to code generation.
-        self.__generating = True
-        self.__generated: set[int] = set()
         self.__entry_type_id: int | None = None
 
         self.__current_type_id: int = -1
@@ -83,11 +67,8 @@ class TypeCheck:
         dp = DefPoint(type_id=type_id, unit_id=unit_id, ast_body=body, symbol_ctx=unit.symbol_ctx)
         self.__def_points[type_id] = dp
         self.__worklist.append(dp)
-        if self.__generating:
-            self.__generated.add(type_id)
 
     def run(self) -> None:
-        self.__generating = True
         try:
             self.__find_main()
         except AnalysisError as error:
@@ -96,16 +77,9 @@ class TypeCheck:
             self.__record(error)
         self.__drain()
 
-        self.__check_root_definitions()
-        self.__drain()
-
     def __drain(self) -> None:
-        processed_def: set[int] = set()
         while self.__worklist:
             def_point = self.__worklist.pop()
-            if def_point.type_id in processed_def:
-                continue
-            processed_def.add(def_point.type_id)
             ch_tc().trace(lambda: f"checking {self.__ctx.type_ctx.get_name(def_point.type_id)}")
             try:
                 self.__type_check_def(def_point)
@@ -129,49 +103,6 @@ class TypeCheck:
         self.__reported.add(key)
         self.__errors.append(diagnostic)
 
-    def __check_root_definitions(self) -> None:
-        """Seed every top-level definition in the root package.
-
-        Dependencies (including the standard library) stay on demand: each
-        package is checked by its own ``anx check``.  Definitions seeded here are
-        checked but never marked as generated, so they never reach CFG/LLVM
-        lowering. Uninstantiated generics and trait-default templates with a
-        ``Self`` receiver are checked only at concrete use sites.
-        """
-        self.__generating = False
-        seeded = 0
-        skipped_generic = 0
-        for type_id, _body, unit_id in self.__ctx.procedures.entries():
-            if type_id in self.__def_points:
-                continue
-            if not self.__is_root_unit(unit_id):
-                continue
-            procedure_ty = self.__ctx.type_ctx[type_id]
-            if isinstance(procedure_ty, Type.MethodType):
-                receiver_type_id = procedure_ty.receiver_type(self.__ctx.type_ctx)
-                receiver_ty = self.__ctx.type_ctx[
-                    receiver_type_id
-                ]
-                if isinstance(receiver_ty, Type.SelfType):
-                    continue
-            if self.__ctx.type_ctx.contains_generic(type_id):
-                skipped_generic += 1
-                continue
-            self.__report_def_point(type_id)
-            seeded += 1
-        ch_tc().debug(f"check-roots: seeded {seeded} extra definition(s), skipped {skipped_generic} generic")
-
-    def __is_root_unit(self, unit_id: int) -> bool:
-        """True when *unit_id* belongs to the code being checked."""
-        unit = self.__ctx.unit_datas[unit_id]
-        if self.__ctx.packages is not None:
-            owner = self.__ctx.packages.package_of(unit.path)
-            # A file that belongs to no package is not part of a dependency: it
-            # is an extra file on the command line, or an editor buffer outside
-            # every source root, and the caller asked for it to be checked.
-            return owner == self.__ctx.packages.root or owner is None
-        return not unit.is_stdlib
-
     def export(self) -> dict[int, DefPoint]:
         return self.__def_points
 
@@ -192,17 +123,9 @@ class TypeCheck:
             )
         )
 
-    def export_generated(self) -> dict[int, DefPoint]:
-        """Return only the definitions reachable from the program entry.
-
-        These are the ones handed to CFG/LLVM lowering; the extra check-only
-        definitions stay out of the generated artifact.
-        """
-        return {type_id: dp for type_id, dp in self.__def_points.items() if type_id in self.__generated}
-
     @property
     def entry_type_id(self) -> int | None:
-        """The type id of the program entry, or ``None`` for an entry-less root."""
+        """The type ID of the selected entry, or None if selection has not succeeded."""
         return self.__entry_type_id
 
     def __find_main(self) -> None:
@@ -228,12 +151,8 @@ class TypeCheck:
             if item.generics:
                 raise AnalysisError("The 'main' function cannot have generics", item.span)
         if not candidates:
-            if self.__entry_optional:
-                return
             raise CompilerError("No 'main' function found")
         if len(candidates) > 1:
-            if self.__entry_optional:
-                return
             raise AnalysisError("Multiple 'main' functions found", candidates[1][1].span)
         self.__register_main(candidates[0][0], candidates[0][1])
 
@@ -244,9 +163,7 @@ class TypeCheck:
         if spec is None:
             raise CompilerError(f"the --packages file has no entry for root package '{root}'")
         if spec.entry is None:
-            if self.__require_entry:
-                raise CompilerError(f"Package '{root}' has no program entry (kind '{spec.kind}')")
-            return
+            raise CompilerError(f"Package '{root}' has no program entry (kind '{spec.kind}')")
 
         entry = spec.entry.resolve()
         unit = next((u for u in self.__ctx.unit_datas.values() if u.path.resolve() == entry), None)
@@ -254,10 +171,6 @@ class TypeCheck:
             raise CompilerError(f"Program entry {entry} was not passed to the compiler")
         item = self.__main_def(unit)
         if item is None:
-            # The entry file is present but has no `main`: with an editor that is
-            # a file being written, not a program that must build.
-            if self.__entry_optional:
-                return
             raise CompilerError(f"No 'main' function found in the program entry {entry}")
         self.__register_main(unit, item)
 
@@ -289,7 +202,6 @@ class TypeCheck:
         main_def_point = DefPoint(type_id=symbol.type_id, unit_id=unit.unit_id, ast_body=item.body, symbol_ctx=unit.symbol_ctx)
         self.__worklist.append(main_def_point)
         self.__def_points[symbol.type_id] = main_def_point
-        self.__generated.add(symbol.type_id)
         self.__entry_type_id = symbol.type_id
 
     def __type_check_def(self, def_point: DefPoint) -> None:

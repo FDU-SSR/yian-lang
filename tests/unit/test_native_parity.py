@@ -129,8 +129,8 @@ class NativeParityTests(unittest.TestCase):
         for name, code in (
             ("division-by-zero", "E503"),
             ("defer-uninitialized", "E502"),
-            ("uncalled-concrete-definition", "E502"),
-            ("uncalled-comptime-condition", "E503"),
+            ("referenced-concrete-definition", "E502"),
+            ("referenced-comptime-condition", "E503"),
             ("strict-partial-input", "E301"),
             ("restricted-bitcast", "E501"),
         ):

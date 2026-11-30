@@ -10,4 +10,15 @@ fn to_u32(value: bool) -> u32 { u32(value) }
 fn to_u64(value: bool) -> u64 { u64(value) }
 fn to_alias(value: bool) -> IntegerAlias { IntegerAlias(value) }
 fn constant_cast() -> i32 { comptime if i32(false) == 0i32 { 1 } else { 0 } }
-fn main() {}
+fn main() {
+    to_i8(false);
+    to_i16(false);
+    to_i32(false);
+    to_i64(false);
+    to_u8(false);
+    to_u16(false);
+    to_u32(false);
+    to_u64(false);
+    to_alias(false);
+    constant_cast();
+}

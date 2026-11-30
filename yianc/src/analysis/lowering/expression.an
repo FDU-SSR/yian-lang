@@ -62,7 +62,7 @@ impl ExprChecker {
                 }
 
                 match builtin_constructor(self.ctx, self.unit, self.scope, name.data.name.as_str(), generics, span)? {
-                    Some(type_id) => return Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty)),
+                    Some(type_id) => return self.type_item_node(span, type_id),
                     None => {},
                 }
 
@@ -83,7 +83,7 @@ impl ExprChecker {
                 }
 
                 let type_id = apply_arguments(self.ctx, self.unit, self.scope, symbol, generics, span)?;
-                Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty))
+                self.type_item_node(span, type_id)
             },
             CompileConfig(name) => {
                 if name.as_str() != "IS_RAW_MODE" {

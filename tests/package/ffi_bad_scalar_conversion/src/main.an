@@ -6,4 +6,7 @@ ffi fn to_c_size(value: bool) -> c_size {
     return c_size(value);
 }
 
-fn main() {}
+ffi fn main() {
+    to_c_int(false);
+    to_c_size(false);
+}

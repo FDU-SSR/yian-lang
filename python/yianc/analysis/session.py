@@ -102,13 +102,8 @@ class AnalysisResult:
     programs: tuple[AST.Program, ...] = ()
     ast_dump: str | None = None
     type_ctx: TypeCtx | None = None
-    #: Every definition the checker ran — the entry-reachable ones *and* the
-    #: root package's remaining definitions, which are checked but never
-    #: generated.  The editor needs both: navigation has to answer for a function
-    #: `main` never calls, and rename has to know which bodies were actually
-    # analysed before it can trust its reference set.
+    #: Concrete bodies reachable from the selected entry.
     def_points: Mapping[int, DefPoint] = field(default_factory=dict[int, DefPoint])
-    generated_def_points: Mapping[int, DefPoint] = field(default_factory=dict[int, DefPoint])
     procedures: tuple[tuple[int, AST.Block, int], ...] = ()
     name_refs: tuple[NameRef, ...] = ()
     expression_facts: tuple[ExpressionFact, ...] = ()
@@ -188,9 +183,7 @@ class AnalysisSession:
         paths: Sequence[Path],
         *,
         documents: DocumentStore | None = None,
-        require_entry: bool = False,
         syntax_only: bool = False,
-        entry_optional: bool = True,
         recover: bool = True,
         capture_ast_dump: bool = False,
         editor_recovery: bool = False,
@@ -378,8 +371,6 @@ class AnalysisSession:
         started = time.perf_counter()
         checker = TypeCheck(
             DefinitionState(semantic),
-            require_entry=require_entry,
-            entry_optional=entry_optional,
             recover=recover,
         )
         try:
@@ -418,7 +409,6 @@ class AnalysisSession:
         diagnostics.sort(key=lambda diagnostic: (
             str(diagnostic.span.path), diagnostic.span.start.row, diagnostic.span.start.col, diagnostic.code
         ))
-        generated = checker.export_generated()
 
         return AnalysisResult(
             diagnostics=tuple(diagnostics),
@@ -429,7 +419,6 @@ class AnalysisSession:
             ast_dump=ast_dump,
             type_ctx=type_ctx,
             def_points=all_def_points,
-            generated_def_points=generated,
             procedures=semantic.procedures.entries(),
             name_refs=semantic.names.entries(),
             contextual_name_refs=semantic.names.contextual_entries(),

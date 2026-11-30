@@ -200,6 +200,8 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 区别仅是不构造后端、不生成产物。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
 位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；包模式使用根包声明的入口文件。入口缺失、`main` 泛型或返回类型不是 `void` 都会报错；Standalone 缺少 `main` 报 `E599`。
+全部输入文件（含标准库）都参与解析、受限操作预检、签名解析、常量求值及声明校验。函数体的类型、模式覆盖与确定赋值检查只处理从入口可达的具体过程；standalone 也按使用检查标准库函数体。
+
 `--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-O`、`--dump DIR`、
 `--profile`、`--profile-output` 和日志选项；显式 `-t`、`-o`、`--link-lib`、`--link-search` 会报配置错误。
 `--dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。

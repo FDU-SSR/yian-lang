@@ -1,1 +1,3 @@
-fn main() {}
+from mylib.ops import helper;
+
+fn main() { helper(); }

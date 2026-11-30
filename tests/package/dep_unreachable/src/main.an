@@ -1,5 +1,6 @@
-from dep.ops import helper;
+from dep.ops import helper, callback;
 
 fn main() {
+    let f = callback;
     assert helper() == 42: "the dependency is usable";
 }

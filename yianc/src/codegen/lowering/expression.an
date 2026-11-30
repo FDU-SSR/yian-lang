@@ -48,7 +48,6 @@ impl Lowering {
                     _ => false,
                 };
                 if callable {
-                    self.dependencies.push(node.type_id);
                     self.function.add_value(node.type_id, ValueKind.Function(node.type_id))
                 } else { self.zero(node.type_id) }
             },
@@ -56,7 +55,6 @@ impl Lowering {
                 let record = self.symbols.get(*symbol).unwrap();
                 match record.kind {
                     Function => {
-                        self.dependencies.push(record.type_id);
                         self.function.add_value(node.type_id, ValueKind.Function(record.type_id))
                     },
                     _ => {
@@ -142,13 +140,6 @@ impl Lowering {
             },
             Cast(value) => {
                 let operand = self.expression(value.value)?;
-                match self.types.semantic_store().require(self.function.value(operand)?.type_id)? {
-                    Nominal(definition, _) => match self.types.semantic_store().definition(*definition).unwrap().header().kind {
-                        Function | Method => self.dependencies.push(self.function.value(operand)?.type_id),
-                        _ => {},
-                    },
-                    _ => {},
-                }
                 self.emit(node.span, node.type_id, Operation.Cast(operand))?
             },
             BitCast(value) => {
@@ -174,7 +165,6 @@ impl Lowering {
                 transferred = true;
                 match closure_method {
                     Some(method) => {
-                        self.dependencies.push(method);
                         self.emit(node.span, node.type_id, Operation.Call(method, arguments))?
                     },
                     None => self.emit(node.span, node.type_id, Operation.Invoke(*pointer.unwrap(), arguments))?,
@@ -192,7 +182,7 @@ impl Lowering {
             TraitObjectCoerce(value) => {
                 let source = self.expression(value.value)?;
                 let methods = Vec<TypeId>.new();
-                for method in value.method_ids { methods.push(*method); self.dependencies.push(*method); }
+                for method in value.method_ids { methods.push(*method); }
                 self.emit(node.span, node.type_id, Operation.TraitObject(source, methods))?
             },
             TraitObjectMethodCall(value) => {
@@ -424,7 +414,6 @@ impl Lowering {
             None => {},
         }
         for arg in *args { arguments.push(self.expression(*arg)?); }
-        self.dependencies.push(callable);
         transferred = true;
         self.emit(node.span, node.type_id, Operation.Call(callable, arguments))
     }

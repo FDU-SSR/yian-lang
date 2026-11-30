@@ -21,6 +21,11 @@ impl DefinitionWorklist {
         Self(HashMap<TypeId, WorkState>.new(), Vec<TypeId>.new())
     }
 
+    pub fn clear() {
+        self.queue.clear();
+        self.states.clear();
+    }
+
     pub fn enqueue(type_id: TypeId) -> bool {
         if self.states.contains(&type_id) {
             return false;

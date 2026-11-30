@@ -42,7 +42,7 @@ fn second() {
     let other: bool = 1;
 }
 
-fn main() {}
+fn main() { first(); second(); }
 """
 
 WARNING_ERROR_SOURCE = """\

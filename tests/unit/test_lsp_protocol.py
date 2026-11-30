@@ -450,8 +450,10 @@ class LspProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "main.an"
-            valid = "fn main() { let value: i32 = 1; value; }\n"
-            invalid = "fn main() { let value: i32; value; }\n"
+            helper = "fn unused() { let unassigned: i32; unassigned; }\n"
+            body = "fn main() { let value: i32 = 1; value;"
+            valid = helper + body + " }\n"
+            invalid = helper + body + " unused(); }\n"
             source.write_text(valid, encoding="utf-8")
             client = StdioClient()
             uri = source.as_uri()
@@ -469,17 +471,36 @@ class LspProtocolTests(unittest.TestCase):
                         }
                     },
                 })
+                client.until(lambda message: (
+                    message.get("method") == "textDocument/publishDiagnostics"
+                    and message.get("params", {}).get("uri") == uri
+                    and message.get("params", {}).get("version") == 1
+                    and message.get("params", {}).get("diagnostics") == []
+                ))
                 client.send({
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "textDocument/definition",
                     "params": {
                         "textDocument": {"uri": uri},
-                        "position": {"line": 0, "character": valid.rfind("value;")},
+                        "position": {"line": 1, "character": body.rfind("value;")},
                     },
                 })
                 definition = client.until(lambda message: message.get("id") == 2)
                 self.assertIsNotNone(definition.get("result"))
+                client.send({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "textDocument/definition",
+                    "params": {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": 0, "character": helper.index("unused")},
+                    },
+                })
+                declaration = client.until(lambda message: message.get("id") == 3)
+                self.assertEqual(declaration["result"]["uri"], uri)
+                self.assertEqual(declaration["result"]["range"]["start"],
+                                 {"line": 0, "character": helper.index("unused")})
                 client.send({
                     "jsonrpc": "2.0",
                     "method": "textDocument/didChange",

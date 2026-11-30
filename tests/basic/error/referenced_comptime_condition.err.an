@@ -1,0 +1,2 @@
+fn target() { let x: i32 = comptime if (1i32 / 0i32) == 0i32 { 1 } else { 2 }; }
+fn main() { let f = target; }

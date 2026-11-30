@@ -2,28 +2,15 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.session.output import AnalysisOutput, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
-from yianc.types.model import NominalKind;
 from yianc.analysis.ty.callable import signature, schedule;
-from yianc.types.substitution import has_generic;
 from yianc.analysis.passes.entry import select_entry;
-from yianc.common.ids import TypeId, SymbolId, NameId, ScopeId, UnitId;
+from yianc.common.ids import TypeId, SymbolId, NameId;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.log import LogLevel;
 from yianc.telemetry.trace import CompilerTrace;
-from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.validation import validate_concrete_value;
 from std.core.iter import Iterator, IntoIterator;
-
-fn root_unit(ctx: ResolutionContext&, unit: UnitId) -> bool {
-    let record = *ctx.units.get(unit).unwrap();
-
-    if ctx.source_info.standalone_entry().is_some() { return true; }
-    match ctx.source_info.owner(ctx.units.file(record.id).path()) {
-        Some(owner) => owner.name.as_str() == ctx.source_info.root_name(),
-        None => true,
-    }
-}
 
 pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Result<AnalysisOutput, AnalysisError> {
     let output = AnalysisOutput.new(ctx.raw_pointers);
@@ -42,16 +29,9 @@ pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Resul
     }
     output.entry = entry_result?;
 
-    // Match the reference worklist: entry and reachable calls first, then all concrete root definitions.
-    match output.entry { Some(entry) => { schedule(ctx, entry)?; }, None => {}, }
-    drain(ctx, trace, &output)?;
-    let count = ctx.definitions.len();
-    for index in 0u64..count {
-        let procedure = *ctx.definitions.at(index).unwrap();
-        if root_unit(ctx, procedure.unit) && !has_generic(ctx.types, procedure.type_id) {
-            schedule(ctx, procedure.type_id)?;
-        }
-    }
+    // Constant initializers can visit call expressions before the entry is selected.
+    ctx.worklist.clear();
+    schedule(ctx, *output.entry.unwrap())?;
     drain(ctx, trace, &output)?;
     accepted = true;
     Result<AnalysisOutput, AnalysisError>.Ok(output)

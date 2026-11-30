@@ -1,0 +1,8 @@
+// Unreferenced bodies can contain type errors.
+
+fn never_called() -> i32 {
+    let x: i32 = "hello"
+    return x
+}
+
+fn main() {}

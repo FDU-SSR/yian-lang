@@ -198,7 +198,7 @@ fn strict_analysis_reports_first_error() {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
     let reporter = DiagnosticCounter(0);
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() {}\n", &names), &trace, &names, &reporter);
+    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() { bad_one(); bad_two(); }\n", &names), &trace, &names, &reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
