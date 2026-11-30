@@ -3,6 +3,7 @@ from std.core.path import PathBuf;
 from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
+from yianc.package.provenance import within;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
 from std.core.fs import Directory, DirEntryKind, metadata, read_to_string, canonicalize, resolve;
@@ -324,6 +325,27 @@ fn release_paths(paths: Vec<String>&) {
         index += 1u64;
     }
     paths.drop();
+}
+
+pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<String>, SourceCollectionError> {
+    let paths = Vec<String>.new();
+    let transferred = false;
+    defer { if !transferred { release_paths(&paths); } };
+    collect_dir(std_root, &paths)?;
+    sort_paths(&paths, 0u64);
+    for path in paths {
+        let canonical = match canonicalize(path.as_str()) {
+            Ok(value) => value,
+            Err(error) => return Result<Vec<String>, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
+        };
+        defer canonical.drop();
+        if !within(canonical.as_str(), std_root) {
+            let error = IoError.new(IoErrorKind.InvalidInput, "standard library source escapes its root");
+            return Result<Vec<String>, SourceCollectionError>.Err(collection_error(path.as_str(), error));
+        }
+    }
+    transferred = true;
+    Result<Vec<String>, SourceCollectionError>.Ok(paths)
 }
 
 // Preserve command-line root order and sort files within each directory; release collected paths on failure.

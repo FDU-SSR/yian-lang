@@ -69,11 +69,10 @@ fn write_native_c_paths(writer: Writer&, package: Package&, kind: u8) {
             },
             None => "",
         };
-        let relative = if absolute == root { "." }
-            else {
-                let start = root.as_slice().len() + 1u64;
-                str.from_slice_unchecked(absolute.as_slice()[start..absolute.as_slice().len()])
-            };
+        let relative = if absolute == root { "." } else {
+            let start = root.as_slice().len() + 1u64;
+            str.from_slice_unchecked(absolute.as_slice()[start..absolute.as_slice().len()])
+        };
         writer.write_string(relative);
         index += 1u64;
     }
@@ -95,15 +94,6 @@ fn write_native_c(writer: Writer&, package: Package&) {
             writer.end_object();
         },
     }
-}
-
-fn project_has_native_c(project: Project&) -> bool {
-    let index = 0u64;
-    while index < project.package_count() {
-        if project.package(index).native_c().is_some() { return true; }
-        index += 1u64;
-    }
-    false
 }
 
 fn root_has_native_input(package: Package&) -> bool {
@@ -136,8 +126,6 @@ pub fn package_map_json(project: Project&) -> String {
     let writer = Writer.new();
     defer writer.drop();
     writer.begin_object();
-    writer.key("format");
-    writer.write_u64(if project_has_native_c(project) { 3u64 } else { 2u64 });
     writer.key("root");
     writer.write_string(project.root_package());
     writer.key("packages");
@@ -150,11 +138,6 @@ pub fn package_map_json(project: Project&) -> String {
         index += 1u64;
     }
     writer.end_object();
-    if project_has_native_c(project) {
-        writer.key("nativeRoots");
-        writer.begin_array();
-        writer.end_array();
-    }
     writer.end_object();
     match writer.finish() {
         Ok(text) => text,
@@ -168,10 +151,7 @@ pub fn test_package_map_json(project: Project&, test_root: str, test_entry: str)
     let root_index = project.package_index(project.root_package()).unwrap();
     let root = project.package(*root_index);
     let native_root = root.kind() == PackageKind.Bin && root_has_native_input(root);
-    let format3 = project_has_native_c(project) || native_root;
     writer.begin_object();
-    writer.key("format");
-    writer.write_u64(if format3 { 3u64 } else { 2u64 });
     writer.key("root");
     writer.write_string("__anx_test");
     writer.key("packages");
@@ -210,10 +190,10 @@ pub fn test_package_map_json(project: Project&, test_root: str, test_entry: str)
     writer.end_array();
     writer.end_object();
     writer.end_object();
-    if format3 {
+    if native_root {
         writer.key("nativeRoots");
         writer.begin_array();
-        if native_root { writer.write_string(root.name()); }
+        writer.write_string(root.name());
         writer.end_array();
     }
     writer.end_object();

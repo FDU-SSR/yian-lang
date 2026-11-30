@@ -42,7 +42,7 @@ pub struct Declaration {
 // The context borrows shared compilation tables and driver-owned semantic registries.
 pub struct ResolutionContext {
     pub units: UnitTable&,
-    pub packages: Option<PackageMap&>,
+    pub packages: PackageMap&,
     pub names: NameInterner&,
     pub types: TypeSpace&,
     pub symbols: SymbolSpace&,
@@ -65,7 +65,7 @@ pub struct ResolutionContext {
 }
 
 impl ResolutionContext {
-    static pub fn new(units: UnitTable&, packages: Option<PackageMap&>, names: NameInterner&,
+    static pub fn new(units: UnitTable&, packages: PackageMap&, names: NameInterner&,
         types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&, stdlib_root: str,
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,

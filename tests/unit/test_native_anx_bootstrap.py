@@ -480,7 +480,8 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             self.assertEqual([event[1] for event in events], ["yianc", "anx", "fmt", "lsp"])
             self.assertEqual([Path(event[0]).resolve() for event in events[:2]], [seed_anx.resolve()] * 2)
             self.assertEqual(Path(events[0][2]).resolve(), seed_yianc.resolve())
-            staged_yianc = Path(events[1][2])
+            self.assertEqual(Path(events[1][2]).resolve(), seed_yianc.resolve())
+            staged_yianc = Path(events[2][2])
             staged_anx = Path(events[2][0])
             self.assertEqual(staged_yianc.name, "yianc")
             self.assertEqual(staged_yianc.parent.name, "bin")
@@ -505,6 +506,11 @@ class NativeAnxBootstrapTests(unittest.TestCase):
 
             installed = prefix / "bin"
             build_info = json.loads((prefix / "share/yian/.build-info").read_text(encoding="utf-8"))
+            self.assertEqual(build_info["components"]["anx"]["builder"], "native-seed")
+            self.assertEqual(
+                build_info["components"]["anx"]["builder_inputs"]["yianc_sha256"],
+                file_sha256(seed_yianc),
+            )
             self.assertEqual(build_info["components"]["yian-fmt"]["builder"], "staged-anx")
             self.assertEqual(
                 build_info["components"]["yian-fmt"]["builder_inputs"]["yianc_sha256"],

@@ -45,7 +45,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 | `src/host.an`、`src/roots.an` | 主机/安装资源定位、标准库源码根与运行时资源根 |
 | `src/common/` | 会话内 ID、源码位置、名字驻留、共享整数值和共享遍历控制 |
 | `src/diagnostics/` | 诊断模型、渲染和 stderr 输出 |
-| `src/package/` | v2/v3 包图校验与源码来源信任 |
+| `src/package/` | 包图校验与源码来源信任 |
 | `native/` | LLVM C shim 与 Unicode 字符表 |
 | `tests/` | 单元、集成测试与期望输出 |
 | `docs/dev/` | 编译器实现文档（01–21 章） |
@@ -61,24 +61,26 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 
 ```bash
 PATH="$HOME/.local/bin:$PATH" YIAN_ROOT="$PWD" YIAN_LIB="$PWD/lib/src" anx build yianc -O2
-yianc/build/app --check --compiler-root . lib/src tests/basic/array/access.an
-yianc/build/app --compiler-root . -O2 -o build/access lib/src tests/basic/array/access.an
+yianc/build/app --check --compiler-root . tests/basic/array/access.an
+yianc/build/app --compiler-root . -O2 -o build/access tests/basic/array/access.an
 ```
 
-安装后的 `yianc` 直接接受相同的源码参数。使用标准库时必须把 `lib/src` 作为显式输入：
+安装后的 `yianc` 直接接受相同的源码参数。Standalone 编译只接受一个 `.an` 文件，并按配置的资源根自动加入标准库：
 
 ```bash
-yianc lib/src tests/basic/array/assign.an
-yianc -t ll lib/src tests/basic/array/assign.an -o build/assign.ll
-yianc --check --compiler-root . lib/src tests/basic/array/access.an
+yianc tests/basic/array/assign.an
+yianc -t ll tests/basic/array/assign.an -o build/assign.ll
+yianc --check --compiler-root . tests/basic/array/access.an
 ```
+
+多文件程序通过 `anx build` 或 `--packages` 显式包图提供输入。
 
 常用观察和配置入口：
 
 ```bash
-yianc --dump --compiler-root . lib/src tests/basic/array/access.an
-yianc --log --log-spec "main=DEBUG" lib/src tests/basic/array/access.an
-yianc --profile --profile-output build/profile/compiler.json lib/src tests/basic/array/access.an
+yianc --dump --compiler-root . tests/basic/array/access.an
+yianc --log --log-spec "main=DEBUG" tests/basic/array/access.an
+yianc --profile --profile-output build/profile/compiler.json tests/basic/array/access.an
 ```
 
 格式化统一由独立的 `yian-fmt` 完成，`yianc` 不提供格式化参数：
@@ -130,7 +132,7 @@ YIAN_ROOT="$PWD" YIAN_LIB="$PWD/lib/src" anx test yianc
 
 - [语言参考](../docs/grammar/index.md)
 - [anx 包管理器](../docs/anx/index.md)
-- [依赖图与 v2/v3 包图](../docs/manual/23.anx_graph.md)
+- [依赖图与包图](../docs/manual/23.anx_graph.md)
 - [语言服务器](../docs/manual/27.language_server.md)
 - [格式化器](../docs/manual/28.formatter.md)
 - [内存安全机制概述](../docs/security.md)

@@ -271,7 +271,6 @@ def run_fingerprint(yianc: Path, timeout: float) -> dict[str, str]:
         probe_source = temp_root / "main.an"
         package_map = temp_root / "pkg.json"
         package_map.write_text(json.dumps({
-            "format": 2,
             "root": "__probe",
             "packages": {
                 "__probe": {

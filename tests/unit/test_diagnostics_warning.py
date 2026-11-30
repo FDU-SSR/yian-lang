@@ -8,6 +8,7 @@ fixtures, or runs package suites.
 from __future__ import annotations
 
 import os
+import json
 import re
 import subprocess
 import tempfile
@@ -87,7 +88,7 @@ class WarningDiagnosticTests(unittest.TestCase):
 
     def compiler(self, source: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(self.yianc), "--compiler-root", str(ROOT), str(LIB), str(source), *arguments],
+            [str(self.yianc), "--compiler-root", str(ROOT), str(source), *arguments],
             cwd=self.work,
             env=self.environment,
             text=True,
@@ -192,10 +193,10 @@ fn main() {
 }
 """,
             "non_prelude.an": """\
-from std.core.io import eprint;
+from std.core.fs import try_exists;
 
 fn main() {
-    eprint("ok\\n");
+    let present = try_exists(".");
 }
 """,
         }
@@ -212,14 +213,25 @@ pub struct Option {
 }
 """)
         main = self.source("user_symbol.an", """\
-from other import Option;
+from fixture.other import Option;
 
 fn main() {
     let option = Option(7);
     assert option.value == 7;
 }
 """)
-        completed = self.compiler(main, other, "--check")
+        mapping = self.work / "packages.json"
+        mapping.write_text(json.dumps({
+            "root": "fixture", "packages": {
+                "fixture": {"sourceRoot": str(self.work), "kind": "bin", "entry": str(main)},
+                "std": {"sourceRoot": str(LIB), "kind": "lib", "ffi": True},
+            },
+        }), encoding="utf-8")
+        completed = subprocess.run(
+            [str(self.yianc), "--compiler-root", str(ROOT), "--check", "--packages", str(mapping),
+             str(main), str(other), str(LIB)], cwd=self.work, env=self.environment,
+            text=True, capture_output=True, check=False, timeout=600,
+        )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stderr, "")
 

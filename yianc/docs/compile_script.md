@@ -5,19 +5,20 @@
 ## 1. 基本用法
 
 ```bash
-yianc [options] <paths...>
+yianc [options] <source.an>
 ```
 
-- `paths`：一个或多个 `.an` 源文件路径或包含源文件的目录。编译器会递归查找 `.an` 文件。
-- 如果用到了标准库，需要把源码根 `lib/src` 也放进路径列表。
+- `source.an`：唯一的位置参数。Standalone 编译只接受一个 `.an` 文件；目录、普通非 `.an` 文件和不存在的路径报 `E399`。
+- 编译器按配置的资源根自动加入标准库源码，不需要把 `lib/src` 放进参数。
+- 多文件项目使用 `anx build`，或通过 `--packages` 传入显式包图。
 - 编译和检查均要求有效程序入口，并使用相同的入口选择和验证规则。
 
 ```bash
-# Compile one test file, including the standard library.
-yianc lib/src tests/basic/array/assign.an
+# Compile one test file; the standard library is added implicitly.
+yianc tests/basic/array/assign.an
 
-# Compile multiple files.
-yianc lib/src tests/basic/type/alias/imported_scope/types.an tests/basic/type/alias/imported_scope/main.an
+# Check the same file without producing an artifact.
+yianc --check tests/basic/array/assign.an
 ```
 
 ### 1.1 工具链要求
@@ -42,10 +43,10 @@ export YIAN_CC=/usr/lib/llvm-22/bin/clang
 ### 2.1 输入路径
 
 ```bash
-yianc <path> [path...]
+yianc [options] <source.an>
 ```
 
-位置参数，至少一个。可以是 `.an` 文件或目录。
+唯一位置参数必须是以 `.an` 结尾的普通文件。不传 `--packages` 时，位置参数数量不是 1 会报 `E601` 并以状态 2 退出；目录、普通非 `.an` 文件或不存在的路径报 `E399` 并以状态 1 退出。显式 `--packages` 模式接受多个源码文件或目录，并按命令行顺序收集。
 
 ### 2.2 `-t` / `--target` — 输出目标类型
 
@@ -58,7 +59,7 @@ yianc <path> [path...]
 `--check` 是独立的检查模式，不通过 `-t` 选择；它仍建立目标布局以按真实 LLVM 布局求编译期 `sizeof`，但不构造后端、CFG 或发布路径。
 
 ```bash
-yianc -t ll lib/src tests/basic/array/assign.an
+yianc -t ll tests/basic/array/assign.an
 ```
 
 ### 2.3 `-o` / `--output` — 输出文件路径
@@ -66,7 +67,7 @@ yianc -t ll lib/src tests/basic/array/assign.an
 产物默认输出到 `build/` 目录。用 `-o` 覆盖：
 
 ```bash
-yianc -o my_prog lib/src tests/basic/array/assign.an
+yianc -o my_prog tests/basic/array/assign.an
 ```
 
 默认路径：`build/a.out`（exe）、`build/<name>.ll`（ll）、`build/<name>.bc`（bc）。`<name>` 是第一个输入文件的词干。
@@ -74,7 +75,7 @@ yianc -o my_prog lib/src tests/basic/array/assign.an
 ### 2.4 `-O` — 优化等级
 
 ```bash
-yianc -O2 lib/src tests/basic/array/assign.an
+yianc -O2 tests/basic/array/assign.an
 ```
 
 可选值：`0`, `1`, `2`, `3`。默认 0。`-O` 同时作用于三个位置：
@@ -89,7 +90,7 @@ yianc -O2 lib/src tests/basic/array/assign.an
 ### 2.5 `--profile` / `--profile-output PATH` — 编译耗时报告
 
 ```bash
-yianc --profile --profile-output build/profile/compiler.json lib/src tests/basic/array/assign.an
+yianc --profile --profile-output build/profile/compiler.json tests/basic/array/assign.an
 ```
 
 `--profile` 启用采集，未指定输出路径时向 stderr 写 `[profile]` 文本汇总。`--profile-output PATH` 要求 `--profile`，写结构化 JSON 和同目录 `.txt` 汇总，不输出
@@ -109,17 +110,16 @@ lower/验证/清理/check insertion、LLVM lowering/优化前后验证/优化/na
 `--profile-output` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"` 或 `"bc"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见
 [anx CLI](../../docs/anx/03.cli.md)。`anx run --profile` 在启动产物前发布编译报告。
 
-### 2.6 `--packages` — 包名导入解析
+### 2.6 `--packages` — 显式包图
 
 ```bash
-yianc --packages pkg.json files...
+yianc --packages pkg.json <source.an|dir>...
 ```
 
-接受由 `anx build` 生成的 **v2 或 v3** 契约 JSON 文件：
+接受由 `anx build` 生成的当前包图 JSON：
 
 ```json
 {
-  "format": 2,
   "root": "app",
   "packages": {
     "app": {
@@ -139,28 +139,29 @@ yianc --packages pkg.json files...
       "sourceRoot": "/path/to/yian/lib/src",
       "kind": "lib",
       "dependencies": [],
-      "ffi": false
+      "ffi": true
     }
   }
 }
 ```
 
-- `format`：契约版本，接受 `2` 或 `3`；其它取值直接报错，不回退猜测。v2 不可包含 v3 的 `nativeC` 或 `nativeRoots` 字段。
-- `root`：本次构建的根包规范名，程序入口取 `packages[root].entry`；省略时退回 Standalone 的入口查找（非标准库文件中唯一的 `main`）。
-- `packages`：包规范名 → 该包的全部信息。`sourceRoot` 是源码根；`kind` 取 `"bin"`/`"lib"`/`"hybrid"`；`entry` 只有 `"bin"`/`"hybrid"` 才有；`dependencies` 是**直接**依赖的规范名列表。`std` 必须存在。
-- 每个包的 `ffi` 是布尔值，只对该包源码生效；未写时按 `false` 处理。有 `[native.llvm]` 的包另带 `nativeLLVM`，包含 LLVM 主版本 `22`、组件数组和相对包根的 C shim 路径数组。v3 可包含 `nativeC`，其 `sources`、`includeDirs`、`archives` 分别列出包内 `.c` 源、头文件目录和普通 `.a` 归档；每包仍须 `ffi = true`。顶层 `nativeRoots` 只增加 native 输入闭包，不授予导入权限。编译器会重新校验这些字段。
+- `packages`：包规范名 → 该包的全部信息，必须包含 `std`。`sourceRoot` 是必填的、存在的源码目录；`kind` 取 `"bin"`/`"lib"`/`"hybrid"`（缺省 `"bin"`）；`entry` 可省略或为 `null`；`dependencies` 是**直接**依赖的规范名列表（缺省为空）。
+- `root`：必填非空字符串，必须命名 `packages` 中的一个包。程序入口只取 `packages[root].entry`，选择入口和链接依赖都以该根为准；其他输入文件中的 `main` 不会被扫描或选中。
+- `nativeRoots`：可选包名数组，只扩展 native 输入闭包，不授予导入权限；省略等同空集合。
+- 每个包的 `ffi` 是布尔值，只对该包源码生效；未写时按 `false` 处理。有 `[native.llvm]` 的包带 `nativeLLVM`，包含 LLVM 主版本 `22`、组件数组和相对包根的 C shim 路径数组。`nativeC` 可与 `nativeLLVM` 独立出现，其 `sources`、`includeDirs`、`archives` 分别列出包内 `.c` 源、头文件目录和普通 `.a` 归档；声明时必须至少有一个源或归档。两种 native 字段都要求该包 `ffi = true`。编译器会重新校验这些字段。
+- 顶层不再有 `format` 字段；出现该字段会报 `E399` 并提示重新生成当前包图，校验发生在读取源码和准备链接之前。
 - 包 `P` 的可见集合 = `{P} ∪ packages[P].dependencies ∪ {"std"}`；导入第一段不在集合内报「未声明依赖」，完全不在 `packages` 中报「未知包」。
 - 导入方所属的包由「文件落在哪个 `sourceRoot` 之下」确定，命中多个时取最长前缀。
 - 导入路径必须解析到一个存在的 `.an` 文件（`from pkg import x` 中的 `pkg` 是目录，会报错），且任何包的 `entry` 都不可被导入。
 
-不传 `--packages` 时为 Standalone 模式：`std` 查标准库查找表，其余各段按导入方文件目录相对解析，导入的文件必须已经出现在本次命令行里。标准库根由 `--compiler-root` / `YIAN_LIB` / `YIAN_ROOT` 配置，包模式下取 v2/v3 的 `std.sourceRoot`；它不从输入路径推断，因此不会因为路径里出现 `lib` 就获得标准库权限。受限内建只在标准库根与仓库自身的低层测试夹具根（`tests/basic/std`、`tests/safety/std`）中可用。
+不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_LIB` / `YIAN_ROOT` 或安装关联资源定位，包模式下取 `packages.std.sourceRoot`；它不从输入路径推断，因此不会因为路径里出现 `lib` 就获得标准库权限。受限内建只在标准库根与仓库自身的低层测试夹具根（`tests/basic/std`、`tests/safety/std`）中可用。
 
 通常不直接使用，由 `anx build` / `anx check` 自动生成并传入。
 
 ### 2.7 `--dump` — 写出中间产物
 
 ```bash
-yianc --dump lib/src tests/basic/array/assign.an
+yianc --dump tests/basic/array/assign.an
 ```
 
 编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到 `build/`，运行代码生成时另写 `ir.ll`。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
@@ -170,16 +171,17 @@ yianc --dump lib/src tests/basic/array/assign.an
 ### 2.8 `--compiler-root` — 指定检出根
 
 ```bash
-yianc --check --compiler-root /path/to/yian lib/src main.an
+yianc --check --compiler-root /path/to/yian main.an
 ```
 
-标准库取 `<PATH>/lib/src`。查找顺序是 `--compiler-root` → `YIAN_LIB`（标准库源码根本身）
-→ `YIAN_ROOT`（检出根）→ 本模块所在检出；非 editable 安装不携带 `lib/`，必须显式配置。
+Standalone 的标准库取 `<PATH>/lib/src`。查找顺序是 `--compiler-root` → 非空 `YIAN_LIB`（标准库源码根本身）
+→ 非空 `YIAN_ROOT`（检出根）→ 可执行文件关联的安装资源 `share/yian/lib/src`。安装后的工具按最后一项自动定位共享资源；
+显式包模式改用 `packages.std.sourceRoot`。标准库根不从输入路径推断。
 
 ### 2.9 `--raw-pointers` — 裸指针表示
 
 ```bash
-yianc --raw-pointers lib/src main.an
+yianc --raw-pointers main.an
 ```
 
 用裸 8 字节指针替换胖指针表示，不发射 fat 指针检查、锁槽与帧锁；固定数组边界检查仍可发射。这是诊断模式，不提供内存安全保证。
@@ -188,7 +190,7 @@ yianc --raw-pointers lib/src main.an
 ### 2.10 `--check` — 只做前端与中端检查
 
 ```bash
-yianc --check lib/src main.an
+yianc --check main.an
 ```
 
 运行前端与中端：词法、语法、desugar、名称与类型解析、类型检查、编译期分支选择、模式覆盖与
@@ -197,7 +199,7 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程，
 区别仅是不构造后端、不生成产物。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
-位置带 `--> path:line:column` 与源码摘录。独立输入需要唯一的非标准库 `main`；包模式使用根包指定的入口文件。缺失、歧义或无效入口会报错。
+位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；包模式使用根包声明的入口文件。入口缺失、`main` 泛型或返回类型不是 `void` 都会报错；Standalone 缺少 `main` 报 `E599`。
 `--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-O`、`--dump`、
 `--profile`、`--profile-output` 和日志选项；显式 `-t`、`-o`、`--link-lib`、`--link-search` 会报配置错误。
 `--dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
@@ -207,9 +209,9 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 默认编译在 CFG 上依次执行中立图构建、有界 CFG 内联、安全激活（检查、逻辑帧计划、表示绑定）和按槽检查消除，然后交给 LLVM 机械展开。两个开关独立关闭可选优化：
 
 ```bash
-yianc --no-cfg-inline lib/src main.an
-yianc --no-fat-check-elimination lib/src main.an
-yianc --no-cfg-inline --no-fat-check-elimination lib/src main.an
+yianc --no-cfg-inline main.an
+yianc --no-fat-check-elimination main.an
+yianc --no-cfg-inline --no-fat-check-elimination main.an
 ```
 
 对应环境变量为 `YIAN_CFG_INLINE` 与 `YIAN_FAT_CHECK_ELIMINATION`：未设置或为空时使用默认值（开启），`0` 关闭，`1` 开启；其他非空值作为用法错误退出 2。命令行禁用优先于环境变量。
@@ -236,10 +238,10 @@ yian-fmt --stdin --stdin-filepath label.an < main.an
 ### 2.13 `--link-lib` / `--link-search` — 原生链接
 
 ```bash
-yianc --link-lib m --link-search /path/to/libs lib/src main.an
+yianc --link-lib m --link-search /path/to/libs main.an
 ```
 
-FFI 权限由包清单的 `ffi` 字段授予；不属于任何包的源码没有 FFI 权限，独立编译不能声明或调用 C 接口。`--link-lib NAME` 和 `--link-search DIR` 可重复，分别向生成可执行文件时的链接命令加入 `-lNAME` 和 `-LDIR`。它们只在 `-t exe` 的最终链接步骤使用；`-t ll` 与 `-t bc` 保留外部符号。编译器会拒绝非法库名。
+FFI 权限由包清单的 `ffi` 字段授予；Standalone 的虚拟单文件包 `ffi` 为 `false`，因此独立编译不能声明或调用 C 接口。`--link-lib NAME` 和 `--link-search DIR` 可重复，分别向生成可执行文件时的链接命令加入 `-lNAME` 和 `-LDIR`。它们只在 `-t exe` 的最终链接步骤使用；`-t ll` 与 `-t bc` 保留外部符号。编译器会拒绝非法库名。
 
 声明 `[native.llvm]` 的包使用 LLVM 22 的 `llvm-config` 确定组件及系统库参数，要求 Linux x86-64 LP64 环境和 x86-64 Linux C 链接器。`[native.c]` 的 shim 使用 `-O2 -fPIC -std=c11` 和所属包的 include dirs；所有程序、运行时和 shim 对象先链接，之后按可达包顺序将显式归档放入一个 linker group。没有 LLVM 声明时不查询 `llvm-config`。`-t exe` 编译并链接包内 native 输入、YIAN 运行时及所需系统库。语言层的 C ABI 限制与封送操作见 [FFI 参考](../../docs/grammar/17.ffi.md)。
 
@@ -258,10 +260,10 @@ Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-sp
 
 ```bash
 # DEBUG summaries for all stages.
-yianc --log --log-spec "all=DEBUG" lib/src tests/basic/array/assign.an
+yianc --log --log-spec "all=DEBUG" tests/basic/array/assign.an
 
 # Trace concrete procedure checks.
-yianc --log --log-spec "type_check=TRACE" lib/src tests/basic/array/assign.an
+yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 ```
 
 ### 3.2 日志级别
@@ -280,20 +282,20 @@ yianc --log --log-spec "type_check=TRACE" lib/src tests/basic/array/assign.an
 通过筛选的日志写到 stderr 和已打开的日志文件。编译模式默认打开 `build/compile.log`，`--check` 模式按显式配置打开文件。`--log-file` 可为两种模式指定文件。
 
 ```bash
-yianc --log --log-spec "all=DEBUG" --log-file /tmp/debug.log lib/src tests/basic/array/assign.an
+yianc --log --log-spec "all=DEBUG" --log-file /tmp/debug.log tests/basic/array/assign.an
 ```
 
 ### 3.4 环境变量
 
 ```bash
 # Equivalent to --log-spec; --log-spec takes precedence.
-YIAN_LOG="type_check=TRACE,all=DEBUG" yianc --log lib/src tests/basic/array/assign.an
+YIAN_LOG="type_check=TRACE,all=DEBUG" yianc --log tests/basic/array/assign.an
 
 # Write an additional log to PATH.
-YIAN_LOG_FILE=/tmp/debug.log yianc --log lib/src tests/basic/array/assign.an
+YIAN_LOG_FILE=/tmp/debug.log yianc --log tests/basic/array/assign.an
 
 # Filter all log messages; enabled logging still opens its configured files.
-YIAN_LOG="all=OFF" yianc --log lib/src tests/basic/array/assign.an
+YIAN_LOG="all=OFF" yianc --log tests/basic/array/assign.an
 ```
 
 ### 3.5 日志频道列表
@@ -310,19 +312,19 @@ YIAN_LOG="all=OFF" yianc --log lib/src tests/basic/array/assign.an
 ### 4.1 快速编译运行
 
 ```bash
-yianc lib/src tests/basic/array/assign.an && ./build/a.out
+yianc tests/basic/array/assign.an && ./build/a.out
 ```
 
 ### 4.2 调试类型错误
 
 ```bash
-yianc --log --log-spec "type_check=TRACE" lib/src tests/basic/array/assign.an
+yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 ```
 
 ### 4.3 查看各阶段摘要
 
 ```bash
-yianc --log --log-spec "main=DEBUG" lib/src tests/basic/array/assign.an
+yianc --log --log-spec "main=DEBUG" tests/basic/array/assign.an
 ```
 
 输出示例：
@@ -339,13 +341,13 @@ yianc --log --log-spec "main=DEBUG" lib/src tests/basic/array/assign.an
 ### 4.4 前端与中端检查（不发射 LLVM）
 
 ```bash
-yianc --check lib/src tests/basic/array/assign.an
+yianc --check tests/basic/array/assign.an
 ```
 
 ### 4.5 导出 LLVM IR
 
 ```bash
-yianc -t ll -o output.ll lib/src tests/basic/array/assign.an
+yianc -t ll -o output.ll tests/basic/array/assign.an
 ```
 
 ## 5. 运行时库与链接

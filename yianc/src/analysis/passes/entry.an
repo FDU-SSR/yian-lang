@@ -55,77 +55,46 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<Option
 }
 
 pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisError> {
-    match ctx.packages {
-        Some(map) => match map.root_name() {
-            Some(root) => {
-                let spec = map.find(root).unwrap();
-                let entry = match &spec.entry {
-                    Some(path) => path.as_str(),
-                    None => {
-                        let message = String.from(&"Package '");
-                        defer message.drop();
-                        message.push_str(root);
-                        message.push_str("' has no program entry (kind '");
-                        message.push_str(spec.kind.as_str());
-                        message.push_str("')");
-                        return Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()));
-                    },
-                };
-                let index = 0u64;
-                while index < ctx.units.len() {
-                    let unit = *ctx.units.get(UnitId(index)).unwrap();
-                    if ctx.units.file(unit.id).path() == entry {
-                        return match main_in(ctx, unit.id) {
-                            Some(declaration) => register(ctx, declaration),
-                            None => {
-                                let message = String.from(&"No 'main' function found in the program entry ");
-                                defer message.drop();
-                                message.push_str(entry);
-                                Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()))
-                            },
-                        };
-                    }
-                    index += 1;
-                }
-                let message = String.from(&"Program entry ");
-                defer message.drop();
-                message.push_str(entry);
-                message.push_str(" was not passed to the compiler");
-                return Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()));
-            },
-            None => {},
+    let map = ctx.packages;
+    let root = map.root_name();
+    let spec = map.find(root).unwrap();
+    let entry = match &spec.entry {
+        Some(path) => path.as_str(),
+        None => {
+            let message = String.from(&"Package '");
+            defer message.drop();
+            message.push_str(root);
+            message.push_str("' has no program entry (kind '");
+            message.push_str(spec.kind.as_str());
+            message.push_str("')");
+            return Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()));
         },
-        None => {},
-    }
-
-    let candidates = Vec<Declaration&>.new();
-    defer candidates.drop();
+    };
     let index = 0u64;
     while index < ctx.units.len() {
         let unit = *ctx.units.get(UnitId(index)).unwrap();
-        if !ctx.permissions.get(unit.id.index).unwrap().is_stdlib {
-            match main_in(ctx, unit.id) {
-                Some(declaration) => candidates.push(declaration), None => {},
+        if ctx.units.file(unit.id).path() == entry {
+            if map.standalone_entry().is_some() && ctx.permissions.get(unit.id.index).unwrap().is_stdlib {
+                return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
             }
+            return match main_in(ctx, unit.id) {
+                Some(declaration) => register(ctx, declaration),
+                None => {
+                    if map.standalone_entry().is_some() {
+                        return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
+                    }
+                    let message = String.from(&"No 'main' function found in the program entry ");
+                    defer message.drop();
+                    message.push_str(entry);
+                    Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()))
+                },
+            };
         }
         index += 1;
     }
-    for candidate in candidates {
-        match &candidate.item.data {
-            FuncDef(_, _, generics, _, _, _) => {
-                if generics.len() != 0 {
-                    return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(candidate.unit, candidate.item.span, DiagnosticCode.Type, "The 'main' function cannot have generics"));
-                }
-            },
-            _ => {},
-        }
-    }
-    if candidates.len() == 0 {
-        return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
-    }
-    if candidates.len() > 1 {
-        let declaration = candidates[1];
-        return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "Multiple 'main' functions found"));
-    }
-    register(ctx, candidates[0])
+    let message = String.from(&"Program entry ");
+    defer message.drop();
+    message.push_str(entry);
+    message.push_str(" was not passed to the compiler");
+    return Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()));
 }

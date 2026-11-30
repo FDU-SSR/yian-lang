@@ -164,7 +164,7 @@ class TypeCheck:
     def __is_root_unit(self, unit_id: int) -> bool:
         """True when *unit_id* belongs to the code being checked."""
         unit = self.__ctx.unit_datas[unit_id]
-        if self.__ctx.packages is not None and self.__ctx.packages.root is not None:
+        if self.__ctx.packages is not None:
             owner = self.__ctx.packages.package_of(unit.path)
             # A file that belongs to no package is not part of a dependency: it
             # is an extra file on the command line, or an editor buffer outside
@@ -213,7 +213,7 @@ class TypeCheck:
         ``main`` without colliding with the program. Without one, the
         entry is the single ``main`` of the non-stdlib units.
         """
-        if self.__ctx.packages is not None and self.__ctx.packages.root is not None:
+        if self.__ctx.packages is not None:
             self.__find_package_main()
             return
 
@@ -240,7 +240,6 @@ class TypeCheck:
     def __find_package_main(self) -> None:
         assert self.__ctx.packages is not None
         root = self.__ctx.packages.root
-        assert root is not None
         spec = self.__ctx.packages.packages.get(root)
         if spec is None:
             raise CompilerError(f"the --packages file has no entry for root package '{root}'")

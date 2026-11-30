@@ -80,8 +80,8 @@ setup, refresh and uninstall are documented in the
 ## Daily commands and recovery boundary
 
 - Use the installed native `yianc`, `anx` and `yian-fmt`. Compiler, package-manager and formatter options are documented in the [compiler CLI](yianc/docs/compile_script.md), [anx CLI](docs/anx/03.cli.md) and [formatter contracts](docs/manual/28.formatter.md).
-- Use `--compiler-root .` for checkout-local compiler resources. Standalone checks and compilation need `lib/src` as an explicit source input; package mode obtains the standard library through its package map.
-- `anx` selects nonempty `YIANC`, otherwise PATH `yianc`; the canonical file must be an executable ELF. Preserve the v2 package-map input used by cold recovery.
+- Use `--compiler-root .` for checkout-local compiler resources. Standalone checks and compilation accept exactly one `.an` file and add the standard library implicitly from the configured resource roots; package mode obtains it through its package map.
+- `anx` selects nonempty `YIANC`, otherwise PATH `yianc`; the canonical file must be an executable ELF. Preserve the single package-map protocol used by cold recovery.
 - Use `scripts/bootstrap_toolchain.sh` for explicit cold recovery and `scripts/refresh_toolchain.sh` for normal native refresh. Both are expensive and require authorization.
 - `anx build --profile` records compiler statistics. Do not persist machine-local result files.
 

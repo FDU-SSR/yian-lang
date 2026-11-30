@@ -17,12 +17,16 @@ from yianc.error import CompilerError
 
 
 class NativePackageMapIdentityTests(unittest.TestCase):
-    def test_python_recovery_rejects_v3_before_reading_native_fields(self) -> None:
-        with self.assertRaisesRegex(CompilerError, "supports format 2 only"):
-            PackageMap.from_document(
-                {"format": 3, "nativeRoots": ["app"], "packages": {"app": {"nativeC": {}}}},
-                source="focused T013 fixture",
-            )
+    def test_python_recovery_rejects_unsupported_native_fields(self) -> None:
+        spec = {"sourceRoot": str(ROOT / "lib/src")}
+        base = {"root": "app", "packages": {"app": spec, "std": spec}}
+        for data, message in (
+            ({**base, "format": 2}, "obsolete"),
+            ({**base, "nativeRoots": ["app"]}, "nativeRoots"),
+            ({**base, "packages": {"app": {**spec, "nativeC": {}}, "std": spec}}, "nativeC"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(CompilerError, message):
+                PackageMap.from_document(data, source="recovery fixture")
 
     def test_declared_native_c_inputs_change_component_identity(self) -> None:
         with tempfile.TemporaryDirectory(prefix="native identity fixture ") as temporary:

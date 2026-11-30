@@ -241,7 +241,7 @@ def _preview(
                     "pointer_mode": mode,
                     "command": [native, *case.arguments, *raw, "--compiler-root",
                                 str(prefix.expanduser().resolve() / "share/yian"),
-                                str(prefix.expanduser().resolve() / "share/yian/lib/src"), target],
+                                target],
                     "run": ["<temp>/result"] if case.run_program else None,
                 })
     direct_calls = sum(case.kind != "package" for _, case in selections) * len(modes)
@@ -318,7 +318,7 @@ def _observe(
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes((ROOT / case.source).read_bytes())
     command = [str(yianc), *case.arguments, *raw, "--compiler-root", str(prefix / "share/yian"),
-               str(prefix / "share/yian/lib/src"), str(source)]
+               str(source)]
     if case.kind == "compile":
         command.extend(())
     process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
@@ -394,7 +394,7 @@ def oracle_passes(case_id: str, observation: dict[str, Json]) -> bool:
         std = packages.get("std") if isinstance(packages, dict) else None
         return (
             observation.get("status") == 0
-            and package_map.get("format") == 2
+            and "format" not in package_map
             and root_name == "stdtest"
             and isinstance(root_package, dict)
             and root_package.get("kind") == "bin"

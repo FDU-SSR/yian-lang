@@ -1,0 +1,3 @@
+[package]
+name = "try_cross_module"
+kind = "bin"

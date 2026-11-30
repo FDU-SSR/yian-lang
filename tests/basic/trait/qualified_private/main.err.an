@@ -1,5 +1,0 @@
-from api import Hidden;
-
-fn main() {
-    Hidden.value<i32>();
-}

@@ -24,6 +24,7 @@ from yianc.codegen.session import CodegenSession;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.provenance import SourceTrust;
 from yianc.package.model import PackageMap;
+from std.core.path import PathBuf;
 
 struct DiagnosticCounter { count: u64 }
 impl DiagnosticReporter for DiagnosticCounter {
@@ -168,8 +169,11 @@ fn check_strict_lifecycle(raw: bool) {
     defer symbols.drop();
     let codegen = CodegenSession.new(&types, raw, 0u8, &trace);
     defer codegen.drop();
-    let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, &types,
-        &symbols, &codegen, trust(), raw, &trace, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
+    defer packages.drop();
+    let driver = MiddleEndDriver.new(&units, &packages, &names, &types,
+        &symbols, &codegen, source_trust, raw, &trace, &reporter);
     let analysis = driver.run();
     driver.drop();
     let output = match analysis {
@@ -198,8 +202,11 @@ fn repeat_analysis(raw: bool) {
     defer symbols.drop();
     let codegen = CodegenSession.new(&types, raw, 0u8, &trace);
     defer codegen.drop();
-    let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, &types,
-        &symbols, &codegen, trust(), raw, &trace, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
+    defer packages.drop();
+    let driver = MiddleEndDriver.new(&units, &packages, &names, &types,
+        &symbols, &codegen, source_trust, raw, &trace, &reporter);
     defer driver.drop();
     let output = match driver.run() {
         Ok(value) => value,
@@ -265,8 +272,11 @@ fn strict_analysis_reports_first_error() {
     defer symbols.drop();
     let codegen = CodegenSession.new(&types, false, 0u8, &trace);
     defer codegen.drop();
-    let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, &types,
-        &symbols, &codegen, trust(), false, &trace, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
+    defer packages.drop();
+    let driver = MiddleEndDriver.new(&units, &packages, &names, &types,
+        &symbols, &codegen, source_trust, false, &trace, &reporter);
     defer driver.drop();
     match driver.run() {
         Ok(output) => @panic("invalid strict fixture passed analysis"),

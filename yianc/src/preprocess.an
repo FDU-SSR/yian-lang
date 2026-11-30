@@ -2,16 +2,16 @@ from yianc.common.names import NameInterner;
 from yianc.config import CompilerConfig;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
-from yianc.frontend.source import SourceTable, collect_sources as collect_source_paths;
+from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths, collect_standalone_std_sources;
 from yianc.host import associated_root;
 from yianc.input_error import InputError;
 from yianc.package.model import PackageMap;
-from yianc.package.provenance import SourceTrust;
-from yianc.roots import source_roots;
+from yianc.package.provenance import SourceTrust, normalize_path;
+from yianc.roots import standalone_std_root;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
-from std.core.fs import try_exists;
+from std.core.fs import try_exists, metadata;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path;
 
@@ -38,12 +38,12 @@ fn release_paths(paths: Vec<String>&) {
     paths.drop();
 }
 
-pub fn load_packages(config: CompilerConfig&, trace: CompilerTrace&) -> Option<PackageMap> {
+pub fn load_packages(config: CompilerConfig&, trace: CompilerTrace&) -> PackageMap {
     match &config.packages {
         Some(path) => {
             start_profile(trace, "input.package_map");
             match PackageMap.load(path.as_str()) {
-                Ok(value) => { finish_profile(trace, "input.package_map", true); Option<PackageMap>.Some(value) },
+                Ok(value) => { finish_profile(trace, "input.package_map", true); value },
                 Err(problem) => {
                     finish_profile(trace, "input.package_map", false);
                     exit_with_error(trace, problem)
@@ -51,22 +51,57 @@ pub fn load_packages(config: CompilerConfig&, trace: CompilerTrace&) -> Option<P
             }
         },
         None => {
-            trace.skip("input.package_map", "standalone compilation has no package map");
-            Option<PackageMap>.None
+            let path = config.inputs[0].as_str();
+            let info = match metadata(path) {
+                Ok(value) => value,
+                Err(problem) => {
+                    defer problem.drop();
+                    exit_with_error(trace, InputError(DiagnosticCode.Source,
+                        DiagnosticLocation.File(String.from(&path)), String.from(&problem.msg())))
+                },
+            };
+            if !info.is_file() || !path.ends_with(".an") {
+                exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(&path)),
+                    String.from(&"standalone input must be an .an file")));
+            }
+            let entry = match normalize_path(path) {
+                Ok(value) => value,
+                Err(problem) => exit_with_error(trace, problem),
+            };
+            start_profile(trace, "input.source_roots");
+            let root = match standalone_std_root(config) {
+                Ok(value) => value,
+                Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
+            };
+            let root_info = match metadata(root.as_str()) {
+                Ok(value) => value,
+                Err(problem) => {
+                    defer problem.drop();
+                    finish_profile(trace, "input.source_roots", false);
+                    exit_with_error(trace, InputError(DiagnosticCode.Source,
+                        DiagnosticLocation.File(String.from(&root.as_str())), String.from(&problem.msg())))
+                },
+            };
+            if !root_info.is_dir() {
+                finish_profile(trace, "input.source_roots", false);
+                exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(&root.as_str())),
+                    String.from(&"standard library root is not a directory")));
+            }
+            finish_profile(trace, "input.source_roots", true);
+            start_profile(trace, "input.package_map");
+            let map = PackageMap.standalone(entry, root);
+            finish_profile(trace, "input.package_map", true);
+            map
         },
     }
 }
 
-pub fn build_trust(config: CompilerConfig&, trace: CompilerTrace&, packages: Option<PackageMap&>) -> SourceTrust {
-    start_profile(trace, "input.source_roots");
-    let roots = match source_roots(config, packages) {
-        Ok(value) => { finish_profile(trace, "input.source_roots", true); value },
-        Err(problem) => {
-            finish_profile(trace, "input.source_roots", false);
-            exit_with_error(trace, problem)
-        },
-    };
-    let trust = match SourceTrust.new(roots.standard_library.as_str()) {
+pub fn build_trust(trace: CompilerTrace&, packages: PackageMap&) -> SourceTrust {
+    if packages.standalone_entry().is_none() {
+        start_profile(trace, "input.source_roots");
+        finish_profile(trace, "input.source_roots", true);
+    }
+    let trust = match SourceTrust.new(packages.find("std").unwrap().source_root.as_str()) {
         Ok(value) => value,
         Err(problem) => exit_with_error(trace, problem),
     };
@@ -90,9 +125,25 @@ pub fn build_trust(config: CompilerConfig&, trace: CompilerTrace&, packages: Opt
     trust
 }
 
-pub fn collect_sources(config: CompilerConfig&, trace: CompilerTrace&, names: NameInterner&) -> SourceTable {
+pub fn collect_sources(config: CompilerConfig&, packages: PackageMap&, trace: CompilerTrace&, names: NameInterner&) -> SourceTable {
     start_profile(trace, "input.collect_sources");
-    let paths_result = collect_source_paths(&config.inputs);
+    let paths_result = match packages.standalone_entry() {
+        Some(entry) => match collect_standalone_std_sources(packages.find("std").unwrap().source_root.as_str()) {
+            Ok(std_paths) => {
+                let ordered = Vec<String>.new();
+                ordered.push(String.from(&entry));
+                let index = 0u64;
+                while index < std_paths.len() {
+                    ordered.push(std_paths[index]);
+                    index += 1u64;
+                }
+                std_paths.drop();
+                Result<Vec<String>, SourceCollectionError>.Ok(ordered)
+            },
+            Err(error) => Result<Vec<String>, SourceCollectionError>.Err(error),
+        },
+        None => collect_source_paths(&config.inputs),
+    };
     finish_profile(trace, "input.collect_sources", match &paths_result { Ok(_) => true, Err(_) => false });
     let paths = match paths_result {
         Ok(value) => value,

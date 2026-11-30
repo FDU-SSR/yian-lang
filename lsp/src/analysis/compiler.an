@@ -22,7 +22,7 @@ from std.core.iter import Iterator, IntoIterator;
 // it before the symbol, unit and type tables.
 pub struct CompilerAnalysis {
     pub units: UnitTable,
-    pub packages: Option<PackageMap>,
+    pub packages: PackageMap,
     pub names: NameInterner,
     pub symbols: SymbolSpace,
     pub stdlib: Vec<bool>,
@@ -57,7 +57,7 @@ impl Drop for CompilerAnalysis {
         self.units.drop();
         self.names.drop();
         self.stdlib.drop();
-        match self.packages.take() { Some(value) => value.drop(), None => {}, }
+        self.packages.drop();
         self.types.drop();
         del self.types;
     }
@@ -100,7 +100,7 @@ impl DiagnosticReporter for LspReporter {
 }
 
 // Convert all diagnostics while the source table is still owned by the compiler.
-pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Option<PackageMap>,
+pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: PackageMap,
     raw_pointers: bool) -> Result<CompilerAnalysis, CompilerFailure> {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
@@ -109,7 +109,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
         if !trust_transferred { trust.drop(); }
     };
     let analysis_transferred = false;
-    defer { if !analysis_transferred { match &packages { Some(value) => value.drop(), None => {}, } } };
+    defer { if !analysis_transferred { packages.drop(); } };
     let names = NameInterner.new();
     defer { if !analysis_transferred { names.drop(); } };
     let files = Vec<SourceFile>.new();
@@ -173,7 +173,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
     let codegen_live = true;
     defer { if codegen_live { codegen.drop(); } };
 
-    let middle = MiddleEndDriver.new(&units, packages.as_ref(), &names, &*types, &symbols,
+    let middle = MiddleEndDriver.new(&units, &packages, &names, &*types, &symbols,
         &codegen, trust, raw_pointers, &trace, &reporter);
     trust_transferred = true;
     let middle_live = true;

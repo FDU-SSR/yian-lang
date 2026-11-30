@@ -48,7 +48,7 @@ scripts/uninstall.sh --lsp-only --prefix "$HOME/.local"
 scripts/uninstall.sh --prefix "$HOME/.local"
 ```
 
-The cold bootstrap builds raw `yianc`, `anx` and `yian-fmt` from fixed source closures. It never selects installed `yianc`, `anx`, or `yian-fmt` from `PATH` and does not build the language server. The warm refresh freezes existing native seeds, rebuilds raw/O2 `yianc`, `anx`, `yian-fmt`, and `yian-lsp`, verifies the formatter smoke check and a stdio handshake against staged resources, and publishes the complete set transactionally.
+The cold bootstrap builds raw `yianc`, `anx` and `yian-fmt` from fixed source closures. It never selects installed `yianc`, `anx`, or `yian-fmt` from `PATH` and does not build the language server. The warm refresh freezes a matched native `yianc`/`anx` seed pair, builds the new raw/O2 `yianc` and `anx` with that pair, then builds raw/O2 `yian-fmt` and `yian-lsp` with the new pair. It verifies the formatter smoke check and a stdio handshake against staged resources, and publishes the complete set transactionally.
 
 If working native `yianc` and `anx` commands are already available, refresh the full native toolchain, including the language server, without a Python runtime:
 
@@ -58,12 +58,13 @@ scripts/refresh_toolchain.sh --anx "$HOME/.local/bin/anx" --yianc "$HOME/.local/
 
 ## Compile YIAN programs
 
-The standard library is not an implicit input. Include `lib/src` when compiling code that imports `std.*`:
+`yianc` compiles one `.an` file and adds the standard library from the configured resource roots. Use
+`anx build` for multi-file projects, or pass an explicit package map with `--packages`:
 
 ```bash
-yianc lib/src tests/basic/array/assign.an
-yianc -t ll lib/src tests/basic/array/assign.an -o build/assign.ll
-yianc --log --log-spec "main=DEBUG" lib/src tests/basic/array/assign.an
+yianc tests/basic/array/assign.an
+yianc -t ll tests/basic/array/assign.an -o build/assign.ll
+yianc --log --log-spec "main=DEBUG" tests/basic/array/assign.an
 ```
 
 See the [compiler CLI guide](yianc/docs/compile_script.md) for targets, package maps, analysis, and diagnostics.

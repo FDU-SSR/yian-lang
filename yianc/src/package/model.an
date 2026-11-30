@@ -1,6 +1,7 @@
 from yianc.package.provenance import within;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import PathBuf;
+from std.core.convert import From;
 
 pub struct NativeLLVM {
     pub major: u32,
@@ -81,22 +82,39 @@ impl Drop for PackageSpec {
 }
 
 pub struct PackageMap {
-    root: Option<String>,
+    root: String,
     packages: Vec<PackageSpec>,
     native_roots: Vec<String>,
+    is_standalone: bool,
 }
 
 impl PackageMap {
     static fn new() -> Self {
-        Self(Option<String>.None, Vec<PackageSpec>.new(), Vec<String>.new())
+        Self(String.new(), Vec<PackageSpec>.new(), Vec<String>.new(), false)
     }
 
-    pub fn root_name() -> Option<str> {
-        match &self.root {
-            Some(name) => Option<str>.Some(name.as_str()),
+    static pub fn standalone(entry: PathBuf, std_root: PathBuf) -> Self {
+        let parent = entry.as_path().parent().unwrap();
+        let source_root = PathBuf.from(parent.as_str());
+        let dependencies = Vec<String>.new();
+        dependencies.push(String.from(&"std"));
+        let packages = Vec<PackageSpec>.new();
+        packages.push(PackageSpec(String.from(&"__standalone"), source_root, String.from(&"bin"),
+            Option<PathBuf>.Some(entry), dependencies, false, Option<NativeLLVM>.None, Option<NativeC>.None));
+        packages.push(PackageSpec(String.from(&"std"), std_root, String.from(&"lib"),
+            Option<PathBuf>.None, Vec<String>.new(), true, Option<NativeLLVM>.None, Option<NativeC>.None));
+        Self(String.from(&"__standalone"), packages, Vec<String>.new(), true)
+    }
+
+    pub fn standalone_entry() -> Option<str> {
+        if !self.is_standalone { return Option<str>.None; }
+        match &self.packages[0].entry {
+            Some(path) => Option<str>.Some(path.as_str()),
             None => Option<str>.None,
         }
     }
+
+    pub fn root_name() -> str { self.root.as_str() }
 
     pub fn native_root_count() -> u64 { self.native_roots.len() }
 
@@ -136,6 +154,14 @@ impl PackageMap {
         for package in self.packages {
             let root = package.source_root.as_str();
 
+            if self.is_standalone && package.name.as_str() == "__standalone" {
+                if *self.standalone_entry().unwrap() != path { continue; }
+                if within(path, self.find("std").unwrap().source_root.as_str()) { continue; }
+                best = Option<PackageSpec&>.Some(package);
+                length = root.as_slice().len();
+                continue;
+            }
+
             if within(path, root) && root.as_slice().len() > length {
                 best = Option<PackageSpec&>.Some(package);
                 length = root.as_slice().len();
@@ -166,6 +192,9 @@ impl PackageMap {
 
     // Compare canonical paths without filesystem access.
     pub fn is_entry(path: str) -> bool {
+        if self.is_standalone && within(path, self.find("std").unwrap().source_root.as_str()) {
+            return false;
+        }
         for package in self.packages {
             match &package.entry {
                 Some(entry) => {
@@ -189,10 +218,7 @@ impl Drop for PackageMap {
 
         self.packages.drop();
 
-        match &self.root {
-            Some(root) => root.drop(),
-            None => {}
-        }
+        self.root.drop();
 
         for root in self.native_roots { root.drop(); }
         self.native_roots.drop();

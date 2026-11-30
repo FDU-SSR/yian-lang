@@ -89,7 +89,6 @@ class Toolchain:
     environment: dict[str, str]
 
 # Directories (relative to _source_dir) whose .an files form one test case.
-MULTI_FILE_DIRS: set[str] = {"try/cross_module", "trait/qualified_private", "type/alias/imported_scope"}
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +472,6 @@ def discover_tests() -> list[TestCase]:
     if _suite_name == "package":
         return discover_package_tests()
 
-    seen_multi: set[str] = set()
     tests: list[TestCase] = []
     orphaned: list[str] = []
 
@@ -482,20 +480,8 @@ def discover_tests() -> list[TestCase]:
 
         src_rel = str(rel)
 
-        # --- Multi-file directory test ---
-        parent_rel = str(rel.parent)
-        if parent_rel in MULTI_FILE_DIRS:
-            if parent_rel in seen_multi:
-                continue
-            seen_multi.add(parent_rel)
-
-            source_files = sorted(an_file.parent.glob("*.an"))
-            name = parent_rel
-
-        # --- Standalone test ---
-        else:
-            source_files = [an_file]
-            name = src_rel
+        source_files = [an_file]
+        name = src_rel
 
         # .err.an files (including those in multi-file dirs) are error tests.
         is_err = name.endswith(".err.an") or any(f.name.endswith(".err.an") for f in source_files)
@@ -688,7 +674,7 @@ def run_test(
     if test.package_root is not None:
         return run_package_test(test, toolchain, run=run, compile_only=compile_only)
 
-    cmd = [*toolchain.compiler, str(LIB_DIR)]
+    cmd = [*toolchain.compiler]
     cmd += [str(f) for f in test.source_files]
     cmd += ["-O3"]
     cmd += test.compiler_args

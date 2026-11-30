@@ -1,0 +1,5 @@
+from trait_qualified_private.api import Hidden;
+
+fn main() {
+    Hidden.value<i32>();
+}

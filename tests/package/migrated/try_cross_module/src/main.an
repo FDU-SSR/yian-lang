@@ -1,4 +1,4 @@
-from api import Source as Input, Outcome as Output, convert;
+from try_cross_module.api import Source as Input, Outcome as Output, convert;
 
 fn run(value: Input) -> Output {
     Output(value? + 1, false)

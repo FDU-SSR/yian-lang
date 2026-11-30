@@ -97,7 +97,7 @@ pub struct BackendDriver {
     // The orchestrator owns these inputs for the driver's lifetime.
     output: AnalysisOutput&,
     units: UnitTable&,
-    packages: Option<PackageMap&>,
+    packages: PackageMap&,
     names: NameInterner&,
     symbols: SymbolSpace&,
     session: CodegenSession&,
@@ -110,7 +110,7 @@ pub struct BackendDriver {
 }
 
 impl BackendDriver {
-    static pub fn new(output: AnalysisOutput&, units: UnitTable&, packages: Option<PackageMap&>,
+    static pub fn new(output: AnalysisOutput&, units: UnitTable&, packages: PackageMap&,
         names: NameInterner&, symbols: SymbolSpace&, types: TypeSpace&, session: CodegenSession&,
         config: CompilerConfig&, trace: Option<CompilerTrace&>) -> Self {
         session.require_compatible(types, output.raw_pointers);

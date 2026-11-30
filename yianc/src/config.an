@@ -4,6 +4,7 @@ from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiag
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable;
 from std.core.convert import From;
+from std.core.iter import Iterator, IntoIterator;
 
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE_ERROR: i32 = 2;
@@ -131,6 +132,12 @@ impl CompilerConfig {
             Ok(Some(value)) => Option<String>.Some(String.from(&value)),
             _ => Option<String>.None,
         };
+        if packages.is_none() && inputs.len() != 1u64 {
+            for input in inputs { input.drop(); }
+            inputs.drop();
+            root.drop();
+            return Result<Self, CliError>.Err(config_error(String.from(&"error: standalone compilation requires one .an file; use anx or --packages for multiple files\n"), EXIT_USAGE_ERROR));
+        }
         let raw = *arg_matches.get_bool("raw-pointers").unwrap().unwrap();
         let target_explicit = match arg_matches.was_provided("target") { Ok(value) => value, Err(_) => false, };
         let target = match arg_matches.get_string("target") {
@@ -247,7 +254,7 @@ pub fn parse_args() -> CompilerConfig {
 
     parser.add_argument("packages")
     .long("packages").metavar("PATH")
-    .help("v2 or v3 package map");
+    .help("JSON package map with a required root package");
 
     parser.add_argument("raw-pointers")
     .long("raw-pointers").action(Action.StoreTrue)
@@ -307,7 +314,7 @@ pub fn parse_args() -> CompilerConfig {
 
     parser.add_argument("inputs")
     .nargs(Nargs.ZeroOrMore).metavar("INPUT")
-    .help("input files or directories");
+    .help("one .an file; with --packages, input files or directories");
 
     match parser.parse_env() {
         Ok(outcome) => match outcome {

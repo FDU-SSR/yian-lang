@@ -181,7 +181,7 @@ def build_recipe(checkout: Path, *, root_package: str) -> BootstrapRecipe:
             _fail(f"bootstrap package has no .an sources: {source_root}")
         source_files.extend(files)
     return BootstrapRecipe(
-        package_map={"format": 2, "root": root_package, "packages": packages},
+        package_map={"root": root_package, "packages": packages},
         source_files=tuple(source_files),
     )
 

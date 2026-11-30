@@ -276,7 +276,7 @@ fn is_regular_archive(path: str) -> bool {
 pub struct NativeDriver {
     root: PathBuf,
     compiler: String,
-    packages: Option<PackageMap&>,
+    packages: PackageMap&,
 }
 
 pub struct Artifact {
@@ -315,7 +315,7 @@ fn select_compiler() -> Result<String, DriverError> {
 }
 
 impl NativeDriver {
-    static pub fn new(checkout: str, packages: Option<PackageMap&>) -> Result<Self, DriverError> {
+    static pub fn new(checkout: str, packages: PackageMap&) -> Result<Self, DriverError> {
         let root = match canonicalize(checkout) {
             Ok(value) => value,
             Err(problem) => return Result<Self, DriverError>.Err(io_error("runtime", problem)),
@@ -344,13 +344,7 @@ impl NativeDriver {
             c_sources=Vec<NativeCSource>.new(), archives=Vec<String>.new());
         let accepted = false;
         defer { if !accepted { inputs.drop(); } };
-        let map = match self.packages {
-            Some(value) => value,
-            None => {
-                accepted = true;
-                return Result<NativeInputs, DriverError>.Ok(inputs);
-            },
-        };
+        let map = self.packages;
         let pending = Vec<str>.new();
         defer pending.drop();
         let seen = HashSet<str>.new();
@@ -362,16 +356,7 @@ impl NativeDriver {
             native_root_index -= 1u64;
             match map.native_root(native_root_index) { Some(name) => pending.push(name), None => {}, }
         }
-        match map.root_name() {
-            Some(name) => pending.push(name),
-            None => {
-                let index = map.len();
-                while index > 0u64 {
-                    index -= 1u64;
-                    pending.push(map.at(index).unwrap().name.as_str());
-                }
-            },
-        }
+        pending.push(map.root_name());
 
         while !pending.is_empty() {
             let name = *pending.pop().unwrap();

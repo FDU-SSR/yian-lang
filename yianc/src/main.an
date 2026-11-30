@@ -45,9 +45,9 @@ fn main() {
     // Load the package graph when compiling a package.
     let packages = load_packages(&config, &trace);
     // Establish source roots used to classify trusted code.
-    let trust = build_trust(&config, &trace, packages.as_ref());
+    let trust = build_trust(&trace, &packages);
     // Collect and read source files into the source table.
-    let sources = collect_sources(&config, &trace, &names);
+    let sources = collect_sources(&config, &packages, &trace, &names);
     trace.finish("preprocessing");
 
     // Report diagnostics to the user.
@@ -78,7 +78,7 @@ fn main() {
 
     // Run the middle-end
     trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
-    let middle = MiddleEndDriver.new(&units, packages.as_ref(), &names, &types, &symbols,
+    let middle = MiddleEndDriver.new(&units, &packages, &names, &types, &symbols,
         &codegen, trust, config.raw_pointers, &trace, &reporter);
     let output = match middle.run() {
         Ok(value) => value,
@@ -107,7 +107,7 @@ fn main() {
         }
         trace.finish("compiler.total");
     } else {
-        let backend = BackendDriver.new(&output, &units, packages.as_ref(), &names, &symbols,
+        let backend = BackendDriver.new(&output, &units, &packages, &names, &symbols,
             &types, &codegen, &config, Option<CompilerTrace&>.Some(&trace));
         let compile_result = backend.run();
         trace.finish("compiler.total");

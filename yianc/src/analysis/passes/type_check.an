@@ -18,13 +18,9 @@ from std.core.iter import Iterator, IntoIterator;
 fn root_unit(ctx: ResolutionContext&, unit: UnitId) -> bool {
     let record = *ctx.units.get(unit).unwrap();
 
-    match ctx.packages {
-        Some(packages) => match packages.package_of(ctx.units.file(record.id).path()) {
-            Some(owner) => match packages.root_name() {
-                Some(name) => owner.name.as_str() == name, None => true
-            },
-            None => true,
-        },
+    if ctx.packages.standalone_entry().is_some() { return true; }
+    match ctx.packages.package_of(ctx.units.file(record.id).path()) {
+        Some(owner) => owner.name.as_str() == ctx.packages.root_name(),
         None => true,
     }
 }

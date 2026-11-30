@@ -1,5 +1,4 @@
 from yianc.config import CompilerConfig;
-from yianc.package.model import PackageMap;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
 from std.core.convert import From;
@@ -9,49 +8,27 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path, PathBuf;
 from std.core.process import env_var;
 
-pub struct SourceRoots {
-    pub standard_library: PathBuf,
+fn from_checkout(path: str) -> Result<PathBuf, InputError> {
+    let checkout = normalize_path(path)?;
+    defer checkout.drop();
+    let joined = checkout.as_path().join("lib/src");
+    defer joined.drop();
+    let standard_library = normalize_path(joined.as_str())?;
+    Result<PathBuf, InputError>.Ok(standard_library)
 }
 
-impl SourceRoots {
-    static fn from_checkout(path: str) -> Result<Self, InputError> {
-        let checkout = normalize_path(path)?;
-        defer checkout.drop();
-        let joined = checkout.as_path().join("lib/src");
-        defer joined.drop();
-        let standard_library = normalize_path(joined.as_str())?;
-        Result<Self, InputError>.Ok(Self(standard_library))
-    }
-
-    static fn from_library(path: str) -> Result<Self, InputError> {
-        let library = normalize_path(path)?;
-        Result<Self, InputError>.Ok(Self(library))
-    }
-}
-
-impl Drop for SourceRoots {
-    pub fn drop() { self.standard_library.drop(); }
-}
-
-pub fn source_roots(config: CompilerConfig&, packages: Option<PackageMap&>) -> Result<SourceRoots, InputError> {
-    match packages {
-        Some(map) => match map.find("std") {
-            Some(package) => return SourceRoots.from_library(package.source_root.as_str()),
-            None => {},
-        },
-        None => {},
-    }
-    if config.root_explicit { return SourceRoots.from_checkout(config.compiler_root.as_str()); }
+pub fn standalone_std_root(config: CompilerConfig&) -> Result<PathBuf, InputError> {
+    if config.root_explicit { return from_checkout(config.compiler_root.as_str()); }
     for name in ["YIAN_LIB", "YIAN_ROOT"] {
         let path = match env_var(*name) {
             Ok(value) => value,
-            Err(problem) => { defer problem.drop(); return Result<SourceRoots, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(&problem.msg()))); },
+            Err(problem) => { defer problem.drop(); return Result<PathBuf, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(&problem.msg()))); },
         };
         match &path {
             Some(value) => {
                 defer value.drop();
                 if value.is_empty() { continue; }
-                return if *name == "YIAN_LIB" { SourceRoots.from_library(value.as_str()) } else { SourceRoots.from_checkout(value.as_str()) };
+                return if *name == "YIAN_LIB" { normalize_path(value.as_str()) } else { from_checkout(value.as_str()) };
             },
             None => {},
         }
@@ -59,7 +36,7 @@ pub fn source_roots(config: CompilerConfig&, packages: Option<PackageMap&>) -> R
 
     let root = associated_root()?;
     defer root.drop();
-    SourceRoots.from_checkout(root.as_str())
+    from_checkout(root.as_str())
 }
 
 // Runtime resources are independent of the package map's standard-library source root.

@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeAlias, cast
+from typing import Any, TypeAlias, cast
 
 __SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 __ROOT = __SCRIPT_ROOT.parent
@@ -31,15 +32,16 @@ class Case:
     group: str
     sources: tuple[str, ...]
     arguments: tuple[str, ...]
-    standard_library: bool = True
     json_output: bool = False
     run: bool = False
     root_option: bool = True
     package: bool = False
+    package_sources: bool = False
     observability: str = ""
     expected_error: str = ""
     expected_error_count: int | None = None
     expected_error_code: str = ""
+    # Repository project directory: its manifest supplies the explicit package map.
     fixture: str = ""
     environment: tuple[tuple[str, str], ...] = ()
     newlines: str = ""
@@ -84,8 +86,8 @@ def __cases() -> list[Case]:
         Case("negative-shift", "analyze", ("tests/basic/error/comptime_if_negative_shift.err.an",), ("--check",)),
         Case("multiple-errors", "analyze", ("tests/compiler_parity/multiple_errors.an",), ("--check",)),
         Case("strict-partial-input", "analyze", ("tests/compiler_parity/partial_analysis_invalid.an",), ("--check",), expected_error="Unknown identifier 'missing'", expected_error_code="E301", expected_error_count=1),
-        Case("stage-error-order", "analyze", ("tests/compiler_parity/parse_before_lex.an", "tests/compiler_parity/later_lex_error.an"), ("--check",)),
-        Case("syntax-error", "analyze", ("tests/compiler_parity/parse_before_lex.an",), ("--check",), standard_library=False),
+        Case("stage-error-order", "analyze", ("tests/compiler_parity/parse_before_lex.an", "tests/compiler_parity/later_lex_error.an"), ("--check",), package_sources=True),
+        Case("syntax-error", "analyze", ("tests/compiler_parity/parse_before_lex.an",), ("--check",)),
         Case("entry-errors", "analyze", ("tests/compiler_parity/entry_error_order.an",), ("--check",)),
         Case("strict-entry-first", "cli", ("tests/compiler_parity/entry_error_order.an",), ("--check",), expected_error="Unknown identifier 'missing_called'"),
         Case("unicode-range", "analyze", ("tests/compiler_parity/unicode_error.an",), ("--check",)),
@@ -94,7 +96,7 @@ def __cases() -> list[Case]:
         Case("pattern-condition", "analyze", ("tests/basic/pattern/positions.an",), ("--check",)),
         Case("nested-witness", "analyze", ("tests/basic/diagnostics/non_exhaustive_nested.err.an",), ("--check",)),
         Case("character-witness", "analyze", ("tests/basic/diagnostics/non_exhaustive_char.err.an",), ("--check",)),
-        Case("multiple-main", "analyze", ("tests/basic/array/access.an", "tests/basic/literal/str.an"), ("--check",)),
+        Case("multiple-standalone-inputs", "cli", ("tests/basic/array/access.an", "tests/basic/literal/str.an"), ("--check",), expected_error="requires one .an file"),
         Case("default-roots", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False),
         Case("explicit-root-precedence", "cli", ("tests/basic/array/access.an",), ("--check",), environment=(("YIAN_LIB", "/nonexistent/library"), ("YIAN_ROOT", "/nonexistent/checkout"))),
         Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump")),
@@ -111,9 +113,9 @@ def __cases() -> list[Case]:
         Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_LIB", ""), ("YIAN_ROOT", ""))),
         Case("library-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_LIB", str(__ROOT / "lib/src")), ("YIAN_ROOT", "/nonexistent"))),
         Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' is only allowed in the standard library", expected_error_code="E501", expected_error_count=1),
-        Case("no-input", "cli", (), ("--check",), standard_library=False),
-        Case("invalid-option", "cli", (), ("--unknown-option",), standard_library=False),
-        Case("invalid-optimization", "cli", (), ("-O4",), standard_library=False),
+        Case("no-input", "cli", (), ("--check",)),
+        Case("invalid-option", "cli", (), ("--unknown-option",)),
+        Case("invalid-optimization", "cli", (), ("-O4",)),
         Case("invalid-package-map", "cli", ("tests/basic/array/access.an",), ("--check", "--packages", "packages.json"), preexisting=(("packages.json", '{"format": 1}'),)),
         Case("blocked-output-directory", "native", ("tests/basic/array/access.an",), ("-o", "result/app"), preexisting=(("result", "preserved output"),)),
         Case("invalid-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "bad/name")),
@@ -128,25 +130,25 @@ def __cases() -> list[Case]:
         Case("output-extension", "native", ("tests/basic/array/access.an",), ("-t", "ll", "-o", "result.old")),
     ]
     for name, flags in (("analyze", ("--check",)), ("compile", ("--check",))):
-        cases.append(Case("missing-input-" + name, "cli", (), (*flags, "missing.an"), standard_library=False))
-        cases.append(Case("empty-input-" + name, "cli", (), (*flags, "empty"), standard_library=False, json_output=False, preexisting=(("empty/.keep", ""),)))
+        cases.append(Case("missing-input-" + name, "cli", (), (*flags, "missing.an"), expected_error="error[E399]"))
+        cases.append(Case("empty-input-" + name, "cli", (), (*flags, "empty"), json_output=False, expected_error="error[E399]", preexisting=(("empty/.keep", ""),)))
     # Formatting belongs to yian-fmt. The compiler must reject its former options.
     for old_option in ("--format", "--format-check", "--write", "-w"):
         cases.append(Case(
             "removed-" + old_option.strip("-"), "cli", ("tests/basic/array/access.an",), (old_option,),
-            standard_library=False, expected_error="unknown option",
+            expected_error="unknown option",
         ))
     for flags, name in ((("--check",), "check"), (("--write",), "write"), ((), "stdout")):
-        cases.append(Case("crlf-format-" + name, "format", ("tests/format/fixtures/comments/mixed.an",), flags, standard_library=False, newlines="\r\n"))
+        cases.append(Case("crlf-format-" + name, "format", ("tests/format/fixtures/comments/mixed.an",), flags, newlines="\r\n"))
     for name, flags in (("format-stdout", ()), ("format-check", ("--check",)), ("format-write", ("--write",))):
-        cases.append(Case(name, "format", ("tests/format/fixtures/comments/mixed.an",), flags, standard_library=False))
+        cases.append(Case(name, "format", ("tests/format/fixtures/comments/mixed.an",), flags))
     format_fixtures = __ROOT / "tests/format/fixtures"
     for fixture in sorted(format_fixtures.rglob("*.an")):
         if not fixture.name.endswith(".expected.an"):
-            cases.append(Case("fixture-" + fixture.relative_to(format_fixtures).as_posix(), "format", (fixture.relative_to(__ROOT).as_posix(),), (), standard_library=False))
+            cases.append(Case("fixture-" + fixture.relative_to(format_fixtures).as_posix(), "format", (fixture.relative_to(__ROOT).as_posix(),), ()))
     for name in ("mixed", "only"):
         for flag in ("--write", "--check"):
-            cases.append(Case(f"comments-{name}-{flag[2:]}", "format", (f"tests/format/fixtures/comments/{name}.an",), (flag,), standard_library=False))
+            cases.append(Case(f"comments-{name}-{flag[2:]}", "format", (f"tests/format/fixtures/comments/{name}.an",), (flag,)))
     for target in ("exe", "ll", "bc"):
         cases.append(Case("no-main-" + target, "cli", ("tests/compiler_parity/no_main.an",), ("-t", target, "-o", "result")))
         cases.append(Case("output-" + target, "native", ("tests/basic/type/sizeof_full.an",), ("-t", target, "-o", "result"), run=target == "exe"))
@@ -234,6 +236,93 @@ def __run_format(
     }
 
 
+def __package_map(source_root: Path, entry: Path, std_root: Path) -> dict[str, Json]:
+    """Build an explicit package map whose root is a temporary probe package."""
+    return {
+        "root": "probe",
+        "packages": {
+            "probe": {
+                "sourceRoot": str(source_root),
+                "kind": "bin",
+                "entry": str(entry),
+                "dependencies": [],
+                "ffi": False,
+            },
+            "std": {
+                "sourceRoot": str(std_root.resolve()),
+                "kind": "lib",
+                "dependencies": [],
+                "ffi": True,
+            },
+        },
+    }
+
+
+def __project_package(package_root: Path) -> tuple[str, dict[str, Json], list[Path]]:
+    """Read one project manifest into a package record and its local dependency roots."""
+    with (package_root / "package.anx").open("rb") as stream:
+        document = cast(dict[str, Any], tomllib.load(stream))
+    header = cast(dict[str, Any], document["package"])
+    dependencies = cast(dict[str, dict[str, str]], document.get("dependencies", {}))
+    record: dict[str, Json] = {
+        "sourceRoot": str(package_root / "src"),
+        "kind": cast(str, header.get("kind", "bin")),
+        "dependencies": sorted(dependencies),
+        "ffi": bool(header.get("ffi", False)),
+    }
+    native = cast(dict[str, dict[str, Any]], document.get("native", {}))
+    llvm = native.get("llvm")
+    if llvm is not None:
+        record["nativeLLVM"] = {
+            "major": cast(int, llvm["major"]),
+            "components": list(cast(list[str], llvm["components"])),
+            "sources": list(cast(list[str], llvm["sources"])),
+        }
+    native_c = native.get("c")
+    if native_c is not None:
+        record["nativeC"] = {
+            "sources": list(cast(list[str], native_c.get("sources", []))),
+            "includeDirs": list(cast(list[str], native_c.get("include-dirs", []))),
+            "archives": list(cast(list[str], native_c.get("archives", []))),
+        }
+    roots = [
+        (package_root / dependency["path"]).resolve()
+        for dependency in dependencies.values()
+    ]
+    return cast(str, header["name"]), record, roots
+
+
+def __project_package_map(
+    fixture: str, work: Path, entry: str, std_root: Path
+) -> tuple[dict[str, Json], list[str]]:
+    """Load a fixture's local package closure into an explicit package map.
+
+    Manifest dependencies may point outside the fixture, so the map keeps every
+    dependency at its checkout location and only the fixture sources are copied.
+    """
+    name, root_record, pending = __project_package(__ROOT / fixture)
+    root_record["sourceRoot"] = str(work)
+    root_record["entry"] = entry
+    packages: dict[str, Json] = {name: root_record}
+    sources: list[str] = []
+    while pending:
+        package_root = pending.pop(0)
+        package_name, record, children = __project_package(package_root)
+        if package_name in packages:
+            continue
+        packages[package_name] = record
+        sources.append(str(package_root / "src"))
+        pending.extend(children)
+    packages["std"] = {
+        "sourceRoot": str(std_root.resolve()),
+        "kind": "lib",
+        "dependencies": [],
+        "ffi": True,
+    }
+    sources.append(str(std_root.resolve()))
+    return {"root": name, "packages": packages}, sources
+
+
 def __run(
     native: list[str],
     case: Case,
@@ -269,39 +358,26 @@ def __run(
     arguments = list(case.arguments)
     if case.root_option:
         arguments.extend(("--compiler-root", str(default_library.parent.parent)))
-    if case.package:
-        mapping: dict[str, Json] = {
-            "format": 2,
-            "root": "probe",
-            "packages": {
-                "probe": {
-                    "sourceRoot": str(directory / "entry"),
-                    "kind": "bin",
-                    "entry": str(directory / "entry/main.an"),
-                    "dependencies": [],
-                    "ffi": False,
-                },
-                "std": {
-                    "sourceRoot": str(default_library.resolve()),
-                    "kind": "lib",
-                    "dependencies": [],
-                    "ffi": True,
-                },
-            },
-        }
+    if case.fixture:
+        mapping, fixture_sources = __project_package_map(
+            case.fixture, directory, sources[0], default_library)
+        sources.extend(fixture_sources)
+    elif case.package:
         entry_root = directory / "entry"
         entry_root.mkdir(parents=True, exist_ok=True)
         (entry_root / "main.an").write_text("fn main() {}\n", encoding="utf-8")
+        mapping = __package_map(entry_root, entry_root / "main.an", default_library)
+    elif case.package_sources:
+        mapping = __package_map(directory, Path(sources[0]), default_library)
+    if mapping is not None:
         (directory / "packages.json").write_text(json.dumps(mapping), encoding="utf-8")
         arguments.extend(("--packages", str(directory / "packages.json")))
+        if not case.fixture:
+            # An explicit package map collects only the supplied sources, so
+            # the standard library is an explicit input for these cases.
+            sources.append(str(default_library.resolve()))
     if raw:
         arguments.append("--raw-pointers")
-    if case.standard_library:
-        environment_values = dict(case.environment)
-        library_root = default_library
-        if environment_values.get("YIAN_LIB") == "" and environment_values.get("YIAN_ROOT") == "":
-            library_root = default_library
-        sources.insert(0, str(library_root.resolve()))
 
     command = [*native, *arguments, *(["--"] if case.separator else []), *sources]
     if case.interleave:
@@ -497,7 +573,7 @@ __ANALYSIS_ERRORS = frozenset({
     "nonfinite-cast", "bool-float-cast", "bool-integer-constant-error",
     "bool-integer-casts", "division-by-zero", "negative-shift", "multiple-errors",
     "stage-error-order", "syntax-error", "entry-errors", "unicode-range",
-    "nested-witness", "character-witness", "multiple-main",
+    "nested-witness", "character-witness",
 })
 __CLI_ERRORS = frozenset({
     "strict-entry-first", "missing-package-entry", "log-invalid-spec", "log-empty-path",
@@ -554,7 +630,7 @@ def __output_expectation(source: str) -> tuple[int, str] | None:
 
 
 def __package_map_valid(value: Json) -> bool:
-    if not isinstance(value, dict) or value.get("format") != 2:
+    if not isinstance(value, dict) or "format" in value:
         return False
     packages = value.get("packages")
     if not isinstance(packages, dict) or not isinstance(value.get("root"), str):

@@ -68,7 +68,7 @@ fn same_document_text(left: Vec<SourceDocument>&, right: Vec<SourceDocument>&) -
 
 impl Snapshot {
     static pub fn analyze(revision: u64, topology_revision: u64, configuration_identity: str,
-        documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Option<PackageMap>,
+        documents: Vec<SourceDocument>&, trust: SourceTrust, packages: PackageMap,
         raw_pointers: bool, std_root: str) -> Result<Self, String> {
         let owned = copy_documents(documents);
         let identity = InputIdentity.build(configuration_identity, documents);
@@ -98,7 +98,7 @@ impl Snapshot {
             Ok(analysis) => {
                 let strict_finished_ns = timing_now_ns();
                 let source_started_ns = timing_now_ns();
-                let index = match SourceIndex.build(&analysis.units, analysis.packages.as_ref(),
+                let index = match SourceIndex.build(&analysis.units, &analysis.packages,
                     &analysis.names, &analysis.stdlib, std_root) {
                     Ok(value) => value,
                     Err(message) => {

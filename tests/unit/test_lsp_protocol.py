@@ -325,11 +325,13 @@ class LspProtocolTests(unittest.TestCase):
                     and bool(message.get("params", {}).get("diagnostics"))
                 ))
                 self.assertEqual(published["params"]["diagnostics"][0]["message"], "No 'main' function found")
+                self.assertEqual(published["params"]["diagnostics"][0]["code"], "E599")
+                repaired = 'from std.core.fs import try_exists;\nfn main() { let present = try_exists("."); }\n'
                 client.send({
                     "jsonrpc": "2.0", "method": "textDocument/didChange",
                     "params": {
                         "textDocument": {"uri": uri, "version": 2},
-                        "contentChanges": [{"text": "fn main() {}\n"}],
+                        "contentChanges": [{"text": repaired}],
                     },
                 })
                 client.until(lambda message: (
@@ -338,6 +340,14 @@ class LspProtocolTests(unittest.TestCase):
                     and message.get("params", {}).get("version") == 2
                     and message.get("params", {}).get("diagnostics") == []
                 ))
+                client.send({
+                    "jsonrpc": "2.0", "id": 2, "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": uri},
+                               "position": {"line": 1, "character": repaired.splitlines()[1].index("try_exists")}},
+                })
+                definition = client.until(lambda message: message.get("id") == 2)
+                self.assertEqual(definition["result"]["uri"], (ROOT / "lib/src/core/fs.an").as_uri())
+                self.assertEqual(definition["result"]["range"]["start"]["line"], 69)
             finally:
                 client.shutdown()
 

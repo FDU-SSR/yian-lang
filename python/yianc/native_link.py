@@ -22,7 +22,7 @@ class NativeLink:
         if packages is None:
             return
         reachable: set[str] = set()
-        pending = [packages.root] if packages.root is not None else list(packages.packages)
+        pending = [packages.root]
         while pending:
             name = pending.pop()
             if name in reachable or name not in packages.packages:

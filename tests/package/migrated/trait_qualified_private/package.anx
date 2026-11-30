@@ -1,0 +1,3 @@
+[package]
+name = "trait_qualified_private"
+kind = "bin"

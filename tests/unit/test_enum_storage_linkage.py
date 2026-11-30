@@ -192,7 +192,6 @@ class NativeProbe(unittest.TestCase):
     def package_map(self, source: Path) -> Path:
         mapping = self.work / "package.json"
         mapping.write_text(json.dumps({
-            "format": 2,
             "root": "probe",
             "packages": {
                 "probe": {"sourceRoot": str(self.work), "kind": "bin", "entry": str(source.resolve()),

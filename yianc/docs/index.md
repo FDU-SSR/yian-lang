@@ -67,5 +67,5 @@ LLVM 代码生成和原生链接。
 - [anx、语言服务器与格式化器开发文档](../../docs/manual/index.md)
 - [语言服务器](../../docs/manual/27.language_server.md)
 - [格式化器](../../docs/manual/28.formatter.md)
-- [依赖图与 v2/v3 包图](../../docs/manual/23.anx_graph.md)
+- [依赖图与包图](../../docs/manual/23.anx_graph.md)
 - [内存安全机制概述](../../docs/security.md)

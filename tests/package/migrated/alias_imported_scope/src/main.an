@@ -1,4 +1,4 @@
-from types import Array as Buffer, Count, Value, Node, COUNTS;
+from alias_imported_scope.types import Array as Buffer, Count, Value, Node, COUNTS;
 
 typedef Scalar = u64;
 struct Wrapped<const N: Count> { pub data: Buffer<Value, N> }

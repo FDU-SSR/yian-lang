@@ -171,15 +171,14 @@ fn release_file_map(map: HashMap<String, u64>&) {
 fn module_name_for_path(analysis: CompilerAnalysis&, path: str) -> Option<String> {
     let package_name = Option<String>.None;
     let package_root = Option<String>.None;
-    match &analysis.packages {
-        Some(packages) => match packages.package_of(path) {
+    if analysis.packages.standalone_entry().is_none() {
+        match analysis.packages.package_of(path) {
             Some(package) => {
                 package_name = Option<String>.Some(String.from(&package.name.as_str()));
                 package_root = Option<String>.Some(String.from(&package.source_root.as_str()));
             },
             None => {},
-        },
-        None => {},
+        }
     }
 
     let file_path = Path.new(path);

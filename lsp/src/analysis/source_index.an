@@ -730,7 +730,7 @@ impl TryAstVisitor<String> for Binder {
 }
 
 impl SourceIndex {
-    static pub fn build(units: UnitTable&, packages: Option<PackageMap&>, names: NameInterner&,
+    static pub fn build(units: UnitTable&, packages: PackageMap&, names: NameInterner&,
         stdlib: Vec<bool>&, std_root: str)
     -> Result<Self, String> {
         let index = Self(
@@ -751,19 +751,16 @@ impl SourceIndex {
         let completed = false;
         defer { if !completed { index.drop(); } };
 
-        match packages {
-            Some(packages) => {
-                let package_index = 0u64;
-                while package_index < packages.len() {
-                    match packages.at(package_index) {
-                        Some(spec) => index.package_roots.push((String.from(&spec.name.as_str()),
-                            String.from(&spec.source_root.as_str()))),
-                        None => {},
-                    }
-                    package_index += 1u64;
+        if packages.standalone_entry().is_none() {
+            let package_index = 0u64;
+            while package_index < packages.len() {
+                match packages.at(package_index) {
+                    Some(spec) => index.package_roots.push((String.from(&spec.name.as_str()),
+                        String.from(&spec.source_root.as_str()))),
+                    None => {},
                 }
-            },
-            None => {},
+                package_index += 1u64;
+            }
         }
 
         let source_index = 0u64;
@@ -958,7 +955,7 @@ impl SourceIndex {
                         for item in tree.root.data.items {
                             match &item.data {
                                 Import(paths, target, alias, _) => {
-                                    match self.module_source(UnitId(source), paths) {
+                                    match self.module_source(paths) {
                                         Some(provider) => {
                                             let name_id = names.intern(target.data.name.as_str());
                                             match self.module_names[provider.index].get(&name_id) {
@@ -1040,7 +1037,7 @@ impl SourceIndex {
                                 let prefix = 0u64;
                                 while prefix < paths.len() {
                                     let count = prefix + 1u64;
-                                    match self.module_source_n(UnitId(source), paths, count) {
+                                    match self.module_source_n(paths, count) {
                                         Some(provider) => {
                                             let target = self.find_decl_exact(provider,
                                                 position_span(provider, 0u64, 0u64), DeclKind.Module);
@@ -1075,7 +1072,7 @@ impl SourceIndex {
                     for item in tree.root.data.items {
                         match &item.data {
                             Import(paths, target, alias, _) => {
-                                match self.module_source(UnitId(source), paths) {
+                                match self.module_source(paths) {
                                     Some(provider) => {
                                         let name_id = names.intern(target.data.name.as_str());
                                         match self.module_names[provider.index].get(&name_id) {
@@ -1286,11 +1283,11 @@ impl SourceIndex {
         Option<String>.None
     }
 
-    fn module_source(source: UnitId, paths: Vec<Identifier&>&) -> Option<UnitId> {
-        self.module_source_n(source, paths, paths.len())
+    fn module_source(paths: Vec<Identifier&>&) -> Option<UnitId> {
+        self.module_source_n(paths, paths.len())
     }
 
-    fn module_source_n(source: UnitId, paths: Vec<Identifier&>&, count: u64) -> Option<UnitId> {
+    fn module_source_n(paths: Vec<Identifier&>&, count: u64) -> Option<UnitId> {
         if paths.len() == 0u64 || count == 0u64 { return Option<UnitId>.None; }
         let first = paths[0].data.name.as_str();
         let root = String.new();
@@ -1301,13 +1298,7 @@ impl SourceIndex {
         } else {
             match self.package_root(first) {
                 Some(value) => { root.push_str(value.as_str()); value.drop(); start = 1u64; },
-                None => {
-                    let parent = Path.new(self.paths[source.index].as_str()).parent();
-                    match parent {
-                        Some(value) => { root.push_str(value.as_str()); },
-                        None => { root.drop(); return Option<UnitId>.None; },
-                    }
-                },
+                None => { root.drop(); return Option<UnitId>.None; },
             }
         }
         let index = start;

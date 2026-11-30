@@ -252,7 +252,7 @@ seed_yianc_sha="$(sha256sum -- "$YIANC_SEED")"; seed_yianc_sha="${seed_yianc_sha
 
 build_component yianc "$ROOT_DIR/yianc" "$YIANC_SEED" "$ANX_SEED"
 staged_yianc="$BUNDLE/bin/yianc"
-build_component anx "$ROOT_DIR/anx" "$staged_yianc" "$ANX_SEED"
+build_component anx "$ROOT_DIR/anx" "$YIANC_SEED" "$ANX_SEED"
 staged_anx="$BUNDLE/bin/anx"
 build_component yian-fmt "$ROOT_DIR/fmt" "$staged_yianc" "$staged_anx"
 staged_fmt="$BUNDLE/bin/yian-fmt"
@@ -333,8 +333,8 @@ revision="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)"
     printf ',\n  "components": {\n'
     printf '    "yianc": {"source_sha256":"%s","artifact_sha256":"%s","seed_sha256":"%s","builder":"native-seed","build_mode":"raw","optimization":2,"builder_inputs":{"anx_sha256":"%s","yianc_sha256":"%s"}},\n' \
         "$initial_yianc_source" "$yianc_sha" "$seed_anx_sha" "$seed_anx_sha" "$seed_yianc_sha"
-    printf '    "anx": {"source_sha256":"%s","artifact_sha256":"%s","seed_sha256":"%s","builder":"staged-yianc","build_mode":"raw","optimization":2,"builder_inputs":{"anx_sha256":"%s","yianc_sha256":"%s"}},\n' \
-        "$initial_anx_source" "$anx_sha" "$seed_anx_sha" "$seed_anx_sha" "$yianc_sha"
+    printf '    "anx": {"source_sha256":"%s","artifact_sha256":"%s","seed_sha256":"%s","builder":"native-seed","build_mode":"raw","optimization":2,"builder_inputs":{"anx_sha256":"%s","yianc_sha256":"%s"}},\n' \
+        "$initial_anx_source" "$anx_sha" "$seed_anx_sha" "$seed_anx_sha" "$seed_yianc_sha"
     printf '    "yian-fmt": {"source_sha256":"%s","artifact_sha256":"%s","seed_sha256":"%s","builder":"staged-anx","build_mode":"raw","optimization":2,"builder_inputs":{"anx_sha256":"%s","yianc_sha256":"%s"}},\n' \
         "$initial_fmt_source" "$fmt_sha" "$anx_sha" "$anx_sha" "$yianc_sha"
     printf '    "yian-lsp": {"source_sha256":"%s","artifact_sha256":"%s","seed_sha256":"%s","builder":"staged-anx","build_mode":"raw","optimization":2,"builder_inputs":{"anx_sha256":"%s","yianc_sha256":"%s"}}\n' \

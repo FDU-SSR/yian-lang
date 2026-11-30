@@ -37,7 +37,7 @@ from std.core.iter import Iterator, IntoIterator;
 // during analysis. The driver owns source trust, permissions and the analysis registries.
 pub struct MiddleEndDriver {
     units: UnitTable&,
-    packages: Option<PackageMap&>,
+    packages: PackageMap&,
     names: NameInterner&,
     types: TypeSpace&,
     symbols: SymbolSpace&,
@@ -69,7 +69,7 @@ fn at_stage(result: Result<(), AnalysisError>, pass_id: str, stage: AnalysisStag
 }
 
 impl MiddleEndDriver {
-    static pub fn new(units: UnitTable&, packages: Option<PackageMap&>, names: NameInterner&,
+    static pub fn new(units: UnitTable&, packages: PackageMap&, names: NameInterner&,
         types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&, trust: SourceTrust,
         raw_pointers: bool, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> Self {
         Self(units, packages, names, types, symbols, sizes, Option<HirStore>.Some(HirStore.new()), trust, raw_pointers,
@@ -93,11 +93,8 @@ impl MiddleEndDriver {
             let stdlib = self.trust.is_stdlib(canonical);
             let restricted = self.trust.allows_restricted(canonical);
             let ffi = stdlib;
-            match self.packages {
-                Some(packages) => match packages.package_of(canonical) {
-                    Some(package) => ffi = package.allows_ffi,
-                    None => {},
-                },
+            match self.packages.package_of(canonical) {
+                Some(package) => ffi = package.allows_ffi,
                 None => {},
             }
             self.permissions.push(SourcePermissions(stdlib, restricted, ffi));
