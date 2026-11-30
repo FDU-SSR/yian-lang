@@ -1,11 +1,10 @@
-from yianc.analysis.session.output import AnalysisOptions, AnalysisOutput;
+from yianc.analysis.session.output import AnalysisOutput;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.names import NameInterner;
-from yianc.codegen.session import TargetLayout;
+from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
-from yianc.types.layout import TypeSizeProvider;
 from yianc.types.space import TypeSpace;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic, DiagnosticReporter;
 from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
@@ -144,7 +143,9 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
     };
     let sources_moved = false;
     defer { if !sources_moved { input_sources.drop(); } };
-    let frontend = FrontendDriver.new(input_sources, false, &trace, &names);
+    let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
+    defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
+    let frontend = FrontendDriver.new(input_sources, false, &trace, &names, &reporter);
     sources_moved = true;
     defer frontend.drop();
     let units = match frontend.run() {
@@ -155,6 +156,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
         },
     };
     defer { if !analysis_transferred { units.drop(); } };
+    reporter.sources = &units;
 
     // Each analysis owns the type and symbol tables; the middle end borrows them
     // and transfers the HIR store it creates through the analysis output.
@@ -167,22 +169,12 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
         }
     };
 
-    let layout = match TargetLayout.new(&*types, raw_pointers, 0u8, &trace) {
-        Ok(value) => value,
-        Err(error) => {
-            defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, &units));
-        },
-    };
-    let layout_live = true;
-    defer { if layout_live { layout.drop(); } };
+    let codegen = CodegenSession.new(&*types, raw_pointers, 0u8, &trace);
+    let codegen_live = true;
+    defer { if codegen_live { codegen.drop(); } };
 
-    let reporter = LspReporter(&units, Vec<LspDiagnostic>.new());
-    defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let options = AnalysisOptions.new();
-    options.sizes = Option<TypeSizeProvider&>.Some(layout.backend_types());
     let middle = MiddleEndDriver.new(&units, packages.as_ref(), &names, &*types, &symbols,
-        trust, raw_pointers, options, &reporter);
+        &codegen, trust, raw_pointers, &trace, &reporter);
     trust_transferred = true;
     let middle_live = true;
     defer { if middle_live { middle.drop(); } };
@@ -203,9 +195,9 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Op
     middle.drop();
     middle_live = false;
 
-    // The layout's type cache borrows the table; release it before transferring analysis state.
-    layout.drop();
-    layout_live = false;
+    // Release the codegen session before transferring the type table.
+    codegen.drop();
+    codegen_live = false;
     let analysis = CompilerAnalysis(units, packages, names, symbols, stdlib, result,
         Option<Vec<LspDiagnostic>>.Some(reporter.warnings), types);
     analysis_transferred = true;

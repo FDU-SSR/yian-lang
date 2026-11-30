@@ -25,11 +25,6 @@ impl CodegenError {
         *self
     }
 
-    static pub fn target(message: str) -> Self {
-        Self(CodegenErrorKind.Target, DiagnosticCode.Unsupported, DiagnosticLocation.Global,
-            String.from(&message), Option<AnalysisStage>.None)
-    }
-
     static pub fn unsupported(span: SourceSpan, message: str) -> Self {
         Self(CodegenErrorKind.Target, DiagnosticCode.Unsupported, DiagnosticLocation.Source(span),
             String.from(&message), Option<AnalysisStage>.None)

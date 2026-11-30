@@ -2,7 +2,6 @@ from std.core.fs import resolve;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
-from yianc.analysis.session.output import AnalysisOptions;
 from yianc.common.names import NameInterner;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
@@ -16,7 +15,7 @@ from yianc.analysis.resolution.definitions import resolve_definitions;
 from yianc.analysis.passes.type_check import check_procedures;
 from yianc.types.queries import struct_fields;
 from yianc.types.space import TypeSpace;
-from yianc.types.layout import TypeSizeProvider;
+from yianc.codegen.session import CodegenSession;
 from yianc.common.ids import UnitId, TypeId;
 from yianc.diagnostics.model import AnalysisError, DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import SourceFile, SourceTable;
@@ -59,10 +58,8 @@ impl Drop for AliasSymbols {
     }
 }
 
-fn parse_units(source: str, path: str, names: NameInterner&) -> UnitTable {
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
-    let frontend = FrontendDriver.new(load_source(path, source, names), false, &trace, names);
+fn parse_units(source: str, path: str, names: NameInterner&, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> UnitTable {
+    let frontend = FrontendDriver.new(load_source(path, source, names), false, trace, names, reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -73,11 +70,15 @@ fn parse_units(source: str, path: str, names: NameInterner&) -> UnitTable {
 
 fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     let names = NameInterner.new();
-    let units = parse_units(source, path, &names);
-    let symbols = SymbolSpace.new();
+    let trace = CompilerTrace.disabled();
+    defer trace.drop();
     let reporter = IgnoreDiagnostics();
+    let units = parse_units(source, path, &names, &trace, &reporter);
+    let symbols = SymbolSpace.new();
+    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
+    defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, types,
-        &symbols, trust(), IS_RAW_MODE, AnalysisOptions.new(), &reporter);
+        &symbols, &codegen, trust(), IS_RAW_MODE, &trace, &reporter);
     let output = match driver.run() {
         Ok(value) => value,
         Err(_) => @panic("strict fixture analysis failed"),
@@ -90,11 +91,15 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
 
 fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
     let names = NameInterner.new();
-    let units = parse_units(source, path, &names);
-    let symbols = SymbolSpace.new();
+    let trace = CompilerTrace.disabled();
+    defer trace.drop();
     let reporter = IgnoreDiagnostics();
+    let units = parse_units(source, path, &names, &trace, &reporter);
+    let symbols = SymbolSpace.new();
+    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
+    defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, types,
-        &symbols, trust(), IS_RAW_MODE, AnalysisOptions.new(), &reporter);
+        &symbols, &codegen, trust(), IS_RAW_MODE, &trace, &reporter);
     match driver.run() {
         Ok(output) => @panic("invalid fixture passed strict analysis"),
         Err(error) => {
@@ -146,7 +151,10 @@ fn alias_binders_resolve_in_declaration_order() {
 fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64 {
     let names = NameInterner.new();
     defer names.drop();
-    let units = parse_units(source, path, &names);
+    let trace = CompilerTrace.disabled();
+    defer trace.drop();
+    let reporter = IgnoreDiagnostics();
+    let units = parse_units(source, path, &names, &trace, &reporter);
     defer units.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
@@ -167,17 +175,18 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer worklist.drop();
     let impls = ImplRegistry.new();
     defer impls.drop();
+    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
+    defer codegen.drop();
     let context = match ResolutionContext.new(&units, Option<PackageMap&>.None, &names, types,
         &symbols, &hir, source_trust.stdlib_root(), &permissions, &definitions, &worklist,
-        &impls, IS_RAW_MODE, Option<TypeSizeProvider&>.None, Option<DiagnosticReporter&>.None) {
+        &impls, IS_RAW_MODE, &codegen, Option<DiagnosticReporter&>.None) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("could not create direct alias analysis context"); },
     };
     defer context.drop();
-    let options = AnalysisOptions.new();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();
-    match check_procedures(&context, &options) {
+    match check_procedures(&context, &trace) {
         Ok(output) => output.drop(),
         Err(error) => { error.drop(); @panic("could not check the alias calls"); },
     }

@@ -1,15 +1,27 @@
+from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.symbol.scope import SymbolSpace;
+from yianc.common.ids import TypeId;
+from yianc.common.names import NameInterner;
+from yianc.types.layout import TypeSizeProvider;
 from yianc.types.space import TypeSpace;
+from yianc.codegen.cfg.model import CfgModule;
+from yianc.codegen.cfg.verify import verify_cfg, verify_structure;
+from yianc.codegen.cfg.passes.activation import prepare_safety;
+from yianc.codegen.cfg.passes.cleanup import cleanup;
+from yianc.codegen.cfg.passes.eliminate import eliminate_checks;
+from yianc.codegen.cfg.passes.inline import inline_cfg;
+from yianc.codegen.cfg.passes.options import CfgPassOptions;
+from yianc.codegen.lowering.context import lower_module;
+from yianc.codegen.llvm.module import LlvmLowering;
 from yianc.codegen.types import BackendTypes;
 from yianc.codegen.error import CodegenError;
 from yianc.config import OutputKind;
+from yianc.diagnostics.model import AnalysisError;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
 from llvm.core import llvm_version;
 from llvm.object import Module;
-
-pub struct EmitOptions {
-    pub target: OutputKind,
-}
+from llvm.observation import OperationObserver;
 
 // TargetIdentity describes the native target used by code generation. It contains copied
 // strings only, so it remains valid after the LLVM module that produced it is released.
@@ -32,7 +44,7 @@ impl TargetIdentity {
     pub fn llvm_version() -> (u32, u32, u32) { self.llvm_version }
 }
 
-// target_identity reads the same target gate as TargetLayout without analyzing source.
+// target_identity reads the same target gate as CodegenSession without analyzing source.
 pub fn target_identity() -> Result<TargetIdentity, String> {
     let module = match Module.try_new("yian-target", 0u8) {
         Ok(value) => value,
@@ -69,67 +81,213 @@ pub fn target_identity() -> Result<TargetIdentity, String> {
         ))
 }
 
-pub struct Emission {
-    pub target: OutputKind,
-    pub bytes: Vec<u8>,
+fn start_profile(trace: Option<CompilerTrace&>, pass_id: str, kind: ProfileKind) {
+    match trace { Some(value) => value.start_pass(pass_id, "backend", pass_id, kind), None => {}, }
 }
 
-impl Drop for Emission {
-    pub fn drop() { self.bytes.drop(); }
+fn end_profile(trace: Option<CompilerTrace&>, pass_id: str, success: bool) {
+    match trace {
+        Some(value) => if success { value.finish(pass_id); } else { value.fail(pass_id); },
+        None => {},
+    }
 }
 
-fn start_profile(trace: CompilerTrace&, pass_id: str) {
-    trace.start_pass(pass_id, "backend", pass_id, ProfileKind.Pass);
+fn llvm_observer(trace: Option<CompilerTrace&>) -> Option<OperationObserver&> {
+    match trace { Some(value) => Option<OperationObserver&>.Some(value), None => Option<OperationObserver&>.None }
 }
 
-fn end_profile(trace: CompilerTrace&, pass_id: str, success: bool) {
-    if success { trace.finish(pass_id); } else { trace.fail(pass_id); }
+// Reference equality compares the type space address; TypeSpace has no structural equality.
+fn same_type_space(left: TypeSpace&, right: TypeSpace&) -> bool {
+    left == right
+}
+
+fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, output: AnalysisOutput&,
+    trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
+    start_profile(trace, "cfg.lower", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.lower", success);
+    let cfg = lower_module(output.hir(), symbols, types, output)?;
+    success = true;
+    Result<CfgModule, CodegenError>.Ok(cfg)
+}
+
+fn verify_structure_observed(cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "cfg.verify_structure", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.verify_structure", success);
+    verify_structure(cfg)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
+}
+
+fn cleanup_observed(cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "cfg.cleanup", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.cleanup", success);
+    cleanup(cfg)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
+}
+
+fn inline_observed(cfg: CfgModule&, types: BackendTypes&, options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "cfg.inline", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.inline", success);
+    inline_cfg(cfg, types, options)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
+}
+
+fn prepare_safety_observed(cfg: CfgModule&, types: BackendTypes&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "cfg.prepare_safety", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.prepare_safety", success);
+    prepare_safety(cfg, types)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
+}
+
+fn eliminate_observed(cfg: CfgModule&, types: BackendTypes&, options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "cfg.eliminate_checks", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.eliminate_checks", success);
+    eliminate_checks(cfg, types, options)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
+}
+
+fn verify_cfg_observed(cfg: CfgModule&, types: BackendTypes&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "cfg.verify", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "cfg.verify", success);
+    verify_cfg(cfg, types)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
+}
+
+fn finish_analysis_observed(types: BackendTypes&, trace: Option<CompilerTrace&>) {
+    start_profile(trace, "backend.finish_analysis", ProfileKind.Pass);
+    types.finish_analysis();
+    end_profile(trace, "backend.finish_analysis", true);
+}
+
+fn lower_llvm(names: NameInterner&, types: BackendTypes&, module: Module&,
+    cfg: CfgModule&,
+    trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    start_profile(trace, "llvm.lower", ProfileKind.Pass);
+    let success = false;
+    defer end_profile(trace, "llvm.lower", success);
+    let lowering = LlvmLowering.new(names, types, module, cfg.entry);
+    defer lowering.drop();
+    lowering.lower(cfg)?;
+    success = true;
+    Result<(), CodegenError>.Ok(val=())
 }
 
 // LLVM's owning module has a stable heap address across shallow return-value transfers.
-// The caller owns the layout and keeps the analysis type space alive for every borrow.
-pub struct TargetLayout {
+// The caller owns the session and keeps the analysis type space alive for every borrow.
+pub struct CodegenSession {
     module: Module*,
     types: BackendTypes,
 }
 
-impl TargetLayout {
-    static pub fn new(store: TypeSpace&, raw_pointers: bool, optimization: u8,
-        trace: CompilerTrace&) -> Result<Self, CodegenError> {
-        start_profile(trace, "backend.initialize");
-        let success = false;
-        defer end_profile(trace, "backend.initialize", success);
+impl CodegenSession {
+    static pub fn new(store: TypeSpace&, raw_pointers: bool, optimization: u8, trace: CompilerTrace&) -> Self {
+        trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
         if optimization > 3u8 {
             @panic("inconsistent backend configuration");
         }
         let value = match Module.try_new("yian", optimization) {
             Ok(value) => value,
-            Err(message) => return Result<Self, CodegenError>.Err(CodegenError.llvm_error(message)),
+            Err(message) => match str.from_slice(message.as_slice()) {
+                Some(detail) => @panic(detail),
+                None => @panic("LLVM initialization returned a non-UTF-8 error"),
+            },
         };
-        let accepted = false;
-        defer { if !accepted { value.close(); } };
         let target_bytes = value.target_triple();
         defer target_bytes.drop();
         let target = match str.from_slice(target_bytes.as_slice()) {
             Some(text) => text,
-            None => return Result<Self, CodegenError>.Err(CodegenError.target("LLVM target is not UTF-8")),
+            None => @panic("LLVM target is not UTF-8"),
         };
         if !target.starts_with("x86_64-") || !target.contains("linux") || target.contains("x32")
         || value.abi_size(value.pointer_type(0u32)) != 8u64 {
-            return Result<Self, CodegenError>.Err(CodegenError.target("backend requires Linux x86-64 LP64"));
+            @panic("backend requires Linux x86-64 LP64");
         }
         let module = dyn value;
         let types = BackendTypes.new(store, &*module, raw_pointers);
-        accepted = true;
-        success = true;
-        Result<Self, CodegenError>.Ok(Self(module, types))
+        trace.finish("backend.initialize");
+        Self(module, types)
     }
 
-    pub fn backend_types() -> BackendTypes& { &self.types }
-    pub fn llvm_module() -> Module& { &*self.module }
+    pub fn require_compatible(types: TypeSpace&, raw_pointers: bool) {
+        if !same_type_space(self.types.semantic_store(), types) {
+            @panic("backend layout uses a different type space");
+        }
+        if self.types.raw_pointers() != raw_pointers {
+            @panic("inconsistent backend configuration");
+        }
+    }
+
+    pub fn prepare_cfg(output: AnalysisOutput&, symbols: SymbolSpace&, options: CfgPassOptions,
+        trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
+        let types = &self.types;
+        finish_analysis_observed(types, trace);
+        let cfg = lower_cfg(symbols, types, output, trace)?;
+        let accepted = false;
+        defer { if !accepted { cfg.drop(); } };
+        verify_structure_observed(&cfg, trace)?;
+        cleanup_observed(&cfg, trace)?;
+        verify_cfg_observed(&cfg, types, trace)?;
+        if types.raw_pointers() {
+            match trace { Some(observer) => observer.skip("cfg.inline", "raw-pointer mode keeps original function boundaries"), None => {}, }
+        } elif !options.inline {
+            match trace { Some(observer) => observer.skip("cfg.inline", "CFG inlining is disabled by configuration"), None => {}, }
+        } else {
+            inline_observed(&cfg, types, options, trace)?;
+        }
+        verify_cfg_observed(&cfg, types, trace)?;
+        prepare_safety_observed(&cfg, types, trace)?;
+        verify_cfg_observed(&cfg, types, trace)?;
+        eliminate_observed(&cfg, types, options, trace)?;
+        verify_cfg_observed(&cfg, types, trace)?;
+        accepted = true;
+        Result<CfgModule, CodegenError>.Ok(cfg)
+    }
+
+    pub fn generate_llvm(names: NameInterner&, cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+        verify_cfg_observed(cfg, &self.types, trace)?;
+        lower_llvm(names, &self.types, &*self.module, cfg, trace)
+    }
+
+    // Executable output is an object file ready for the native linker.
+    pub fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
+        let observer = llvm_observer(trace);
+        let bytes = match target {
+            Ll => self.module.try_ir_observed(observer),
+            Bc => {
+                match self.module.optimize_observed(observer) {
+                    Ok(_) => {},
+                    Err(message) => return Result<Vec<u8>, CodegenError>.Err(CodegenError.llvm_error(message)),
+                }
+                self.module.try_bitcode_observed(observer)
+            },
+            Exe => self.module.object_observed(observer),
+        };
+        match bytes {
+            Ok(value) => Result<Vec<u8>, CodegenError>.Ok(value),
+            Err(message) => Result<Vec<u8>, CodegenError>.Err(CodegenError.llvm_error(message)),
+        }
+    }
 }
 
-impl Drop for TargetLayout {
+impl TypeSizeProvider for CodegenSession {
+    pub fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+        self.types.size_of(type_id)
+    }
+}
+
+impl Drop for CodegenSession {
     pub fn drop() {
         self.types.drop();
         self.module.close();

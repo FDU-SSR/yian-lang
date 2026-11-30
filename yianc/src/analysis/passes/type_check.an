@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.session.output import AnalysisOptions, AnalysisOutput, AnalyzedProcedure;
+from yianc.analysis.session.output import AnalysisOutput, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.types.model import NominalKind;
 from yianc.analysis.ty.callable import signature, schedule;
@@ -9,6 +9,7 @@ from yianc.analysis.passes.entry import select_entry;
 from yianc.common.ids import TypeId, SymbolId, NameId, ScopeId, UnitId;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.log import LogLevel;
+from yianc.telemetry.trace import CompilerTrace;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.validation import validate_concrete_value;
@@ -28,7 +29,7 @@ fn root_unit(ctx: ResolutionContext&, unit: UnitId) -> bool {
     }
 }
 
-pub fn check_procedures(ctx: ResolutionContext&, options: AnalysisOptions&) -> Result<AnalysisOutput, AnalysisError> {
+pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Result<AnalysisOutput, AnalysisError> {
     let output = AnalysisOutput.new(ctx.raw_pointers);
     let accepted = false;
     defer {
@@ -37,23 +38,17 @@ pub fn check_procedures(ctx: ResolutionContext&, options: AnalysisOptions&) -> R
         }
     };
 
-    match options.trace {
-        Some(trace) => trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass),
-        None => {},
-    };
+    trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
     let entry_result = select_entry(ctx);
-    match options.trace {
-        Some(trace) => match &entry_result {
-            Ok(_) => trace.finish("analysis.select_entry"),
-            Err(_) => trace.fail("analysis.select_entry"),
-        },
-        None => {},
+    match &entry_result {
+        Ok(_) => trace.finish("analysis.select_entry"),
+        Err(_) => trace.fail("analysis.select_entry"),
     }
     output.entry = entry_result?;
 
     // Match the reference worklist: entry and reachable calls first, then all concrete root definitions.
     match output.entry { Some(entry) => { schedule(ctx, entry)?; }, None => {}, }
-    drain(ctx, options, &output)?;
+    drain(ctx, trace, &output)?;
     let count = ctx.definitions.len();
     for index in 0u64..count {
         let procedure = *ctx.definitions.at(index).unwrap();
@@ -61,12 +56,12 @@ pub fn check_procedures(ctx: ResolutionContext&, options: AnalysisOptions&) -> R
             schedule(ctx, procedure.type_id)?;
         }
     }
-    drain(ctx, options, &output)?;
+    drain(ctx, trace, &output)?;
     accepted = true;
     Result<AnalysisOutput, AnalysisError>.Ok(output)
 }
 
-fn drain(ctx: ResolutionContext&, options: AnalysisOptions&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
+fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
     while true {
         let type_id = match ctx.worklist.next() {
             Some(value) => value,
@@ -82,7 +77,7 @@ fn drain(ctx: ResolutionContext&, options: AnalysisOptions&, output: AnalysisOut
                 }
             }
         };
-        let checked = match check_one(ctx, type_id, options) {
+        let checked = match check_one(ctx, type_id, trace) {
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
         };
@@ -96,11 +91,8 @@ fn drain(ctx: ResolutionContext&, options: AnalysisOptions&, output: AnalysisOut
 }
 
 // Local lists transfer only after the body and result conversion both succeed.
-fn check_one(ctx: ResolutionContext&, type_id: TypeId, options: AnalysisOptions&) -> Result<AnalyzedProcedure, AnalysisError> {
-    match options.trace {
-        Some(trace) => trace.event("type_check", LogLevel.Trace, "checking concrete procedure", Option<str>.None),
-        None => {},
-    }
+fn check_one(ctx: ResolutionContext&, type_id: TypeId, trace: CompilerTrace&) -> Result<AnalyzedProcedure, AnalysisError> {
+    trace.event("type_check", LogLevel.Trace, "checking concrete procedure", Option<str>.None);
     let procedure = match ctx.definitions.get(type_id) {
         Some(value) => value,
         None => @panic("scheduled function has no body"),

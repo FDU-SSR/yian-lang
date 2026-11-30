@@ -22,15 +22,15 @@ impl Drop for TypedConstant {
     pub fn drop() { self.value.drop(); }
 }
 
-// The evaluator borrows immutable stores and an optional target-specific service.
+// The evaluator borrows the stores and the target-specific size provider.
 pub struct ConstantEvaluator {
     types: TypeSpace&,
     hir: HirStore&,
-    sizes: Option<TypeSizeProvider&>
+    sizes: TypeSizeProvider&
 }
 
 impl ConstantEvaluator {
-    static pub fn new(types: TypeSpace&, hir: HirStore&, sizes: Option<TypeSizeProvider&>) -> Self {
+    static pub fn new(types: TypeSpace&, hir: HirStore&, sizes: TypeSizeProvider&) -> Self {
         Self(types, hir, sizes)
     }
 
@@ -181,18 +181,12 @@ impl ConstantEvaluator {
         }
     }
 
-    // The provider is required only when execution reaches a sizeof node.
     fn sizeof_value(builtin: Builtin&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         if builtin.kind != BuiltinKind.SizeOf || builtin.type_args.len() != 1 {
             return Result<ConstValue, AnalysisError>.Err(failed(ConstEvalError.NotConstant, location));
         }
 
-        let size = match self.sizes {
-            Some(provider) => provider.size_of(builtin.type_args[0])?,
-            None => return Result<ConstValue, AnalysisError>.Err(AnalysisError.unsupported(
-                Option<SourceSpan>.Some(location), "compile-time sizeof requires a target size provider")),
-        };
-
+        let size = self.sizes.size_of(builtin.type_args[0])?;
         self.convert(ConstValue.Integer(IntegerValue.untyped(size, false)), type_id, location)
     }
 

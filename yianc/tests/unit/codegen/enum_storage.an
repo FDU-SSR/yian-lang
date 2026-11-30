@@ -4,12 +4,13 @@ from std.core.fs import resolve;
 // The probe builds a valid graph with EnumInitAt, EnumTagAt, EnumFieldAt and
 // EnumCopyAt, then rejects malformed graphs before LLVM lowering.
 
-from yianc.analysis.session.output import AnalysisOptions, AnalysisOutput;
+from yianc.analysis.session.output import AnalysisOutput;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.frontend.unit import UnitTable;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
+from yianc.codegen.session import CodegenSession;
 from yianc.common.names import NameInterner;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
@@ -321,10 +322,10 @@ fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
 }
 
 // The probe document supplies source metadata; the hand-built CFG is the tested graph.
-fn probe_units(names: NameInterner&) -> UnitTable {
+fn probe_units(names: NameInterner&, reporter: DiagnosticReporter&) -> UnitTable {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
-    let frontend = FrontendDriver.new(load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", names), false, &trace, names);
+    let frontend = FrontendDriver.new(load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", names), false, &trace, names, reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -335,8 +336,12 @@ fn probe_units(names: NameInterner&) -> UnitTable {
 
 fn analyze_probe(units: UnitTable&, types: TypeSpace&, names: NameInterner&,
     symbols: SymbolSpace&, reporter: DiagnosticReporter&) -> AnalysisOutput {
+    let trace = CompilerTrace.disabled();
+    defer trace.drop();
+    let codegen = CodegenSession.new(types, false, 0u8, &trace);
+    defer codegen.drop();
     let driver = MiddleEndDriver.new(units, Option<PackageMap&>.None, names, types, symbols,
-        trust(), false, AnalysisOptions.new(), reporter);
+        &codegen, trust(), false, &trace, reporter);
     let analysis = driver.run();
     driver.drop();
     match analysis {
@@ -353,9 +358,9 @@ fn run_negative(index: u64) {
     defer names.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let units = probe_units(&names);
-    defer units.drop();
     let reporter = IgnoreDiagnostics();
+    let units = probe_units(&names, &reporter);
+    defer units.drop();
     let output = analyze_probe(&units, &types, &names, &symbols, &reporter);
     defer output.drop();
     let location = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
@@ -418,9 +423,9 @@ fn main() {
     defer names.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let units = probe_units(&names);
-    defer units.drop();
     let reporter = IgnoreDiagnostics();
+    let units = probe_units(&names, &reporter);
+    defer units.drop();
     let output = analyze_probe(&units, &types, &names, &symbols, &reporter);
     defer output.drop();
 

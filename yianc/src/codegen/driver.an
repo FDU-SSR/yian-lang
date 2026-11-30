@@ -1,22 +1,13 @@
 from yianc.config import CompilerConfig, OutputKind;
 from yianc.analysis.session.output import AnalysisOutput;
 from yianc.common.names import NameInterner;
-from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.space import TypeSpace;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.model import PackageMap;
-from yianc.codegen.session import TargetLayout, Emission;
-from yianc.codegen.types import BackendTypes;
+from yianc.codegen.session import CodegenSession;
 from yianc.codegen.cfg.model import CfgModule;
-from yianc.codegen.cfg.verify import verify_cfg, verify_structure;
-from yianc.codegen.cfg.passes.cleanup import cleanup;
-from yianc.codegen.cfg.passes.inline import inline_cfg;
-from yianc.codegen.cfg.passes.activation import prepare_safety;
-from yianc.codegen.cfg.passes.eliminate import eliminate_checks;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
-from yianc.codegen.lowering.context import lower_module;
-from yianc.codegen.llvm.module import LlvmLowering;
 from yianc.codegen.error import CodegenError;
 from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.codegen.native import NativeDriver, DriverError;
@@ -28,13 +19,11 @@ from yianc.input_error import InputError;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.frontend.text import is_alphanumeric;
 from yianc.common.ids import UnitId;
-from llvm.observation import OperationObserver;
 from std.core.convert import From;
 from std.core.fs import create_dir_all, write, rename, remove_dir, remove_file;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path;
 from std.core.process import temporary_directory;
-from llvm.object import Module;
 
 pub enum BackendCompileError {
     Codegen { error: CodegenError },
@@ -58,109 +47,6 @@ fn output_error(path: str, message: str) -> BackendCompileError {
 
 pub enum BackendPhase {
     Created, Lowered, Generated, Emitted, Failed,
-}
-
-fn start_profile(trace: Option<CompilerTrace&>, pass_id: str, kind: ProfileKind) {
-    match trace { Some(value) => value.start_pass(pass_id, "backend", pass_id, kind), None => {}, }
-}
-
-fn end_profile(trace: Option<CompilerTrace&>, pass_id: str, success: bool) {
-    match trace {
-        Some(value) => if success { value.finish(pass_id); } else { value.fail(pass_id); },
-        None => {},
-    }
-}
-
-fn llvm_observer(trace: Option<CompilerTrace&>) -> Option<OperationObserver&> {
-    match trace { Some(value) => Option<OperationObserver&>.Some(value), None => Option<OperationObserver&>.None }
-}
-
-// Reference equality compares the type space address; TypeSpace has no structural equality.
-fn same_type_space(left: TypeSpace&, right: TypeSpace&) -> bool {
-    left == right
-}
-
-fn lower_cfg(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&, output: AnalysisOutput&,
-    trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
-    start_profile(trace, "cfg.lower", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.lower", success);
-    let cfg = lower_module(hir, symbols, types, output)?;
-    success = true;
-    Result<CfgModule, CodegenError>.Ok(cfg)
-}
-
-fn verify_structure_observed(cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.verify_structure", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.verify_structure", success);
-    verify_structure(cfg)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn cleanup_observed(cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.cleanup", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.cleanup", success);
-    cleanup(cfg)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn inline_observed(cfg: CfgModule&, types: BackendTypes&, options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.inline", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.inline", success);
-    inline_cfg(cfg, types, options)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn prepare_safety_observed(cfg: CfgModule&, types: BackendTypes&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.prepare_safety", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.prepare_safety", success);
-    prepare_safety(cfg, types)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn eliminate_observed(cfg: CfgModule&, types: BackendTypes&, options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.eliminate_checks", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.eliminate_checks", success);
-    eliminate_checks(cfg, types, options)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn verify_cfg_observed(cfg: CfgModule&, types: BackendTypes&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.verify", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.verify", success);
-    verify_cfg(cfg, types)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn finish_analysis_observed(types: BackendTypes&, trace: Option<CompilerTrace&>) {
-    start_profile(trace, "backend.finish_analysis", ProfileKind.Pass);
-    types.finish_analysis();
-    end_profile(trace, "backend.finish_analysis", true);
-}
-
-fn lower_llvm(names: NameInterner&, types: BackendTypes&, module: Module&,
-    cfg: CfgModule&,
-    trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "llvm.lower", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "llvm.lower", success);
-    let lowering = LlvmLowering.new(names, types, module, cfg.entry);
-    defer lowering.drop();
-    lowering.lower(cfg)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
 }
 
 fn fail_publish(trace: Option<CompilerTrace&>) {
@@ -214,7 +100,7 @@ pub struct BackendDriver {
     packages: Option<PackageMap&>,
     names: NameInterner&,
     symbols: SymbolSpace&,
-    layout: TargetLayout&,
+    session: CodegenSession&,
     config: CompilerConfig&,
     trace: Option<CompilerTrace&>,
     attempted: bool,
@@ -225,18 +111,14 @@ pub struct BackendDriver {
 
 impl BackendDriver {
     static pub fn new(output: AnalysisOutput&, units: UnitTable&, packages: Option<PackageMap&>,
-        names: NameInterner&, symbols: SymbolSpace&, types: TypeSpace&, layout: TargetLayout&,
+        names: NameInterner&, symbols: SymbolSpace&, types: TypeSpace&, session: CodegenSession&,
         config: CompilerConfig&, trace: Option<CompilerTrace&>) -> Self {
-        let layout_store: TypeSpace& = layout.backend_types().semantic_store();
-        if !same_type_space(layout_store, types) {
-            @panic("backend layout uses a different type space");
-        }
-        if layout.backend_types().raw_pointers() != output.raw_pointers
-        || config.raw_pointers != output.raw_pointers {
+        session.require_compatible(types, output.raw_pointers);
+        if config.raw_pointers != output.raw_pointers {
             @panic("inconsistent backend configuration");
         }
         let pass_options = CfgPassOptions(config.cfg_inline, config.fat_check_elimination);
-        Self(output, units, packages, names, symbols, layout, config, trace, false,
+        Self(output, units, packages, names, symbols, session, config, trace, false,
             Option<CfgModule>.None, BackendPhase.Created,
             pass_options)
     }
@@ -253,27 +135,8 @@ impl BackendDriver {
             @panic("backend lowering has already started");
         }
         self.phase = BackendPhase.Failed;
-        finish_analysis_observed(self.layout.backend_types(), trace);
-        let cfg = lower_cfg(self.output.hir(), self.symbols, self.layout.backend_types(), self.output, trace)?;
-        let accepted = false;
-        defer { if !accepted { cfg.drop(); } };
-        verify_structure_observed(&cfg, trace)?;
-        cleanup_observed(&cfg, trace)?;
-        verify_cfg_observed(&cfg, self.layout.backend_types(), trace)?;
-        if self.layout.backend_types().raw_pointers() {
-            match trace { Some(observer) => observer.skip("cfg.inline", "raw-pointer mode keeps original function boundaries"), None => {}, }
-        } elif !self.pass_options.inline {
-            match trace { Some(observer) => observer.skip("cfg.inline", "CFG inlining is disabled by configuration"), None => {}, }
-        } else {
-            inline_observed(&cfg, self.layout.backend_types(), self.pass_options, trace)?;
-        }
-        verify_cfg_observed(&cfg, self.layout.backend_types(), trace)?;
-        prepare_safety_observed(&cfg, self.layout.backend_types(), trace)?;
-        verify_cfg_observed(&cfg, self.layout.backend_types(), trace)?;
-        eliminate_observed(&cfg, self.layout.backend_types(), self.pass_options, trace)?;
-        verify_cfg_observed(&cfg, self.layout.backend_types(), trace)?;
+        let cfg = self.session.prepare_cfg(self.output, self.symbols, self.pass_options, trace)?;
         self.cfg = Option<CfgModule>.Some(cfg);
-        accepted = true;
         self.phase = BackendPhase.Lowered;
         Result<CfgModule&, CodegenError>.Ok(self.cfg_ref())
     }
@@ -281,41 +144,20 @@ impl BackendDriver {
     fn generate(trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
         self.phase = BackendPhase.Failed;
         let cfg = self.cfg_ref();
-        verify_cfg_observed(cfg, self.layout.backend_types(), trace)?;
-        lower_llvm(self.names, self.layout.backend_types(), self.layout.llvm_module(), cfg, trace)?;
+        self.session.generate_llvm(self.names, cfg, trace)?;
         self.phase = BackendPhase.Generated;
         Result<(), CodegenError>.Ok(())
     }
 
-    fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Emission, CodegenError> {
+    fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
         if (self.phase != BackendPhase.Lowered && self.phase != BackendPhase.Generated) {
             @panic("backend emission is not permitted in this state");
         }
         if self.phase == BackendPhase.Lowered { self.generate(trace)?; }
         self.phase = BackendPhase.Failed;
-        let module = self.layout.llvm_module();
-        let bytes = match target {
-            Ll => match module.try_ir_observed(llvm_observer(trace)) {
-                Ok(value) => value,
-                Err(message) => return Result<Emission, CodegenError>.Err(CodegenError.llvm_error(message)),
-            },
-            Bc => {
-                match module.optimize_observed(llvm_observer(trace)) {
-                    Ok(_) => {},
-                    Err(message) => return Result<Emission, CodegenError>.Err(CodegenError.llvm_error(message)),
-                }
-                match module.try_bitcode_observed(llvm_observer(trace)) {
-                    Ok(value) => value,
-                    Err(message) => return Result<Emission, CodegenError>.Err(CodegenError.llvm_error(message)),
-                }
-            },
-            Exe => match module.object_observed(llvm_observer(trace)) {
-                Ok(value) => value,
-                Err(message) => return Result<Emission, CodegenError>.Err(CodegenError.llvm_error(message)),
-            },
-        };
+        let bytes = self.session.emit(target, trace)?;
         self.phase = BackendPhase.Emitted;
-        Result<Emission, CodegenError>.Ok(Emission(target, bytes))
+        Result<Vec<u8>, CodegenError>.Ok(bytes)
     }
 
     fn snapshot(trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
@@ -323,10 +165,7 @@ impl BackendDriver {
             @panic("LLVM snapshot is unavailable in this state");
         }
         if self.phase == BackendPhase.Lowered { self.generate(trace)?; }
-        match self.layout.llvm_module().try_ir_observed(llvm_observer(trace)) {
-            Ok(value) => Result<Vec<u8>, CodegenError>.Ok(value),
-            Err(message) => Result<Vec<u8>, CodegenError>.Err(CodegenError.llvm_error(message)),
-        }
+        self.session.emit(OutputKind.Ll, trace)
     }
 
     pub fn run() -> Result<(), BackendCompileError> {
@@ -402,14 +241,14 @@ impl BackendDriver {
             }
         }
         let emitted = self.emit(config.target, trace);
-        let emission = match emitted {
+        let bytes = match emitted {
             Ok(value) => { match trace { Some(observer) => observer.finish("llvm_pipeline"), None => {}, }; value },
             Err(problem) => {
                 match trace { Some(observer) => observer.fail("llvm_pipeline"), None => {}, }
                 return Result<(), BackendCompileError>.Err(BackendCompileError.Codegen(problem));
             },
         };
-        defer emission.drop();
+        defer bytes.drop();
         let path = destination(config, self.units);
         defer path.drop();
         match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool), None => {}, };
@@ -430,7 +269,7 @@ impl BackendDriver {
         defer temporary.drop();
         defer cleanup_directory(directory.as_str(), object.as_str(), temporary.as_str());
         match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool), None => {}, };
-        match write(object.as_str(), emission.bytes.as_slice()) {
+        match write(object.as_str(), bytes.as_slice()) {
             Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
             Err(problem) => {
                 match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }

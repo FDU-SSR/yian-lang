@@ -20,7 +20,7 @@ from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
-from yianc.analysis.session.output import AnalysisOptions;
+from yianc.codegen.session import CodegenSession;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.provenance import SourceTrust;
 from yianc.package.model import PackageMap;
@@ -144,10 +144,8 @@ fn trust() -> SourceTrust {
     }
 }
 
-fn strict_lifecycle_units(names: NameInterner&) -> UnitTable {
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-lifecycle.an", "struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", names), false, &trace, names);
+fn strict_lifecycle_units(names: NameInterner&, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> UnitTable {
+    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-lifecycle.an", "struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", names), false, trace, names, reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -159,15 +157,19 @@ fn strict_lifecycle_units(names: NameInterner&) -> UnitTable {
 fn check_strict_lifecycle(raw: bool) {
     let names = NameInterner.new();
     defer names.drop();
-    let units = strict_lifecycle_units(&names);
+    let trace = CompilerTrace.disabled();
+    defer trace.drop();
+    let reporter = DiagnosticCounter(0);
+    let units = strict_lifecycle_units(&names, &trace, &reporter);
     defer units.drop();
     let types = TypeSpace.new();
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let reporter = DiagnosticCounter(0);
+    let codegen = CodegenSession.new(&types, raw, 0u8, &trace);
+    defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, &types,
-        &symbols, trust(), raw, AnalysisOptions.new(), &reporter);
+        &symbols, &codegen, trust(), raw, &trace, &reporter);
     let analysis = driver.run();
     driver.drop();
     let output = match analysis {
@@ -185,15 +187,19 @@ fn check_strict_lifecycle(raw: bool) {
 fn repeat_analysis(raw: bool) {
     let names = NameInterner.new();
     defer names.drop();
-    let units = strict_lifecycle_units(&names);
+    let trace = CompilerTrace.disabled();
+    defer trace.drop();
+    let reporter = DiagnosticCounter(0);
+    let units = strict_lifecycle_units(&names, &trace, &reporter);
     defer units.drop();
     let types = TypeSpace.new();
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let reporter = DiagnosticCounter(0);
+    let codegen = CodegenSession.new(&types, raw, 0u8, &trace);
+    defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, &types,
-        &symbols, trust(), raw, AnalysisOptions.new(), &reporter);
+        &symbols, &codegen, trust(), raw, &trace, &reporter);
     defer driver.drop();
     let output = match driver.run() {
         Ok(value) => value,
@@ -245,7 +251,8 @@ fn strict_analysis_reports_first_error() {
     defer names.drop();
     let trace = CompilerTrace.disabled();
     defer trace.drop();
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() {}\n", &names), false, &trace, &names);
+    let reporter = DiagnosticCounter(0);
+    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() {}\n", &names), false, &trace, &names, &reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -256,9 +263,10 @@ fn strict_analysis_reports_first_error() {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let reporter = DiagnosticCounter(0);
+    let codegen = CodegenSession.new(&types, false, 0u8, &trace);
+    defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, Option<PackageMap&>.None, &names, &types,
-        &symbols, trust(), false, AnalysisOptions.new(), &reporter);
+        &symbols, &codegen, trust(), false, &trace, &reporter);
     defer driver.drop();
     match driver.run() {
         Ok(output) => @panic("invalid strict fixture passed analysis"),
@@ -292,7 +300,8 @@ fn unit_table_contract() {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
     };
-    let frontend = FrontendDriver.new(sources, false, &trace, &names);
+    let reporter = DiagnosticCounter(0);
+    let frontend = FrontendDriver.new(sources, false, &trace, &names, &reporter);
     defer frontend.drop();
     let table = match frontend.run() {
         Ok(value) => value,

@@ -69,7 +69,7 @@ impl ResolutionContext {
         types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&, stdlib_root: str,
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,
-        sizes: Option<TypeSizeProvider&>, reporter: Option<DiagnosticReporter&>) -> Result<Self, AnalysisError> {
+        sizes: TypeSizeProvider&, reporter: Option<DiagnosticReporter&>) -> Result<Self, AnalysisError> {
         let evaluator = ConstantEvaluator.new(types, hir, sizes);
         let scopes = Vec<ScopeId>.new();
         let accepted = false;

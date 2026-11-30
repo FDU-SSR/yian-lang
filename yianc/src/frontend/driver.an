@@ -1,6 +1,6 @@
 from yianc.common.names import NameInterner;
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
+from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.output import OutputError;
 from yianc.frontend.dump import StageDumps;
 from yianc.frontend.prepare import FrontendStageError, PreparationStage;
@@ -93,13 +93,15 @@ pub struct FrontendDriver {
     preparation: Option<FrontendPreparation>,
     trace: CompilerTrace&,
     names: NameInterner&,
+    reporter: DiagnosticReporter&,
     attempted: bool,
     dump: bool,
 }
 
 impl FrontendDriver {
-    static pub fn new(sources: SourceTable, dump: bool, trace: CompilerTrace&, names: NameInterner&) -> Self {
-        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, false, dump)
+    static pub fn new(sources: SourceTable, dump: bool, trace: CompilerTrace&,
+        names: NameInterner&, reporter: DiagnosticReporter&) -> Self {
+        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, reporter, false, dump)
     }
 
     // The completed table is the result; a failed run keeps the preparation for source_table() reporting.

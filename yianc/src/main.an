@@ -1,8 +1,6 @@
-from yianc.analysis.session.output import AnalysisOptions;
-from yianc.types.layout import TypeSizeProvider;
 from yianc.analysis.dump import hir_dump;
 from yianc.analysis.driver import MiddleEndDriver;
-from yianc.codegen.session import TargetLayout;
+from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
 from yianc.config import CompilerAction, parse_args;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
@@ -52,9 +50,12 @@ fn main() {
     let sources = collect_sources(&config, &trace, &names);
     trace.finish("preprocessing");
 
+    // Report diagnostics to the user.
+    let reporter = CliReporter(&sources);
+
     // Run the frontend
     trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
-    let frontend = FrontendDriver.new(sources, config.dump, &trace, &names);
+    let frontend = FrontendDriver.new(sources, config.dump, &trace, &names, &reporter);
     let units = match frontend.run() {
         Ok(value) => value,
         Err(problem) => {
@@ -69,24 +70,16 @@ fn main() {
     let types = TypeSpace.new();
     let symbols = SymbolSpace.new();
 
-    // Provide target-specific type sizes and the LLVM module for code generation.
-    let layout = match TargetLayout.new(&types, config.raw_pointers, config.optimization, &trace) {
-        Ok(value) => value,
-        Err(problem) => {
-            report(&problem, &units);
-            exit(EXIT_FAILURE);
-        },
-    };
+    // Now units carry the source map
+    reporter.sources = &units;
 
-    let options = AnalysisOptions.new();
-    options.sizes = Option<TypeSizeProvider&>.Some(layout.backend_types());
-    options.trace = Option<CompilerTrace&>.Some(&trace);
+    // Own the LLVM state used for type size queries and code generation.
+    let codegen = CodegenSession.new(&types, config.raw_pointers, config.optimization, &trace);
 
-    // The reporter borrows the unit table for the duration of analysis.
-    let reporter = CliReporter(&units);
+    // Run the middle-end
     trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
     let middle = MiddleEndDriver.new(&units, packages.as_ref(), &names, &types, &symbols,
-        trust, config.raw_pointers, options, &reporter);
+        &codegen, trust, config.raw_pointers, &trace, &reporter);
     let output = match middle.run() {
         Ok(value) => value,
         Err(problem) => {
@@ -115,7 +108,7 @@ fn main() {
         trace.finish("compiler.total");
     } else {
         let backend = BackendDriver.new(&output, &units, packages.as_ref(), &names, &symbols,
-            &types, &layout, &config, Option<CompilerTrace&>.Some(&trace));
+            &types, &codegen, &config, Option<CompilerTrace&>.Some(&trace));
         let compile_result = backend.run();
         trace.finish("compiler.total");
         match compile_result {

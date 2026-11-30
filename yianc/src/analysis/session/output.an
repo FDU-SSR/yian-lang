@@ -1,23 +1,9 @@
 from yianc.common.ids import DefId, TypeId, SymbolId, HirId, UnitId, NameId;
 from yianc.analysis.hir.store import HirStore;
-from yianc.types.layout import TypeSizeProvider;
-from yianc.telemetry.trace import CompilerTrace;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
-
-pub struct AnalysisOptions {
-    // The caller keeps this provider alive for the entire synchronous analysis call.
-    pub sizes: Option<TypeSizeProvider&>,
-    pub trace: Option<CompilerTrace&>,
-}
-
-impl AnalysisOptions {
-    static pub fn new() -> Self {
-        Self(Option<TypeSizeProvider&>.None, Option<CompilerTrace&>.None)
-    }
-}
 
 // IDs in this result refer to the shared tables kept alive by the compilation entry point.
 pub struct AnalyzedProcedure {
