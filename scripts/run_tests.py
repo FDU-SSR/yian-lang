@@ -693,7 +693,7 @@ def run_test(
     else:
         cmd += ["--check"]
     if dump:
-        cmd.append("--dump")
+        cmd += ["--dump", str(BUILD_DIR / "dump")]
 
     start = time.monotonic()
     proc = subprocess.run(

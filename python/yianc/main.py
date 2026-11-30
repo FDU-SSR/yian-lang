@@ -98,11 +98,12 @@ def parse_cli(argv: list[str] | None = None) -> argparse.Namespace:
     ))
     __register(parser.add_argument(
         "--dump",
-        action="store_true",
-        default=False,
+        type=str,
+        metavar="DIR",
+        default=None,
         help=(
             "Write intermediate dumps (tokens.txt/ast.txt/hir.txt/cfg.txt, plus "
-            "ir.ll when codegen runs) into build/. Default: off."
+            "ir.ll when codegen runs) into DIR. Default: off."
         ),
     ))
     __register(parser.add_argument(
@@ -482,6 +483,10 @@ def __requires_byte_pointer_metadata(analysis: AnalysisResult, std_root: Path) -
 def __run(argv: list[str] | None = None) -> int:
     args = parse_cli(argv)
 
+    if args.dump is not None and args.dump == "":
+        print("error: --dump DIR cannot be empty", file=sys.stderr)
+        return 1
+
     if args.frontend_json is not None:
         files = collect_an_files(args.paths)
         if args.frontend_json == "tokens":
@@ -542,23 +547,24 @@ def __run(argv: list[str] | None = None) -> int:
         require_entry=args.target != "none",
         entry_optional=False,
         recover=False,
-        capture_ast_dump=args.dump,
+        capture_ast_dump=args.dump is not None,
     )
-    if args.dump:
-        Path("build").mkdir(parents=True, exist_ok=True)
-        if analysis.tokens:
-            token_files = list(analysis.tokens)
-            token_lists = [list(analysis.tokens[path]) for path in token_files]
-            (Path("build") / "tokens.txt").write_text(
-                format_token_output(token_files, token_lists), encoding="utf-8"
-            )
-        if analysis.ast_dump is not None:
-            (Path("build") / "ast.txt").write_text(
-                analysis.ast_dump, encoding="utf-8",
-            )
     if not analysis.ok():
         print(analysis.formatted(), file=sys.stderr)
         return 1
+    dump_dir = Path(args.dump) if args.dump is not None else None
+    if dump_dir is not None:
+        dump_dir.mkdir(parents=True, exist_ok=True)
+        if analysis.tokens:
+            token_files = list(analysis.tokens)
+            token_lists = [list(analysis.tokens[path]) for path in token_files]
+            (dump_dir / "tokens.txt").write_text(
+                format_token_output(token_files, token_lists), encoding="utf-8"
+            )
+        if analysis.ast_dump is not None:
+            (dump_dir / "ast.txt").write_text(
+                analysis.ast_dump, encoding="utf-8",
+            )
     if (
         not args.raw_pointers
         and args.target != "none"
@@ -587,11 +593,11 @@ def __run(argv: list[str] | None = None) -> int:
     cfg_start = time.perf_counter() if args.profile else 0.0
     cfg_functions = __cfg(type_ctx, args.raw_pointers, generated_def_points)
     ch_main.debug(f"generated {len(cfg_functions)} CFG functions")
-    if args.dump:
-        (Path("build") / "hir.txt").write_text(
+    if dump_dir is not None:
+        (dump_dir / "hir.txt").write_text(
             format_hir_output(dict(analysis.units), generated_def_points, type_ctx), encoding="utf-8"
         )
-        (Path("build") / "cfg.txt").write_text(format_cfg_output(cfg_functions), encoding="utf-8")
+        (dump_dir / "cfg.txt").write_text(format_cfg_output(cfg_functions), encoding="utf-8")
     if args.profile:
         timings["cfg_codegen"] = time.perf_counter() - cfg_start
 
@@ -620,8 +626,8 @@ def __run(argv: list[str] | None = None) -> int:
         emit_start = time.perf_counter() if args.profile else 0.0
         emitter = Emitter()
 
-        if args.dump:
-            (Path("build") / "ir.ll").write_text(str(llvm_module), encoding="utf-8")
+        if dump_dir is not None:
+            (dump_dir / "ir.ll").write_text(str(llvm_module), encoding="utf-8")
 
         # Emit target output — all under build/ by default
         out_dir = output_path.parent

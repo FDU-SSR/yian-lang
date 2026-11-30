@@ -9,7 +9,6 @@ from yianc.codegen.session import CodegenSession;
 from yianc.codegen.cfg.model import CfgModule;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.error import CodegenError;
-from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.codegen.native import NativeDriver, DriverError;
 from yianc.roots import runtime_root;
 from yianc.telemetry.profile import ProfileKind;
@@ -116,7 +115,7 @@ impl BackendDriver {
             Option<CfgModule>.None, pass_options)
     }
 
-    fn cfg_ref() -> CfgModule& {
+    pub fn cfg() -> CfgModule& {
         match &self.cfg {
             Some(value) => value,
             None => @panic("E599: CFG is not available"),
@@ -126,11 +125,11 @@ impl BackendDriver {
     fn lower(trace: Option<CompilerTrace&>) -> Result<CfgModule&, CodegenError> {
         let cfg = self.session.prepare_cfg(self.output, self.symbols, self.pass_options, trace)?;
         self.cfg = Option<CfgModule>.Some(cfg);
-        Result<CfgModule&, CodegenError>.Ok(self.cfg_ref())
+        Result<CfgModule&, CodegenError>.Ok(self.cfg())
     }
 
     fn generate(trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-        let cfg = self.cfg_ref();
+        let cfg = self.cfg();
         self.session.generate_llvm(self.names, cfg, trace)
     }
 
@@ -138,8 +137,9 @@ impl BackendDriver {
         self.session.emit(target, trace)
     }
 
-    fn snapshot(trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
-        self.session.emit(OutputKind.Ll, trace)
+    // Serializes the generated module for an external observer without recording trace time.
+    pub fn snapshot() -> Result<Vec<u8>, CodegenError> {
+        self.session.emit(OutputKind.Ll, Option<CompilerTrace&>.None)
     }
 
     pub fn run() -> Result<(), BackendCompileError> {
@@ -157,23 +157,13 @@ impl BackendDriver {
         }
         match trace { Some(value) => value.start_pass("cfg_pipeline", "cfg", "HIR to CFG", ProfileKind.Stage), None => {}, };
         let lowered = self.lower(trace);
-        let cfg = match lowered {
-            Ok(value) => { match trace { Some(observer) => observer.finish("cfg_pipeline"), None => {}, }; value },
+        match lowered {
+            Ok(_) => { match trace { Some(observer) => observer.finish("cfg_pipeline"), None => {}, }; },
             Err(problem) => {
                 match trace { Some(observer) => observer.fail("cfg_pipeline"), None => {}, }
                 return Result<(), BackendCompileError>.Err(BackendCompileError.Codegen(problem));
             },
         };
-        if config.dump {
-            match trace { Some(value) => value.start_pass("io.dump", "io", "CFG dump", ProfileKind.Tool), None => {}, };
-            match cfg_dump(cfg) {
-                Ok(_) => match trace { Some(observer) => observer.finish("io.dump"), None => {}, },
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("io.dump"), None => {}, }
-                    return Result<(), BackendCompileError>.Err(BackendCompileError.Output(problem));
-                },
-            }
-        }
         match trace { Some(value) => value.start_pass("llvm_pipeline", "llvm", "LLVM lowering and emission", ProfileKind.Stage), None => {}, };
         if config.optimization == 0u8 { match trace { Some(value) => value.skip("llvm.optimize", "-O0 skips the LLVM IR optimization pipeline"), None => {}, } }
         if config.target == OutputKind.Ll {
@@ -181,7 +171,6 @@ impl BackendDriver {
                 match trace { Some(value) => value.skip(*pass_id, "target ll serializes IR without the native emission verification pipeline"), None => {}, }
             }
         } else {
-            if !config.dump { match trace { Some(value) => value.skip("llvm.serialize_ir", "LLVM IR serialization is only selected by target ll or --dump"), None => {}, } }
             if config.target != OutputKind.Bc { match trace { Some(value) => value.skip("llvm.serialize_bitcode", "bitcode serialization is only selected by target bc"), None => {}, } }
             if config.target != OutputKind.Exe { match trace { Some(value) => value.skip("llvm.emit_native", "selected target does not emit native object code"), None => {}, } }
         }
@@ -196,26 +185,6 @@ impl BackendDriver {
                 match trace { Some(observer) => observer.fail("llvm_pipeline"), None => {}, }
                 return Result<(), BackendCompileError>.Err(BackendCompileError.Codegen(problem));
             },
-        }
-        if config.dump {
-            let snapshot = self.snapshot(trace);
-            let ir = match snapshot {
-                Ok(value) => value,
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("llvm_pipeline"), None => {}, }
-                    return Result<(), BackendCompileError>.Err(BackendCompileError.Codegen(problem));
-                },
-            };
-            defer ir.drop();
-            match trace { Some(value) => value.start_pass("io.dump", "io", "LLVM IR dump", ProfileKind.Tool), None => {}, };
-            match ir_dump(&ir) {
-                Ok(_) => match trace { Some(observer) => observer.finish("io.dump"), None => {}, },
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("io.dump"), None => {}, }
-                    match trace { Some(observer) => observer.fail("llvm_pipeline"), None => {}, }
-                    return Result<(), BackendCompileError>.Err(BackendCompileError.Output(problem));
-                },
-            }
         }
         let emitted = self.emit(config.target, trace);
         let bytes = match emitted {

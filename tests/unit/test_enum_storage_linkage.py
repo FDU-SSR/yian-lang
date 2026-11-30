@@ -209,7 +209,7 @@ class NativeProbe(unittest.TestCase):
         if raw:
             arguments.append("--raw-pointers")
         if dump:
-            arguments.append("--dump")
+            arguments.extend(["--dump", str(output.parent / "build")])
         arguments.extend([str(ROOT / "lib" / "src"), str(source)])
         completed = subprocess.run(arguments, cwd=output.parent, env=self.environment, text=True,
                                    capture_output=True, check=False, timeout=600)

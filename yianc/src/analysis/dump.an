@@ -7,6 +7,7 @@ from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.diagnostics.output import OutputError;
+from yianc.dump import dump_path;
 from yianc.json_output import write_json;
 from json.write import Writer;
 from std.core.fmt import ToString;
@@ -83,7 +84,9 @@ impl HirVisitor for HirDump {
     }
 }
 
-pub fn hir_dump(hir: HirStore&, result: AnalysisOutput&) -> Result<(), OutputError> {
+pub fn hir_dump(hir: HirStore&, result: AnalysisOutput&, directory: str) -> Result<(), OutputError> {
+    let path = dump_path(directory, "hir.txt")?;
+    defer path.drop();
     let output = Writer.with_max_depth(512u64);
     defer output.drop();
     let visitor = HirDump(&output);
@@ -108,5 +111,5 @@ pub fn hir_dump(hir: HirStore&, result: AnalysisOutput&) -> Result<(), OutputErr
         output.end_object();
     }
     output.end_array();
-    write_json(&output, "build/hir.txt")
+    write_json(&output, path.as_str())
 }

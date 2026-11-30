@@ -78,7 +78,7 @@ yianc --check --compiler-root . tests/basic/array/access.an
 常用观察和配置入口：
 
 ```bash
-yianc --dump --compiler-root . tests/basic/array/access.an
+yianc --dump build --compiler-root . tests/basic/array/access.an
 yianc --log --log-spec "main=DEBUG" tests/basic/array/access.an
 yianc --profile --profile-output build/profile/compiler.json tests/basic/array/access.an
 ```

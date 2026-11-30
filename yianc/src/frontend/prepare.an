@@ -26,12 +26,6 @@ impl FrontendPhase {
     }
 }
 
-pub enum PreparationStage {
-    Lex,
-    Parse,
-    Desugar,
-}
-
 pub struct LexDiagnostic {
     pub code: DiagnosticCode,
     pub source: SourceSpan,

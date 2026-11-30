@@ -99,7 +99,7 @@ def __cases() -> list[Case]:
         Case("multiple-standalone-inputs", "cli", ("tests/basic/array/access.an", "tests/basic/literal/str.an"), ("--check",), expected_error="requires one .an file"),
         Case("default-roots", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False),
         Case("explicit-root-precedence", "cli", ("tests/basic/array/access.an",), ("--check",), environment=(("YIAN_LIB", "/nonexistent/library"), ("YIAN_ROOT", "/nonexistent/checkout"))),
-        Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump")),
+        Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump", "build")),
         Case("missing-package-entry", "cli", ("tests/basic/array/access.an",), ("--check",), package=True),
         Case("profile", "observability", ("tests/basic/array/access.an",), ("--check", "--profile"), observability="profile"),
         Case("log-file", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG", "--log-file", "requested.log"), observability="log"),
@@ -108,8 +108,8 @@ def __cases() -> list[Case]:
         Case("log-invalid-spec", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "OFF")),
         Case("log-empty-path", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-file", "")),
         Case("log-file-environment", "observability", ("tests/basic/array/access.an",), ("--check", "--log",), observability="log", environment=(("YIAN_LOG", "main=DEBUG"), ("YIAN_LOG_FILE", "requested.log"))),
-        Case("dump-none", "observability", ("tests/basic/array/access.an",), ("--check", "--dump"), observability="dump"),
-        Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump"), observability="dump"),
+        Case("dump-none", "observability", ("tests/basic/array/access.an",), ("--check", "--dump", "build"), observability="dump"),
+        Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump", "build"), observability="dump"),
         Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_LIB", ""), ("YIAN_ROOT", ""))),
         Case("library-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_LIB", str(__ROOT / "lib/src")), ("YIAN_ROOT", "/nonexistent"))),
         Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' is only allowed in the standard library", expected_error_code="E501", expected_error_count=1),
@@ -788,10 +788,7 @@ def oracle_passes(case: Case, record: dict[str, Json]) -> bool:
             if case.name == "dump-parse-failure":
                 return (
                     status != 0
-                    and dumps.get("tokens.txt") is True
-                    and dumps.get("ast.txt") is False
-                    and dumps.get("hir.txt") is False
-                    and dumps.get("cfg.txt") is False
+                    and all(value is False for value in dumps.values())
                     and observation.get("llvm_dump") is False
                 )
             if case.name == "dump-none":

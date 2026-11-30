@@ -1,46 +1,29 @@
 from yianc.common.names import NameInterner;
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, DiagnosticReporter, UserDiagnostic;
-from yianc.diagnostics.output import OutputError;
-from yianc.frontend.dump import StageDumps;
-from yianc.frontend.prepare import FrontendStageError, PreparationStage;
+from yianc.diagnostics.model import DiagnosticReporter;
+from yianc.frontend.prepare import FrontendStageError;
 from yianc.frontend.preparation import FrontendPreparation, PreparationObserver;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
+from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 
-pub enum FrontendError {
-    Stage { error: FrontendStageError },
-    Dump { error: OutputError },
+struct FrontendTrace {
+    trace: CompilerTrace&,
 }
 
-impl UserDiagnostic for FrontendError {
-    pub fn code() -> DiagnosticCode {
-        match self { Stage(error) => error.code(), Dump(error) => error.code(), }
+impl PreparationObserver for FrontendTrace {
+    pub fn begin(pass_id: str) {
+        self.trace.start_pass(pass_id, "preparation", pass_id, ProfileKind.Pass);
     }
-    pub fn location() -> DiagnosticLocation {
-        match self { Stage(error) => error.location(), Dump(error) => error.location(), }
-    }
-    pub fn message() -> String {
-        match self { Stage(error) => error.message(), Dump(error) => error.message(), }
-    }
-}
 
-impl Drop for FrontendError {
-    pub fn drop() {
-        match self { Stage(error) => error.drop(), Dump(error) => error.drop(), }
-    }
-}
-
-fn stage_complete(observer: PreparationObserver&, stage: PreparationStage, preparation: FrontendPreparation&) -> Result<(), FrontendError> {
-    match observer.stage_complete(stage, preparation) {
-        Ok(_) => Result<(), FrontendError>.Ok(()),
-        Err(error) => Result<(), FrontendError>.Err(FrontendError.Dump(error)),
+    pub fn finish(pass_id: str, success: bool) {
+        if success { self.trace.finish(pass_id); } else { self.trace.fail(pass_id); }
     }
 }
 
 // Each stage processes the entire frozen input set before the next stage starts.
-fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObserver&, names: NameInterner&) -> Result<(), FrontendError> {
+fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObserver&, names: NameInterner&) -> Result<(), FrontendStageError> {
     let index: u64 = 0;
     while index < preparation.source_count() {
         let unit = UnitId(index);
@@ -49,12 +32,11 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
         observer.finish("frontend.lex", match &result { Ok(_) => true, Err(_) => false });
         let prepared = match result {
             Ok(value) => value,
-            Err(error) => return Result<(), FrontendError>.Err(FrontendError.Stage(error)),
+            Err(error) => return Result<(), FrontendStageError>.Err(error),
         };
         preparation.accept(unit, prepared);
         index += 1;
     }
-    stage_complete(observer, PreparationStage.Lex, preparation)?;
 
     index = 0;
     while index < preparation.len() {
@@ -65,11 +47,10 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
         observer.finish("frontend.parse", match &result { Ok(_) => true, Err(_) => false });
         match preparation.finish_preparation(result, unit) {
             Ok(_) => {},
-            Err(error) => return Result<(), FrontendError>.Err(FrontendError.Stage(error)),
+            Err(error) => return Result<(), FrontendStageError>.Err(error),
         }
         index += 1;
     }
-    stage_complete(observer, PreparationStage.Parse, preparation)?;
 
     index = 0;
     while index < preparation.len() {
@@ -81,12 +62,11 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
         observer.finish("frontend.desugar", match &result { Ok(_) => true, Err(_) => false });
         match preparation.finish_preparation(result, unit) {
             Ok(_) => {},
-            Err(error) => return Result<(), FrontendError>.Err(FrontendError.Stage(error)),
+            Err(error) => return Result<(), FrontendStageError>.Err(error),
         }
         index += 1;
     }
-    stage_complete(observer, PreparationStage.Desugar, preparation)?;
-    Result<(), FrontendError>.Ok(())
+    Result<(), FrontendStageError>.Ok(())
 }
 
 pub struct FrontendDriver {
@@ -94,30 +74,29 @@ pub struct FrontendDriver {
     trace: CompilerTrace&,
     names: NameInterner&,
     reporter: DiagnosticReporter&,
-    dump: bool,
 }
 
 impl FrontendDriver {
-    static pub fn new(sources: SourceTable, dump: bool, trace: CompilerTrace&,
+    static pub fn new(sources: SourceTable, trace: CompilerTrace&,
         names: NameInterner&, reporter: DiagnosticReporter&) -> Self {
-        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, reporter, dump)
+        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, reporter)
     }
 
     // The completed table is the result; a failed run keeps the preparation for source_table() reporting.
-    pub fn run() -> Result<UnitTable, FrontendError> {
-        let dumps = StageDumps(self.dump, self.trace);
+    pub fn run() -> Result<UnitTable, FrontendStageError> {
+        let observer = FrontendTrace(self.trace);
         {
             let preparation = match &self.preparation {
                 Some(value) => value,
                 None => @panic("frontend preparation is not available"),
             };
-            prepare_session(preparation, &dumps, self.names)?;
+            prepare_session(preparation, &observer, self.names)?;
         }
         match self.preparation.take() {
             Some(value) => {
                 let units = value.finish();
                 value.drop();
-                Result<UnitTable, FrontendError>.Ok(units)
+                Result<UnitTable, FrontendStageError>.Ok(units)
             },
             None => @panic("prepared frontend preparation is not available"),
         }

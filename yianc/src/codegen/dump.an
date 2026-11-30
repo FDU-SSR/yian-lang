@@ -3,6 +3,7 @@ from yianc.codegen.cfg.model import CfgModule, SafetyStage, GuardKind, GuardSite
 from yianc.codegen.representation import PointerRepresentation;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.output import OutputError;
+from yianc.dump import dump_path;
 from yianc.json_output import write_json;
 from json.write import Writer;
 from std.core.convert import From;
@@ -38,7 +39,9 @@ fn guard_site_name(site: GuardSite) -> str {
     match site { Before => "before", AfterAllocation => "after-allocation", BeforeRelease => "before-release", AfterArgumentLoad => "after-argument-load" }
 }
 
-pub fn cfg_dump(module: CfgModule&) -> Result<(), OutputError> {
+pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), OutputError> {
+    let path = dump_path(directory, "cfg.txt")?;
+    defer path.drop();
     let output = Writer.with_max_depth(512u64);
     defer output.drop();
     output.begin_array();
@@ -253,17 +256,19 @@ pub fn cfg_dump(module: CfgModule&) -> Result<(), OutputError> {
         output.end_object();
     }
     output.end_array();
-    write_json(&output, "build/cfg.txt")
+    write_json(&output, path.as_str())
 }
 
-pub fn ir_dump(bytes: Vec<u8>&) -> Result<(), OutputError> {
-    match write("build/ir.ll", bytes.as_slice()) {
+pub fn ir_dump(bytes: Vec<u8>&, directory: str) -> Result<(), OutputError> {
+    let path = dump_path(directory, "ir.ll")?;
+    defer path.drop();
+    match write(path.as_str(), bytes.as_slice()) {
         Ok(_) => Result<(), OutputError>.Ok(()),
         Err(problem) => {
             let message = String.from(&problem.msg());
             problem.drop();
             Result<(), OutputError>.Err(OutputError(message, DiagnosticCode.OutputIo,
-                DiagnosticLocation.File(String.from(&"build/ir.ll"))))
+                DiagnosticLocation.File(String.from(&path.as_str()))))
         },
     }
 }

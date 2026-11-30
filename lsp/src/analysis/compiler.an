@@ -141,7 +141,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     defer { if !sources_moved { input_sources.drop(); } };
     let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let frontend = FrontendDriver.new(input_sources, false, &trace, &names, &reporter);
+    let frontend = FrontendDriver.new(input_sources, &trace, &names, &reporter);
     sources_moved = true;
     defer frontend.drop();
     let units = match frontend.run() {

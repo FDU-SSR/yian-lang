@@ -158,13 +158,13 @@ yianc --packages pkg.json <source.an|dir>...
 
 通常不直接使用，由 `anx build` / `anx check` 自动生成并传入。
 
-### 2.7 `--dump` — 写出中间产物
+### 2.7 `--dump DIR` — 写出中间产物
 
 ```bash
-yianc --dump tests/basic/array/assign.an
+yianc --dump build tests/basic/array/assign.an
 ```
 
-编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到 `build/`，运行代码生成时另写 `ir.ll`。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
+编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到 `DIR`，运行代码生成时另写 `ir.ll`。`tokens.txt` 和 `ast.txt` 在前端整体成功后写出，`hir.txt` 在中端成功后写出，`cfg.txt` 和 `ir.ll` 在后端成功后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从目标发布后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。`--dump` 的文件写入及仅为 dump 执行的 IR 序列化不产生独立的 profile pass。`--check --dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
 
 `cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
 
@@ -200,9 +200,9 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 区别仅是不构造后端、不生成产物。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
 位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；包模式使用根包声明的入口文件。入口缺失、`main` 泛型或返回类型不是 `void` 都会报错；Standalone 缺少 `main` 报 `E599`。
-`--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-O`、`--dump`、
+`--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-O`、`--dump DIR`、
 `--profile`、`--profile-output` 和日志选项；显式 `-t`、`-o`、`--link-lib`、`--link-search` 会报配置错误。
-`--dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
+`--dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
 
 ### 2.11 `--no-cfg-inline` 与 `--no-fat-check-elimination` — 关闭 CFG 优化
 
@@ -247,12 +247,12 @@ FFI 权限由包清单的 `ffi` 字段授予；Standalone 的虚拟单文件包 
 
 ### 2.14 前端观察
 
-`--dump` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`。
+`--dump DIR` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`。
 
 ## 3. 日志与调试输出
 
 Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-spec` / `--log-file` 配置规则和路径，缺少 `--log` 时显式传入它们会报错，中间产物的完整转储
-由 `--dump` 写出。`--token`、`--ast`、`--hir`、`--cfg`、`--emit-llvm` 不是命令行选项。
+由 `--dump DIR` 写出。`--token`、`--ast`、`--hir`、`--cfg`、`--emit-llvm` 不是命令行选项。
 
 ### 3.1 `--log-spec` — 配置日志级别
 

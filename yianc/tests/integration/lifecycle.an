@@ -145,7 +145,7 @@ fn trust() -> SourceTrust {
 }
 
 fn strict_lifecycle_units(names: NameInterner&, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> UnitTable {
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-lifecycle.an", "struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", names), false, trace, names, reporter);
+    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-lifecycle.an", "struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", names), trace, names, reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -198,7 +198,7 @@ fn strict_analysis_reports_first_error() {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
     let reporter = DiagnosticCounter(0);
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() {}\n", &names), false, &trace, &names, &reporter);
+    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() {}\n", &names), &trace, &names, &reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -251,7 +251,7 @@ fn unit_table_contract() {
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
     };
     let reporter = DiagnosticCounter(0);
-    let frontend = FrontendDriver.new(sources, false, &trace, &names, &reporter);
+    let frontend = FrontendDriver.new(sources, &trace, &names, &reporter);
     defer frontend.drop();
     let table = match frontend.run() {
         Ok(value) => value,

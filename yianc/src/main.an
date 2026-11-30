@@ -2,9 +2,11 @@ from yianc.analysis.dump import hir_dump;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
+from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.config import CompilerAction, parse_args;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
+from yianc.frontend.dump import dump_ast, dump_tokens;
 from yianc.frontend.source import SourceMap;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.preprocess.driver import Preprocessor;
@@ -52,7 +54,7 @@ fn main() {
 
     // Run the frontend
     trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
-    let frontend = FrontendDriver.new(sources, config.dump, &trace, &names, &reporter);
+    let frontend = FrontendDriver.new(sources, &trace, &names, &reporter);
     let units = match frontend.run() {
         Ok(value) => value,
         Err(problem) => {
@@ -62,6 +64,10 @@ fn main() {
         },
     };
     trace.finish("frontend");
+    if let Some(directory) = &config.dump {
+        if let Err(problem) = dump_tokens(&units, directory.as_str()) { report(&problem, &units); exit(EXIT_FAILURE); }
+        if let Err(problem) = dump_ast(&units, directory.as_str()) { report(&problem, &units); exit(EXIT_FAILURE); }
+    }
 
     // Shared semantic tables remain owned by the compiler entry point.
     let types = TypeSpace.new();
@@ -75,8 +81,7 @@ fn main() {
 
     // Run the middle-end
     trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
-    let middle = MiddleEndDriver.new(&units, &source_info, &names, &types, &symbols,
-        &codegen, config.raw_pointers, &trace, &reporter);
+    let middle = MiddleEndDriver.new(&units, &source_info, &names, &types, &symbols, &codegen, config.raw_pointers, &trace, &reporter);
     let output = match middle.run() {
         Ok(value) => value,
         Err(problem) => {
@@ -87,8 +92,8 @@ fn main() {
     };
     trace.finish("semantic_analysis");
 
-    if config.dump {
-        match hir_dump(output.hir(), &output) {
+    if let Some(directory) = &config.dump {
+        match hir_dump(output.hir(), &output, directory.as_str()) {
             Ok(_) => {},
             Err(problem) => {
                 report(&problem, &units);
@@ -107,6 +112,38 @@ fn main() {
         let backend = BackendDriver.new(&output, &units, &source_info, &names, &symbols,
             &types, &codegen, &config, Option<CompilerTrace&>.Some(&trace));
         let compile_result = backend.run();
+        match &compile_result {
+            Ok(_) => {
+                if let Some(directory) = &config.dump {
+                    match cfg_dump(backend.cfg(), directory.as_str()) {
+                        Ok(_) => {},
+                        Err(problem) => {
+                            trace.fail("compiler.total");
+                            report(&problem, &units);
+                            exit(EXIT_FAILURE);
+                        },
+                    }
+                    let ir = match backend.snapshot() {
+                        Ok(value) => value,
+                        Err(problem) => {
+                            trace.fail("compiler.total");
+                            report(&problem, &units);
+                            exit(EXIT_FAILURE);
+                        },
+                    };
+                    defer ir.drop();
+                    match ir_dump(&ir, directory.as_str()) {
+                        Ok(_) => {},
+                        Err(problem) => {
+                            trace.fail("compiler.total");
+                            report(&problem, &units);
+                            exit(EXIT_FAILURE);
+                        },
+                    }
+                }
+            },
+            Err(_) => {},
+        }
         trace.finish("compiler.total");
         match compile_result {
             Ok(_) => {},

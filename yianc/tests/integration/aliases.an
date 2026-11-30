@@ -61,7 +61,7 @@ impl Drop for AliasSymbols {
 }
 
 fn parse_units(source: str, path: str, names: NameInterner&, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> UnitTable {
-    let frontend = FrontendDriver.new(load_source(path, source, names), false, trace, names, reporter);
+    let frontend = FrontendDriver.new(load_source(path, source, names), trace, names, reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,

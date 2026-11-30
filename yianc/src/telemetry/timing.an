@@ -60,7 +60,7 @@ impl CompilerTiming {
             "cfg.insert_checks", "cfg.eliminate_checks", "cfg.verify",
             "llvm.lower", "llvm.verify_before_optimization", "llvm.optimize", "llvm.verify_after_optimization", "llvm.emit_native",
             "llvm.serialize_ir", "llvm.serialize_bitcode", "native.prepare", "native.runtime_compile", "native.runtime_archive",
-            "native.c_shim_compile", "native.link_flags", "native.link", "io.dump", "io.artifact_publish",
+            "native.c_shim_compile", "native.link_flags", "native.link", "io.artifact_publish",
         ];
         for pass_id in known {
             if !self.recorder.has_pass(*pass_id) { self.recorder.skip(*pass_id, "not reached before compilation stopped or not selected by target"); }

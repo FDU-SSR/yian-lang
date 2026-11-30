@@ -327,7 +327,7 @@ fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
 fn probe_units(names: NameInterner&, reporter: DiagnosticReporter&) -> UnitTable {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
-    let frontend = FrontendDriver.new(load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", names), false, &trace, names, reporter);
+    let frontend = FrontendDriver.new(load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", names), &trace, names, reporter);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,

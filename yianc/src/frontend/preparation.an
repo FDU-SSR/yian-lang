@@ -1,17 +1,15 @@
 from yianc.common.names import NameInterner;
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.output import OutputError;
-from yianc.frontend.prepare import FrontendPhase, PreparedFile, FrontendStageError, PreparationStage, prepare_file;
+from yianc.frontend.prepare import FrontendPhase, PreparedFile, FrontendStageError, prepare_file;
 from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from yianc.frontend.ast.arena import AstTree;
 from std.core.iter import Iterator, IntoIterator;
 
-// Observers borrow the partial preparation synchronously; preparation never retains them.
+// Observers receive stage boundaries synchronously; preparation never retains them.
 pub trait PreparationObserver {
     fn begin(pass_id: str) {}
     fn finish(pass_id: str, success: bool) {}
-    fn stage_complete(stage: PreparationStage, preparation: FrontendPreparation&) -> Result<(), OutputError>;
 }
 
 // This owner keeps every source and staged token/tree for one frontend run.
