@@ -1,0 +1,68 @@
+from yianc.package.model import PackageMap, PackageSpec;
+from yianc.package.provenance import SourceTrust;
+
+// SourceInfo owns the package graph and source trust for one compilation.
+// Callers receive borrowed queries and must not outlive this owner.
+pub struct SourceInfo {
+    packages: PackageMap,
+    trust: SourceTrust,
+}
+
+impl SourceInfo {
+    static pub fn new(packages: PackageMap, trust: SourceTrust) -> Self {
+        Self(packages, trust)
+    }
+
+    pub fn stdlib_root() -> str { self.trust.stdlib_root() }
+
+    pub fn is_stdlib(path: str) -> bool { self.trust.is_stdlib(path) }
+
+    pub fn allows_restricted(path: str) -> bool { self.trust.allows_restricted(path) }
+
+    // A source starts with the standard-library FFI flag; its owning package overrides it.
+    pub fn allows_ffi(path: str) -> bool {
+        let ffi = self.trust.is_stdlib(path);
+        match self.packages.package_of(path) {
+            Some(package) => ffi = package.allows_ffi,
+            None => {},
+        }
+        ffi
+    }
+
+    pub fn root_name() -> str { self.packages.root_name() }
+
+    pub fn standalone_entry() -> Option<str> { self.packages.standalone_entry() }
+
+    pub fn is_entry(path: str) -> bool { self.packages.is_entry(path) }
+
+    pub fn package(name: str) -> Option<PackageSpec&> { self.packages.find(name) }
+
+    pub fn owner(path: str) -> Option<PackageSpec&> { self.packages.package_of(path) }
+
+    pub fn imports_allowed(importer: str, target: str) -> bool {
+        self.packages.visible(self.packages.package_of(importer), target)
+    }
+
+    // The package map invariant guarantees that its root package exists.
+    pub fn root_package() -> PackageSpec& {
+        match self.packages.find(self.packages.root_name()) {
+            Some(value) => value,
+            None => @panic("source info root package is missing"),
+        }
+    }
+
+    pub fn package_count() -> u64 { self.packages.len() }
+
+    pub fn package_at(index: u64) -> Option<PackageSpec&> { self.packages.at(index) }
+
+    pub fn native_root_count() -> u64 { self.packages.native_root_count() }
+
+    pub fn native_root(index: u64) -> Option<str> { self.packages.native_root(index) }
+}
+
+impl Drop for SourceInfo {
+    pub fn drop() {
+        self.packages.drop();
+        self.trust.drop();
+    }
+}

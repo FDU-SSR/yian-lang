@@ -4,7 +4,7 @@ from yianc.common.names import NameInterner;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.space import TypeSpace;
 from yianc.frontend.unit import UnitTable;
-from yianc.package.model import PackageMap;
+from yianc.package.source_info import SourceInfo;
 from yianc.codegen.session import CodegenSession;
 from yianc.codegen.cfg.model import CfgModule;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
@@ -43,10 +43,6 @@ impl Drop for BackendCompileError {
 
 fn output_error(path: str, message: str) -> BackendCompileError {
     BackendCompileError.Output(OutputError(String.from(&message), DiagnosticCode.OutputIo, DiagnosticLocation.File(String.from(&path))))
-}
-
-pub enum BackendPhase {
-    Created, Lowered, Generated, Emitted, Failed,
 }
 
 fn fail_publish(trace: Option<CompilerTrace&>) {
@@ -97,20 +93,18 @@ pub struct BackendDriver {
     // The orchestrator owns these inputs for the driver's lifetime.
     output: AnalysisOutput&,
     units: UnitTable&,
-    packages: PackageMap&,
+    source_info: SourceInfo&,
     names: NameInterner&,
     symbols: SymbolSpace&,
     session: CodegenSession&,
     config: CompilerConfig&,
     trace: Option<CompilerTrace&>,
-    attempted: bool,
     cfg: Option<CfgModule>,
-    phase: BackendPhase,
     pass_options: CfgPassOptions,
 }
 
 impl BackendDriver {
-    static pub fn new(output: AnalysisOutput&, units: UnitTable&, packages: PackageMap&,
+    static pub fn new(output: AnalysisOutput&, units: UnitTable&, source_info: SourceInfo&,
         names: NameInterner&, symbols: SymbolSpace&, types: TypeSpace&, session: CodegenSession&,
         config: CompilerConfig&, trace: Option<CompilerTrace&>) -> Self {
         session.require_compatible(types, output.raw_pointers);
@@ -118,9 +112,8 @@ impl BackendDriver {
             @panic("inconsistent backend configuration");
         }
         let pass_options = CfgPassOptions(config.cfg_inline, config.fat_check_elimination);
-        Self(output, units, packages, names, symbols, session, config, trace, false,
-            Option<CfgModule>.None, BackendPhase.Created,
-            pass_options)
+        Self(output, units, source_info, names, symbols, session, config, trace,
+            Option<CfgModule>.None, pass_options)
     }
 
     fn cfg_ref() -> CfgModule& {
@@ -131,48 +124,25 @@ impl BackendDriver {
     }
 
     fn lower(trace: Option<CompilerTrace&>) -> Result<CfgModule&, CodegenError> {
-        if self.phase != BackendPhase.Created {
-            @panic("backend lowering has already started");
-        }
-        self.phase = BackendPhase.Failed;
         let cfg = self.session.prepare_cfg(self.output, self.symbols, self.pass_options, trace)?;
         self.cfg = Option<CfgModule>.Some(cfg);
-        self.phase = BackendPhase.Lowered;
         Result<CfgModule&, CodegenError>.Ok(self.cfg_ref())
     }
 
     fn generate(trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-        self.phase = BackendPhase.Failed;
         let cfg = self.cfg_ref();
-        self.session.generate_llvm(self.names, cfg, trace)?;
-        self.phase = BackendPhase.Generated;
-        Result<(), CodegenError>.Ok(())
+        self.session.generate_llvm(self.names, cfg, trace)
     }
 
     fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
-        if (self.phase != BackendPhase.Lowered && self.phase != BackendPhase.Generated) {
-            @panic("backend emission is not permitted in this state");
-        }
-        if self.phase == BackendPhase.Lowered { self.generate(trace)?; }
-        self.phase = BackendPhase.Failed;
-        let bytes = self.session.emit(target, trace)?;
-        self.phase = BackendPhase.Emitted;
-        Result<Vec<u8>, CodegenError>.Ok(bytes)
+        self.session.emit(target, trace)
     }
 
     fn snapshot(trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
-        if self.phase != BackendPhase.Lowered && self.phase != BackendPhase.Generated {
-            @panic("LLVM snapshot is unavailable in this state");
-        }
-        if self.phase == BackendPhase.Lowered { self.generate(trace)?; }
         self.session.emit(OutputKind.Ll, trace)
     }
 
     pub fn run() -> Result<(), BackendCompileError> {
-        if self.attempted {
-            @panic("backend driver cannot run twice");
-        }
-        self.attempted = true;
         let config = self.config;
         let trace = self.trace;
         for library in config.link_libraries {
@@ -219,6 +189,13 @@ impl BackendDriver {
             for pass_id in ["native.prepare", "native.runtime_compile", "native.runtime_archive", "native.c_shim_compile", "native.link_flags", "native.link"] {
                 match trace { Some(value) => value.skip(*pass_id, "selected target does not invoke native linking"), None => {}, }
             }
+        }
+        match self.generate(trace) {
+            Ok(_) => {},
+            Err(problem) => {
+                match trace { Some(observer) => observer.fail("llvm_pipeline"), None => {}, }
+                return Result<(), BackendCompileError>.Err(BackendCompileError.Codegen(problem));
+            },
         }
         if config.dump {
             let snapshot = self.snapshot(trace);
@@ -290,7 +267,7 @@ impl BackendDriver {
                 },
             };
             defer root.drop();
-            let driver = match NativeDriver.new(root.as_str(), self.packages) {
+            let driver = match NativeDriver.new(root.as_str(), self.source_info) {
                 Ok(value) => value,
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("native.prepare"), None => {}, }

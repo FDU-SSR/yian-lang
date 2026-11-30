@@ -7,7 +7,7 @@ from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceMap;
 from yianc.frontend.driver import FrontendDriver;
-from yianc.preprocess import load_packages, build_trust, collect_sources;
+from yianc.preprocess.driver import Preprocessor;
 from yianc.telemetry.log import LogLevel;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
@@ -41,13 +41,10 @@ fn main() {
     // Name interner is used to manage all immutable strings in the compiler
     let names = NameInterner.new();
 
+    // Run the preprocessor
     trace.start_pass("preprocessing", "main", "preprocessing", ProfileKind.Stage);
-    // Load the package graph when compiling a package.
-    let packages = load_packages(&config, &trace);
-    // Establish source roots used to classify trusted code.
-    let trust = build_trust(&trace, &packages);
-    // Collect and read source files into the source table.
-    let sources = collect_sources(&config, &packages, &trace, &names);
+    let preprocessor = Preprocessor.new(&config, &trace, &names);
+    let (source_info, sources) = preprocessor.run();
     trace.finish("preprocessing");
 
     // Report diagnostics to the user.
@@ -78,8 +75,8 @@ fn main() {
 
     // Run the middle-end
     trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
-    let middle = MiddleEndDriver.new(&units, &packages, &names, &types, &symbols,
-        &codegen, trust, config.raw_pointers, &trace, &reporter);
+    let middle = MiddleEndDriver.new(&units, &source_info, &names, &types, &symbols,
+        &codegen, config.raw_pointers, &trace, &reporter);
     let output = match middle.run() {
         Ok(value) => value,
         Err(problem) => {
@@ -107,7 +104,7 @@ fn main() {
         }
         trace.finish("compiler.total");
     } else {
-        let backend = BackendDriver.new(&output, &units, &packages, &names, &symbols,
+        let backend = BackendDriver.new(&output, &units, &source_info, &names, &symbols,
             &types, &codegen, &config, Option<CompilerTrace&>.Some(&trace));
         let compile_result = backend.run();
         trace.finish("compiler.total");

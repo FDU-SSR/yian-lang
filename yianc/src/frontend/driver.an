@@ -94,20 +94,17 @@ pub struct FrontendDriver {
     trace: CompilerTrace&,
     names: NameInterner&,
     reporter: DiagnosticReporter&,
-    attempted: bool,
     dump: bool,
 }
 
 impl FrontendDriver {
     static pub fn new(sources: SourceTable, dump: bool, trace: CompilerTrace&,
         names: NameInterner&, reporter: DiagnosticReporter&) -> Self {
-        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, reporter, false, dump)
+        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, reporter, dump)
     }
 
     // The completed table is the result; a failed run keeps the preparation for source_table() reporting.
     pub fn run() -> Result<UnitTable, FrontendError> {
-        if self.attempted { @panic("frontend driver has already run"); }
-        self.attempted = true;
         let dumps = StageDumps(self.dump, self.trace);
         {
             let preparation = match &self.preparation {

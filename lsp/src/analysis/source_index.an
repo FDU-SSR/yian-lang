@@ -14,7 +14,7 @@ from yianc.frontend.parse.items import parse_program;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.source import Position, SourceMap, Span;
 from yianc.frontend.unit import UnitTable;
-from yianc.package.model import PackageMap;
+from yianc.package.source_info import SourceInfo;
 from std.collections.hash_map import HashMap;
 from std.core.fs import canonicalize;
 from std.core.hash import Hash, Murmur3Hasher;
@@ -730,7 +730,7 @@ impl TryAstVisitor<String> for Binder {
 }
 
 impl SourceIndex {
-    static pub fn build(units: UnitTable&, packages: PackageMap&, names: NameInterner&,
+    static pub fn build(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
         stdlib: Vec<bool>&, std_root: str)
     -> Result<Self, String> {
         let index = Self(
@@ -751,10 +751,10 @@ impl SourceIndex {
         let completed = false;
         defer { if !completed { index.drop(); } };
 
-        if packages.standalone_entry().is_none() {
+        if source_info.standalone_entry().is_none() {
             let package_index = 0u64;
-            while package_index < packages.len() {
-                match packages.at(package_index) {
+            while package_index < source_info.package_count() {
+                match source_info.package_at(package_index) {
                     Some(spec) => index.package_roots.push((String.from(&spec.name.as_str()),
                         String.from(&spec.source_root.as_str()))),
                     None => {},

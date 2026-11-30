@@ -25,25 +25,23 @@ from yianc.analysis.passes.address_storage import normalize_address_storage;
 from yianc.analysis.passes.finalize_hir_types import finalize_hir_types;
 from yianc.diagnostics.model import AnalysisError, AnalysisStage, DiagnosticReporter;
 from yianc.frontend.unit import UnitTable;
-from yianc.package.model import PackageMap;
-from yianc.package.provenance import SourceTrust;
+from yianc.package.source_info import SourceInfo;
 from yianc.types.space import TypeSpace;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.iter import Iterator, IntoIterator;
 
-// The caller keeps the shared tables, package map, size provider, trace and reporter alive
-// during analysis. The driver owns source trust, permissions and the analysis registries.
+// The caller keeps the shared tables, source info, size provider, trace and reporter alive
+// during analysis. The driver owns permissions and the analysis registries.
 pub struct MiddleEndDriver {
     units: UnitTable&,
-    packages: PackageMap&,
+    source_info: SourceInfo&,
     names: NameInterner&,
     types: TypeSpace&,
     symbols: SymbolSpace&,
     sizes: TypeSizeProvider&,
     hir: Option<HirStore>,
-    trust: SourceTrust,
     raw_pointers: bool,
     pub permissions: Vec<SourcePermissions>,
     definitions: DefinitionRegistry,
@@ -51,7 +49,6 @@ pub struct MiddleEndDriver {
     impls: ImplRegistry,
     trace: CompilerTrace&,
     reporter: DiagnosticReporter&,
-    attempted: bool,
 }
 
 fn start_stage(trace: CompilerTrace&, pass_id: str, stage: AnalysisStage) {
@@ -69,12 +66,12 @@ fn at_stage(result: Result<(), AnalysisError>, pass_id: str, stage: AnalysisStag
 }
 
 impl MiddleEndDriver {
-    static pub fn new(units: UnitTable&, packages: PackageMap&, names: NameInterner&,
-        types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&, trust: SourceTrust,
+    static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
+        types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&,
         raw_pointers: bool, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> Self {
-        Self(units, packages, names, types, symbols, sizes, Option<HirStore>.Some(HirStore.new()), trust, raw_pointers,
+        Self(units, source_info, names, types, symbols, sizes, Option<HirStore>.Some(HirStore.new()), raw_pointers,
             Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
-            ImplRegistry.new(), trace, reporter, false)
+            ImplRegistry.new(), trace, reporter)
     }
 
     fn hir_store() -> HirStore& {
@@ -90,13 +87,9 @@ impl MiddleEndDriver {
         while index < count {
             let unit = UnitId(index);
             let canonical = self.units.file(unit).path();
-            let stdlib = self.trust.is_stdlib(canonical);
-            let restricted = self.trust.allows_restricted(canonical);
-            let ffi = stdlib;
-            match self.packages.package_of(canonical) {
-                Some(package) => ffi = package.allows_ffi,
-                None => {},
-            }
+            let stdlib = self.source_info.is_stdlib(canonical);
+            let restricted = self.source_info.allows_restricted(canonical);
+            let ffi = self.source_info.allows_ffi(canonical);
             self.permissions.push(SourcePermissions(stdlib, restricted, ffi));
             index += 1;
         }
@@ -104,10 +97,6 @@ impl MiddleEndDriver {
 
     // The pass sequence is the middle-end contract; the first error terminates it.
     pub fn run() -> Result<AnalysisOutput, AnalysisError> {
-        if self.attempted {
-            @panic("analysis session cannot be analyzed twice");
-        }
-        self.attempted = true;
         let trace = self.trace;
         let reporter = self.reporter;
 
@@ -117,8 +106,8 @@ impl MiddleEndDriver {
         start_stage(trace, "analysis.restricted", AnalysisStage.Restricted);
         at_stage(check_restricted(self.units, &self.permissions), "analysis.restricted", AnalysisStage.Restricted, trace)?;
         start_stage(trace, "analysis.context", AnalysisStage.Resolve);
-        let context_result = ResolutionContext.new(self.units, self.packages, self.names, self.types,
-            self.symbols, self.hir_store(), self.trust.stdlib_root(), &self.permissions, &self.definitions,
+        let context_result = ResolutionContext.new(self.units, self.source_info, self.names, self.types,
+            self.symbols, self.hir_store(), &self.permissions, &self.definitions,
             &self.worklist, &self.impls, self.raw_pointers, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));
         match &context_result {
@@ -213,7 +202,6 @@ impl MiddleEndDriver {
 impl Drop for MiddleEndDriver {
     pub fn drop() {
         self.permissions.drop();
-        self.trust.drop();
         self.worklist.drop();
         self.definitions.drop();
         self.impls.drop();

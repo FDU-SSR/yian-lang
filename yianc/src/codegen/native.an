@@ -1,4 +1,4 @@
-from yianc.package.model import PackageMap;
+from yianc.package.source_info import SourceInfo;
 from yianc.package.provenance import within;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
@@ -276,7 +276,7 @@ fn is_regular_archive(path: str) -> bool {
 pub struct NativeDriver {
     root: PathBuf,
     compiler: String,
-    packages: PackageMap&,
+    source_info: SourceInfo&,
 }
 
 pub struct Artifact {
@@ -315,7 +315,7 @@ fn select_compiler() -> Result<String, DriverError> {
 }
 
 impl NativeDriver {
-    static pub fn new(checkout: str, packages: PackageMap&) -> Result<Self, DriverError> {
+    static pub fn new(checkout: str, source_info: SourceInfo&) -> Result<Self, DriverError> {
         let root = match canonicalize(checkout) {
             Ok(value) => value,
             Err(problem) => return Result<Self, DriverError>.Err(io_error("runtime", problem)),
@@ -324,7 +324,7 @@ impl NativeDriver {
         defer { if !accepted { root.drop(); } };
         let compiler = select_compiler()?;
         accepted = true;
-        let driver = Self(root, compiler, packages);
+        let driver = Self(root, compiler, source_info);
         let ready = false;
         defer { if !ready { driver.drop(); } };
         driver.validate_compiler()?;
@@ -344,7 +344,7 @@ impl NativeDriver {
             c_sources=Vec<NativeCSource>.new(), archives=Vec<String>.new());
         let accepted = false;
         defer { if !accepted { inputs.drop(); } };
-        let map = self.packages;
+        let map = self.source_info;
         let pending = Vec<str>.new();
         defer pending.drop();
         let seen = HashSet<str>.new();
@@ -361,7 +361,7 @@ impl NativeDriver {
         while !pending.is_empty() {
             let name = *pending.pop().unwrap();
             if !seen.insert(name) { continue; }
-            let package = match map.find(name) {
+            let package = match map.package(name) {
                 Some(value) => value,
                 None => return Result<NativeInputs, DriverError>.Err(
                     DriverError.message("packages", "native dependency has no package record")),

@@ -41,16 +41,16 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
         path.push(ctx.stdlib_root);
         start = 1;
     } else {
-        let packages = ctx.packages;
-        if packages.standalone_entry().is_some() {
+        let info = ctx.source_info;
+        if info.standalone_entry().is_some() {
             return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import"));
         }
-        let spec = match packages.find(first) {
+        let spec = match info.package(first) {
             Some(value) => value,
             None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
         };
 
-        if !packages.visible(packages.package_of(source.path()), first) {
+        if !info.imports_allowed(source.path(), first) {
             return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
         }
 
@@ -79,7 +79,7 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
     };
     defer canonical.drop();
 
-    if ctx.packages.is_entry(canonical.as_str()) {
+    if ctx.source_info.is_entry(canonical.as_str()) {
         return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
     }
 

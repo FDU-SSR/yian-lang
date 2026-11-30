@@ -11,8 +11,7 @@ from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from lsp.analysis.inputs import SourceDocument;
 from yianc.input_error import InputError;
-from yianc.package.model import PackageMap;
-from yianc.package.provenance import SourceTrust;
+from yianc.package.source_info import SourceInfo;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from std.core.convert import From;
 from std.core.fs import resolve;
@@ -22,7 +21,7 @@ from std.core.iter import Iterator, IntoIterator;
 // it before the symbol, unit and type tables.
 pub struct CompilerAnalysis {
     pub units: UnitTable,
-    pub packages: PackageMap,
+    pub source_info: SourceInfo,
     pub names: NameInterner,
     pub symbols: SymbolSpace,
     pub stdlib: Vec<bool>,
@@ -57,7 +56,7 @@ impl Drop for CompilerAnalysis {
         self.units.drop();
         self.names.drop();
         self.stdlib.drop();
-        self.packages.drop();
+        self.source_info.drop();
         self.types.drop();
         del self.types;
     }
@@ -100,16 +99,13 @@ impl DiagnosticReporter for LspReporter {
 }
 
 // Convert all diagnostics while the source table is still owned by the compiler.
-pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: PackageMap,
+pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     raw_pointers: bool) -> Result<CompilerAnalysis, CompilerFailure> {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
-    let trust_transferred = false;
-    defer {
-        if !trust_transferred { trust.drop(); }
-    };
+    let source_info_transferred = false;
+    defer { if !source_info_transferred { source_info.drop(); } };
     let analysis_transferred = false;
-    defer { if !analysis_transferred { packages.drop(); } };
     let names = NameInterner.new();
     defer { if !analysis_transferred { names.drop(); } };
     let files = Vec<SourceFile>.new();
@@ -173,9 +169,8 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Pa
     let codegen_live = true;
     defer { if codegen_live { codegen.drop(); } };
 
-    let middle = MiddleEndDriver.new(&units, &packages, &names, &*types, &symbols,
-        &codegen, trust, raw_pointers, &trace, &reporter);
-    trust_transferred = true;
+    let middle = MiddleEndDriver.new(&units, &source_info, &names, &*types, &symbols,
+        &codegen, raw_pointers, &trace, &reporter);
     let middle_live = true;
     defer { if middle_live { middle.drop(); } };
     let result = match middle.run() {
@@ -198,8 +193,9 @@ pub fn analyze(documents: Vec<SourceDocument>&, trust: SourceTrust, packages: Pa
     // Release the codegen session before transferring the type table.
     codegen.drop();
     codegen_live = false;
-    let analysis = CompilerAnalysis(units, packages, names, symbols, stdlib, result,
+    let analysis = CompilerAnalysis(units, source_info, names, symbols, stdlib, result,
         Option<Vec<LspDiagnostic>>.Some(reporter.warnings), types);
+    source_info_transferred = true;
     analysis_transferred = true;
     Result<CompilerAnalysis, CompilerFailure>.Ok(analysis)
 }

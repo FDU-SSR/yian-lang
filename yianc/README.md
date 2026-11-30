@@ -35,7 +35,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 |------|------|
 | `src/main.an` | 程序入口、阶段组合和顶层错误出口 |
 | `src/config.an` | 命令行解析与编译器配置 |
-| `src/preprocess.an`、`src/input_error.an` | 包图加载、源码根/信任准备、源码收集和输入诊断 |
+| `src/preprocess/driver.an`、`src/input_error.an` | 输入预处理驱动（包图、源码根/信任、源码收集）与共享输入诊断 |
 | `src/frontend/driver.an`、`src/analysis/driver.an`、`src/codegen/driver.an` | 各阶段的组合入口：pass 顺序、CFG/LLVM 与发布 |
 | `src/frontend/` | 源码/单元表、词法、语法、AST、去糖、遍历和前端转储 |
 | `src/types/` | 共享类型模型、结构驻留存储、替换、常量表达式、显示/属性查询和目标尺寸服务接口 |
@@ -45,7 +45,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 | `src/host.an`、`src/roots.an` | 主机/安装资源定位、标准库源码根与运行时资源根 |
 | `src/common/` | 会话内 ID、源码位置、名字驻留、共享整数值和共享遍历控制 |
 | `src/diagnostics/` | 诊断模型、渲染和 stderr 输出 |
-| `src/package/` | 包图校验与源码来源信任 |
+| `src/package/` | 包图校验、源码来源信任与 `SourceInfo` 输入聚合 |
 | `native/` | LLVM C shim 与 Unicode 字符表 |
 | `tests/` | 单元、集成测试与期望输出 |
 | `docs/dev/` | 编译器实现文档（01–21 章） |

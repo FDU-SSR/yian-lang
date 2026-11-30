@@ -1,0 +1,189 @@
+from yianc.common.names import NameInterner;
+from yianc.config import CompilerConfig;
+from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
+from yianc.diagnostics.report import report;
+from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths, collect_standalone_std_sources;
+from yianc.host import associated_root;
+from yianc.input_error import InputError;
+from yianc.package.model import PackageMap;
+from yianc.package.provenance import SourceTrust, normalize_path;
+from yianc.package.source_info import SourceInfo;
+from yianc.roots import standalone_std_root;
+from yianc.telemetry.profile import ProfileKind;
+from yianc.telemetry.trace import CompilerTrace;
+from std.core.convert import From;
+from std.core.fs import try_exists, metadata;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.path import Path;
+
+const EXIT_FAILURE: i32 = 1;
+
+fn start_profile(trace: CompilerTrace&, pass_id: str) {
+    trace.start_pass(pass_id, "input", pass_id, ProfileKind.Pass);
+}
+
+fn finish_profile(trace: CompilerTrace&, pass_id: str, success: bool) {
+    if success { trace.finish(pass_id); } else { trace.fail(pass_id); }
+}
+
+// Input failures are terminal: report with an empty source table and exit without returning.
+fn exit_with_error(trace: CompilerTrace&, error: InputError) -> ! {
+    trace.fail("preprocessing");
+    let empty = SourceTable.new();
+    report(&error, &empty);
+    exit(EXIT_FAILURE);
+}
+
+fn release_paths(paths: Vec<String>&) {
+    for path in *paths { path.drop(); }
+    paths.drop();
+}
+
+pub struct Preprocessor {
+    config: CompilerConfig&,
+    trace: CompilerTrace&,
+    names: NameInterner&,
+}
+
+impl Preprocessor {
+    static pub fn new(config: CompilerConfig&, trace: CompilerTrace&, names: NameInterner&) -> Self {
+        Self(config, trace, names)
+    }
+
+    // Input preparation is one ordered pass; errors terminate the process inside this driver.
+    pub fn run() -> (SourceInfo, SourceTable) {
+        let packages = self.load_packages();
+        let trust = self.build_trust(&packages);
+        let sources = self.collect_sources(&packages);
+        (SourceInfo.new(packages, trust), sources)
+    }
+
+    fn load_packages() -> PackageMap {
+        let config = self.config;
+        let trace = self.trace;
+        match &config.packages {
+            Some(path) => {
+                start_profile(trace, "input.package_map");
+                match PackageMap.load(path.as_str()) {
+                    Ok(value) => { finish_profile(trace, "input.package_map", true); value },
+                    Err(problem) => {
+                        finish_profile(trace, "input.package_map", false);
+                        exit_with_error(trace, problem)
+                    },
+                }
+            },
+            None => {
+                let path = config.inputs[0].as_str();
+                let info = match metadata(path) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        defer problem.drop();
+                        exit_with_error(trace, InputError(DiagnosticCode.Source,
+                            DiagnosticLocation.File(String.from(&path)), String.from(&problem.msg())))
+                    },
+                };
+                if !info.is_file() || !path.ends_with(".an") {
+                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(&path)),
+                        String.from(&"standalone input must be an .an file")));
+                }
+                let entry = match normalize_path(path) {
+                    Ok(value) => value,
+                    Err(problem) => exit_with_error(trace, problem),
+                };
+                start_profile(trace, "input.source_roots");
+                let root = match standalone_std_root(config) {
+                    Ok(value) => value,
+                    Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
+                };
+                let root_info = match metadata(root.as_str()) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        defer problem.drop();
+                        finish_profile(trace, "input.source_roots", false);
+                        exit_with_error(trace, InputError(DiagnosticCode.Source,
+                            DiagnosticLocation.File(String.from(&root.as_str())), String.from(&problem.msg())))
+                    },
+                };
+                if !root_info.is_dir() {
+                    finish_profile(trace, "input.source_roots", false);
+                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(&root.as_str())),
+                        String.from(&"standard library root is not a directory")));
+                }
+                finish_profile(trace, "input.source_roots", true);
+                start_profile(trace, "input.package_map");
+                let map = PackageMap.standalone(entry, root);
+                finish_profile(trace, "input.package_map", true);
+                map
+            },
+        }
+    }
+
+    fn build_trust(packages: PackageMap&) -> SourceTrust {
+        let trace = self.trace;
+        if packages.standalone_entry().is_none() {
+            start_profile(trace, "input.source_roots");
+            finish_profile(trace, "input.source_roots", true);
+        }
+        let trust = match SourceTrust.new(packages.find("std").unwrap().source_root.as_str()) {
+            Ok(value) => value,
+            Err(problem) => exit_with_error(trace, problem),
+        };
+        let harness_checkout = match associated_root() {
+            Ok(value) => value,
+            Err(problem) => exit_with_error(trace, problem),
+        };
+        for harness in ["tests/basic/std", "tests/safety/std"] {
+            let root = Path.new(harness_checkout.as_str()).join(*harness);
+            match try_exists(root.as_str()) {
+                Ok(exists) => if exists {
+                    match trust.add_test_root(root.as_str()) {
+                        Ok(_) => {},
+                        Err(problem) => exit_with_error(trace, problem),
+                    }
+                },
+                Err(problem) => exit_with_error(trace, InputError(DiagnosticCode.Source,
+                    DiagnosticLocation.File(String.from(&root.as_str())), String.from(&problem.msg()))),
+            }
+        }
+        trust
+    }
+
+    fn collect_sources(packages: PackageMap&) -> SourceTable {
+        let config = self.config;
+        let trace = self.trace;
+        let names = self.names;
+        start_profile(trace, "input.collect_sources");
+        let paths_result = match packages.standalone_entry() {
+            Some(entry) => match collect_standalone_std_sources(packages.find("std").unwrap().source_root.as_str()) {
+                Ok(std_paths) => {
+                    let ordered = Vec<String>.new();
+                    ordered.push(String.from(&entry));
+                    let index = 0u64;
+                    while index < std_paths.len() {
+                        ordered.push(std_paths[index]);
+                        index += 1u64;
+                    }
+                    std_paths.drop();
+                    Result<Vec<String>, SourceCollectionError>.Ok(ordered)
+                },
+                Err(error) => Result<Vec<String>, SourceCollectionError>.Err(error),
+            },
+            None => collect_source_paths(&config.inputs),
+        };
+        finish_profile(trace, "input.collect_sources", match &paths_result { Ok(_) => true, Err(_) => false });
+        let paths = match paths_result {
+            Ok(value) => value,
+            Err(error) => exit_with_error(trace, InputError(DiagnosticCode.Source,
+                DiagnosticLocation.File(String.from(&error.path.as_str())), String.from(&error.error.msg()))),
+        };
+        defer release_paths(&paths);
+        start_profile(trace, "input.read_sources");
+        let read_result = SourceTable.from_paths(&paths, names);
+        finish_profile(trace, "input.read_sources", match &read_result { Ok(_) => true, Err(_) => false });
+        match read_result {
+            Ok(value) => value,
+            Err(error) => exit_with_error(trace, InputError(DiagnosticCode.Source,
+                DiagnosticLocation.File(String.from(&error.path.as_str())), String.from(&error.error.msg()))),
+        }
+    }
+}

@@ -25,6 +25,7 @@ from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import SourceFile, Position, SourceTable, Span;
 from yianc.package.model import PackageMap;
+from yianc.package.source_info import SourceInfo;
 from std.core.path import PathBuf;
 from yianc.package.provenance import SourceTrust;
 from llvm.object import Module;
@@ -343,9 +344,10 @@ fn analyze_probe(units: UnitTable&, types: TypeSpace&, names: NameInterner&,
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let driver = MiddleEndDriver.new(units, &packages, names, types, symbols,
-        &codegen, source_trust, false, &trace, reporter);
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let driver = MiddleEndDriver.new(units, &source_info, names, types, symbols,
+        &codegen, false, &trace, reporter);
     let analysis = driver.run();
     driver.drop();
     match analysis {

@@ -14,7 +14,7 @@ from yianc.types.layout import TypeSizeProvider;
 from yianc.frontend.unit import UnitTable;
 from yianc.frontend.ast.node import Item;
 from yianc.frontend.source import Span;
-from yianc.package.model import PackageMap;
+from yianc.package.source_info import SourceInfo;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, DiagnosticReporter, Severity;
 from yianc.analysis.session.output import AnalysisWarning;
 from std.core.convert import From;
@@ -42,7 +42,7 @@ pub struct Declaration {
 // The context borrows shared compilation tables and driver-owned semantic registries.
 pub struct ResolutionContext {
     pub units: UnitTable&,
-    pub packages: PackageMap&,
+    pub source_info: SourceInfo&,
     pub names: NameInterner&,
     pub types: TypeSpace&,
     pub symbols: SymbolSpace&,
@@ -65,12 +65,13 @@ pub struct ResolutionContext {
 }
 
 impl ResolutionContext {
-    static pub fn new(units: UnitTable&, packages: PackageMap&, names: NameInterner&,
-        types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&, stdlib_root: str,
+    static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
+        types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&,
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,
         sizes: TypeSizeProvider&, reporter: Option<DiagnosticReporter&>) -> Result<Self, AnalysisError> {
         let evaluator = ConstantEvaluator.new(types, hir, sizes);
+        let stdlib_root = source_info.stdlib_root();
         let scopes = Vec<ScopeId>.new();
         let accepted = false;
         defer {
@@ -88,7 +89,7 @@ impl ResolutionContext {
         }
 
         accepted = true;
-        Result<Self, AnalysisError>.Ok(Self(units, packages, names, types, symbols, hir,
+        Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
             stdlib_root, permissions, definitions, worklist, impls, raw_pointers, scopes,
             Arena<Declaration>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
             HashMap<DefId, Vec<SymbolId>>.new(), evaluator, Vec<SymbolId>.new(),

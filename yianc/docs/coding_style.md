@@ -15,9 +15,10 @@
 | `telemetry/`   | 日志、计时与 profile 记录                             |
 | `common/`      | 编译内 ID、源码位置、名字驻留与共享整数值等不依赖分析或 codegen 的基础类型 |
 | `diagnostics/` | 诊断模型、渲染和 stderr 输出                          |
-| `package/`     | 包图校验与来源信任，不依赖 AST 或 HIR                 |
+| `package/`     | 包图校验、来源信任与 `SourceInfo` 输入聚合，不依赖 AST 或 HIR |
 | `host.an`、`roots.an` | 主机资源定位、标准库源码根与运行时资源根       |
-| `preprocess.an`、`input_error.an` | 输入加载/收集与共享输入诊断            |
+| `preprocess/` | 输入预处理阶段驱动（包图、源码根/信任、源码收集） |
+| `input_error.an` | 共享输入诊断 |
 
 依赖方向从底层到上层：
 
@@ -27,7 +28,7 @@ host/roots、telemetry、diagnostics 与 package 可被需要它的阶段使用
 ```
 
 `common` 不依赖 `analysis`，`types` 不依赖 `analysis` 或 `codegen`，`package/` 不依赖 AST/HIR，诊断模型不依赖渲染。
-每个阶段的 `driver.an` 是阶段组合根，阶段内部模块不导入它；`main.an` 是唯一组合三个阶段驱动的入口。
+每个阶段的 `driver.an` 是阶段组合根，阶段内部模块不导入它；`main.an` 是唯一组合各阶段驱动的入口。
 新增模块先确定它属于哪个阶段；不要为了复用把阶段专属类型放进 `common`。
 
 同一目录按编译阶段和概念分组，例如 `analysis/lowering/` 按表达式类别拆分。导入通常先列 `yianc.*`，再列 `std.*` 和 bootstrap 包，同一文件内保持一致。

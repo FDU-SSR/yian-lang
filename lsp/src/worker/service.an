@@ -26,6 +26,7 @@ from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.frontend.source import Position as SourcePosition, Span, collect_sources, collect_standalone_std_sources;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust;
+from yianc.package.source_info import SourceInfo;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
 
 struct OpenInput {
@@ -1525,8 +1526,9 @@ impl WorkerState {
                                             "could not classify standard-library sources"));
                                     },
                                 };
+                                let source_info = SourceInfo.new(*package_map.unwrap(), trust);
                                 match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
-                                    &primary_documents, trust, *package_map.unwrap(), self.raw_pointers, self.std_root.as_str()) {
+                                    &primary_documents, source_info, self.raw_pointers, self.std_root.as_str()) {
                                     Ok(value) => value,
                                     Err(message) => { configuration_identity.drop(); return Result<Value, String>.Err(message); },
                                 }
@@ -1684,8 +1686,9 @@ impl WorkerState {
                     },
                 };
                 let packages = PackageMap.standalone(entry, PathBuf.from(self.std_root.as_str()));
+                let source_info = SourceInfo.new(packages, trust);
                 match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
-                    &documents, trust, packages, self.raw_pointers,
+                    &documents, source_info, self.raw_pointers,
                     self.std_root.as_str()) {
                     Ok(value) => value,
                     Err(message) => { identity.drop(); unit_key.drop(); return Result<Value, String>.Err(message); },

@@ -11,9 +11,7 @@ from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from json.write import Writer;
 from json.parse import parse;
-from std.core.env import args;
 from std.core.ops import Index;
-from std.core.process import Command, ExitStatus;
 from yianc.types.space import TypeSpace;
 from yianc.common.names import NameInterner;
 from yianc.analysis.symbol.scope import SymbolSpace;
@@ -23,6 +21,7 @@ from yianc.analysis.driver import MiddleEndDriver;
 from yianc.codegen.session import CodegenSession;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.provenance import SourceTrust;
+from yianc.package.source_info import SourceInfo;
 from yianc.package.model import PackageMap;
 from std.core.path import PathBuf;
 
@@ -171,9 +170,10 @@ fn check_strict_lifecycle(raw: bool) {
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let driver = MiddleEndDriver.new(&units, &packages, &names, &types,
-        &symbols, &codegen, source_trust, raw, &trace, &reporter);
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let driver = MiddleEndDriver.new(&units, &source_info, &names, &types,
+        &symbols, &codegen, raw, &trace, &reporter);
     let analysis = driver.run();
     driver.drop();
     let output = match analysis {
@@ -187,70 +187,9 @@ fn check_strict_lifecycle(raw: bool) {
     assert units.len() == 1u64: "the caller keeps its prepared unit alive after analysis";
 }
 
-// The second analysis violates the driver attempt guard; the caller isolates the panic.
-fn repeat_analysis(raw: bool) {
-    let names = NameInterner.new();
-    defer names.drop();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
-    let reporter = DiagnosticCounter(0);
-    let units = strict_lifecycle_units(&names, &trace, &reporter);
-    defer units.drop();
-    let types = TypeSpace.new();
-    defer types.drop();
-    let symbols = SymbolSpace.new();
-    defer symbols.drop();
-    let codegen = CodegenSession.new(&types, raw, 0u8, &trace);
-    defer codegen.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let driver = MiddleEndDriver.new(&units, &packages, &names, &types,
-        &symbols, &codegen, source_trust, raw, &trace, &reporter);
-    defer driver.drop();
-    let output = match driver.run() {
-        Ok(value) => value,
-        Err(_) => @panic("strict analysis failed"),
-    };
-    output.drop();
-    match driver.run() {
-        Ok(again) => @panic("strict session accepted a second analysis"),
-        Err(_) => @panic("a repeated analysis returned a value error"),
-    }
-}
-
-// Run one selectable negative branch in a child process so the invariant panic
-// stays outside this process while its raw stderr and status are asserted.
-fn assert_child_panic(flag: str, expected: str) {
-    let arguments = args();
-    let program = String.from(&arguments[0].as_str());
-    defer program.drop();
-    let command = Command.new(program.as_str());
-    defer command.drop();
-    command.arg(flag);
-    let output = match command.output() {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not start the isolation child"); },
-    };
-    defer output.drop();
-    match output.status {
-        ExitStatus.Exited(code) => assert code == 1i32: "an internal invariant exits with status 1",
-        ExitStatus.Signaled(_) => @panic("an internal invariant was reported as a signal"),
-    };
-    let text = match str.from_slice(output.stderr.as_slice()) {
-        Some(value) => value,
-        None => @panic("isolation child stderr is not UTF-8"),
-    };
-    assert text.contains("yian: panic: "): "an internal invariant reports the panic prefix";
-    assert text.contains(expected): "an internal invariant reports its reason";
-    for argument in arguments { argument.drop(); }
-    arguments.drop();
-}
-
 fn strict_analysis_lifecycle() {
     check_strict_lifecycle(false);
     check_strict_lifecycle(true);
-    assert_child_panic("--repeat-analysis", "analysis session cannot be analyzed twice");
 }
 
 fn strict_analysis_reports_first_error() {
@@ -274,9 +213,10 @@ fn strict_analysis_reports_first_error() {
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let driver = MiddleEndDriver.new(&units, &packages, &names, &types,
-        &symbols, &codegen, source_trust, false, &trace, &reporter);
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let driver = MiddleEndDriver.new(&units, &source_info, &names, &types,
+        &symbols, &codegen, false, &trace, &reporter);
     defer driver.drop();
     match driver.run() {
         Ok(output) => @panic("invalid strict fixture passed analysis"),
@@ -330,13 +270,6 @@ fn unit_table_contract() {
 }
 
 fn main() {
-    let arguments = args();
-    if arguments.len() > 1u64 && arguments[1].as_str() == "--repeat-analysis" {
-        repeat_analysis(false);
-        return;
-    }
-    for argument in arguments { argument.drop(); }
-    arguments.drop();
     success();
     lex_failure();
     parse_failure();

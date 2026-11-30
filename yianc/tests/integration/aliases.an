@@ -23,6 +23,7 @@ from yianc.frontend.unit import UnitTable;
 from yianc.package.model import PackageMap;
 from std.core.path import PathBuf;
 from yianc.package.provenance import SourceTrust;
+from yianc.package.source_info import SourceInfo;
 
 struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { pub fn report(diagnostic: UserDiagnostic&) {} }
@@ -80,9 +81,10 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let driver = MiddleEndDriver.new(&units, &packages, &names, types,
-        &symbols, &codegen, source_trust, IS_RAW_MODE, &trace, &reporter);
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let driver = MiddleEndDriver.new(&units, &source_info, &names, types,
+        &symbols, &codegen, IS_RAW_MODE, &trace, &reporter);
     let output = match driver.run() {
         Ok(value) => value,
         Err(_) => @panic("strict fixture analysis failed"),
@@ -104,9 +106,10 @@ fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let driver = MiddleEndDriver.new(&units, &packages, &names, types,
-        &symbols, &codegen, source_trust, IS_RAW_MODE, &trace, &reporter);
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let driver = MiddleEndDriver.new(&units, &source_info, &names, types,
+        &symbols, &codegen, IS_RAW_MODE, &trace, &reporter);
     match driver.run() {
         Ok(output) => @panic("invalid fixture passed strict analysis"),
         Err(error) => {
@@ -168,13 +171,15 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     let hir = HirStore.new();
     defer hir.drop();
     let source_trust = trust();
-    defer source_trust.drop();
+    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
     let permissions = Vec<SourcePermissions>.new();
     defer permissions.drop();
     let unit = UnitId(0u64);
     let canonical = units.file(unit).path();
-    let stdlib = source_trust.is_stdlib(canonical);
-    let restricted = source_trust.allows_restricted(canonical);
+    let stdlib = source_info.is_stdlib(canonical);
+    let restricted = source_info.allows_restricted(canonical);
     permissions.push(SourcePermissions(stdlib, restricted, stdlib));
     let definitions = DefinitionRegistry.new();
     defer definitions.drop();
@@ -184,10 +189,8 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer impls.drop();
     let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
     defer codegen.drop();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    defer packages.drop();
-    let context = match ResolutionContext.new(&units, &packages, &names, types,
-        &symbols, &hir, source_trust.stdlib_root(), &permissions, &definitions, &worklist,
+    let context = match ResolutionContext.new(&units, &source_info, &names, types,
+        &symbols, &hir, &permissions, &definitions, &worklist,
         &impls, IS_RAW_MODE, &codegen, Option<DiagnosticReporter&>.None) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("could not create direct alias analysis context"); },
