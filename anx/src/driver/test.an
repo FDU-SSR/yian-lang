@@ -47,6 +47,12 @@ fn release_strings(values: Vec<String>&) {
     values.drop();
 }
 
+fn release_paths(values: Vec<PathBuf>&) {
+    let index = 0u64;
+    while index < values.len() { values[index].drop(); index += 1u64; }
+    values.drop();
+}
+
 fn release_tests(values: Vec<ProjectTest>&) {
     let index = 0u64;
     while index < values.len() { values[index].drop(); index += 1u64; }
@@ -238,9 +244,9 @@ fn read_optional(path: str, description: str) -> Result<String, String> {
 fn discover_tests(root: str) -> Vec<ProjectTest> {
     let tests_root = Path.new(root).join("tests");
     defer tests_root.drop();
-    let input = Vec<String>.new();
-    defer release_strings(&input);
-    input.push(String.from(tests_root.as_str()));
+    let input = Vec<PathBuf>.new();
+    defer release_paths(&input);
+    input.push(PathBuf.from(tests_root.as_str()));
     let sources = match collect_sources(&input) {
         Ok(value) => value,
         Err(problem) => {
@@ -254,7 +260,7 @@ fn discover_tests(root: str) -> Vec<ProjectTest> {
             return Vec<ProjectTest>.new();
         },
     };
-    defer release_strings(&sources);
+    defer release_paths(&sources);
 
     let output_root = Path.new(tests_root.as_str()).join("output");
     defer output_root.drop();

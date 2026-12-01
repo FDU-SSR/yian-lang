@@ -2,6 +2,7 @@ from std.core.env import args;
 from std.core.fs import write_string;
 from std.core.io import Read, Stdin;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.path import PathBuf;
 from yianc.frontend.source import collect_sources, read_source;
 from fmt.api import format_text;
 
@@ -14,7 +15,7 @@ enum Mode { Print, Write, Check, Stdin }
 
 struct Options {
     mode: Mode,
-    paths: Vec<String>,
+    paths: Vec<PathBuf>,
     stdin_path: Option<String>,
 }
 
@@ -34,7 +35,7 @@ fn release_arguments(arguments: Vec<String>&) {
     arguments.drop();
 }
 
-fn release_paths(paths: Vec<String>&) {
+fn release_paths(paths: Vec<PathBuf>&) {
     for path in *paths { path.drop(); }
     paths.drop();
 }
@@ -51,7 +52,7 @@ fn usage_error(message: str) -> Result<Options, i32> {
 
 fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
     let mode = Mode.Print;
-    let paths = Vec<String>.new();
+    let paths = Vec<PathBuf>.new();
     let stdin_path = Option<String>.None;
     let stdin = false;
     let write = false;
@@ -69,7 +70,7 @@ fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
     while index < arguments.len() {
         let argument = arguments[index].as_str();
         if separated || !argument.starts_with("-") || argument == "-" {
-            paths.push(String.from(argument));
+            paths.push(PathBuf.from(argument));
             index += 1u64;
             continue;
         }

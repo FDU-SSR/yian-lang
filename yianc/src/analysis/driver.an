@@ -98,7 +98,7 @@ impl MiddleEndDriver {
         defer { if !transferred { hir.drop(); } };
         let context_result = ResolutionContext.new(self.units, self.compilation.source_info, self.compilation.names, self.types,
             self.symbols, &hir, &self.permissions, &self.definitions,
-            &self.worklist, &self.impls, self.compilation.config.raw_pointers, self.sizes,
+            &self.worklist, &self.impls, self.compilation.config.raw_mode, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));
         match &context_result {
             Ok(_) => finish_stage(trace, "analysis.context", true),

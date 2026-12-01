@@ -4,8 +4,9 @@ from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import UserDiagnostic;
 from std.core.fs import create_dir_all, write_string, write, remove_file, remove_dir, resolve;
 from std.core.io import IoErrorKind;
+from std.core.path import PathBuf;
 
-fn release_strings(values: Vec<String>&) {
+fn release_paths(values: Vec<PathBuf>&) {
     let index = 0u64;
     while index < values.len() { values[index].drop(); index += 1u64; }
     values.drop();
@@ -19,12 +20,12 @@ fn main() {
     write_string("/tmp/yian-bootstrap-sources/a.an", "fn a() { let s = \"中😀\"; }").unwrap();
     write_string("/tmp/yian-bootstrap-sources/ignored.txt", "ignored").unwrap();
     write_string("/tmp/yian-bootstrap-sources/nested/b.an", "fn b() {}").unwrap();
-    let inputs = Vec<String>.new();
-    defer release_strings(&inputs);
-    inputs.push(String.from("/tmp/yian-bootstrap-sources/z.an"));
-    inputs.push(String.from(root));
+    let inputs = Vec<PathBuf>.new();
+    defer release_paths(&inputs);
+    inputs.push(PathBuf.from("/tmp/yian-bootstrap-sources/z.an"));
+    inputs.push(PathBuf.from(root));
     let paths = *collect_sources(&inputs).unwrap();
-    defer release_strings(&paths);
+    defer release_paths(&paths);
     assert paths.len() == 4u64: "root order preserves explicit file plus recursive sources";
     assert paths[0].as_str() == "/tmp/yian-bootstrap-sources/z.an": "explicit root first";
     assert paths[1].as_str() == "/tmp/yian-bootstrap-sources/a.an": "directory sorted first";
@@ -70,9 +71,9 @@ fn main() {
         },
         Ok(_) => @panic("invalid source accepted"),
     }
-    let absent = Vec<String>.new();
-    defer release_strings(&absent);
-    absent.push(String.from("/tmp/yian-bootstrap-sources/absent"));
+    let absent = Vec<PathBuf>.new();
+    defer release_paths(&absent);
+    absent.push(PathBuf.from("/tmp/yian-bootstrap-sources/absent"));
     match collect_sources(&absent) {
         Err(error) => {
             defer error.drop();

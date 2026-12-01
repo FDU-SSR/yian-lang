@@ -1,5 +1,5 @@
 from yianc.common.names import NameInterner;
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths, collect_standalone_std_sources;
@@ -13,6 +13,7 @@ from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
 from std.core.fs import try_exists, metadata;
+from std.core.path import PathBuf;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path;
 
@@ -34,19 +35,19 @@ fn exit_with_error(trace: CompilerTrace&, error: InputError) -> ! {
     exit(EXIT_FAILURE);
 }
 
-fn release_paths(paths: Vec<String>&) {
+fn release_paths(paths: Vec<PathBuf>&) {
     for path in *paths { path.drop(); }
     paths.drop();
 }
 
 pub struct Preprocessor {
-    config: CompilerConfig&,
+    config: Config&,
     trace: CompilerTrace&,
     names: NameInterner&,
 }
 
 impl Preprocessor {
-    static pub fn new(config: CompilerConfig&, trace: CompilerTrace&, names: NameInterner&) -> Self {
+    static pub fn new(config: Config&, trace: CompilerTrace&, names: NameInterner&) -> Self {
         Self(config, trace, names)
     }
 
@@ -156,17 +157,17 @@ impl Preprocessor {
         let paths_result = match packages.standalone_entry() {
             Some(entry) => match collect_standalone_std_sources(packages.find("std").unwrap().source_root.as_str()) {
                 Ok(std_paths) => {
-                    let ordered = Vec<String>.new();
-                    ordered.push(String.from(entry));
+                    let ordered = Vec<PathBuf>.new();
+                    ordered.push(PathBuf.from(entry));
                     let index = 0u64;
                     while index < std_paths.len() {
                         ordered.push(std_paths[index]);
                         index += 1u64;
                     }
                     std_paths.drop();
-                    Result<Vec<String>, SourceCollectionError>.Ok(ordered)
+                    Result<Vec<PathBuf>, SourceCollectionError>.Ok(ordered)
                 },
-                Err(error) => Result<Vec<String>, SourceCollectionError>.Err(error),
+                Err(error) => Result<Vec<PathBuf>, SourceCollectionError>.Err(error),
             },
             None => collect_source_paths(&config.inputs),
         };

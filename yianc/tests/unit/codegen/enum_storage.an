@@ -13,7 +13,7 @@ from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
 from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
@@ -363,7 +363,7 @@ fn run_negative(index: u64) {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(false);
+    let config = Config.analysis(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -436,7 +436,7 @@ fn main() {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(false);
+    let config = Config.analysis(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();

@@ -1,4 +1,4 @@
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
 from std.core.convert import From;
@@ -17,8 +17,8 @@ fn from_checkout(path: str) -> Result<PathBuf, InputError> {
     Result<PathBuf, InputError>.Ok(standard_library)
 }
 
-pub fn standalone_std_root(config: CompilerConfig&) -> Result<PathBuf, InputError> {
-    if config.root_explicit { return from_checkout(config.compiler_root.as_str()); }
+pub fn standalone_std_root(config: Config&) -> Result<PathBuf, InputError> {
+    if let Some(root) = &config.compiler_root { return from_checkout(root.as_str()); }
     for name in ["YIAN_LIB", "YIAN_ROOT"] {
         let path = match env_var(*name) {
             Ok(value) => value,
@@ -40,8 +40,8 @@ pub fn standalone_std_root(config: CompilerConfig&) -> Result<PathBuf, InputErro
 }
 
 // Runtime resources are independent of the package map's standard-library source root.
-pub fn runtime_root(config: CompilerConfig&) -> Result<PathBuf, InputError> {
-    if config.root_explicit { return normalize_path(config.compiler_root.as_str()); }
+pub fn runtime_root(config: Config&) -> Result<PathBuf, InputError> {
+    if let Some(root) = &config.compiler_root { return normalize_path(root.as_str()); }
     let root = associated_root()?;
     defer root.drop();
     normalize_path(root.as_str())

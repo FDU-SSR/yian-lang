@@ -4,7 +4,7 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.definition.registry import DefinitionRegistry;
@@ -81,7 +81,7 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(IS_RAW_MODE);
+    let config = Config.analysis(IS_RAW_MODE);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -108,7 +108,7 @@ fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(IS_RAW_MODE);
+    let config = Config.analysis(IS_RAW_MODE);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -172,7 +172,7 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(IS_RAW_MODE);
+    let config = Config.analysis(IS_RAW_MODE);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();

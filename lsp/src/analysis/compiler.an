@@ -2,7 +2,7 @@ from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -140,7 +140,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     defer input_sources.drop();
     let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let config = CompilerConfig.analysis(raw_pointers);
+    let config = Config.analysis(raw_pointers);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();

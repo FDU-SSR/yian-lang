@@ -2,7 +2,7 @@ from std.core.string import String;
 from std.core.option import Option;
 from std.core.drop import Drop;
 from std.core.range import Range;
-from std.core.ops import Index;
+from std.core.ops import Deref, Index;
 
 pub struct Path { value: str }
 impl Path {
@@ -84,4 +84,9 @@ impl PathBuf {
         result
     }
 }
+
+impl Deref<Path> for PathBuf {
+    pub fn deref() -> Path { self.as_path() }
+}
+
 impl Drop for PathBuf { pub fn drop() { self.value.drop(); } }

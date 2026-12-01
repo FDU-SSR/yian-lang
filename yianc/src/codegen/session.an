@@ -213,7 +213,7 @@ impl CodegenSession {
             @panic("backend requires Linux x86-64 LP64");
         }
         let module = dyn value;
-        let types = BackendTypes.new(store, &*module, compilation.config.raw_pointers);
+        let types = BackendTypes.new(store, &*module, compilation.config.raw_mode);
         trace.finish("backend.initialize");
         Self(module, types)
     }

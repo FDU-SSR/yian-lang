@@ -1,5 +1,6 @@
 from std.cli import ArgumentParser, Nargs, ArgMatches, Action;
 from std.core.process import env_var;
+from std.core.path import PathBuf;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable;
@@ -45,15 +46,19 @@ impl OutputKind {
     }
 }
 
-pub struct CompilerConfig {
+pub struct Config {
+    // True if the compiler should only check the program's entry and types without generating an artifact.
     pub check: bool,
-    pub inputs: Vec<String>,
-    pub compiler_root: String,
-    pub root_explicit: bool,
-    pub packages: Option<String>,
-    pub raw_pointers: bool,
-    pub target: OutputKind,
-    pub target_explicit: bool,
+    // True if the compiler should compile in raw-pointer mode
+    pub raw_mode: bool,
+    // The input files or directories to compile
+    pub inputs: Vec<PathBuf>,
+    // The checkout root used for standard-library
+    pub compiler_root: Option<PathBuf>,
+    // The JSON package map with a required root package
+    pub packages: Option<PathBuf>,
+    // The output kind, if explicitly requested
+    pub target: Option<OutputKind>,
     pub output: Option<String>,
     pub optimization: u8,
     pub dump: Option<String>,
@@ -110,11 +115,11 @@ fn string_values(arg_matches: ArgMatches&, name: str) -> Vec<String> {
     result
 }
 
-impl CompilerConfig {
+impl Config {
     // Analysis-only callers have no CLI invocation; use neutral defaults and the requested pointer mode.
-    static pub fn analysis(raw_pointers: bool) -> Self {
-        Self(true, Vec<String>.new(), String.new(), false, Option<String>.None,
-            raw_pointers, OutputKind.Exe, false, Option<String>.None, 0u8,
+    static pub fn analysis(raw_mode: bool) -> Self {
+        Self(true, raw_mode, Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None,
+            Option<OutputKind>.None, Option<String>.None, 0u8,
             Option<String>.None, false, Option<String>.None, false,
             Option<String>.None, Option<String>.None, Vec<String>.new(), Vec<String>.new(),
             true, true)
@@ -123,33 +128,43 @@ impl CompilerConfig {
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let check = *arg_matches.get_bool("check").unwrap().unwrap();
 
-        let inputs = string_values(arg_matches, "inputs");
+        let raw_inputs = string_values(arg_matches, "inputs");
+        let inputs = Vec<PathBuf>.new();
+        for input in raw_inputs {
+            inputs.push(PathBuf.from(input.as_str()));
+            input.drop();
+        }
+        raw_inputs.drop();
         if inputs.is_empty() {
             inputs.drop();
             return Result<Self, CliError>.Err(CliError.new(String.from("the following arguments are required: PATH"), EXIT_USAGE_ERROR, Option<String>.None));
         }
 
-        let root = match arg_matches.get_string("compiler-root") {
-            Ok(Some(value)) => String.from(value),
-            _ => String.from("."),
+        let compiler_root = match arg_matches.get_string("compiler-root") {
+            Ok(Some(value)) => Option<PathBuf>.Some(PathBuf.from(value)),
+            _ => Option<PathBuf>.None,
         };
         let packages = match arg_matches.get_string("packages") {
-            Ok(Some(value)) => Option<String>.Some(String.from(value)),
-            _ => Option<String>.None,
+            Ok(Some(value)) => Option<PathBuf>.Some(PathBuf.from(value)),
+            _ => Option<PathBuf>.None,
         };
         if packages.is_none() && inputs.len() != 1u64 {
             for input in inputs { input.drop(); }
             inputs.drop();
-            root.drop();
+            match &compiler_root { Some(value) => value.drop(), None => {}, }
             return Result<Self, CliError>.Err(CliError.new(String.from("standalone compilation requires one .an file; use anx or --packages for multiple files"), EXIT_USAGE_ERROR, Option<String>.None));
         }
         let raw = *arg_matches.get_bool("raw-pointers").unwrap().unwrap();
         let target_explicit = match arg_matches.was_provided("target") { Ok(value) => value, Err(_) => false, };
-        let target = match arg_matches.get_string("target") {
-            Ok(Some(text)) => match text {
-                "ll" => OutputKind.Ll, "bc" => OutputKind.Bc, _ => OutputKind.Exe,
-            },
-            _ => OutputKind.Exe,
+        let target = if target_explicit {
+            match arg_matches.get_string("target") {
+                Ok(Some(text)) => Option<OutputKind>.Some(match text {
+                        "ll" => OutputKind.Ll, "bc" => OutputKind.Bc, _ => OutputKind.Exe,
+                    }),
+                _ => Option<OutputKind>.None,
+            }
+        } else {
+            Option<OutputKind>.None
         };
         let output = match arg_matches.get_string("output") {
             Ok(Some(text)) => Option<String>.Some(String.from(text)),
@@ -175,7 +190,7 @@ impl CompilerConfig {
         let link_searches = string_values(arg_matches, "link-search");
         let cfg_inline_disabled = *arg_matches.get_bool("no-cfg-inline").unwrap().unwrap();
         let eliminate_disabled = *arg_matches.get_bool("no-fat-check-elimination").unwrap().unwrap();
-        let config = Self(check, inputs, root, arg_matches.get_string("compiler-root").unwrap().is_some(), packages, raw, target, target_explicit, output, optimization,
+        let config = Self(check, raw, inputs, compiler_root, packages, target, output, optimization,
             dump, profile, profile_output, log_enabled, log_spec, log_file, link_libraries, link_searches,
             true, true);
         let transferred = false;
@@ -213,7 +228,7 @@ impl CompilerConfig {
             },
             None => {},
         }
-        if check && target_explicit { return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept --target"), EXIT_FAILURE, Option<String>.None)); }
+        if check && target.is_some() { return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept --target"), EXIT_FAILURE, Option<String>.None)); }
         if check && config.output.is_some() { return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept --output"), EXIT_FAILURE, Option<String>.None)); }
         if check && (!config.link_libraries.is_empty() || !config.link_searches.is_empty()) {
             return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept native link options"), EXIT_FAILURE, Option<String>.None));
@@ -223,7 +238,7 @@ impl CompilerConfig {
     }
 }
 
-impl Drop for CompilerConfig {
+impl Drop for Config {
     pub fn drop() {
         let index = 0u64;
 
@@ -233,7 +248,7 @@ impl Drop for CompilerConfig {
         }
 
         self.inputs.drop();
-        self.compiler_root.drop();
+        match &self.compiler_root { Some(value) => value.drop(), None => {}, }
 
         match &self.packages {
             Some(value) => value.drop(),
@@ -261,7 +276,7 @@ fn exit_with_error(error: CliError) -> ! {
 
 // Configuration, help text and error text own their storage independently of the parser and command-line strings.
 // Help requests write stdout and exit 0; argument failures report to stderr and exit.
-pub fn parse_args() -> CompilerConfig {
+pub fn parse_args() -> Config {
     let parser = ArgumentParser.new("compiler");
     defer parser.drop();
 
@@ -347,7 +362,7 @@ pub fn parse_args() -> CompilerConfig {
             },
             Parsed(arg_matches) => {
                 defer arg_matches.drop();
-                match CompilerConfig.from_matches(&arg_matches) {
+                match Config.from_matches(&arg_matches) {
                     Ok(config) => config,
                     Err(error) => exit_with_error(error),
                 }

@@ -1,4 +1,4 @@
-from yianc.config import CompilerConfig, OutputKind;
+from yianc.config import Config, OutputKind;
 from yianc.telemetry.profile import ProfileRecorder, ProfileKind;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
@@ -28,14 +28,21 @@ fn target_name(target: OutputKind) -> str {
 }
 
 impl CompilerTiming {
-    static pub fn from_config(config: CompilerConfig&) -> Option<Self> {
+    static pub fn from_config(config: Config&) -> Option<Self> {
         if !config.profile { return Option<Self>.None; }
         let output = match &config.profile_output {
             Some(value) if !value.is_empty() => Option<String>.Some(String.from(value.as_str())),
             _ => Option<String>.None,
         };
-        let target = if config.check { String.from("check") } else { String.from(target_name(config.target)) };
-        Option<Self>.Some(Self(ProfileRecorder.new(), Vec<Timing>.new(), output.is_none(), output, target, config.optimization, config.raw_pointers))
+        let target = if config.check {
+            String.from("check")
+        } else {
+            match config.target {
+                Some(value) => String.from(target_name(value)),
+                None => String.from(target_name(OutputKind.Exe)),
+            }
+        };
+        Option<Self>.Some(Self(ProfileRecorder.new(), Vec<Timing>.new(), output.is_none(), output, target, config.optimization, config.raw_mode))
     }
 
     pub fn begin(pass_id: str, kind: ProfileKind) { self.recorder.begin(pass_id, kind); }

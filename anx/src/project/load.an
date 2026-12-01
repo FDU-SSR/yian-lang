@@ -844,8 +844,8 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     let file_paths = Vec<IndexedPath>.new();
     let package_index = 0u64;
     while package_index < packages.len() {
-        let input = Vec<String>.new();
-        input.push(String.from(packages[package_index].source_root()));
+        let input = Vec<PathBuf>.new();
+        input.push(PathBuf.from(packages[package_index].source_root()));
         let collected = match collect_sources(&input) {
             Ok(value) => value,
             Err(problem) => {
@@ -857,7 +857,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
                 add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(),
                     Option<str>.Some(path.as_str()), Option<str>.None);
                 problem.drop();
-                Vec<String>.new()
+                Vec<PathBuf>.new()
             },
         };
         let path_index = 0u64;
@@ -865,8 +865,8 @@ pub fn load(root: str, std_root: str) -> LoadReport {
             file_paths.push(IndexedPath.new(collected[path_index].as_str(), package_index));
             path_index += 1u64;
         }
-        release_strings(&collected);
-        release_strings(&input);
+        release_paths(&collected);
+        release_paths(&input);
         package_index += 1u64;
     }
     let files = index_package_files(&packages, &file_paths);

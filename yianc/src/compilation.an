@@ -1,5 +1,5 @@
 from yianc.common.names import NameInterner;
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.source_info import SourceInfo;
 from yianc.telemetry.trace import CompilerTrace;
@@ -9,13 +9,13 @@ pub struct CompilationSession {
     pub trace: CompilerTrace,
     pub names: NameInterner&,
     pub source_info: SourceInfo&,
-    pub config: CompilerConfig&,
+    pub config: Config&,
     reporter: DiagnosticReporter&,
 }
 
 impl CompilationSession {
     static pub fn new(trace: CompilerTrace, names: NameInterner&, source_info: SourceInfo&,
-        config: CompilerConfig&, reporter: DiagnosticReporter&) -> Self {
+        config: Config&, reporter: DiagnosticReporter&) -> Self {
         Self(trace, names, source_info, config, reporter)
     }
 

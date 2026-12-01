@@ -1,4 +1,4 @@
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.telemetry.log import CompilerLog, LogLevel, LogConfigError;
 from yianc.telemetry.timing import CompilerTiming, ProfileWarning;
 from yianc.telemetry.profile import ProfileKind;
@@ -19,7 +19,7 @@ fn exit_with_error(error: LogConfigError) -> ! {
 
 impl CompilerTrace {
     static pub fn disabled() -> Self { Self(Option<CompilerLog>.None, Option<CompilerTiming>.None) }
-    static pub fn new(config: CompilerConfig&) -> Self {
+    static pub fn new(config: Config&) -> Self {
         let log = if config.log_enabled {
             match CompilerLog.new(config) {
                 Ok(value) => Option<CompilerLog>.Some(value),

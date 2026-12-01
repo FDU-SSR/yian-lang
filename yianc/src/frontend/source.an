@@ -110,7 +110,7 @@ impl SourceTable {
     }
 
     // Load every yianc input once; duplicate canonical paths are skipped before reading.
-    static pub fn from_paths(paths: Vec<String>&, names: NameInterner&) -> Result<Self, SourceCollectionError> {
+    static pub fn from_paths(paths: Vec<PathBuf>&, names: NameInterner&) -> Result<Self, SourceCollectionError> {
         let files = Vec<SourceFile>.new();
         let accepted = false;
         defer { if !accepted { files.drop(); } };
@@ -241,14 +241,14 @@ fn less(left: str, right: str) -> bool {
 }
 
 // Sort only paths appended by this directory collection; preceding input roots retain their order.
-fn sort_paths(paths: Vec<String>&, start: u64) {
+fn sort_paths(paths: Vec<PathBuf>&, start: u64) {
     sort_by(paths.as_slice()[start..paths.len()], path_less);
 }
 
-fn path_less(left: String&, right: String&) -> bool {
+fn path_less(left: PathBuf&, right: PathBuf&) -> bool {
     // pathlib orders path components, so directory "cli" sorts before sibling "cli.an".
-    let a = left.as_slice();
-    let b = right.as_slice();
+    let a = left.as_str().as_slice();
+    let b = right.as_str().as_slice();
     let begin_a = 0u64;
     let begin_b = 0u64;
     loop {
@@ -266,7 +266,7 @@ fn path_less(left: String&, right: String&) -> bool {
 }
 
 // Recurse into actual directories; collect symlinks only when they target source files, never recurse into linked directories.
-fn collect_dir(path: str, paths: Vec<String>&) -> Result<(), SourceCollectionError> {
+fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionError> {
     let directory = match Directory.open(path) {
         Ok(value) => value,
         Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(path, error)),
@@ -291,7 +291,7 @@ fn collect_dir(path: str, paths: Vec<String>&) -> Result<(), SourceCollectionErr
             collect_dir(child, paths)?;
         } elif kind == DirEntryKind.File {
             if entry.name().ends_with(".an") {
-                paths.push(String.from(child));
+                paths.push(PathBuf.from(child));
             }
         } elif kind == DirEntryKind.Link {
             let info = match entry.metadata() {
@@ -299,7 +299,7 @@ fn collect_dir(path: str, paths: Vec<String>&) -> Result<(), SourceCollectionErr
                 Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(child, error)),
             };
             if info.is_file() && entry.name().ends_with(".an") {
-                paths.push(String.from(child));
+                paths.push(PathBuf.from(child));
             }
         }
     }
@@ -307,7 +307,7 @@ fn collect_dir(path: str, paths: Vec<String>&) -> Result<(), SourceCollectionErr
     Result<(), SourceCollectionError>.Ok(val=())
 }
 
-fn release_paths(paths: Vec<String>&) {
+fn release_paths(paths: Vec<PathBuf>&) {
     let index = 0u64;
 
     while index < paths.len() {
@@ -317,8 +317,8 @@ fn release_paths(paths: Vec<String>&) {
     paths.drop();
 }
 
-pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<String>, SourceCollectionError> {
-    let paths = Vec<String>.new();
+pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<PathBuf>, SourceCollectionError> {
+    let paths = Vec<PathBuf>.new();
     let transferred = false;
     defer { if !transferred { release_paths(&paths); } };
     collect_dir(std_root, &paths)?;
@@ -326,21 +326,21 @@ pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<String>, Sour
     for path in paths {
         let canonical = match canonicalize(path.as_str()) {
             Ok(value) => value,
-            Err(error) => return Result<Vec<String>, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
+            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
         };
         defer canonical.drop();
         if !within(canonical.as_str(), std_root) {
             let error = IoError.new(IoErrorKind.InvalidInput, "standard library source escapes its root");
-            return Result<Vec<String>, SourceCollectionError>.Err(collection_error(path.as_str(), error));
+            return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(path.as_str(), error));
         }
     }
     transferred = true;
-    Result<Vec<String>, SourceCollectionError>.Ok(paths)
+    Result<Vec<PathBuf>, SourceCollectionError>.Ok(paths)
 }
 
 // Preserve command-line root order and sort files within each directory; release collected paths on failure.
-pub fn collect_sources(inputs: Vec<String>&) -> Result<Vec<String>, SourceCollectionError> {
-    let paths = Vec<String>.new();
+pub fn collect_sources(inputs: Vec<PathBuf>&) -> Result<Vec<PathBuf>, SourceCollectionError> {
+    let paths = Vec<PathBuf>.new();
     let transferred = false;
     defer {
         if !transferred {
@@ -354,7 +354,7 @@ pub fn collect_sources(inputs: Vec<String>&) -> Result<Vec<String>, SourceCollec
         let root = inputs[index].as_str();
         let info = match metadata(root) {
             Ok(value) => value,
-            Err(error) => return Result<Vec<String>, SourceCollectionError>.Err(collection_error(root, error)),
+            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(root, error)),
         };
         if info.is_dir() {
             let start = paths.len();
@@ -362,17 +362,17 @@ pub fn collect_sources(inputs: Vec<String>&) -> Result<Vec<String>, SourceCollec
             sort_paths(&paths, start);
         } elif info.is_file() {
             if root.ends_with(".an") {
-                paths.push(String.from(root));
+                paths.push(PathBuf.from(root));
             }
         } else {
             let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");
             let contextual = error.with_path(root);
             error.drop();
-            return Result<Vec<String>, SourceCollectionError>.Err(collection_error(root, contextual));
+            return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(root, contextual));
         }
         index += 1u64;
     }
 
     transferred = true;
-    Result<Vec<String>, SourceCollectionError>.Ok(val=paths)
+    Result<Vec<PathBuf>, SourceCollectionError>.Ok(val=paths)
 }

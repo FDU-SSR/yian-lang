@@ -1,4 +1,4 @@
-from yianc.config import CompilerConfig, OutputKind;
+from yianc.config import Config, OutputKind;
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.compilation import CompilationSession;
 from yianc.analysis.symbol.scope import SymbolSpace;
@@ -22,9 +22,9 @@ fn cleanup_directory(directory: str, object: str, output: str) {
     match remove_dir(directory) { Ok(_) => {}, Err(error) => error.drop(), }
 }
 
-fn destination(config: CompilerConfig&) -> String {
+fn destination(config: Config&, target: OutputKind) -> String {
     match &config.output {
-        Some(value) => match config.target {
+        Some(value) => match target {
             Ll => {
                 let path = Path.new(value.as_str()).with_extension("ll");
                 defer path.drop();
@@ -39,7 +39,7 @@ fn destination(config: CompilerConfig&) -> String {
         },
         None => {},
     }
-    match config.target {
+    match target {
         Exe => String.from("build/a.out"),
         Ll => String.from("build/a.ll"),
         Bc => String.from("build/a.bc"),
@@ -95,6 +95,10 @@ impl BackendDriver {
 
     pub fn run() {
         let config = self.compilation.config;
+        let target = match config.target {
+            Some(value) => value,
+            None => OutputKind.Exe,
+        };
         let trace = Option<CompilerTrace&>.Some(&self.compilation.trace);
         match trace { Some(value) => value.start_pass("cfg_pipeline", "cfg", "HIR to CFG", ProfileKind.Stage), None => {}, };
         match self.lower(trace) {
@@ -112,10 +116,10 @@ impl BackendDriver {
                 @panic(problem.message.as_str())
             },
         }
-        let bytes = self.emit(config.target, trace);
+        let bytes = self.emit(target, trace);
         match trace { Some(observer) => observer.finish("llvm_pipeline"), None => {}, }
         defer bytes.drop();
-        let path = destination(config);
+        let path = destination(config, target);
         defer path.drop();
         match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool), None => {}, };
         let parent = match Path.new(path.as_str()).parent() { Some(value) => if value.as_str() == "" { "." } else { value.as_str() }, None => ".", };
@@ -158,7 +162,7 @@ impl BackendDriver {
                 @panic(message.as_str())
             },
         }
-        if config.target == OutputKind.Exe {
+        if target == OutputKind.Exe {
             match trace { Some(value) => value.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage), None => {}, };
             match trace { Some(value) => value.start_pass("native.prepare", "native", "native configuration", ProfileKind.Pass), None => {}, };
             let root = match runtime_root(config) {

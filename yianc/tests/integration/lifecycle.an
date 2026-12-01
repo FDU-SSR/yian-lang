@@ -15,7 +15,7 @@ from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import CompilerConfig;
+from yianc.config import Config;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -167,7 +167,7 @@ fn check_strict_lifecycle(raw: bool) {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/yian-native-strict-lifecycle.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(raw);
+    let config = Config.analysis(raw);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -205,7 +205,7 @@ fn strict_analysis_reports_first_error() {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/yian-native-strict-error.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(false);
+    let config = Config.analysis(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -263,7 +263,7 @@ fn unit_table_contract() {
     let packages = PackageMap.standalone(PathBuf.from(first_path.as_str()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = CompilerConfig.analysis(false);
+    let config = Config.analysis(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
