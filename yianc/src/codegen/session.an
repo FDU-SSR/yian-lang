@@ -225,11 +225,7 @@ impl CodegenSession {
         verify_structure_observed(&cfg, trace)?;
         cleanup_observed(&cfg, trace)?;
         verify_cfg_observed(&cfg, types, trace)?;
-        if types.raw_pointers() {
-            match trace { Some(observer) => observer.skip("cfg.inline", "raw-pointer mode keeps original function boundaries"), None => {}, }
-        } elif !options.inline {
-            match trace { Some(observer) => observer.skip("cfg.inline", "CFG inlining is disabled by configuration"), None => {}, }
-        } else {
+        if !types.raw_pointers() && options.inline {
             inline_observed(&cfg, types, options, trace)?;
         }
         verify_cfg_observed(&cfg, types, trace)?;

@@ -187,10 +187,6 @@ fn valid_compiler_profile(text: str) -> Result<(Vec<CompilerTiming>, String, Opt
         Err(_) => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"invalid compiler profile JSON")),
     };
     defer document.drop();
-    match number_field(&document, "format") {
-        Some(value) if value == 1u64 => {},
-        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"unsupported compiler profile format")),
-    }
     match string_field(&document, "kind") {
         Some(value) if value == "yianc-profile" => {},
         _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile kind is invalid")),
@@ -221,7 +217,7 @@ fn valid_compiler_profile(text: str) -> Result<(Vec<CompilerTiming>, String, Opt
         },
         None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler work completion time is missing")),
     };
-    if !array_field(&document, "not_run") || !array_field(&document, "telemetry_errors") {
+    if !array_field(&document, "telemetry_errors") {
         return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile metadata arrays are invalid"));
     }
     let profiling_state = match string_field(&document, "profiling_state") {
@@ -364,7 +360,7 @@ impl BuildProfile {
         }
         if index == self.timings.len() { self.timings.push(AnxTiming(String.from(&pass_id), parent, 0u64, 0u64, 0u64, 0u64, false)); }
         self.timings[index].calls += 1u64;
-        let(started, measured) = match now {
+        let (started, measured) = match now {
             Some(value) if value >= 0i64 => (value, true),
             _ => { self.timings[index].incomplete = true; self.state = 2u8; (0i64, false) },
         };
@@ -486,7 +482,7 @@ impl BuildProfile {
         defer text.drop();
         match valid_compiler_profile(text.as_str()) {
             Ok(parsed) => {
-                let(timings, state, work_finished_at_ns) = parsed;
+                let (timings, state, work_finished_at_ns) = parsed;
                 let degraded = state.as_str() != "complete";
                 let unavailable = state.as_str() == "unavailable";
                 let mode = String.from(&self.invocations[index].pointer_mode.as_str());
@@ -632,8 +628,6 @@ impl BuildProfile {
         let writer = Writer.new();
         defer writer.drop();
         writer.begin_object();
-        writer.key("format");
-        writer.write_u64(1u64);
         writer.key("kind");
         writer.write_string("anx-build-profile");
         writer.key("run_id");

@@ -14,6 +14,7 @@ from json.parse import parse;
 from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
 from yianc.common.names import NameInterner;
+from yianc.compilation import CompilationSession;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -144,8 +145,11 @@ fn trust() -> SourceTrust {
     }
 }
 
-fn strict_lifecycle_units(names: NameInterner&, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> UnitTable {
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-lifecycle.an", "struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", names), trace, names, reporter);
+fn strict_lifecycle_units(compilation: CompilationSession&) -> UnitTable {
+    let sources = load_source("/tmp/yian-native-strict-lifecycle.an",
+        "struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", compilation.names);
+    defer sources.drop();
+    let frontend = FrontendDriver.new(&sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -157,23 +161,22 @@ fn strict_lifecycle_units(names: NameInterner&, trace: CompilerTrace&, reporter:
 fn check_strict_lifecycle(raw: bool) {
     let names = NameInterner.new();
     defer names.drop();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
     let reporter = DiagnosticCounter(0);
-    let units = strict_lifecycle_units(&names, &trace, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let units = strict_lifecycle_units(&compilation);
     defer units.drop();
     let types = TypeSpace.new();
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let codegen = CodegenSession.new(&types, raw, 0u8, &trace);
+    let codegen = CodegenSession.new(&types, raw, 0u8, &compilation.trace);
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, &names, &types,
-        &symbols, &codegen, raw, &trace, &reporter);
+    let driver = MiddleEndDriver.new(&units, &source_info, &types, &symbols, &codegen, raw, &compilation);
     let analysis = driver.run();
     driver.drop();
     let output = match analysis {
@@ -194,10 +197,13 @@ fn strict_analysis_lifecycle() {
 fn strict_analysis_reports_first_error() {
     let names = NameInterner.new();
     defer names.drop();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
     let reporter = DiagnosticCounter(0);
-    let frontend = FrontendDriver.new(load_source("/tmp/yian-native-strict-error.an", "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() { bad_one(); bad_two(); }\n", &names), &trace, &names, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let sources = load_source("/tmp/yian-native-strict-error.an",
+        "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() { bad_one(); bad_two(); }\n", &names);
+    defer sources.drop();
+    let frontend = FrontendDriver.new(&sources, &compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -208,14 +214,13 @@ fn strict_analysis_reports_first_error() {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let codegen = CodegenSession.new(&types, false, 0u8, &trace);
+    let codegen = CodegenSession.new(&types, false, 0u8, &compilation.trace);
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, &names, &types,
-        &symbols, &codegen, false, &trace, &reporter);
+    let driver = MiddleEndDriver.new(&units, &source_info, &types, &symbols, &codegen, false, &compilation);
     defer driver.drop();
     match driver.run() {
         Ok(output) => @panic("invalid strict fixture passed analysis"),
@@ -232,8 +237,6 @@ fn strict_analysis_reports_first_error() {
 fn unit_table_contract() {
     let names = NameInterner.new();
     defer names.drop();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
     let first_path = match resolve("/tmp/yian-native-unit-table-first.an") {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
@@ -249,8 +252,11 @@ fn unit_table_contract() {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
     };
+    defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let frontend = FrontendDriver.new(sources, &trace, &names, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let frontend = FrontendDriver.new(&sources, &compilation);
     defer frontend.drop();
     let table = match frontend.run() {
         Ok(value) => value,
@@ -259,6 +265,7 @@ fn unit_table_contract() {
     defer table.drop();
     let first = UnitId(0u64);
     let second = UnitId(1u64);
+    assert sources.len() == 2u64: "the caller's source table remains intact";
     assert table.len() == 2u64: "the table holds one unit per source";
     assert table[first].id.index == 0u64: "the first unit keeps its ID";
     assert table[second].id.index == 1u64: "the second unit keeps its ID";

@@ -1,5 +1,5 @@
 from yianc.common.ids import UnitId;
-from yianc.common.names import NameInterner;
+from yianc.compilation import CompilationSession;
 from yianc.analysis.permissions import SourcePermissions;
 from yianc.analysis.definition.registry import DefinitionRegistry;
 from yianc.analysis.definition.worklist import DefinitionWorklist;
@@ -32,12 +32,11 @@ from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.iter import Iterator, IntoIterator;
 
-// The caller keeps the shared tables, source info, size provider, trace and reporter alive
+// The caller keeps the shared tables, source info, size provider and compilation session alive
 // during analysis. The driver owns permissions and the analysis registries.
 pub struct MiddleEndDriver {
     units: UnitTable&,
     source_info: SourceInfo&,
-    names: NameInterner&,
     types: TypeSpace&,
     symbols: SymbolSpace&,
     sizes: TypeSizeProvider&,
@@ -46,8 +45,7 @@ pub struct MiddleEndDriver {
     definitions: DefinitionRegistry,
     worklist: DefinitionWorklist,
     impls: ImplRegistry,
-    trace: CompilerTrace&,
-    reporter: DiagnosticReporter&,
+    compilation: CompilationSession&,
 }
 
 fn start_stage(trace: CompilerTrace&, pass_id: str, stage: AnalysisStage) {
@@ -65,12 +63,12 @@ fn at_stage(result: Result<(), AnalysisError>, pass_id: str, stage: AnalysisStag
 }
 
 impl MiddleEndDriver {
-    static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
+    static pub fn new(units: UnitTable&, source_info: SourceInfo&,
         types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&,
-        raw_pointers: bool, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> Self {
-        Self(units, source_info, names, types, symbols, sizes, raw_pointers,
+        raw_pointers: bool, compilation: CompilationSession&) -> Self {
+        Self(units, source_info, types, symbols, sizes, raw_pointers,
             Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
-            ImplRegistry.new(), trace, reporter)
+            ImplRegistry.new(), compilation)
     }
 
     fn classify_sources() {
@@ -89,8 +87,8 @@ impl MiddleEndDriver {
 
     // The pass sequence is the middle-end contract; the first error terminates it.
     pub fn run() -> Result<ProcedureTable, AnalysisError> {
-        let trace = self.trace;
-        let reporter = self.reporter;
+        let trace = &self.compilation.trace;
+        let reporter: DiagnosticReporter& = self.compilation;
 
         start_stage(trace, "analysis.classify_sources", AnalysisStage.Classify);
         self.classify_sources();
@@ -101,7 +99,7 @@ impl MiddleEndDriver {
         let hir = HirStore.new();
         let transferred = false;
         defer { if !transferred { hir.drop(); } };
-        let context_result = ResolutionContext.new(self.units, self.source_info, self.names, self.types,
+        let context_result = ResolutionContext.new(self.units, self.source_info, self.compilation.names, self.types,
             self.symbols, &hir, &self.permissions, &self.definitions,
             &self.worklist, &self.impls, self.raw_pointers, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));

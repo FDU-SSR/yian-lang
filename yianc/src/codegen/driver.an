@@ -1,6 +1,6 @@
 from yianc.config import CompilerConfig, OutputKind;
 from yianc.analysis.session.output import ProcedureTable;
-from yianc.common.names import NameInterner;
+from yianc.compilation import CompilationSession;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.source_info import SourceInfo;
@@ -92,21 +92,20 @@ pub struct BackendDriver {
     table: ProcedureTable&,
     units: UnitTable&,
     source_info: SourceInfo&,
-    names: NameInterner&,
     symbols: SymbolSpace&,
     session: CodegenSession&,
     config: CompilerConfig&,
-    trace: Option<CompilerTrace&>,
+    compilation: CompilationSession&,
     cfg: Option<CfgModule>,
     pass_options: CfgPassOptions,
 }
 
 impl BackendDriver {
     static pub fn new(table: ProcedureTable&, units: UnitTable&, source_info: SourceInfo&,
-        names: NameInterner&, symbols: SymbolSpace&, session: CodegenSession&,
-        config: CompilerConfig&, trace: Option<CompilerTrace&>) -> Self {
+        symbols: SymbolSpace&, session: CodegenSession&,
+        config: CompilerConfig&, compilation: CompilationSession&) -> Self {
         let pass_options = CfgPassOptions(config.cfg_inline, config.fat_check_elimination);
-        Self(table, units, source_info, names, symbols, session, config, trace,
+        Self(table, units, source_info, symbols, session, config, compilation,
             Option<CfgModule>.None, pass_options)
     }
 
@@ -118,14 +117,14 @@ impl BackendDriver {
     }
 
     fn lower(trace: Option<CompilerTrace&>) -> Result<CfgModule&, CodegenError> {
-        let cfg = self.session.prepare_cfg(self.table, self.symbols, self.names, self.pass_options, trace)?;
+        let cfg = self.session.prepare_cfg(self.table, self.symbols, self.compilation.names, self.pass_options, trace)?;
         self.cfg = Option<CfgModule>.Some(cfg);
         Result<CfgModule&, CodegenError>.Ok(self.cfg())
     }
 
     fn generate(trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
         let cfg = self.cfg();
-        self.session.generate_llvm(self.names, cfg, trace)
+        self.session.generate_llvm(self.compilation.names, cfg, trace)
     }
 
     fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
@@ -139,7 +138,7 @@ impl BackendDriver {
 
     pub fn run() -> Result<(), BackendCompileError> {
         let config = self.config;
-        let trace = self.trace;
+        let trace = Option<CompilerTrace&>.Some(&self.compilation.trace);
         for library in config.link_libraries {
             let valid = !library.is_empty() && !library.as_str().starts_with("-");
             for current in library.as_str().chars() {
@@ -160,20 +159,6 @@ impl BackendDriver {
             },
         };
         match trace { Some(value) => value.start_pass("llvm_pipeline", "llvm", "LLVM lowering and emission", ProfileKind.Stage), None => {}, };
-        if config.optimization == 0u8 { match trace { Some(value) => value.skip("llvm.optimize", "-O0 skips the LLVM IR optimization pipeline"), None => {}, } }
-        if config.target == OutputKind.Ll {
-            for pass_id in ["llvm.verify_before_optimization", "llvm.optimize", "llvm.verify_after_optimization", "llvm.emit_native", "llvm.serialize_bitcode"] {
-                match trace { Some(value) => value.skip(*pass_id, "target ll serializes IR without the native emission verification pipeline"), None => {}, }
-            }
-        } else {
-            if config.target != OutputKind.Bc { match trace { Some(value) => value.skip("llvm.serialize_bitcode", "bitcode serialization is only selected by target bc"), None => {}, } }
-            if config.target != OutputKind.Exe { match trace { Some(value) => value.skip("llvm.emit_native", "selected target does not emit native object code"), None => {}, } }
-        }
-        if config.target != OutputKind.Exe {
-            for pass_id in ["native.prepare", "native.runtime_compile", "native.runtime_archive", "native.c_shim_compile", "native.link_flags", "native.link"] {
-                match trace { Some(value) => value.skip(*pass_id, "selected target does not invoke native linking"), None => {}, }
-            }
-        }
         match self.generate(trace) {
             Ok(_) => {},
             Err(problem) => {

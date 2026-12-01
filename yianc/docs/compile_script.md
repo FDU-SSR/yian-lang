@@ -95,7 +95,7 @@ yianc --profile --profile-output build/profile/compiler.json tests/basic/array/a
 
 `--profile` 启用采集，未指定输出路径时向 stderr 写 `[profile]` 文本汇总。`--profile-output PATH` 要求 `--profile`，写结构化 JSON 和同目录 `.txt` 汇总，不输出
 终端 profile 文本。报告含目标、优化级别、指针模式、成功状态、每项的 `pass_id`、父项、类型、调用次数、
-累计耗时、自耗时、失败次数、不完整标记、未运行原因和统计错误。耗时为包含子项的总耗时，`self_ns` 扣除
+累计耗时、自耗时、失败次数、不完整标记和统计错误。耗时为包含子项的总耗时，`self_ns` 扣除
 直接子项；重复执行的 pass 累计调用次数及耗时。
 `work_finished_at_ns` 记录编译工作结束、profile 序列化开始前的 monotonic 时间；anx 用它关闭子进程等待区间，
 因此 JSON/文本序列化和写盘时间不计入 `build_total_ns`。
@@ -104,7 +104,7 @@ yianc --profile --profile-output build/profile/compiler.json tests/basic/array/a
 
 计时覆盖输入收集/读取、词法/解析/desugar、语义解析与检查、地址存储归一化、HIR 类型确定、模式覆盖与确定赋值检查、CFG
 lower/验证/清理/check insertion、LLVM lowering/优化前后验证/优化/native emission 或 IR/bitcode 序列化，
-以及 runtime、C shim、链接参数、最终链接和产物发布。优化等级 `-O0` 不运行 LLVM 优化；`--check` 在语义分析后结束，未执行项标为 `not_run`，不会伪造零耗时成功。原生链接阶段仅在 `exe` 目标运行。
+以及 runtime、C shim、链接参数、最终链接和产物发布。优化等级 `-O0` 不运行 LLVM 优化；`--check` 在语义分析后结束，报告只列出实际执行的 pass，不合成未运行项。原生链接阶段仅在 `exe` 目标运行。
 `--check` 和编译模式都将 `input.source_roots`、`input.collect_sources` 等输入预处理计时归入 `preprocessing` 阶段，前端 lex/parse/desugar 与转储归入 `frontend` 阶段；`analysis.classify_sources` 归入 `semantic_analysis`，并在 `analysis.restricted` 之前执行。
 
 `--profile-output` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"` 或 `"bc"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见

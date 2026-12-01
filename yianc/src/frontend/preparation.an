@@ -12,15 +12,14 @@ pub trait PreparationObserver {
     fn finish(pass_id: str, success: bool) {}
 }
 
-// This owner keeps every source and staged token/tree for one frontend run.
-// It is not the frontend result: run() moves those resources into a completed UnitTable.
+// The caller keeps the source table alive during preparation. The preparation owns staged tokens and ASTs.
 pub struct FrontendPreparation {
-    sources: SourceTable,
+    sources: SourceTable&,
     units: Vec<PreparedFile>,
 }
 
 impl FrontendPreparation {
-    static pub fn new(sources: SourceTable) -> Self {
+    static pub fn new(sources: SourceTable&) -> Self {
         Self(sources, Vec<PreparedFile>.new())
     }
 
@@ -46,26 +45,23 @@ impl FrontendPreparation {
 
     pub fn len() -> u64 { self.units.len() }
     pub fn source_count() -> u64 { self.sources.len() }
-    pub fn source_table() -> SourceTable& { &self.sources }
 
     pub fn finish_preparation(result: Result<(), FrontendStageError>, unit: UnitId) -> Result<(), FrontendStageError> {
         self.sources.file(unit);
         result
     }
 
-    // Move every source and staged token/tree into the completed table. The
-    // preparation is empty afterwards and is released by its owner.
+    // Copy each source record and transfer its tokens and AST into the completed table.
     pub fn finish() -> UnitTable {
         if self.units.len() != self.sources.len() {
             @panic("prepared unit count does not match the source table");
         }
-        let files = self.sources.take_files();
         let completed = UnitTable.new();
         let count = self.units.len();
         let index = 0u64;
         while index < count {
+            let id = UnitId(index);
             let prepared = self.units.remove(0u64);
-            let source = files.remove(0u64);
             let tokens = prepared.tokens.take();
             let tree = match &prepared.tree {
                 Some(value) => *value,
@@ -73,10 +69,9 @@ impl FrontendPreparation {
             };
             prepared.tree = Option<AstTree>.None;
             prepared.drop();
-            completed.add(UnitId(index), source, tokens, tree);
+            completed.add(id, *self.sources.file(id), tokens, tree);
             index += 1u64;
         }
-        files.drop();
         completed
     }
 }
@@ -85,6 +80,5 @@ impl Drop for FrontendPreparation {
     pub fn drop() {
         for unit in *self.units { unit.drop(); }
         self.units.drop();
-        self.sources.drop();
     }
 }

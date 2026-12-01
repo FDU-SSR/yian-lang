@@ -1,6 +1,6 @@
 from yianc.common.names import NameInterner;
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.model import DiagnosticReporter;
+from yianc.compilation import CompilationSession;
 from yianc.frontend.prepare import FrontendStageError;
 from yianc.frontend.preparation import FrontendPreparation, PreparationObserver;
 from yianc.frontend.source import SourceTable;
@@ -71,26 +71,23 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
 
 pub struct FrontendDriver {
     preparation: Option<FrontendPreparation>,
-    trace: CompilerTrace&,
-    names: NameInterner&,
-    reporter: DiagnosticReporter&,
+    compilation: CompilationSession&,
 }
 
 impl FrontendDriver {
-    static pub fn new(sources: SourceTable, trace: CompilerTrace&,
-        names: NameInterner&, reporter: DiagnosticReporter&) -> Self {
-        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), trace, names, reporter)
+    static pub fn new(sources: SourceTable&, compilation: CompilationSession&) -> Self {
+        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), compilation)
     }
 
-    // The completed table is the result; a failed run keeps the preparation for source_table() reporting.
+    // A failed run leaves staged units available for cleanup by drop().
     pub fn run() -> Result<UnitTable, FrontendStageError> {
-        let observer = FrontendTrace(self.trace);
+        let observer = FrontendTrace(&self.compilation.trace);
         {
             let preparation = match &self.preparation {
                 Some(value) => value,
                 None => @panic("frontend preparation is not available"),
             };
-            prepare_session(preparation, &observer, self.names)?;
+            prepare_session(preparation, &observer, self.compilation.names)?;
         }
         match self.preparation.take() {
             Some(value) => {
@@ -99,14 +96,6 @@ impl FrontendDriver {
                 Result<UnitTable, FrontendStageError>.Ok(units)
             },
             None => @panic("prepared frontend preparation is not available"),
-        }
-    }
-
-    // Valid only after a failed run; success transfers the sources to the returned table.
-    pub fn source_table() -> SourceTable& {
-        match &self.preparation {
-            Some(value) => value.source_table(),
-            None => @panic("frontend preparation is not available"),
         }
     }
 }

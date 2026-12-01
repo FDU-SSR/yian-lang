@@ -1,6 +1,7 @@
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.names import NameInterner;
+from yianc.compilation import CompilationSession;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -101,8 +102,6 @@ impl DiagnosticReporter for LspReporter {
 // Convert all diagnostics while the source table is still owned by the compiler.
 pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     raw_pointers: bool) -> Result<CompilerAnalysis, CompilerFailure> {
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
     let source_info_transferred = false;
     defer { if !source_info_transferred { source_info.drop(); } };
     let analysis_transferred = false;
@@ -137,18 +136,18 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
             return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&diagnosis, &empty));
         },
     };
-    let sources_moved = false;
-    defer { if !sources_moved { input_sources.drop(); } };
+    defer input_sources.drop();
     let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let frontend = FrontendDriver.new(input_sources, &trace, &names, &reporter);
-    sources_moved = true;
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let frontend = FrontendDriver.new(&input_sources, &compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, frontend.source_table()));
+            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, &input_sources));
         },
     };
     defer { if !analysis_transferred { units.drop(); } };
@@ -165,12 +164,11 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
         }
     };
 
-    let codegen = CodegenSession.new(&*types, raw_pointers, 0u8, &trace);
+    let codegen = CodegenSession.new(&*types, raw_pointers, 0u8, &compilation.trace);
     let codegen_live = true;
     defer { if codegen_live { codegen.drop(); } };
 
-    let middle = MiddleEndDriver.new(&units, &source_info, &names, &*types, &symbols,
-        &codegen, raw_pointers, &trace, &reporter);
+    let middle = MiddleEndDriver.new(&units, &source_info, &*types, &symbols, &codegen, raw_pointers, &compilation);
     let middle_live = true;
     defer { if middle_live { middle.drop(); } };
     let result = match middle.run() {

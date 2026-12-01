@@ -3,6 +3,7 @@ from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.common.names import NameInterner;
+from yianc.compilation import CompilationSession;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.definition.registry import DefinitionRegistry;
@@ -60,8 +61,10 @@ impl Drop for AliasSymbols {
     }
 }
 
-fn parse_units(source: str, path: str, names: NameInterner&, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> UnitTable {
-    let frontend = FrontendDriver.new(load_source(path, source, names), trace, names, reporter);
+fn parse_units(source: str, path: str, compilation: CompilationSession&) -> UnitTable {
+    let sources = load_source(path, source, compilation.names);
+    defer sources.drop();
+    let frontend = FrontendDriver.new(&sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -72,19 +75,18 @@ fn parse_units(source: str, path: str, names: NameInterner&, trace: CompilerTrac
 
 fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     let names = NameInterner.new();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
     let reporter = IgnoreDiagnostics();
-    let units = parse_units(source, path, &names, &trace, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let units = parse_units(source, path, &compilation);
     let symbols = SymbolSpace.new();
-    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
+    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &compilation.trace);
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, &names, types,
-        &symbols, &codegen, IS_RAW_MODE, &trace, &reporter);
+    let driver = MiddleEndDriver.new(&units, &source_info, types, &symbols, &codegen, IS_RAW_MODE, &compilation);
     let output = match driver.run() {
         Ok(value) => value,
         Err(_) => @panic("strict fixture analysis failed"),
@@ -97,26 +99,25 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
 
 fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
     let names = NameInterner.new();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
+    defer names.drop();
     let reporter = IgnoreDiagnostics();
-    let units = parse_units(source, path, &names, &trace, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let units = parse_units(source, path, &compilation);
     let symbols = SymbolSpace.new();
-    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
+    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &compilation.trace);
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, &names, types,
-        &symbols, &codegen, IS_RAW_MODE, &trace, &reporter);
+    let driver = MiddleEndDriver.new(&units, &source_info, types, &symbols, &codegen, IS_RAW_MODE, &compilation);
     match driver.run() {
         Ok(output) => @panic("invalid fixture passed strict analysis"),
         Err(error) => {
             driver.drop();
             symbols.drop();
             units.drop();
-            names.drop();
             error
         },
     }
@@ -161,10 +162,10 @@ fn alias_binders_resolve_in_declaration_order() {
 fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64 {
     let names = NameInterner.new();
     defer names.drop();
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
     let reporter = IgnoreDiagnostics();
-    let units = parse_units(source, path, &names, &trace, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let units = parse_units(source, path, &compilation);
     defer units.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
@@ -187,7 +188,7 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer worklist.drop();
     let impls = ImplRegistry.new();
     defer impls.drop();
-    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &trace);
+    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &compilation.trace);
     defer codegen.drop();
     let context = match ResolutionContext.new(&units, &source_info, &names, types,
         &symbols, &hir, &permissions, &definitions, &worklist,
@@ -198,7 +199,7 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer context.drop();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();
-    match check_procedures(&context, &trace) {
+    match check_procedures(&context, &compilation.trace) {
         Ok(output) => output.drop(),
         Err(error) => { error.drop(); @panic("could not check the alias calls"); },
     }

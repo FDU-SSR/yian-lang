@@ -1,0 +1,36 @@
+from yianc.common.names import NameInterner;
+from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
+from yianc.telemetry.trace import CompilerTrace;
+
+// The entry point keeps the interner and reporter alive while the session owns the trace.
+pub struct CompilationSession {
+    pub trace: CompilerTrace,
+    pub names: NameInterner&,
+    reporter: DiagnosticReporter&,
+}
+
+impl CompilationSession {
+    static pub fn new(trace: CompilerTrace, names: NameInterner&, reporter: DiagnosticReporter&) -> Self {
+        Self(trace, names, reporter)
+    }
+
+    pub fn publish_profile() {
+        match self.trace.finalize(true) {
+            Some(warning) => {
+                self.reporter.report(&warning);
+                warning.drop();
+            },
+            None => {},
+        }
+    }
+}
+
+impl Drop for CompilationSession {
+    pub fn drop() { self.trace.drop(); }
+}
+
+impl DiagnosticReporter for CompilationSession {
+    pub fn report(diagnostic: UserDiagnostic&) {
+        self.reporter.report(diagnostic);
+    }
+}

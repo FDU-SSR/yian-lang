@@ -36,17 +36,11 @@ struct ActiveSpan {
     pub measured: bool,
 }
 
-struct NotRun { pass_id: String, reason: String }
-impl Drop for NotRun {
-    pub fn drop() { self.pass_id.drop(); self.reason.drop(); }
-}
-
 // A recorder owns only profile data. It borrows no compiler/session objects and is
 // intentionally constructed only when one of the profiling CLI options is enabled.
 pub struct ProfileRecorder {
     timings: Vec<PassTiming>,
     active: Vec<ActiveSpan>,
-    not_run: Vec<NotRun>,
     telemetry_errors: Vec<String>,
     state: u8,
 }
@@ -58,7 +52,7 @@ fn release_strings(values: Vec<String>&) {
 
 impl ProfileRecorder {
     static pub fn new() -> Self {
-        Self(Vec<PassTiming>.new(), Vec<ActiveSpan>.new(), Vec<NotRun>.new(), Vec<String>.new(), 0u8)
+        Self(Vec<PassTiming>.new(), Vec<ActiveSpan>.new(), Vec<String>.new(), 0u8)
     }
 
     fn error(message: str) {
@@ -227,18 +221,6 @@ impl ProfileRecorder {
         }
     }
 
-    pub fn skip(pass_id: str, reason: str) {
-        for item in self.not_run {
-            if item.pass_id.as_str() == pass_id { return; }
-        }
-        self.not_run.push(NotRun(String.from(&pass_id), String.from(&reason)));
-    }
-
-    pub fn has_pass(pass_id: str) -> bool {
-        for timing in self.timings { if timing.pass_id.as_str() == pass_id { return true; } }
-        false
-    }
-
     pub fn mark_partial(message: str) {
         self.error(message);
     }
@@ -295,20 +277,6 @@ impl ProfileRecorder {
         writer.end_array();
     }
 
-    fn append_not_run(writer: Writer&) {
-        writer.key("not_run");
-        writer.begin_array();
-        for item in self.not_run {
-            writer.begin_object();
-            writer.key("pass_id");
-            writer.write_string(item.pass_id.as_str());
-            writer.key("reason");
-            writer.write_string(item.reason.as_str());
-            writer.end_object();
-        }
-        writer.end_array();
-    }
-
     fn append_errors(writer: Writer&) {
         writer.key("telemetry_errors");
         writer.begin_array();
@@ -321,8 +289,6 @@ impl ProfileRecorder {
         let writer = Writer.new();
         defer writer.drop();
         writer.begin_object();
-        writer.key("format");
-        writer.write_u64(1u64);
         writer.key("kind");
         writer.write_string("yianc-profile");
         writer.key("ok");
@@ -338,7 +304,6 @@ impl ProfileRecorder {
         writer.key("profiling_state");
         writer.write_string(self.state_name());
         self.append_timings(&writer);
-        self.append_not_run(&writer);
         self.append_errors(&writer);
         writer.end_object();
         match writer.finish() {
@@ -404,13 +369,6 @@ impl ProfileRecorder {
             if timing.incomplete { output.push_str(" incomplete"); }
             output.push('\n');
         }
-        for item in self.not_run {
-            output.push_str("not_run: ");
-            output.push_str(item.pass_id.as_str());
-            output.push_str(" (");
-            output.push_str(item.reason.as_str());
-            output.push_str(")\n");
-        }
         for message in self.telemetry_errors { output.push_str("warning: "); output.push_str(message.as_str()); output.push('\n'); }
         output
     }
@@ -472,11 +430,9 @@ impl ProfileRecorder {
 impl Drop for ProfileRecorder {
     pub fn drop() {
         for timing in self.timings { timing.drop(); }
-        for item in self.not_run { item.drop(); }
         release_strings(&self.telemetry_errors);
         for span in self.active { match &span.suppressed_id { Some(value) => value.drop(), None => {}, } }
         self.timings.drop();
         self.active.drop();
-        self.not_run.drop();
     }
 }

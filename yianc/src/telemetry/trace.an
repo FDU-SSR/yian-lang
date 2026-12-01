@@ -41,7 +41,6 @@ impl CompilerTrace {
     fn end_pass(name: str, success: bool) {
         match &self.timing { Some(timing) => timing.end(name, success), None => {}, }
     }
-    pub fn skip(pass_id: str, reason: str) { match &self.timing { Some(timing) => timing.skip(pass_id, reason), None => {}, } }
     pub fn report() { match &self.timing { Some(timing) => timing.report(), None => {}, } }
     pub fn finalize(ok: bool) -> Option<ProfileWarning> {
         match &self.timing { Some(timing) => timing.finalize(ok), None => Option<ProfileWarning>.None, }

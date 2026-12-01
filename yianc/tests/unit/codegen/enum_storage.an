@@ -12,6 +12,7 @@ from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.common.names import NameInterner;
+from yianc.compilation import CompilationSession;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
 from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
@@ -324,10 +325,10 @@ fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
 }
 
 // The probe document supplies source metadata; the hand-built CFG is the tested graph.
-fn probe_units(names: NameInterner&, reporter: DiagnosticReporter&) -> UnitTable {
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
-    let frontend = FrontendDriver.new(load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", names), &trace, names, reporter);
+fn probe_units(compilation: CompilationSession&) -> UnitTable {
+    let sources = load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", compilation.names);
+    defer sources.drop();
+    let frontend = FrontendDriver.new(&sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -336,18 +337,14 @@ fn probe_units(names: NameInterner&, reporter: DiagnosticReporter&) -> UnitTable
     units
 }
 
-fn analyze_probe(units: UnitTable&, types: TypeSpace&, names: NameInterner&,
-    symbols: SymbolSpace&, reporter: DiagnosticReporter&) -> ProcedureTable {
-    let trace = CompilerTrace.disabled();
-    defer trace.drop();
-    let codegen = CodegenSession.new(types, false, 0u8, &trace);
+fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: CompilationSession&) -> ProcedureTable {
+    let codegen = CodegenSession.new(types, false, 0u8, &compilation.trace);
     defer codegen.drop();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let driver = MiddleEndDriver.new(units, &source_info, names, types, symbols,
-        &codegen, false, &trace, reporter);
+    let driver = MiddleEndDriver.new(units, &source_info, types, symbols, &codegen, false, compilation);
     let analysis = driver.run();
     driver.drop();
     match analysis {
@@ -365,9 +362,11 @@ fn run_negative(index: u64) {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let units = probe_units(&names, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let units = probe_units(&compilation);
     defer units.drop();
-    let output = analyze_probe(&units, &types, &names, &symbols, &reporter);
+    let output = analyze_probe(&units, &types, &symbols, &compilation);
     defer output.drop();
     let location = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
     let fixture = build_types(&types, &names, location);
@@ -430,9 +429,11 @@ fn main() {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let units = probe_units(&names, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    defer compilation.drop();
+    let units = probe_units(&compilation);
     defer units.drop();
-    let output = analyze_probe(&units, &types, &names, &symbols, &reporter);
+    let output = analyze_probe(&units, &types, &symbols, &compilation);
     defer output.drop();
 
     let location = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));

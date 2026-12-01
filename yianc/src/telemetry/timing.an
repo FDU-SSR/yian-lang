@@ -45,28 +45,6 @@ impl CompilerTiming {
             _ => {},
         }
     }
-    pub fn skip(pass_id: str, reason: str) { self.recorder.skip(pass_id, reason); }
-
-    fn mark_unreached() {
-        let known = [
-            "compiler.total", "preprocessing", "frontend", "semantic_analysis", "cfg_pipeline", "llvm_pipeline", "native_pipeline",
-            "input.package_map", "input.source_roots", "input.collect_sources", "input.read_sources", "analysis.classify_sources",
-            "frontend.lex", "frontend.parse", "frontend.desugar", "analysis.restricted", "analysis.context",
-            "analysis.collect_declarations", "analysis.resolve_imports", "analysis.resolve_definitions", "analysis.resolve_impls",
-            "analysis.register_automatic", "analysis.evaluate_constants", "analysis.finalize_types", "analysis.check_impls",
-            "analysis.validate_declarations", "analysis.select_entry", "analysis.check_procedures", "analysis.normalize_address_storage",
-            "analysis.check_coverage", "analysis.check_assignment", "backend.initialize",
-            "backend.finish_analysis", "cfg.lower", "cfg.verify_structure", "cfg.cleanup", "cfg.inline", "cfg.prepare_safety",
-            "cfg.insert_checks", "cfg.eliminate_checks", "cfg.verify",
-            "llvm.lower", "llvm.verify_before_optimization", "llvm.optimize", "llvm.verify_after_optimization", "llvm.emit_native",
-            "llvm.serialize_ir", "llvm.serialize_bitcode", "native.prepare", "native.runtime_compile", "native.runtime_archive",
-            "native.c_shim_compile", "native.link_flags", "native.link", "io.artifact_publish",
-        ];
-        for pass_id in known {
-            if !self.recorder.has_pass(*pass_id) { self.recorder.skip(*pass_id, "not reached before compilation stopped or not selected by target"); }
-        }
-    }
-
     pub fn report() {
         if !self.terminal { return; }
         for timing in self.timings {
@@ -82,7 +60,6 @@ impl CompilerTiming {
 
     pub fn finalize(ok: bool) -> Option<ProfileWarning> {
         self.report();
-        self.mark_unreached();
         match &self.output {
             Some(path) => match self.recorder.write_report(path.as_str(), ok, self.target.as_str(), self.optimization, self.raw_pointers) {
                 Ok(_) => {},
