@@ -8,6 +8,8 @@ from yianc.codegen.cfg.type_contract import assert_cfg_type;
 from yianc.codegen.error import CodegenError;
 from yianc.common.ids import HirId, TypeId, SymbolId;
 from yianc.common.location import SourceSpan;
+from yianc.common.names import NameInterner;
+from yianc.types.model import NominalKind;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
@@ -185,9 +187,27 @@ impl Drop for Lowering {
     }
 }
 
-pub fn lower_module(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&, output: AnalysisOutput&)
--> Result<CfgModule, CodegenError> {
-    let module = CfgModule.new(types.semantic_store(), output.entry);
+// The analysis contract leaves exactly one reachable top-level function named main:
+// the program entry. Methods named main are allowed and must not be selected.
+fn entry_callable(types: BackendTypes&, names: NameInterner&, output: AnalysisOutput&) -> TypeId {
+    let selected = Option<TypeId>.None;
+    for body in output.procedures {
+        let header = types.semantic_store().definition(body.definition).unwrap().header();
+        if header.kind == NominalKind.Function && names.text(header.name) == "main" {
+            if selected.is_some() { @panic("multiple reachable main functions reached code generation"); }
+            selected = Option<TypeId>.Some(body.type_id);
+        }
+    }
+    match selected {
+        Some(value) => value,
+        None => @panic("analysis output has no reachable main function"),
+    }
+}
+
+pub fn lower_module(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&, names: NameInterner&,
+    output: AnalysisOutput&) -> Result<CfgModule, CodegenError> {
+    let entry = entry_callable(types, names, output);
+    let module = CfgModule.new(types.semantic_store(), Option<TypeId>.Some(entry));
     let accepted = false;
     defer { if !accepted { module.drop(); } };
     for body in output.procedures {

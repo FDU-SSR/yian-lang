@@ -29,17 +29,20 @@ pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Resul
         Ok(_) => trace.finish("analysis.select_entry"),
         Err(_) => trace.fail("analysis.select_entry"),
     }
-    output.entry = entry_result?;
+    let entry = match entry_result? {
+        Some(value) => value,
+        None => @panic("selected entry is not available"),
+    };
 
     // Constant initializers can visit call expressions before the entry is selected.
     ctx.worklist.clear();
-    schedule(ctx, *output.entry.unwrap())?;
-    drain(ctx, trace, &output)?;
+    schedule(ctx, entry)?;
+    drain(ctx, trace, &output, entry)?;
     accepted = true;
     Result<AnalysisOutput, AnalysisError>.Ok(output)
 }
 
-fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
+fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&, entry: TypeId) -> Result<(), AnalysisError> {
     while true {
         let type_id = match ctx.worklist.next() {
             Some(value) => value,
@@ -55,7 +58,7 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&
                 }
             }
         };
-        let checked = match check_one(ctx, type_id, *output.entry.unwrap(), trace) {
+        let checked = match check_one(ctx, type_id, entry, trace) {
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
         };

@@ -26,15 +26,13 @@ impl Drop for AnalyzedProcedure {
 // MiddleEndDriver.run transfers the middle-end HIR store into the output.
 pub struct AnalysisOutput {
     pub procedures: Vec<AnalyzedProcedure>,
-    pub entry: Option<TypeId>,
     hir_store: Option<HirStore>,
     pub raw_pointers: bool,
 }
 
 impl AnalysisOutput {
     static pub fn new(raw_pointers: bool) -> Self {
-        Self(Vec<AnalyzedProcedure>.new(), Option<TypeId>.None,
-            Option<HirStore>.None, raw_pointers)
+        Self(Vec<AnalyzedProcedure>.new(), Option<HirStore>.None, raw_pointers)
     }
 
     // The middle-end driver transfers its HIR store exactly once on success.

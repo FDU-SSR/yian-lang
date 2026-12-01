@@ -123,7 +123,7 @@ impl BackendDriver {
     }
 
     fn lower(trace: Option<CompilerTrace&>) -> Result<CfgModule&, CodegenError> {
-        let cfg = self.session.prepare_cfg(self.output, self.symbols, self.pass_options, trace)?;
+        let cfg = self.session.prepare_cfg(self.output, self.symbols, self.names, self.pass_options, trace)?;
         self.cfg = Option<CfgModule>.Some(cfg);
         Result<CfgModule&, CodegenError>.Ok(self.cfg())
     }

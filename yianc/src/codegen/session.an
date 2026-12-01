@@ -101,12 +101,12 @@ fn same_type_space(left: TypeSpace&, right: TypeSpace&) -> bool {
     left == right
 }
 
-fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, output: AnalysisOutput&,
-    trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
+fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, names: NameInterner&,
+    output: AnalysisOutput&, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
     start_profile(trace, "cfg.lower", ProfileKind.Pass);
     let success = false;
     defer end_profile(trace, "cfg.lower", success);
-    let cfg = lower_module(output.hir(), symbols, types, output)?;
+    let cfg = lower_module(output.hir(), symbols, types, names, output)?;
     success = true;
     Result<CfgModule, CodegenError>.Ok(cfg)
 }
@@ -229,11 +229,11 @@ impl CodegenSession {
         }
     }
 
-    pub fn prepare_cfg(output: AnalysisOutput&, symbols: SymbolSpace&, options: CfgPassOptions,
-        trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
+    pub fn prepare_cfg(output: AnalysisOutput&, symbols: SymbolSpace&, names: NameInterner&,
+        options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
         let types = &self.types;
         finish_analysis_observed(types, trace);
-        let cfg = lower_cfg(symbols, types, output, trace)?;
+        let cfg = lower_cfg(symbols, types, names, output, trace)?;
         let accepted = false;
         defer { if !accepted { cfg.drop(); } };
         verify_structure_observed(&cfg, trace)?;

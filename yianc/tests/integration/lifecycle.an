@@ -183,7 +183,6 @@ fn check_strict_lifecycle(raw: bool) {
     defer output.drop();
     assert output.procedures.len() >= 2u64: "strict analysis exports checked procedure roots";
     assert reporter.count == 0u64: "a clean strict analysis emits no warnings";
-    assert output.entry.is_some(): "strict analysis selects an entry when main exists";
     assert units.len() == 1u64: "the caller keeps its prepared unit alive after analysis";
 }
 
