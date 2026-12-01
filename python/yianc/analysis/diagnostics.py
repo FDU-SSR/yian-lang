@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from yianc.analysis.error import AnalysisError, ComptimeConditionError
+from yianc.analysis.error import AnalysisError, ComptimeConditionError, MultipleMainError
 from yianc.frontend.lex.lexer import LexError
 from yianc.frontend.lex.position import SrcSpan
 from yianc.frontend.parse.error import ParseError
@@ -99,6 +99,7 @@ E501_RESTRICTED_OPERATION = "E501"
 E502_DEFINITE_ASSIGNMENT = "E502"
 E503_COMPTIME_CONDITION = "E503"
 E504_NONEXHAUSTIVE_MATCH = "E504"
+E505_MULTIPLE_MAIN = "E505"
 E599_INTERNAL = "E599"
 W501_UNREACHABLE_PATTERN = "W501"
 
@@ -163,6 +164,8 @@ def diagnostic_from_error(
         code = __syntax_code(message)
     elif isinstance(error, ComptimeConditionError):
         code = E503_COMPTIME_CONDITION
+    elif isinstance(error, MultipleMainError):
+        code = E505_MULTIPLE_MAIN
     elif isinstance(error, AnalysisError):
         code = __analysis_code(message, stage)
     else:

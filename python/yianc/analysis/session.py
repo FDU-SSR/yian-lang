@@ -376,8 +376,7 @@ class AnalysisSession:
         try:
             checker.run()
         except ANALYSIS_ERRORS as error:
-            # Everything recoverable was collected by the checker; what reaches
-            # here is a failure before the worklist started (the program entry).
+            # Entry selection and strict procedure checking can both fail here.
             return __semantic_failure(error, Stage.TYPE_CHECK)
 
         all_def_points = checker.export()

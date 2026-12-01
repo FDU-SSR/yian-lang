@@ -146,7 +146,7 @@ yianc --packages pkg.json <source.an|dir>...
 ```
 
 - `packages`：包规范名 → 该包的全部信息，必须包含 `std`。`sourceRoot` 是必填的、存在的源码目录；`kind` 取 `"bin"`/`"lib"`/`"hybrid"`（缺省 `"bin"`）；`entry` 可省略或为 `null`；`dependencies` 是**直接**依赖的规范名列表（缺省为空）。
-- `root`：必填非空字符串，必须命名 `packages` 中的一个包。程序入口只取 `packages[root].entry`，选择入口和链接依赖都以该根为准；其他输入文件中的 `main` 不会被扫描或选中。
+- `root`：必填非空字符串，必须命名 `packages` 中的一个包。程序入口只取 `packages[root].entry`，选择入口和链接依赖都以该根为准；其他输入文件中的顶层 `main` 若从入口可达，编译和 `--check` 都会在该声明处报 `E505` 并退出 1。
 - `nativeRoots`：可选包名数组，只扩展 native 输入闭包，不授予导入权限；省略等同空集合。
 - 每个包的 `ffi` 是布尔值，只对该包源码生效；未写时按 `false` 处理。有 `[native.llvm]` 的包带 `nativeLLVM`，包含 LLVM 主版本 `22`、组件数组和相对包根的 C shim 路径数组。`nativeC` 可与 `nativeLLVM` 独立出现，其 `sources`、`includeDirs`、`archives` 分别列出包内 `.c` 源、头文件目录和普通 `.a` 归档；声明时必须至少有一个源或归档。两种 native 字段都要求该包 `ffi = true`。编译器会重新校验这些字段。
 - 顶层不再有 `format` 字段；出现该字段会报 `E399` 并提示重新生成当前包图，校验发生在读取源码和准备链接之前。

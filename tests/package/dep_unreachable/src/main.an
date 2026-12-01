@@ -1,6 +1,13 @@
 from dep.ops import helper, callback;
 
+struct Example {}
+
+impl Example {
+    static fn main() -> i32 { 7 }
+}
+
 fn main() {
     let f = callback;
     assert helper() == 42: "the dependency is usable";
+    assert Example.main() == 7: "a method may be named main";
 }

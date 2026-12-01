@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from yianc.analysis.lowering.state import DefKind, DefinitionState
 from yianc.analysis.diagnostics import Diagnostic, Stage, diagnostic_from_error
-from yianc.analysis.error import AnalysisError, EditorIncomplete
+from yianc.analysis.error import AnalysisError, EditorIncomplete, MultipleMainError
 from yianc.analysis.lowering.expr_checker import ExprChecker
 from yianc.analysis.symbol.symbol import SymbolKind
 from yianc.analysis.ty import ty as Type
@@ -75,11 +75,22 @@ class TypeCheck:
             if not self.__ctx.editor_recovery:
                 raise
             self.__record(error)
+            return
         self.__drain()
 
     def __drain(self) -> None:
+        reported_multiple_main = False
         while self.__worklist:
             def_point = self.__worklist.pop()
+            ty = self.__ctx.type_ctx[def_point.type_id]
+            if def_point.type_id != self.__entry_type_id and isinstance(ty, Type.FunctionType) and ty.custom_def.name == "main":
+                if not reported_multiple_main:
+                    error = MultipleMainError("Multiple 'main' functions found", ty.custom_def.span)
+                    if not self.__recover:
+                        raise error
+                    self.__record(error)
+                    reported_multiple_main = True
+                continue
             ch_tc().trace(lambda: f"checking {self.__ctx.type_ctx.get_name(def_point.type_id)}")
             try:
                 self.__type_check_def(def_point)
@@ -132,8 +143,7 @@ class TypeCheck:
         """Locate the program entry and register it as the first definition.
 
         With a ``--packages`` root package the entry is exactly
-        ``packages[root].entry``: a dependency may define its own
-        ``main`` without colliding with the program. Without one, the
+        ``packages[root].entry``. Without a package map, the
         entry is the single ``main`` of the non-stdlib units.
         """
         if self.__ctx.packages is not None:
@@ -153,7 +163,7 @@ class TypeCheck:
         if not candidates:
             raise CompilerError("No 'main' function found")
         if len(candidates) > 1:
-            raise AnalysisError("Multiple 'main' functions found", candidates[1][1].span)
+            raise MultipleMainError("Multiple 'main' functions found", candidates[1][1].span)
         self.__register_main(candidates[0][0], candidates[0][1])
 
     def __find_package_main(self) -> None:

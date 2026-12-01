@@ -1,0 +1,3 @@
+pub fn main() {
+    missing_in_dep();
+}

@@ -1,0 +1,5 @@
+from dep.ops import main as other;
+
+fn main() {
+    other();
+}

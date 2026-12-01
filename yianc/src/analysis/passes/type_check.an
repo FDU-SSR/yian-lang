@@ -1,4 +1,5 @@
 from yianc.analysis.resolution.context import ResolutionContext;
+from yianc.analysis.definition.registry import DefinitionKind;
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.session.output import AnalysisOutput, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
@@ -8,7 +9,8 @@ from yianc.common.ids import TypeId, SymbolId, NameId;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.log import LogLevel;
 from yianc.telemetry.trace import CompilerTrace;
-from yianc.diagnostics.model import AnalysisError;
+from yianc.common.location import SourceSpan;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -53,7 +55,7 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&
                 }
             }
         };
-        let checked = match check_one(ctx, type_id, trace) {
+        let checked = match check_one(ctx, type_id, *output.entry.unwrap(), trace) {
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
         };
@@ -67,12 +69,20 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&
 }
 
 // Local lists transfer only after the body and result conversion both succeed.
-fn check_one(ctx: ResolutionContext&, type_id: TypeId, trace: CompilerTrace&) -> Result<AnalyzedProcedure, AnalysisError> {
+fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: TypeId, trace: CompilerTrace&) -> Result<AnalyzedProcedure, AnalysisError> {
     trace.event("type_check", LogLevel.Trace, "checking concrete procedure", Option<str>.None);
     let procedure = match ctx.definitions.get(type_id) {
         Some(value) => value,
         None => @panic("scheduled function has no body"),
     };
+    if type_id != entry && procedure.kind == DefinitionKind.Function {
+        let header = ctx.types.definition(procedure.definition).unwrap().header();
+        if ctx.names.text(header.name) == "main" {
+            let error = AnalysisError.user(DiagnosticCode.MultipleMain, Option<SourceSpan>.Some(header.span), "Multiple 'main' functions found");
+            return Result<AnalyzedProcedure, AnalysisError>.Err(error);
+        }
+    }
+
     let parent = *ctx.callable_scopes.get(&procedure.definition).unwrap();
     let callable = signature(ctx, type_id)?;
     defer callable.drop();

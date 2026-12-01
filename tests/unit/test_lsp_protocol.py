@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -348,6 +349,40 @@ class LspProtocolTests(unittest.TestCase):
                 definition = client.until(lambda message: message.get("id") == 2)
                 self.assertEqual(definition["result"]["uri"], (ROOT / "lib/src/core/fs.an").as_uri())
                 self.assertEqual(definition["result"]["range"]["start"]["line"], 69)
+            finally:
+                client.shutdown()
+
+    def test_reachable_dependency_main_reports_declaration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "app"
+            shutil.copytree(ROOT / "tests/package/reachable_dep_main", root,
+                            ignore=shutil.ignore_patterns("build"))
+            dependency = root / "dep/src/ops.an"
+            client = StdioClient()
+            try:
+                self.__initialize(client, root)
+                for source in (root / "src/main.an", dependency):
+                    client.send({
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/didOpen",
+                        "params": {"textDocument": {
+                            "uri": source.as_uri(), "languageId": "yian", "version": 1,
+                            "text": source.read_text(encoding="utf-8"),
+                        }},
+                    })
+                published = client.until(lambda message: (
+                    message.get("method") == "textDocument/publishDiagnostics"
+                    and message.get("params", {}).get("uri") == dependency.as_uri()
+                    and bool(message.get("params", {}).get("diagnostics"))
+                ))
+                diagnostic, = published["params"]["diagnostics"]
+                self.assertEqual(diagnostic["code"], "E505")
+                self.assertEqual(diagnostic["severity"], 1)
+                self.assertEqual(diagnostic["message"], "Multiple 'main' functions found")
+                self.assertEqual(diagnostic["range"], {
+                    "start": {"line": 0, "character": 7},
+                    "end": {"line": 0, "character": 11},
+                })
             finally:
                 client.shutdown()
 

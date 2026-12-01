@@ -13,5 +13,9 @@ class ComptimeConditionError(AnalysisError):
     """A compile-time condition cannot be evaluated to a boolean value."""
 
 
+class MultipleMainError(AnalysisError):
+    """Another top-level main conflicts with the program entry."""
+
+
 class EditorIncomplete(AnalysisError):
     """Abort an unfinished body without duplicating its frontend diagnostic."""
