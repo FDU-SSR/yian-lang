@@ -4,6 +4,7 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
+from yianc.config import CompilerConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.definition.registry import DefinitionRegistry;
@@ -76,17 +77,19 @@ fn parse_units(source: str, path: str, compilation: CompilationSession&) -> Unit
 fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     let names = NameInterner.new();
     let reporter = IgnoreDiagnostics();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(IS_RAW_MODE);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(source, path, &compilation);
     let symbols = SymbolSpace.new();
-    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(types, &compilation);
     defer codegen.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
-    defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, types, &symbols, &codegen, IS_RAW_MODE, &compilation);
+    let driver = MiddleEndDriver.new(&units, types, &symbols, &codegen, &compilation);
     let output = match driver.run() {
         Ok(value) => value,
         Err(_) => @panic("strict fixture analysis failed"),
@@ -101,17 +104,19 @@ fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
     let names = NameInterner.new();
     defer names.drop();
     let reporter = IgnoreDiagnostics();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(IS_RAW_MODE);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(source, path, &compilation);
     let symbols = SymbolSpace.new();
-    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(types, &compilation);
     defer codegen.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
-    defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, types, &symbols, &codegen, IS_RAW_MODE, &compilation);
+    let driver = MiddleEndDriver.new(&units, types, &symbols, &codegen, &compilation);
     match driver.run() {
         Ok(output) => @panic("invalid fixture passed strict analysis"),
         Err(error) => {
@@ -163,7 +168,13 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     let names = NameInterner.new();
     defer names.drop();
     let reporter = IgnoreDiagnostics();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(IS_RAW_MODE);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(source, path, &compilation);
     defer units.drop();
@@ -171,10 +182,6 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer symbols.drop();
     let hir = HirStore.new();
     defer hir.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
-    defer source_info.drop();
     let permissions = Vec<SourcePermissions>.new();
     defer permissions.drop();
     let unit = UnitId(0u64);
@@ -188,7 +195,7 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer worklist.drop();
     let impls = ImplRegistry.new();
     defer impls.drop();
-    let codegen = CodegenSession.new(types, IS_RAW_MODE, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(types, &compilation);
     defer codegen.drop();
     let context = match ResolutionContext.new(&units, &source_info, &names, types,
         &symbols, &hir, &permissions, &definitions, &worklist,

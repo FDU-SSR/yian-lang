@@ -1,5 +1,6 @@
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
+from yianc.compilation import CompilationSession;
 from yianc.common.ids import TypeId;
 from yianc.common.names import NameInterner;
 from yianc.types.layout import TypeSizeProvider;
@@ -187,7 +188,9 @@ pub struct CodegenSession {
 }
 
 impl CodegenSession {
-    static pub fn new(store: TypeSpace&, raw_pointers: bool, optimization: u8, trace: CompilerTrace&) -> Self {
+    static pub fn new(store: TypeSpace&, compilation: CompilationSession&) -> Self {
+        let trace = &compilation.trace;
+        let optimization = compilation.config.optimization;
         trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
         if optimization > 3u8 {
             @panic("inconsistent backend configuration");
@@ -210,7 +213,7 @@ impl CodegenSession {
             @panic("backend requires Linux x86-64 LP64");
         }
         let module = dyn value;
-        let types = BackendTypes.new(store, &*module, raw_pointers);
+        let types = BackendTypes.new(store, &*module, compilation.config.raw_pointers);
         trace.finish("backend.initialize");
         Self(module, types)
     }
@@ -243,22 +246,22 @@ impl CodegenSession {
     }
 
     // Executable output is an object file ready for the native linker.
-    pub fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Vec<u8>, CodegenError> {
+    pub fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Vec<u8> {
         let observer = llvm_observer(trace);
         let bytes = match target {
             Ll => self.module.try_ir_observed(observer),
             Bc => {
                 match self.module.optimize_observed(observer) {
                     Ok(_) => {},
-                    Err(message) => return Result<Vec<u8>, CodegenError>.Err(CodegenError.llvm_error(message)),
+                    Err(message) => CodegenError.llvm_error(message),
                 }
                 self.module.try_bitcode_observed(observer)
             },
             Exe => self.module.object_observed(observer),
         };
         match bytes {
-            Ok(value) => Result<Vec<u8>, CodegenError>.Ok(value),
-            Err(message) => Result<Vec<u8>, CodegenError>.Err(CodegenError.llvm_error(message)),
+            Ok(value) => value,
+            Err(message) => CodegenError.llvm_error(message),
         }
     }
 }

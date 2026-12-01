@@ -70,7 +70,7 @@ yianc -t ll tests/basic/array/assign.an
 yianc -o my_prog tests/basic/array/assign.an
 ```
 
-默认路径：`build/a.out`（exe）、`build/<name>.ll`（ll）、`build/<name>.bc`（bc）。`<name>` 是第一个输入文件的词干。
+默认路径：`build/a.out`（exe）、`build/a.ll`（ll）、`build/a.bc`（bc）。
 
 ### 2.4 `-O` — 优化等级
 

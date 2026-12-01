@@ -25,22 +25,19 @@ from yianc.analysis.passes.address_storage import normalize_address_storage;
 from yianc.analysis.passes.finalize_hir_types import finalize_hir_types;
 from yianc.diagnostics.model import AnalysisError, AnalysisStage, DiagnosticReporter;
 from yianc.frontend.unit import UnitTable;
-from yianc.package.source_info import SourceInfo;
 from yianc.types.space import TypeSpace;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.iter import Iterator, IntoIterator;
 
-// The caller keeps the shared tables, source info, size provider and compilation session alive
-// during analysis. The driver owns permissions and the analysis registries.
+// The caller keeps the shared tables, size provider and compilation session alive during
+// analysis. The driver owns permissions and the analysis registries.
 pub struct MiddleEndDriver {
     units: UnitTable&,
-    source_info: SourceInfo&,
     types: TypeSpace&,
     symbols: SymbolSpace&,
     sizes: TypeSizeProvider&,
-    raw_pointers: bool,
     pub permissions: Vec<SourcePermissions>,
     definitions: DefinitionRegistry,
     worklist: DefinitionWorklist,
@@ -63,10 +60,10 @@ fn at_stage(result: Result<(), AnalysisError>, pass_id: str, stage: AnalysisStag
 }
 
 impl MiddleEndDriver {
-    static pub fn new(units: UnitTable&, source_info: SourceInfo&,
+    static pub fn new(units: UnitTable&,
         types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&,
-        raw_pointers: bool, compilation: CompilationSession&) -> Self {
-        Self(units, source_info, types, symbols, sizes, raw_pointers,
+        compilation: CompilationSession&) -> Self {
+        Self(units, types, symbols, sizes,
             Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
             ImplRegistry.new(), compilation)
     }
@@ -77,9 +74,9 @@ impl MiddleEndDriver {
         while index < count {
             let unit = UnitId(index);
             let canonical = self.units.file(unit).path();
-            let stdlib = self.source_info.is_stdlib(canonical);
-            let restricted = self.source_info.allows_restricted(canonical);
-            let ffi = self.source_info.allows_ffi(canonical);
+            let stdlib = self.compilation.source_info.is_stdlib(canonical);
+            let restricted = self.compilation.source_info.allows_restricted(canonical);
+            let ffi = self.compilation.source_info.allows_ffi(canonical);
             self.permissions.push(SourcePermissions(stdlib, restricted, ffi));
             index += 1;
         }
@@ -99,9 +96,9 @@ impl MiddleEndDriver {
         let hir = HirStore.new();
         let transferred = false;
         defer { if !transferred { hir.drop(); } };
-        let context_result = ResolutionContext.new(self.units, self.source_info, self.compilation.names, self.types,
+        let context_result = ResolutionContext.new(self.units, self.compilation.source_info, self.compilation.names, self.types,
             self.symbols, &hir, &self.permissions, &self.definitions,
-            &self.worklist, &self.impls, self.raw_pointers, self.sizes,
+            &self.worklist, &self.impls, self.compilation.config.raw_pointers, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));
         match &context_result {
             Ok(_) => finish_stage(trace, "analysis.context", true),

@@ -1,7 +1,7 @@
 from yianc.common.names import NameInterner;
 from yianc.common.ids import UnitId;
 from yianc.frontend.prepare import FrontendPhase, PreparedFile, FrontendStageError, prepare_file;
-from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
+from yianc.frontend.source import SourceFile, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from yianc.frontend.ast.arena import AstTree;
 from std.core.iter import Iterator, IntoIterator;

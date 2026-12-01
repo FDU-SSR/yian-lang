@@ -3,6 +3,7 @@ from std.core.process import env_var;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable;
+from yianc.frontend.text import is_alphanumeric;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -115,6 +116,15 @@ fn string_values(arg_matches: ArgMatches&, name: str) -> Vec<String> {
 }
 
 impl CompilerConfig {
+    // Analysis-only callers have no CLI invocation; use neutral defaults and the requested pointer mode.
+    static pub fn analysis(raw_pointers: bool) -> Self {
+        Self(CompilerAction.Check, Vec<String>.new(), String.new(), false, Option<String>.None,
+            raw_pointers, OutputKind.Exe, false, Option<String>.None, 0u8,
+            Option<String>.None, false, Option<String>.None, false,
+            Option<String>.None, Option<String>.None, Vec<String>.new(), Vec<String>.new(),
+            true, true)
+    }
+
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let check = *arg_matches.get_bool("check").unwrap().unwrap();
 
@@ -176,6 +186,15 @@ impl CompilerConfig {
             true, true);
         let transferred = false;
         defer { if !transferred { config.drop(); } };
+        for library in config.link_libraries {
+            let valid = !library.is_empty() && !library.as_str().starts_with("-");
+            for current in library.as_str().chars() {
+                if !is_alphanumeric(current) && !"_+.-".contains_char(current) { valid = false; }
+            }
+            if !valid {
+                return Result<Self, CliError>.Err(config_error(String.from(&"invalid --link-lib name"), EXIT_FAILURE));
+            }
+        }
         config.cfg_inline = match environment_switch("YIAN_CFG_INLINE", true) {
             Ok(value) => value && !cfg_inline_disabled,
             Err(message) => return Result<Self, CliError>.Err(config_error(message, EXIT_USAGE_ERROR)),

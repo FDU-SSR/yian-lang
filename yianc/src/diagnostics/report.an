@@ -1,8 +1,8 @@
 from yianc.diagnostics.model import UserDiagnostic;
 from yianc.diagnostics.render import render;
-from yianc.frontend.source import SourceMap;
+from yianc.frontend.source import SourceTable;
 
-pub fn report(diagnostic: UserDiagnostic&, sources: SourceMap&) {
+pub fn report(diagnostic: UserDiagnostic&, sources: SourceTable&) {
     let text = render(diagnostic, sources);
     defer text.drop();
     @eprintln(text);

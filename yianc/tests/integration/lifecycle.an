@@ -7,7 +7,7 @@ from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.ast.node import Identifier;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
-from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
+from yianc.frontend.source import SourceFile, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from json.write import Writer;
 from json.parse import parse;
@@ -15,6 +15,7 @@ from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
+from yianc.config import CompilerConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -162,7 +163,13 @@ fn check_strict_lifecycle(raw: bool) {
     let names = NameInterner.new();
     defer names.drop();
     let reporter = DiagnosticCounter(0);
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from("/tmp/yian-native-strict-lifecycle.an"), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(raw);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = strict_lifecycle_units(&compilation);
     defer units.drop();
@@ -170,13 +177,9 @@ fn check_strict_lifecycle(raw: bool) {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let codegen = CodegenSession.new(&types, raw, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(&types, &compilation);
     defer codegen.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
-    defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, &types, &symbols, &codegen, raw, &compilation);
+    let driver = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &compilation);
     let analysis = driver.run();
     driver.drop();
     let output = match analysis {
@@ -198,7 +201,13 @@ fn strict_analysis_reports_first_error() {
     let names = NameInterner.new();
     defer names.drop();
     let reporter = DiagnosticCounter(0);
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from("/tmp/yian-native-strict-error.an"), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(false);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let sources = load_source("/tmp/yian-native-strict-error.an",
         "fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() { bad_one(); bad_two(); }\n", &names);
@@ -214,13 +223,9 @@ fn strict_analysis_reports_first_error() {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let codegen = CodegenSession.new(&types, false, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(&types, &compilation);
     defer codegen.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
-    defer source_info.drop();
-    let driver = MiddleEndDriver.new(&units, &source_info, &types, &symbols, &codegen, false, &compilation);
+    let driver = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &compilation);
     defer driver.drop();
     match driver.run() {
         Ok(output) => @panic("invalid strict fixture passed analysis"),
@@ -254,7 +259,13 @@ fn unit_table_contract() {
     };
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from(first_path.as_str()), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(false);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let frontend = FrontendDriver.new(&sources, &compilation);
     defer frontend.drop();

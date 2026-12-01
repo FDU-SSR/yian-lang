@@ -1,5 +1,5 @@
 from yianc.common.ids import UnitId;
-from yianc.frontend.source import SourceFile, SourceMap;
+from yianc.frontend.source import SourceFile;
 from yianc.frontend.lex.token import Token;
 from yianc.frontend.ast.arena import AstTree;
 from std.core.iter import Iterator, IntoIterator;
@@ -40,6 +40,10 @@ impl UnitTable {
         self.units.as_slice().get(id.index)
     }
 
+    pub fn file(unit: UnitId) -> SourceFile& {
+        return &self[unit].source;
+    }
+
     pub fn len() -> u64 { self.units.len() }
 }
 
@@ -47,12 +51,6 @@ impl Index<UnitId, UnitData&> for UnitTable {
     pub fn index(id: UnitId&) -> UnitData& {
         if id.index >= self.units.len() { @panic("invalid source unit ID"); }
         return &self.units[id.index];
-    }
-}
-
-impl SourceMap for UnitTable {
-    pub fn file(unit: UnitId) -> SourceFile& {
-        return &self[unit].source;
     }
 }
 

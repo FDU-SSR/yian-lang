@@ -2,13 +2,14 @@ from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
+from yianc.config import CompilerConfig;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic, DiagnosticReporter;
-from yianc.frontend.source import SourceFile, SourceMap, SourceTable;
+from yianc.frontend.source import SourceFile, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from lsp.analysis.inputs import SourceDocument;
 from yianc.input_error import InputError;
@@ -68,7 +69,7 @@ pub struct CompilerFailure {
 }
 
 impl CompilerFailure {
-    static fn single(diagnostic: UserDiagnostic&, sources: SourceMap&) -> Self {
+    static fn single(diagnostic: UserDiagnostic&, sources: SourceTable&) -> Self {
         let diagnostics = Vec<LspDiagnostic>.new();
         diagnostics.push(LspDiagnostic.from_diagnostic(diagnostic, sources));
         Self(Option<Vec<LspDiagnostic>>.Some(diagnostics))
@@ -89,7 +90,7 @@ impl Drop for CompilerFailure {
 }
 
 struct LspReporter {
-    sources: SourceMap&,
+    sources: SourceTable&,
     warnings: Vec<LspDiagnostic>,
 }
 
@@ -139,7 +140,9 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     defer input_sources.drop();
     let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let config = CompilerConfig.analysis(raw_pointers);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let frontend = FrontendDriver.new(&input_sources, &compilation);
     defer frontend.drop();
@@ -151,7 +154,6 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
         },
     };
     defer { if !analysis_transferred { units.drop(); } };
-    reporter.sources = &units;
 
     // Each analysis owns the type and symbol tables; the middle end borrows them
     // and transfers the HIR store it creates through the analysis output.
@@ -164,18 +166,18 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
         }
     };
 
-    let codegen = CodegenSession.new(&*types, raw_pointers, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(&*types, &compilation);
     let codegen_live = true;
     defer { if codegen_live { codegen.drop(); } };
 
-    let middle = MiddleEndDriver.new(&units, &source_info, &*types, &symbols, &codegen, raw_pointers, &compilation);
+    let middle = MiddleEndDriver.new(&units, &*types, &symbols, &codegen, &compilation);
     let middle_live = true;
     defer { if middle_live { middle.drop(); } };
     let result = match middle.run() {
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, &units));
+            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, &input_sources));
         },
     };
     // Copy source permissions in UnitId order before releasing their middle-end owner.

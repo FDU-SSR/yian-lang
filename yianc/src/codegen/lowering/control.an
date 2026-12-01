@@ -23,7 +23,7 @@ impl Lowering {
         self.scopes.pop().unwrap().drop();
         match result {
             Some(value) => Result<ValueId, CodegenError>.Ok(value),
-            None => Result<ValueId, CodegenError>.Err(CodegenError.unsupported(node.span, "place block has no value")),
+            None => @panic("place block has no value"),
         }
     }
 

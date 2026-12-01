@@ -1,5 +1,5 @@
 from yianc.diagnostics.model import DiagnosticCode, UserDiagnostic;
-from yianc.frontend.source import SourceMap, Span;
+from yianc.frontend.source import SourceTable, Span;
 from std.core.convert import From;
 
 // This record remains valid after compiler analysis data is released.
@@ -11,7 +11,7 @@ pub struct LspDiagnostic {
 }
 
 impl LspDiagnostic {
-    static pub fn from_diagnostic(diagnostic: UserDiagnostic&, sources: SourceMap&) -> Self {
+    static pub fn from_diagnostic(diagnostic: UserDiagnostic&, sources: SourceTable&) -> Self {
         let location = diagnostic.location();
         defer location.drop();
         let (path, span) = match &location {

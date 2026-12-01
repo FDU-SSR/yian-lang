@@ -1,10 +1,10 @@
 from yianc.diagnostics.model import UserDiagnostic, DiagnosticLocation;
-from yianc.frontend.source import SourceMap, Span;
+from yianc.frontend.source import SourceTable, Span;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 
 // The caller owns the returned text; locations are resolved while the map is live.
-pub fn render(diagnostic: UserDiagnostic&, sources: SourceMap&) -> String {
+pub fn render(diagnostic: UserDiagnostic&, sources: SourceTable&) -> String {
     let text = String.new();
     text.push_str(match diagnostic.severity() { Error => "error[", Warning => "warning[", Note => "note[", });
     text.push_str(diagnostic.code().text());

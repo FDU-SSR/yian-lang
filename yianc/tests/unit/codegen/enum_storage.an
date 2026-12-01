@@ -13,6 +13,7 @@ from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
+from yianc.config import CompilerConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
 from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
@@ -338,13 +339,9 @@ fn probe_units(compilation: CompilationSession&) -> UnitTable {
 }
 
 fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: CompilationSession&) -> ProcedureTable {
-    let codegen = CodegenSession.new(types, false, 0u8, &compilation.trace);
+    let codegen = CodegenSession.new(types, compilation);
     defer codegen.drop();
-    let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from(units.file(UnitId(0u64)).path()), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
-    defer source_info.drop();
-    let driver = MiddleEndDriver.new(units, &source_info, types, symbols, &codegen, false, compilation);
+    let driver = MiddleEndDriver.new(units, types, symbols, &codegen, compilation);
     let analysis = driver.run();
     driver.drop();
     match analysis {
@@ -362,7 +359,13 @@ fn run_negative(index: u64) {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(false);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = probe_units(&compilation);
     defer units.drop();
@@ -429,7 +432,13 @@ fn main() {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &reporter);
+    let source_trust = trust();
+    let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
+    let source_info = SourceInfo.new(packages, source_trust);
+    defer source_info.drop();
+    let config = CompilerConfig.analysis(false);
+    defer config.drop();
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = probe_units(&compilation);
     defer units.drop();

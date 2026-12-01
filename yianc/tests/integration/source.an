@@ -1,5 +1,5 @@
 from yianc.common.names import NameInterner;
-from yianc.frontend.source import SourceFile, SourceTable, SourceMap, collect_sources, read_source;
+from yianc.frontend.source import SourceFile, SourceTable, collect_sources, read_source;
 from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import UserDiagnostic;
 from std.core.fs import create_dir_all, write_string, write, remove_file, remove_dir, resolve;

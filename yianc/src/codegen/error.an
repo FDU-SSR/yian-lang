@@ -4,7 +4,6 @@ from std.core.convert import From;
 
 pub enum CodegenErrorKind {
     User,
-    LLVM,
     Target,
 }
 
@@ -25,19 +24,12 @@ impl CodegenError {
         *self
     }
 
-    static pub fn unsupported(span: SourceSpan, message: str) -> Self {
-        Self(CodegenErrorKind.Target, DiagnosticCode.Unsupported, DiagnosticLocation.Source(span),
-            String.from(&message), Option<AnalysisStage>.None)
-    }
-
-    static pub fn llvm_error(message: Vec<u8>) -> Self {
-        defer message.drop();
+    static pub fn llvm_error(message: Vec<u8>) -> ! {
         let text = match str.from_slice(message.as_slice()) {
             Some(value) => value,
             None => "LLVM returned a non-UTF-8 error",
         };
-        Self(CodegenErrorKind.LLVM, DiagnosticCode.Internal, DiagnosticLocation.Global,
-            String.from(&text), Option<AnalysisStage>.None)
+        @panic(text)
     }
 }
 

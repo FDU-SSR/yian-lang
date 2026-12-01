@@ -8,7 +8,7 @@ from yianc.config import CompilerAction, parse_args;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.dump import dump_ast, dump_tokens;
-from yianc.frontend.source import SourceMap;
+from yianc.frontend.source import SourceTable;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.preprocess.driver import Preprocessor;
 from yianc.telemetry.log import LogLevel;
@@ -17,12 +17,11 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.types.space import TypeSpace;
 from yianc.common.names import NameInterner;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from std.core.io import Stderr, Write;
 
 const EXIT_FAILURE: i32 = 1;
 
 struct CliReporter {
-    sources: SourceMap&,
+    sources: SourceTable&,
 }
 
 impl DiagnosticReporter for CliReporter {
@@ -52,7 +51,7 @@ fn main() {
 
     // Report diagnostics to the user.
     let reporter = CliReporter(&sources);
-    let session = CompilationSession.new(trace, &names, &reporter);
+    let session = CompilationSession.new(trace, &names, &source_info, &config, &reporter);
 
     // Run the frontend
     session.trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
@@ -65,23 +64,22 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
-    session.trace.finish("frontend");
-    reporter.sources = &units;
     if let Some(directory) = &config.dump {
         if let Err(problem) = dump_tokens(&units, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
         if let Err(problem) = dump_ast(&units, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
     }
+    session.trace.finish("frontend");
 
     // Shared semantic tables remain owned by the compiler entry point.
     let types = TypeSpace.new();
     let symbols = SymbolSpace.new();
 
     // Own the LLVM state used for type size queries and code generation.
-    let codegen = CodegenSession.new(&types, config.raw_pointers, config.optimization, &session.trace);
+    let codegen = CodegenSession.new(&types, &session);
 
     // Run the middle-end
     session.trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
-    let middle = MiddleEndDriver.new(&units, &source_info, &types, &symbols, &codegen, config.raw_pointers, &session);
+    let middle = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &session);
     let procedures = match middle.run() {
         Ok(value) => value,
         Err(problem) => {
@@ -90,60 +88,27 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
-    session.trace.finish("semantic_analysis");
     if let Some(directory) = &config.dump {
         if let Err(problem) = hir_dump(&procedures, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
     }
+    session.trace.finish("semantic_analysis");
 
+    // If the user requested a check-only compilation, we finish the trace and publish the profile without generating code.
     if check {
         session.trace.finish("compiler.total");
-    } else {
-        let backend = BackendDriver.new(&procedures, &units, &source_info, &symbols, &codegen, &config, &session);
-        let compile_result = backend.run();
-        match &compile_result {
-            Ok(_) => {
-                if let Some(directory) = &config.dump {
-                    match cfg_dump(backend.cfg(), directory.as_str()) {
-                        Ok(_) => {},
-                        Err(problem) => {
-                            session.trace.fail("compiler.total");
-                            session.report(&problem);
-                            exit(EXIT_FAILURE);
-                        },
-                    }
-                    let ir = match backend.snapshot() {
-                        Ok(value) => value,
-                        Err(problem) => {
-                            session.trace.fail("compiler.total");
-                            session.report(&problem);
-                            exit(EXIT_FAILURE);
-                        },
-                    };
-                    defer ir.drop();
-                    match ir_dump(&ir, directory.as_str()) {
-                        Ok(_) => {},
-                        Err(problem) => {
-                            session.trace.fail("compiler.total");
-                            session.report(&problem);
-                            exit(EXIT_FAILURE);
-                        },
-                    }
-                }
-            },
-            Err(_) => {},
-        }
-        session.trace.finish("compiler.total");
-        match compile_result {
-            Ok(_) => {},
-            Err(error) => {
-                session.report(&error);
-                match &error {
-                    Native(problem) => { Stderr.new().write_all(problem.stderr.as_slice()); },
-                    _ => {},
-                }
-                exit(EXIT_FAILURE);
-            },
-        }
+        session.publish_profile();
+        return;
     }
+
+    // Run the backend
+    let backend = BackendDriver.new(&procedures, &symbols, &codegen, &session);
+    backend.run();
+    if let Some(directory) = &config.dump {
+        if let Err(problem) = cfg_dump(backend.cfg(), directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
+        let ir = backend.snapshot();
+        defer ir.drop();
+        if let Err(problem) = ir_dump(&ir, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
+    }
+    session.trace.finish("compiler.total");
     session.publish_profile();
 }

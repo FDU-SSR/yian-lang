@@ -99,10 +99,6 @@ impl SourceFile {
     pub fn text() -> str { return self.text.as_str(); }
 }
 
-pub trait SourceMap {
-    fn file(unit: UnitId) -> SourceFile&;
-}
-
 pub struct SourceTable {
     // UnitId is the storage key; duplicate paths are resolved by scanning file metadata.
     files: Vec<SourceFile>,
@@ -184,9 +180,7 @@ impl SourceTable {
     }
 
     pub fn len() -> u64 { self.files.len() }
-}
 
-impl SourceMap for SourceTable {
     pub fn file(unit: UnitId) -> SourceFile& {
         match self.files.as_slice().get(unit.index) {
             Some(file) => file,
