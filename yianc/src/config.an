@@ -35,11 +35,6 @@ impl Drop for CliError {
     }
 }
 
-pub enum CompilerAction {
-    Compile,
-    Check,
-}
-
 pub enum OutputKind {
     Exe, Ll, Bc,
 }
@@ -51,7 +46,7 @@ impl OutputKind {
 }
 
 pub struct CompilerConfig {
-    pub action: CompilerAction,
+    pub check: bool,
     pub inputs: Vec<String>,
     pub compiler_root: String,
     pub root_explicit: bool,
@@ -118,7 +113,7 @@ fn string_values(arg_matches: ArgMatches&, name: str) -> Vec<String> {
 impl CompilerConfig {
     // Analysis-only callers have no CLI invocation; use neutral defaults and the requested pointer mode.
     static pub fn analysis(raw_pointers: bool) -> Self {
-        Self(CompilerAction.Check, Vec<String>.new(), String.new(), false, Option<String>.None,
+        Self(true, Vec<String>.new(), String.new(), false, Option<String>.None,
             raw_pointers, OutputKind.Exe, false, Option<String>.None, 0u8,
             Option<String>.None, false, Option<String>.None, false,
             Option<String>.None, Option<String>.None, Vec<String>.new(), Vec<String>.new(),
@@ -180,8 +175,7 @@ impl CompilerConfig {
         let link_searches = string_values(arg_matches, "link-search");
         let cfg_inline_disabled = *arg_matches.get_bool("no-cfg-inline").unwrap().unwrap();
         let eliminate_disabled = *arg_matches.get_bool("no-fat-check-elimination").unwrap().unwrap();
-        let action = if check { CompilerAction.Check } else { CompilerAction.Compile };
-        let config = Self(action, inputs, root, arg_matches.get_string("compiler-root").unwrap().is_some(), packages, raw, target, target_explicit, output, optimization,
+        let config = Self(check, inputs, root, arg_matches.get_string("compiler-root").unwrap().is_some(), packages, raw, target, target_explicit, output, optimization,
             dump, profile, profile_output, log_enabled, log_spec, log_file, link_libraries, link_searches,
             true, true);
         let transferred = false;

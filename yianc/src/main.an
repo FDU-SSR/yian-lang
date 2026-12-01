@@ -4,7 +4,7 @@ from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
 from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.compilation import CompilationSession;
-from yianc.config import CompilerAction, parse_args;
+from yianc.config import parse_args;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.dump import dump_ast, dump_tokens;
@@ -33,12 +33,11 @@ impl DiagnosticReporter for CliReporter {
 fn main() {
     // Parse command line arguments
     let config = parse_args();
-    let check = &config.action matches Check;
 
     // Initialize the compiler trace for telemetry and profiling
     let trace = CompilerTrace.new(&config);
     trace.start_pass("compiler.total", "main", "compiler.total", ProfileKind.Stage);
-    if !check { trace.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None); }
+    if !config.check { trace.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None); }
 
     // Name interner is used to manage all immutable strings in the compiler
     let names = NameInterner.new();
@@ -94,7 +93,7 @@ fn main() {
     session.trace.finish("semantic_analysis");
 
     // If the user requested a check-only compilation, we finish the trace and publish the profile without generating code.
-    if check {
+    if config.check {
         session.trace.finish("compiler.total");
         session.publish_profile();
         return;
