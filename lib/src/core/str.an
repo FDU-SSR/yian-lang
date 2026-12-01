@@ -327,7 +327,7 @@ impl str {
         while end > start && bytes[end - 1].is_ascii_whitespace() {
             end -= 1
         }
-        str.from(&bytes[start..end])
+        str.from(bytes[start..end])
     }
 
     // Parse the str into specified type T, panicking if parsing fails
@@ -559,8 +559,8 @@ impl Iterator<(u64, char)> for CharIndicesIter {
 }
 
 impl From<u8[]> for str {
-    pub static fn from(value: u8[]&) -> Self {
-        match Self.from_slice(*value) {
+    pub static fn from(value: u8[]) -> Self {
+        match Self.from_slice(value) {
             Some(s) => s,
             None => @panic("invalid UTF-8 sequence"),
         }

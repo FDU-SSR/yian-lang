@@ -21,8 +21,8 @@ fn main() {
     write_string("/tmp/yian-bootstrap-sources/nested/b.an", "fn b() {}").unwrap();
     let inputs = Vec<String>.new();
     defer release_strings(&inputs);
-    inputs.push(String.from(&"/tmp/yian-bootstrap-sources/z.an"));
-    inputs.push(String.from(&root));
+    inputs.push(String.from("/tmp/yian-bootstrap-sources/z.an"));
+    inputs.push(String.from(root));
     let paths = *collect_sources(&inputs).unwrap();
     defer release_strings(&paths);
     assert paths.len() == 4u64: "root order preserves explicit file plus recursive sources";
@@ -51,8 +51,8 @@ fn main() {
         Err(error) => { error.drop(); @panic("could not resolve second fixture path"); },
     };
     let duplicate_files = Vec<SourceFile>.new();
-    duplicate_files.push(SourceFile.new(first_path, String.from(&"overlay"), &names));
-    duplicate_files.push(SourceFile.new(second_path, String.from(&"different"), &names));
+    duplicate_files.push(SourceFile.new(first_path, String.from("overlay"), &names));
+    duplicate_files.push(SourceFile.new(second_path, String.from("different"), &names));
     match SourceTable.from_files(duplicate_files) {
         Err(error) => {
             assert error.message().contains("conflicting"): "conflicting in-memory inputs rejected";
@@ -72,7 +72,7 @@ fn main() {
     }
     let absent = Vec<String>.new();
     defer release_strings(&absent);
-    absent.push(String.from(&"/tmp/yian-bootstrap-sources/absent"));
+    absent.push(String.from("/tmp/yian-bootstrap-sources/absent"));
     match collect_sources(&absent) {
         Err(error) => {
             defer error.drop();

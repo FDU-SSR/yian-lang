@@ -144,7 +144,7 @@ impl String {
 
     // Return a whitespace-trimmed copy of the string.
     pub fn trimmed() -> String {
-        String.from(&self.trim())
+        String.from(self.trim())
     }
 
     // Clear the contents, leaving an empty string.
@@ -264,7 +264,7 @@ impl Deref<str> for String {
 // =============================================================================
 
 impl From<str> for String {
-    static pub fn from(value: str&) -> Self {
+    static pub fn from(value: str) -> Self {
         // Use one allocation and one @memcpy rather than the per-element clone+push of `Vec::from(slice)`;
         // the semantics still copy only the buffer itself.
         let bytes = value.as_slice();

@@ -8,7 +8,7 @@ pub struct OutputError {
 }
 
 impl UserDiagnostic for OutputError {
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
     pub fn code() -> DiagnosticCode { self.code }
     pub fn location() -> DiagnosticLocation { self.location.copy() }
 }

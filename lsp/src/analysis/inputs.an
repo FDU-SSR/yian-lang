@@ -38,11 +38,11 @@ impl InputIdentity {
         for document in documents {
             let digest = sha256(document.text.as_slice());
             files.push(InputFileIdentity(
-                path=String.from(&document.path.as_str()),
+                path=String.from(document.path.as_str()),
                 content_sha256=digest,
                 ));
         }
-        Self(configuration=String.from(&configuration), files=files)
+        Self(configuration=String.from(configuration), files=files)
     }
 
     pub fn same_key(other: InputIdentity&) -> bool {

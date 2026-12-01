@@ -8,7 +8,7 @@ from std.core.path import PathBuf;
 
 // Paths passed to classification queries must already be canonical.
 fn invalid(message: str) -> InputError {
-    InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(&message))
+    InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(message))
 }
 
 pub fn normalize_path(path: str) -> Result<PathBuf, InputError> {

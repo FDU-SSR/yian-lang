@@ -37,11 +37,11 @@ impl Documents {
         match self.find(uri) {
             Some(index) => {
                 self.entries[index].text.drop();
-                self.entries[index].text = String.from(&text);
+                self.entries[index].text = String.from(text);
                 self.entries[index].version = version;
             },
             None => self.entries.push(OpenDocument(
-                uri=String.from(&uri), text=String.from(&text), version=version)),
+                uri=String.from(uri), text=String.from(text), version=version)),
         }
     }
 

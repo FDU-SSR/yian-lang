@@ -60,17 +60,17 @@ fn release_failures(values: Vec<TestFailure>&) {
 }
 
 fn source_name(path: str, root: str) -> String {
-    String.from(&str.from_slice_unchecked(path.as_slice()[(root.as_slice().len() + 1u64)..path.as_slice().len()]))
+    String.from(str.from_slice_unchecked(path.as_slice()[(root.as_slice().len() + 1u64)..path.as_slice().len()]))
 }
 
 fn test_base(name: str) -> String {
     let length = name.as_slice().len();
     if name.ends_with(".err.an") {
-        String.from(&str.from_slice_unchecked(name.as_slice()[0u64.. (length - 7u64)]))
+        String.from(str.from_slice_unchecked(name.as_slice()[0u64.. (length - 7u64)]))
     } elif name.ends_with(".an") {
-        String.from(&str.from_slice_unchecked(name.as_slice()[0u64.. (length - 3u64)]))
+        String.from(str.from_slice_unchecked(name.as_slice()[0u64.. (length - 3u64)]))
     } else {
-        String.from(&name)
+        String.from(name)
     }
 }
 
@@ -93,28 +93,28 @@ fn parse_arguments(text: str) -> Vec<String> {
         let index = pair[0];
         if is_python_whitespace(pair[1]) {
             if active {
-                arguments.push(String.from(&str.from_slice_unchecked(bytes[start..index])));
+                arguments.push(String.from(str.from_slice_unchecked(bytes[start..index])));
                 active = false;
             }
         } else {
             if !active { start = index; active = true; }
         }
     }
-    if active { arguments.push(String.from(&str.from_slice_unchecked(bytes[start..bytes.len()]))); }
+    if active { arguments.push(String.from(str.from_slice_unchecked(bytes[start..bytes.len()]))); }
     arguments
 }
 
 fn expected_file(output_root: str, name: str) -> PathBuf {
     let base = test_base(name);
     defer base.drop();
-    let relative = String.from(&base.as_str());
+    let relative = String.from(base.as_str());
     relative.push_str(".an.ans");
     defer relative.drop();
     Path.new(output_root).join(relative.as_str())
 }
 
 fn read_failure(path: str, operation: str, problem: IoError) -> String {
-    let detail = String.from(&operation);
+    let detail = String.from(operation);
     detail.push_str(" '");
     detail.push_str(path);
     detail.push_str("': ");
@@ -179,7 +179,7 @@ fn read_expected(path: str, is_error: bool) -> Result<(String, String, Option<i3
     let header = str.from_slice_unchecked(raw.as_slice()[10u64..line_end]);
     let code = parse_exit_code(header);
     let rest_start = if line_end < raw.as_slice().len() { line_end + 1u64 } else { line_end };
-    let rest = String.from(&str.from_slice_unchecked(raw.as_slice()[rest_start..raw.as_slice().len()]));
+    let rest = String.from(str.from_slice_unchecked(raw.as_slice()[rest_start..raw.as_slice().len()]));
     if is_error {
         return Result<(String, String, Option<i32>), String>.Ok((rest, String.new(), Option<i32>.None));
     } else {
@@ -240,7 +240,7 @@ fn discover_tests(root: str) -> Vec<ProjectTest> {
     defer tests_root.drop();
     let input = Vec<String>.new();
     defer release_strings(&input);
-    input.push(String.from(&tests_root.as_str()));
+    input.push(String.from(tests_root.as_str()));
     let sources = match collect_sources(&input) {
         Ok(value) => value,
         Err(problem) => {
@@ -281,7 +281,7 @@ fn discover_tests(root: str) -> Vec<ProjectTest> {
         expectation_path.drop();
 
         let base = test_base(name.as_str());
-        let args_relative = String.from(&base.as_str());
+        let args_relative = String.from(base.as_str());
         args_relative.push_str(".args");
         let args_path = Path.new(input_root.as_str()).join(args_relative.as_str());
         defer { base.drop(); args_relative.drop(); args_path.drop(); };
@@ -295,7 +295,7 @@ fn discover_tests(root: str) -> Vec<ProjectTest> {
         let arguments = parse_arguments(arguments_text.as_str());
         arguments_text.drop();
 
-        let stdin_relative = String.from(&base.as_str());
+        let stdin_relative = String.from(base.as_str());
         stdin_relative.push_str(".stdin");
         let stdin_path = Path.new(input_root.as_str()).join(stdin_relative.as_str());
         let stdin = match read_optional(stdin_path.as_str(), "could not read test stdin") {
@@ -317,7 +317,7 @@ fn discover_tests(root: str) -> Vec<ProjectTest> {
 
 fn process_text(bytes: u8[]) -> Option<String> {
     match str.from_slice(bytes) {
-        Some(value) => Option<String>.Some(String.from(&value)),
+        Some(value) => Option<String>.Some(String.from(value)),
         None => Option<String>.None,
     }
 }
@@ -328,7 +328,7 @@ fn combine_output(output: ProcessOutput&) -> Option<String> {
     match stdout {
         Some(out) => match stderr {
             Some(err) => {
-                let combined = String.from(&out.as_str());
+                let combined = String.from(out.as_str());
                 combined.push_str(err.as_str());
                 out.drop();
                 err.drop();
@@ -405,7 +405,7 @@ fn append_bin_root_hint(detail: String&, project: Project&, output: str) {
     };
     let root = project.package(root_index);
     if root.kind() != PackageKind.Bin { return; }
-    let diagnostic_prefix = String.from(&"error[E309]: package '");
+    let diagnostic_prefix = String.from("error[E309]: package '");
     diagnostic_prefix.push_str(root.name());
     diagnostic_prefix.push_str("' is not a dependency of");
     if !output.contains(diagnostic_prefix.as_str()) { diagnostic_prefix.drop(); return; }
@@ -417,7 +417,7 @@ fn append_bin_root_hint(detail: String&, project: Project&, output: str) {
 
 fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, map_path: str,
     raw_pointers: bool, optimization: Option<u8>, release: bool) -> Option<String> {
-    if !test.load_error.is_empty() { return Option<String>.Some(String.from(&test.load_error.as_str())); }
+    if !test.load_error.is_empty() { return Option<String>.Some(String.from(test.load_error.as_str())); }
 
     let executable_leaf = executable_name(test.name.as_str());
     defer executable_leaf.drop();
@@ -426,7 +426,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
         Some(value) => value,
         None => {
             executable.drop();
-            return Option<String>.Some(String.from(&"project root package is missing"));
+            return Option<String>.Some(String.from("project root package is missing"));
         },
     };
     let test_root = Path.new(project.package(root_index).root()).join("tests");
@@ -436,7 +436,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     match write_string(map_path, map.as_str()) {
         Ok(_) => {},
         Err(problem) => {
-            let detail = String.from(&"could not write test package map: ");
+            let detail = String.from("could not write test package map: ");
             detail.push_str(problem.msg());
             problem.drop();
             executable.drop();
@@ -454,7 +454,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     let compiled = match compiled_result {
         Ok(value) => value,
         Err(problem) => {
-            let detail = String.from(&"could not start YIAN compiler: ");
+            let detail = String.from("could not start YIAN compiler: ");
             detail.push_str(problem.msg());
             problem.drop();
             executable.drop();
@@ -468,16 +468,16 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
         Some(value) => value,
         None => {
             executable.drop();
-            return Option<String>.Some(String.from(&"compiler output was not valid UTF-8"));
+            return Option<String>.Some(String.from("compiler output was not valid UTF-8"));
         },
     };
     defer output.drop();
 
     if test.expect_error {
         executable.drop();
-        if compile_succeeded { return Option<String>.Some(String.from(&"expected a compile error, but compilation succeeded")); }
+        if compile_succeeded { return Option<String>.Some(String.from("expected a compile error, but compilation succeeded")); }
         if !test.expected_substring.is_empty() && !output.as_str().contains(test.expected_substring.as_str()) {
-            let detail = String.from(&"expected the diagnostic substring:\n  ");
+            let detail = String.from("expected the diagnostic substring:\n  ");
             detail.push_str(test.expected_substring.as_str());
             detail.push_str("\ncompiler output:\n");
             detail.push_str(output.as_str());
@@ -488,7 +488,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     }
 
     if !compile_succeeded {
-        let detail = String.from(&"compilation failed:\n");
+        let detail = String.from("compilation failed:\n");
         detail.push_str(output.as_str());
         append_bin_root_hint(&detail, project, output.as_str());
         executable.drop();
@@ -500,7 +500,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     defer runtime.drop();
     let parent = match test.source.as_path().parent() {
         Some(value) => value,
-        None => return Option<String>.Some(String.from(&"test source has no parent directory")),
+        None => return Option<String>.Some(String.from("test source has no parent directory")),
     };
     runtime.current_dir(parent.as_str());
     for argument in test.arguments { runtime.arg(argument.as_str()); }
@@ -509,7 +509,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     let executed = match runtime.output() {
         Ok(value) => value,
         Err(problem) => {
-            let detail = String.from(&"could not start test executable: ");
+            let detail = String.from("could not start test executable: ");
             detail.push_str(problem.msg());
             problem.drop();
             return Option<String>.Some(detail);
@@ -517,13 +517,13 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     };
     let actual = match combine_output(&executed) {
         Some(value) => value,
-        None => { executed.drop(); return Option<String>.Some(String.from(&"program output was not valid UTF-8")); },
+        None => { executed.drop(); return Option<String>.Some(String.from("program output was not valid UTF-8")); },
     };
     let code = status_code(executed.status);
     executed.drop();
 
     if !test.expected_output.is_empty() && actual.as_str().trim() != test.expected_output.as_str().trim() {
-        let detail = String.from(&"expected output:\n'");
+        let detail = String.from("expected output:\n'");
         detail.push_str(test.expected_output.as_str().trim());
         detail.push_str("'\ngot:\n'");
         detail.push_str(actual.as_str().trim());
@@ -537,7 +537,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
             if code != expected {
                 let expected_text = expected.to_string();
                 let actual_text = code.to_string();
-                let detail = String.from(&"expected exit code ");
+                let detail = String.from("expected exit code ");
                 detail.push_str(expected_text.as_str());
                 detail.push_str(", got ");
                 detail.push_str(actual_text.as_str());
@@ -549,7 +549,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
         None => {
             if code != 0i32 {
                 let actual_text = code.to_string();
-                let detail = String.from(&"expected exit code 0, got ");
+                let detail = String.from("expected exit code 0, got ");
                 detail.push_str(actual_text.as_str());
                 detail.push('\n');
                 actual_text.drop();
@@ -596,7 +596,7 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
             Some(problem) => {
                 @print("  [FAIL] ");
                 @println(f"{test.name.as_str()}");
-                failures.push(TestFailure(name=String.from(&test.name.as_str()), detail=problem));
+                failures.push(TestFailure(name=String.from(test.name.as_str()), detail=problem));
             },
             None => {
                 @print("  [ok] ");

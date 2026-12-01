@@ -118,7 +118,7 @@ impl ExprChecker {
             },
             _ => "for",
         };
-        let message = String.from(&"cannot infer generic arguments from '");
+        let message = String.from("cannot infer generic arguments from '");
         defer message.drop();
         message.push_str(observed.as_str());
         message.push_str("' ");
@@ -133,7 +133,7 @@ impl ExprChecker {
     fn unbound_arguments(span: Span, type_id: TypeId) -> AnalysisError {
         let name = type_text(self.ctx, type_id);
         defer name.drop();
-        let message = String.from(&"cannot infer generic type '");
+        let message = String.from("cannot infer generic type '");
         defer message.drop();
         message.push_str(name.as_str());
         message.push_str("' from the call arguments");
@@ -157,7 +157,7 @@ impl ExprChecker {
             defer wanted.drop();
             let actual = type_text(self.ctx, node.type_id);
             defer actual.drop();
-            let message = String.from(&"Expected type '");
+            let message = String.from("Expected type '");
             defer message.drop();
             message.push_str(wanted.as_str());
             message.push_str("' but got '");

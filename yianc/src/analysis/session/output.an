@@ -77,7 +77,7 @@ pub struct AnalysisWarning {
 impl UserDiagnostic for AnalysisWarning {
     pub fn code() -> DiagnosticCode { self.code }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for AnalysisWarning {

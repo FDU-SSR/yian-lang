@@ -12,12 +12,12 @@ from json.parse import parse;
 from json.value import Value, Object;
 
 fn invalid(message: str) -> InputError {
-    InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(&message))
+    InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(message))
 }
 
 fn at_file(error: InputError, path: str) -> InputError {
     error.location.drop();
-    error.location = DiagnosticLocation.File(String.from(&path));
+    error.location = DiagnosticLocation.File(String.from(path));
     error
 }
 
@@ -129,7 +129,7 @@ impl PackageMap {
             return Result<Self, InputError>.Err(invalid("unknown root package"));
         }
         result.root.drop();
-        result.root = String.from(&name);
+        result.root = String.from(name);
 
         match top.get("nativeRoots") {
             None => {},
@@ -146,7 +146,7 @@ impl PackageMap {
                             return Result<Self, InputError>.Err(invalid("duplicate native root package"));
                         }
                     }
-                    result.native_roots.push(String.from(&name.as_str()));
+                    result.native_roots.push(String.from(name.as_str()));
                 }
                 drop_strings(&names);
                 transferred_names = true;
@@ -179,7 +179,7 @@ fn parse_spec(name: str, value: Value&) -> Result<PackageSpec, InputError> {
     }
 
     let source_root = normalize_path(root)?;
-    let package = PackageSpec(String.from(&name), source_root, String.new(), Option<PathBuf>.None,
+    let package = PackageSpec(String.from(name), source_root, String.new(), Option<PathBuf>.None,
         Vec<String>.new(), false, Option<NativeLLVM>.None, Option<NativeC>.None);
     let transferred = false;
     defer { if !transferred { package.drop(); } };
@@ -204,7 +204,7 @@ fn parse_kind(data: Object&) -> Result<String, InputError> {
     if kind != "bin" && kind != "lib" && kind != "hybrid" {
         return Result<String, InputError>.Err(invalid("invalid package kind"));
     }
-    Result<String, InputError>.Ok(String.from(&kind))
+    Result<String, InputError>.Ok(String.from(kind))
 }
 
 fn parse_entry(data: Object&) -> Result<Option<PathBuf>, InputError> {
@@ -254,7 +254,7 @@ fn string_array(value: Value&) -> Result<Vec<String>, InputError> {
     defer { if !transferred { drop_strings(&strings); } };
     for value in *values {
         let entry = text(value)?;
-        strings.push(String.from(&entry));
+        strings.push(String.from(entry));
     }
     transferred = true;
     Result<Vec<String>, InputError>.Ok(strings)
@@ -327,7 +327,7 @@ fn parse_native_c_paths(data: Object&, field_name: str, package_root: Path,
         if has_string(&output, relative) {
             return Result<Vec<String>, InputError>.Err(invalid("duplicate nativeC path"));
         }
-        output.push(String.from(&relative));
+        output.push(String.from(relative));
     }
     transferred = true;
     Result<Vec<String>, InputError>.Ok(output)

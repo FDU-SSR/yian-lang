@@ -9,7 +9,7 @@ fn main() {
     bytes[1] = 66u8;
     bytes[2] = 67u8;
     bytes[3] = 10u8;
-    let stale: str = str.from(&bytes[0u64..4]);
+    let stale: str = str.from(bytes[0u64..4]);
     del bytes;
     file.write_str(stale);
 }

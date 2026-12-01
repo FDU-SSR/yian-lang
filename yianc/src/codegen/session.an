@@ -51,8 +51,8 @@ pub fn target_identity() -> Result<TargetIdentity, String> {
         Ok(value) => value,
         Err(message) => {
             let text = match str.from_slice(message.as_slice()) {
-                Some(value) => String.from(&value),
-                None => String.from(&"LLVM target module creation failed"),
+                Some(value) => String.from(value),
+                None => String.from("LLVM target module creation failed"),
             };
             message.drop();
             return Result<TargetIdentity, String>.Err(msg=text);
@@ -63,21 +63,21 @@ pub fn target_identity() -> Result<TargetIdentity, String> {
     defer triple_bytes.drop();
     let triple_text = match str.from_slice(triple_bytes.as_slice()) {
         Some(value) => value,
-        None => return Result<TargetIdentity, String>.Err(msg=String.from(&"LLVM target is not UTF-8")),
+        None => return Result<TargetIdentity, String>.Err(msg=String.from("LLVM target is not UTF-8")),
     };
     let layout_bytes = module.data_layout();
     defer layout_bytes.drop();
     let layout_text = match str.from_slice(layout_bytes.as_slice()) {
         Some(value) => value,
-        None => return Result<TargetIdentity, String>.Err(msg=String.from(&"LLVM data layout is not UTF-8")),
+        None => return Result<TargetIdentity, String>.Err(msg=String.from("LLVM data layout is not UTF-8")),
     };
     if !triple_text.starts_with("x86_64-") || !triple_text.contains("linux") || triple_text.contains("x32")
     || module.abi_size(module.pointer_type(0u32)) != 8u64 {
-        return Result<TargetIdentity, String>.Err(msg=String.from(&"backend requires Linux x86-64 LP64"));
+        return Result<TargetIdentity, String>.Err(msg=String.from("backend requires Linux x86-64 LP64"));
     }
     Result<TargetIdentity, String>.Ok(val=TargetIdentity(
-        target_triple=String.from(&triple_text),
-        data_layout=String.from(&layout_text),
+        target_triple=String.from(triple_text),
+        data_layout=String.from(layout_text),
         llvm_version=llvm_version(),
         ))
 }

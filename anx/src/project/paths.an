@@ -7,7 +7,7 @@ fn checkout_library(root: str) -> Result<PathBuf, String> {
     let base = match canonicalize(root) {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"Cannot resolve compiler checkout: ");
+            let message = String.from("Cannot resolve compiler checkout: ");
             message.push_str(problem.msg());
             problem.drop();
             return Result<PathBuf, String>.Err(msg=message);
@@ -19,7 +19,7 @@ fn checkout_library(root: str) -> Result<PathBuf, String> {
     match canonicalize(candidate.as_str()) {
         Ok(value) => Result<PathBuf, String>.Ok(val=value),
         Err(problem) => {
-            let message = String.from(&"Standard library source root does not exist: ");
+            let message = String.from("Standard library source root does not exist: ");
             message.push_str(candidate.as_str());
             problem.drop();
             Result<PathBuf, String>.Err(msg=message)
@@ -31,7 +31,7 @@ fn library_directory(path: str) -> Result<PathBuf, String> {
     match canonicalize(path) {
         Ok(value) => Result<PathBuf, String>.Ok(val=value),
         Err(problem) => {
-            let message = String.from(&"Standard library source root does not exist: ");
+            let message = String.from("Standard library source root does not exist: ");
             message.push_str(path);
             problem.drop();
             Result<PathBuf, String>.Err(msg=message)
@@ -43,7 +43,7 @@ pub fn standard_library_root() -> Result<PathBuf, String> {
     let library = match env_var("YIAN_LIB") {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"Could not read YIAN_LIB: ");
+            let message = String.from("Could not read YIAN_LIB: ");
             message.push_str(problem.msg());
             problem.drop();
             return Result<PathBuf, String>.Err(msg=message);
@@ -64,7 +64,7 @@ pub fn standard_library_root() -> Result<PathBuf, String> {
     let checkout = match env_var("YIAN_ROOT") {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"Could not read YIAN_ROOT: ");
+            let message = String.from("Could not read YIAN_ROOT: ");
             message.push_str(problem.msg());
             problem.drop();
             return Result<PathBuf, String>.Err(msg=message);
@@ -90,7 +90,7 @@ pub fn standard_library_root() -> Result<PathBuf, String> {
         },
         Err(problem) => {
             problem.drop();
-            Result<PathBuf, String>.Err(msg=String.from(&"Cannot locate the compiler checkout; set YIAN_LIB or YIAN_ROOT"))
+            Result<PathBuf, String>.Err(msg=String.from("Cannot locate the compiler checkout; set YIAN_LIB or YIAN_ROOT"))
         },
     }
 }

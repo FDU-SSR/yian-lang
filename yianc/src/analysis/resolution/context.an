@@ -107,7 +107,7 @@ impl ResolutionContext {
 
     pub fn warning(unit: UnitId, span: Span, code: DiagnosticCode, message: str) {
         if code.severity() != Severity.Warning { @panic("analysis warning requires a warning code"); }
-        let warning = AnalysisWarning(code, self.span(unit, span), String.from(&message));
+        let warning = AnalysisWarning(code, self.span(unit, span), String.from(message));
         defer warning.drop();
         match self.reporter { Some(reporter) => reporter.report(&warning), None => {}, }
     }

@@ -19,7 +19,7 @@ fn main() {
     assert !trust.allows_restricted(unconfigured_test_source.as_str()):
         "test sources outside the two configured harness roots are not trusted";
 
-    let outside = String.from(&trust.stdlib_root());
+    let outside = String.from(trust.stdlib_root());
     outside.push_str("-backup/core/slice.an");
     assert !trust.is_stdlib(outside.as_str()): "standard-library prefix lookalikes are not standard library";
     assert !trust.allows_restricted(outside.as_str()): "prefix matching stops at a path-component boundary";

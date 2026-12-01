@@ -15,8 +15,8 @@ pub fn write_json(output: Writer&, path: str) -> Result<(), OutputError> {
         Ok(value) => Result<(), OutputError>.Ok(value),
         Err(problem) => {
             defer problem.drop();
-            Result<(), OutputError>.Err(OutputError(String.from(&problem.msg()), DiagnosticCode.OutputIo,
-                DiagnosticLocation.File(String.from(&path))))
+            Result<(), OutputError>.Err(OutputError(String.from(problem.msg()), DiagnosticCode.OutputIo,
+                DiagnosticLocation.File(String.from(path))))
         },
     }
 }

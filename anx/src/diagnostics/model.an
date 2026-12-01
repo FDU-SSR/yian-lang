@@ -19,9 +19,9 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     static pub fn new(code: str, message: str, path: Option<str>, hint: Option<str>) -> Self {
-        let owned_path = match path { Some(value) => Option<String>.Some(String.from(&value)), None => Option<String>.None };
-        let owned_hint = match hint { Some(value) => Option<String>.Some(String.from(&value)), None => Option<String>.None };
-        Self(code=String.from(&code), message=String.from(&message), path=owned_path, hint=owned_hint)
+        let owned_path = match path { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
+        let owned_hint = match hint { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
+        Self(code=String.from(code), message=String.from(message), path=owned_path, hint=owned_hint)
     }
 
     pub fn code() -> str { self.code.as_str() }

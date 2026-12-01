@@ -6,5 +6,5 @@ fn f(p: i32*, q: Meters&, a: i32, b: i32, bytes: u8[], v: Vec<i32>) {
     let deref: i32 = *p;
     let shifted: i32 = a << 2;
     let masked: i32 = a & b;
-    let text: str = str.from(&bytes[0u64..4]);
+    let text: str = str.from(bytes[0u64..4]);
 }

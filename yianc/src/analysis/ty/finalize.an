@@ -57,7 +57,7 @@ fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<T
                     active_definitions.contains(id)
                 };
                 if recursive {
-                    let message = String.from(&"Self-referential type detected: ");
+                    let message = String.from("Self-referential type detected: ");
                     defer message.drop();
                     for ancestor in path {
                         let name = type_text(ctx, *ancestor);

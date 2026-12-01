@@ -27,7 +27,7 @@ impl ExprChecker {
             defer trait_name.drop();
             let concrete_name = type_text(self.ctx, concrete);
             defer concrete_name.drop();
-            let message = String.from(&"type '");
+            let message = String.from("type '");
             defer message.drop();
             message.push_str(concrete_name.as_str());
             message.push_str("' does not implement '");

@@ -3,7 +3,7 @@ fn main() {
     let value: i32 = 41;
     let reference: i32& = &value;
     let text: str = "runtime {braces}";
-    let owned: String = String.from(&"owned");
+    let owned: String = String.from("owned");
     @println(f"{*reference}");
     @print(text);
     @println("");

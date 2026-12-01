@@ -28,7 +28,7 @@ impl NameInterner {
             None => {}
         }
 
-        let owned = String.from(&text);
+        let owned = String.from(text);
         let id = NameId(self.names.len());
         self.index.insert(owned.as_str(), id);
         self.names.push(owned);

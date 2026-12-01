@@ -34,7 +34,7 @@ impl IoError {
     pub fn msg() -> str { self.msg.as_str() }
     pub fn raw_os_error() -> Option<i32> { self.code }
     static pub fn new(kind: IoErrorKind, msg: str) -> Self {
-        Self(kind=kind, msg=String.from(&msg), code=Option<i32>.None)
+        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None)
     }
     static pub ffi fn from_os_error(code: i32, operation: str) -> Self {
         let kind = match yian_io_error_kind(code) {
@@ -46,7 +46,7 @@ impl IoError {
             11 => IoErrorKind.BufferTooSmall,
             _ => IoErrorKind.Other,
         };
-        let message = String.from(&operation);
+        let message = String.from(operation);
         let buffer: u8[512];
         @assume_init(buffer);
         let (data, capacity) = @ffi_parts(buffer.as_slice());
@@ -64,7 +64,7 @@ impl IoError {
     static pub fn unexpected_eof() -> Self { Self.new(IoErrorKind.UnexpectedEof, "unexpected EOF") }
     static pub fn other(msg: str) -> Self { Self.new(IoErrorKind.Other, msg) }
     pub fn with_path(path: str) -> Self {
-        let text = String.from(&self.msg.as_str());
+        let text = String.from(self.msg.as_str());
         text.push_str(": ");
         text.push_str(path);
         Self(kind=self.kind, msg=text, code=self.code)
@@ -118,7 +118,7 @@ pub trait Read {
             Some(value) => value,
             None => return Result<String, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidData, "input is not valid UTF-8")),
         };
-        Result<String, IoError>.Ok(val=String.from(&text))
+        Result<String, IoError>.Ok(val=String.from(text))
     }
 }
 pub trait Write {
@@ -291,7 +291,7 @@ pub trait BufRead {
             Some(value) => value,
             None => return Result<Option<String>, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidData, "line is not valid UTF-8")),
         };
-        Result<Option<String>, IoError>.Ok(val=Option<String>.Some(String.from(&text)))
+        Result<Option<String>, IoError>.Ok(val=Option<String>.Some(String.from(text)))
     }
 }
 fn buffer_of(capacity: u64) -> Vec<u8> {

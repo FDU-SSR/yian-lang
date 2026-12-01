@@ -95,7 +95,7 @@ pub fn uri_to_path(uri: str) -> Result<String, UriError> {
     }
 
     let text = match str.from_slice(decoded.as_slice()) {
-        Some(text) => String.from(&text),
+        Some(text) => String.from(text),
         None => { decoded.drop(); return Result<String, UriError>.Err(UriError.new(UriErrorKind.InvalidUtf8)); },
     };
     decoded.drop();

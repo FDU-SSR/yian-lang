@@ -3,7 +3,7 @@
 
 fn make_text() -> str {
     let bytes: u8[4] = [65u8, 66, 67, 10];
-    str.from(&bytes[0u64..4])
+    str.from(bytes[0u64..4])
 }
 
 fn main() {

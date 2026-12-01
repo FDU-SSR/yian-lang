@@ -55,10 +55,10 @@ pub fn log(config: Config&, level: str, message: str) {
 fn option_from_environment(name: str, fallback: str) -> String {
     match env_var(name) {
         Ok(Some(value)) if value.as_str().as_slice().len() != 0u64 => value,
-        Ok(Some(value)) => { value.drop(); String.from(&fallback) },
-        Ok(None) => String.from(&fallback),
-        Err(problem) => { problem.drop(); String.from(&fallback) },
-        _ => String.from(&fallback),
+        Ok(Some(value)) => { value.drop(); String.from(fallback) },
+        Ok(None) => String.from(fallback),
+        Err(problem) => { problem.drop(); String.from(fallback) },
+        _ => String.from(fallback),
     }
 }
 
@@ -125,7 +125,7 @@ pub fn parse_config(arguments: Vec<String>&) -> Result<Config, i32> {
                 return Result<Config, i32>.Err(2i32);
             }
 
-            let value = String.from(&arguments[index + 1u64].as_str());
+            let value = String.from(arguments[index + 1u64].as_str());
             if argument == "--compiler-root" {
                 match &compiler_root { Some(previous) => previous.drop(), None => {}, }
                 compiler_root = Option<String>.Some(value);

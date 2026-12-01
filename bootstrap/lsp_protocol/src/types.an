@@ -58,7 +58,7 @@ pub fn decode_bool_field(object: Object&, key: str) -> Option<bool> {
 fn string_field(object: Object&, key: str) -> Option<String> {
     match object.get(key) {
         Some(value) => match value.as_string() {
-            Some(text) => Option<String>.Some(String.from(&text)),
+            Some(text) => Option<String>.Some(String.from(text)),
             None => Option<String>.None,
         },
         None => Option<String>.None,
@@ -331,7 +331,7 @@ fn optional_trigger_character(object: Object&) -> Option<Option<String>> {
     match object.get("triggerCharacter") {
         None => Option<Option<String>>.Some(Option<String>.None),
         Some(value) => match value {
-            String(text) => Option<Option<String>>.Some(Option<String>.Some(String.from(&text.as_str()))),
+            String(text) => Option<Option<String>>.Some(Option<String>.Some(String.from(text.as_str()))),
             _ => Option<Option<String>>.None,
         },
     }

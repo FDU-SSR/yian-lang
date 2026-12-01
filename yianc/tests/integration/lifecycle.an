@@ -42,7 +42,7 @@ impl AstVisitor for Counter {
 fn success() {
     let names = NameInterner.new();
     defer names.drop();
-    let source = String.from(&"fn owned() { let text = \"中😀\"; for x in values() { consume(x); } }");
+    let source = String.from("fn owned() { let text = \"中😀\"; for x in values() { consume(x); } }");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
     source.drop();
     assert tokens[1].value() == "owned": "interned token identifier survives source release";
@@ -71,7 +71,7 @@ fn success() {
 fn lex_failure() {
     let names = NameInterner.new();
     defer names.drop();
-    let source = String.from(&"let name = \"owned\"; \"unterminated");
+    let source = String.from("let name = \"owned\"; \"unterminated");
     let result = Lexer.new(source.as_str(), &names).run();
     source.drop();
     match result {
@@ -82,7 +82,7 @@ fn lex_failure() {
 fn parse_failure() {
     let names = NameInterner.new();
     defer names.drop();
-    let source = String.from(&"struct Owned { field: str } fn broken() { let text = \"owned\"; call(");
+    let source = String.from("struct Owned { field: str } fn broken() { let text = \"owned\"; call(");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
     source.drop();
     let parser = Parser.new(&tokens, &names);
@@ -97,7 +97,7 @@ fn parse_failure() {
 fn desugar_failure() {
     let names = NameInterner.new();
     defer names.drop();
-    let source = String.from(&"const VALUE: i32 = source()?;");
+    let source = String.from("const VALUE: i32 = source()?;");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
     source.drop();
     let parser = Parser.new(&tokens, &names);
@@ -132,7 +132,7 @@ fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical, String.from(&text), names));
+    files.push(SourceFile.new(canonical, String.from(text), names));
     match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
@@ -251,8 +251,8 @@ fn unit_table_contract() {
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(first_path, String.from(&"fn first() {}\n"), &names));
-    files.push(SourceFile.new(second_path, String.from(&"fn second() {}\n"), &names));
+    files.push(SourceFile.new(first_path, String.from("fn first() {}\n"), &names));
+    files.push(SourceFile.new(second_path, String.from("fn second() {}\n"), &names));
     let sources = match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },

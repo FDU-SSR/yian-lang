@@ -42,7 +42,7 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<Option
             if signature.result != TypeId(VOID_TYPE_ID) {
                 let name = type_text(ctx, signature.result);
                 defer name.drop();
-                let message = String.from(&"main must return void, not ");
+                let message = String.from("main must return void, not ");
                 defer message.drop();
                 message.push_str(name.as_str());
                 message.push_str("; use std.core.env.exit(code) for non-zero exit");
@@ -61,7 +61,7 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
     let entry = match &spec.entry {
         Some(path) => path.as_str(),
         None => {
-            let message = String.from(&"Package '");
+            let message = String.from("Package '");
             defer message.drop();
             message.push_str(root);
             message.push_str("' has no program entry (kind '");
@@ -83,7 +83,7 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
                     if info.standalone_entry().is_some() {
                         return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
                     }
-                    let message = String.from(&"No 'main' function found in the program entry ");
+                    let message = String.from("No 'main' function found in the program entry ");
                     defer message.drop();
                     message.push_str(entry);
                     Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()))
@@ -92,7 +92,7 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
         }
         index += 1;
     }
-    let message = String.from(&"Program entry ");
+    let message = String.from("Program entry ");
     defer message.drop();
     message.push_str(entry);
     message.push_str(" was not passed to the compiler");

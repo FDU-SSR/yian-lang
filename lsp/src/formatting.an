@@ -24,7 +24,7 @@ pub fn document_edits(text: str, path: str) -> Value {
 
     let edit = Object.new();
     put(&edit, "range", document_range(text));
-    put(&edit, "newText", Value.String(String.from(&formatted.as_str())));
+    put(&edit, "newText", Value.String(String.from(formatted.as_str())));
 
     let edits = Vec<Value>.new();
     edits.push(Value.Object(edit));

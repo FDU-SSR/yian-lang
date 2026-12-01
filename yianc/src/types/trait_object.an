@@ -123,7 +123,7 @@ pub fn store_object_methods(store: TypeSpace&, names: NameInterner&, trait_id: T
 }
 
 fn object_error(names: NameInterner&, trait_name: NameId, method_name: NameId, detail: str, span: SourceSpan) -> AnalysisError {
-    let message = String.from(&"trait '");
+    let message = String.from("trait '");
     defer message.drop();
     message.push_str(names.text(trait_name));
     message.push_str("' is not object-safe: instance method '");

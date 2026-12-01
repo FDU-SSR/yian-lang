@@ -105,7 +105,7 @@ impl u64 {
             @panic("radix must be between 2 and 36");
         }
         if *self == 0 {
-            return String.from(&"0");
+            return String.from("0");
         }
 
         // Use a static digit table and write a stack buffer from least to most significant digits, without allocating a 36-byte String;
@@ -139,8 +139,8 @@ impl Hash<Murmur3Hasher> for u64 {
 }
 
 impl From<str> for u64 {
-    pub static fn from(value: str&) -> Self {
-        return match u64.parse(*value) {
+    pub static fn from(value: str) -> Self {
+        return match u64.parse(value) {
             Ok(parsed) => parsed,
             Err(_) => @panic("invalid u64 string"),
         };

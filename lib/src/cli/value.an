@@ -59,7 +59,7 @@ pub enum CliErrorKind { Declaration, UnknownOption, MissingValue, InvalidValue, 
 pub struct CliError { kind: CliErrorKind, argument: String, message: String, index: Option<u64> }
 impl CliError {
     static pub fn new(kind: CliErrorKind, argument: str, message: str) -> Self {
-        Self(kind=kind, argument=String.from(&argument), message=String.from(&message), index=Option<u64>.None)
+        Self(kind=kind, argument=String.from(argument), message=String.from(message), index=Option<u64>.None)
     }
     pub fn kind() -> CliErrorKind { self.kind }
     pub fn argument() -> str { self.argument.as_str() }
@@ -67,7 +67,7 @@ impl CliError {
     pub fn index() -> Option<u64> { self.index }
     pub fn at(index: u64) -> Self { self.index = Option<u64>.Some(index); *self }
     pub fn format() -> String {
-        let output = String.from(&"error: ");
+        let output = String.from("error: ");
         if !self.argument.is_empty() { output.push_str(self.argument.as_str()); output.push_str(": "); }
         output.push_str(self.message.as_str());
         output.push('\n');

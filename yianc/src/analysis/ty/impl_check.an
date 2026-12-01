@@ -12,7 +12,7 @@ fn signature_error(ctx: ResolutionContext&, span: SourceSpan, method: NameId, tr
     defer trait_name.drop();
     let target_name = type_text(ctx, target);
     defer target_name.drop();
-    let message = String.from(&"Method '");
+    let message = String.from("Method '");
     defer message.drop();
     message.push_str(ctx.names.text(method));
     message.push_str("' in impl of trait '");

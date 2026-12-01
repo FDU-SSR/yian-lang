@@ -3,13 +3,13 @@ from std.core.path import Path, PathBuf;
 
 fn package_basename(name: str) -> String {
     match Path.new(name).file_name() {
-        Some(value) => String.from(&value),
-        None => String.from(&name),
+        Some(value) => String.from(value),
+        None => String.from(name),
     }
 }
 
 fn manifest_text(name: str, kind: str) -> String {
-    let text = String.from(&"[package]\nname = \"");
+    let text = String.from("[package]\nname = \"");
     text.push_str(name);
     text.push_str("\"\nkind = \"");
     text.push_str(kind);
@@ -18,14 +18,14 @@ fn manifest_text(name: str, kind: str) -> String {
 }
 
 fn main_text(name: str) -> String {
-    let text = String.from(&"fn main() {\n    @print(\"Hello from ");
+    let text = String.from("fn main() {\n    @print(\"Hello from ");
     text.push_str(name);
     text.push_str("!\\n\");\n}\n");
     text
 }
 
 fn test_text() -> String {
-    String.from(&"// `anx test` runs every .an file under tests/ as its own program.\n// Expected output lives in tests/output/<name>.an.ans.\n\nfn main() {\n    @print(\"tests ok\\n\");\n}\n")
+    String.from("// `anx test` runs every .an file under tests/ as its own program.\n// Expected output lives in tests/output/<name>.an.ans.\n\nfn main() {\n    @print(\"tests ok\\n\");\n}\n")
 }
 
 fn write_file(path: str, text: str) -> bool {
@@ -109,7 +109,7 @@ pub fn scaffold(name: str, kind: str) -> i32 {
     defer gitignore_path.drop();
     if !write_file(gitignore_path.as_str(), "# anx build artifacts\nbuild/\n") { return 1i32; }
 
-    let message = String.from(&"Created package '");
+    let message = String.from("Created package '");
     message.push_str(package_name.as_str());
     message.push_str("' at ");
     message.push_str(package_dir.as_str());

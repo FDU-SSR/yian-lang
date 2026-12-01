@@ -60,7 +60,7 @@ impl ExprChecker {
             let generic = type_args.len() != counts[0];
             let expected = if generic { counts[0] } else { counts[1] };
             let actual = if generic { type_args.len() } else { args.len() };
-            let message = String.from(&"'@");
+            let message = String.from("'@");
             defer message.drop();
             message.push_str(kind.spelling());
             message.push_str("' expects exactly ");

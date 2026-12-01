@@ -231,7 +231,7 @@ impl Lexer {
     }
 
     fn fail(message: str, start: Position) -> LexError {
-        return LexError(message=String.from(&message), span=Span(start=start, end=self.position()));
+        return LexError(message=String.from(message), span=Span(start=start, end=self.position()));
     }
 
     // Consume whitespace and comments; report whether anything was consumed for angle-bracket classification.
@@ -345,7 +345,7 @@ impl Lexer {
             return Result<char, LexError>.Ok(val=char(code));
         }
 
-        let message = String.from(&"Invalid escape sequence: \\");
+        let message = String.from("Invalid escape sequence: \\");
         defer message.drop();
         message.push(next);
         return Result<char, LexError>.Err(msg=self.fail(message.as_str(), start));
@@ -590,7 +590,7 @@ impl Lexer {
                     if interpolation {
                         return Result<Token, LexError>.Ok(self.format_text_token(start, raw.as_str()));
                     }
-                    let message = String.from(&"Integer literal ");
+                    let message = String.from("Integer literal ");
                     defer message.drop();
                     let digits = value.to_string_radix(10);
                     defer digits.drop();

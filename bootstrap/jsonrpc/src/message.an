@@ -68,7 +68,7 @@ fn required_string(object: Object&, key: str) -> Result<String, ProtocolError> {
     };
     defer value.drop();
     match value.as_string() {
-        Some(text) => Result<String, ProtocolError>.Ok(String.from(&text)),
+        Some(text) => Result<String, ProtocolError>.Ok(String.from(text)),
         None => Result<String, ProtocolError>.Err(ProtocolError.new(ProtocolErrorKind.InvalidRequest)),
     }
 }
@@ -144,7 +144,7 @@ pub fn parse(body: str) -> Result<Message, ProtocolError> {
     if let Some(method_value) = object.remove("method") {
         defer method_value.drop();
         let method = match method_value.as_string() {
-            Some(text) => String.from(&text),
+            Some(text) => String.from(text),
             None => return Result<Message, ProtocolError>.Err(ProtocolError.new(ProtocolErrorKind.InvalidRequest)),
         };
         let raw_params = object.remove("params");

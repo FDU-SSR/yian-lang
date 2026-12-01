@@ -44,13 +44,13 @@ fn version_text(major: u32, minor: u32, patch: u32) -> String {
     let patch_text = u64(patch).to_string_radix(10u64);
     defer patch_text.drop();
     result.push_str(patch_text.as_str());
-    String.from(&result.as_str())
+    String.from(result.as_str())
 }
 
 pub fn gather_identity(raw_pointers: bool) -> Result<CacheIdentity, String> {
     let executable = match read("/proc/self/exe") {
         Ok(value) => value,
-        Err(error) => { error.drop(); return Result<CacheIdentity, String>.Err(String.from(&"could not read the server executable")); },
+        Err(error) => { error.drop(); return Result<CacheIdentity, String>.Err(String.from("could not read the server executable")); },
     };
     defer executable.drop();
     let digest = sha256(executable.as_slice());
@@ -62,8 +62,8 @@ pub fn gather_identity(raw_pointers: bool) -> Result<CacheIdentity, String> {
     let (major, minor, patch) = target.llvm_version();
     Result<CacheIdentity, String>.Ok(val=CacheIdentity(
         executable=digest,
-        target_triple=String.from(&target.target_triple()),
-        data_layout=String.from(&target.data_layout()),
+        target_triple=String.from(target.target_triple()),
+        data_layout=String.from(target.data_layout()),
         llvm_version=version_text(major, minor, patch),
         raw_pointers=raw_pointers,
         ))
@@ -77,7 +77,7 @@ pub fn cache_path(project_root: str) -> Result<String, String> {
     let lsp = build.as_path().join("lsp");
     defer lsp.drop();
     let path = lsp.as_path().join("analysis-v1.json");
-    let result = String.from(&path.as_str());
+    let result = String.from(path.as_str());
     path.drop();
     Result<String, String>.Ok(val=result)
 }
@@ -175,12 +175,12 @@ fn append_u64_array(object: Object&, key: str, values: Vec<u64>&) {
 
 fn append_string_array(object: Object&, key: str, document_paths: Vec<SourceDocument>&) {
     let array = Vec<Value>.new();
-    for document in *document_paths { array.push(Value.String(String.from(&document.path.as_str()))); }
+    for document in *document_paths { array.push(Value.String(String.from(document.path.as_str()))); }
     object.insert(key, Value.Array(array));
 }
 
 fn option_string_value(value: Option<String>&) -> Value {
-    match value { Some(text) => Value.String(String.from(&text.as_str())), None => Value.Null }
+    match value { Some(text) => Value.String(String.from(text.as_str())), None => Value.Null }
 }
 
 fn cache_matches_identity(document: Object&, identity: CacheIdentity&) -> bool {
@@ -245,35 +245,35 @@ fn release_warnings(warnings: Vec<LspDiagnostic>&) {
 
 fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
     let values = match field_value(document, "decls") {
-        Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declarations are malformed")) },
-        None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declarations are missing")),
+        Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declarations are malformed")) },
+        None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declarations are missing")),
     };
     let decls = Vec<QueryDecl>.new();
     let accepted = false;
     defer { if !accepted { release_decls(&decls); } };
     for value in *values {
-        let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration is malformed")) };
-        let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration file is missing")) };
-        let start = match field_position(record, "start") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration span is invalid")) };
-        let end = match field_position(record, "end") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration span is invalid")) };
+        let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration is malformed")) };
+        let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration file is missing")) };
+        let start = match field_position(record, "start") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration span is invalid")) };
+        let end = match field_position(record, "end") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration span is invalid")) };
         let span = Span(start=start, end=end);
-        let kind_code = match field_u64(record, "kind") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration kind is missing")) };
-        let kind = match DeclKind.from_code(u32(kind_code)) { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration kind is invalid")) };
-        let name = match field_string(record, "name") { Some(item) => String.from(&item), None => return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration name is missing")) };
+        let kind_code = match field_u64(record, "kind") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration kind is missing")) };
+        let kind = match DeclKind.from_code(u32(kind_code)) { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration kind is invalid")) };
+        let name = match field_string(record, "name") { Some(item) => String.from(item), None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration name is missing")) };
         let owner = match field_value(record, "owner") {
             Some(Value.Null) => Option<Span>.None,
             Some(value) => match value.as_object() {
                 Some(items) => match (field_position(items, "start"), field_position(items, "end")) {
                     (Some(start), Some(end)) => Option<Span>.Some(Span(start=start, end=end)),
-                    _ => { name.drop(); return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration owner is invalid")); },
+                    _ => { name.drop(); return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration owner is invalid")); },
                 },
-                None => { name.drop(); return Result<Vec<QueryDecl>, String>.Err(String.from(&"cached declaration owner is invalid")); },
+                None => { name.drop(); return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration owner is invalid")); },
             },
             None => Option<Span>.None,
         };
-        let type_text = match field_string(record, "type") { Some(item) => Option<String>.Some(String.from(&item)), None => Option<String>.None };
-        let detail = match field_string(record, "detail") { Some(item) => Option<String>.Some(String.from(&item)), None => Option<String>.None };
-        let type_hint = match field_string(record, "hint") { Some(item) => Option<String>.Some(String.from(&item)), None => Option<String>.None };
+        let type_text = match field_string(record, "type") { Some(item) => Option<String>.Some(String.from(item)), None => Option<String>.None };
+        let detail = match field_string(record, "detail") { Some(item) => Option<String>.Some(String.from(item)), None => Option<String>.None };
+        let type_hint = match field_string(record, "hint") { Some(item) => Option<String>.Some(String.from(item)), None => Option<String>.None };
         decls.push(QueryDecl(file=file, span=span, kind=kind, name=name, owner=owner, type_text=type_text, detail=detail, type_hint=type_hint));
     }
     accepted = true;
@@ -282,30 +282,30 @@ fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
 
 fn parse_occurrences(document: Object&) -> Result<Vec<QueryOccurrence>, String> {
     let values = match field_value(document, "occurrences") {
-        Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrences are malformed")) },
-        None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrences are missing")),
+        Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrences are malformed")) },
+        None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrences are missing")),
     };
     let occurrences = Vec<QueryOccurrence>.new();
     let accepted = false;
     defer { if !accepted { release_occurrences(&occurrences); } };
     for value in *values {
-        let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence is malformed")) };
-        let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence file is missing")) };
-        let start = match field_position(record, "start") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence span is invalid")) };
-        let end = match field_position(record, "end") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence span is invalid")) };
+        let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence is malformed")) };
+        let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence file is missing")) };
+        let start = match field_position(record, "start") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence span is invalid")) };
+        let end = match field_position(record, "end") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence span is invalid")) };
         let target = match field_u64(record, "target") {
             Some(item) => Option<u64>.Some(item),
             None => match field_value(record, "target") {
                 Some(Value.Null) => Option<u64>.None,
                 None => Option<u64>.None,
-                _ => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence target is invalid")),
+                _ => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence target is invalid")),
             },
         };
-        let kind_code = match field_u64(record, "kind") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence kind is missing")) };
-        let kind = match DeclKind.from_code(u32(kind_code)) { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence kind is invalid")) };
-        let declaration = match field_bool(record, "is_declaration") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from(&"cached occurrence declaration flag is missing")) };
-        let type_text = match field_string(record, "type") { Some(item) => Option<String>.Some(String.from(&item)), None => Option<String>.None };
-        let signature = match field_string(record, "signature") { Some(item) => Option<String>.Some(String.from(&item)), None => Option<String>.None };
+        let kind_code = match field_u64(record, "kind") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence kind is missing")) };
+        let kind = match DeclKind.from_code(u32(kind_code)) { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence kind is invalid")) };
+        let declaration = match field_bool(record, "is_declaration") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence declaration flag is missing")) };
+        let type_text = match field_string(record, "type") { Some(item) => Option<String>.Some(String.from(item)), None => Option<String>.None };
+        let signature = match field_string(record, "signature") { Some(item) => Option<String>.Some(String.from(item)), None => Option<String>.None };
         occurrences.push(QueryOccurrence(file=file, span=Span(start=start, end=end),
             target=target, kind=kind, is_declaration=declaration,
             type_text=type_text, signature=signature));
@@ -316,18 +316,18 @@ fn parse_occurrences(document: Object&) -> Result<Vec<QueryOccurrence>, String> 
 
 fn parse_warnings(document: Object&) -> Result<Vec<LspDiagnostic>, String> {
     let values = match field_value(document, "warnings") {
-        Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warnings are malformed")) },
-        None => return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warnings are missing")),
+        Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warnings are malformed")) },
+        None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warnings are missing")),
     };
     let warnings = Vec<LspDiagnostic>.new();
     let accepted = false;
     defer { if !accepted { release_warnings(&warnings); } };
     for value in *values {
-        let record = match value.as_object() { Some(items) => items, None => return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warning is malformed")) };
-        let path = match field_string(record, "path") { Some(item) => String.from(&item), None => return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warning path is missing")) };
-        let start = match field_position(record, "start") { Some(item) => item, None => { path.drop(); return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warning span is invalid")); } };
-        let end = match field_position(record, "end") { Some(item) => item, None => { path.drop(); return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warning span is invalid")); } };
-        let message = match field_string(record, "message") { Some(item) => String.from(&item), None => { path.drop(); return Result<Vec<LspDiagnostic>, String>.Err(String.from(&"cached warning message is missing")); } };
+        let record = match value.as_object() { Some(items) => items, None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning is malformed")) };
+        let path = match field_string(record, "path") { Some(item) => String.from(item), None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning path is missing")) };
+        let start = match field_position(record, "start") { Some(item) => item, None => { path.drop(); return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning span is invalid")); } };
+        let end = match field_position(record, "end") { Some(item) => item, None => { path.drop(); return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning span is invalid")); } };
+        let message = match field_string(record, "message") { Some(item) => String.from(item), None => { path.drop(); return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning message is missing")); } };
         warnings.push(LspDiagnostic(DiagnosticCode.UnreachablePattern, message,
             Option<String>.Some(path), Option<Span>.Some(Span(start=start, end=end))));
     }
@@ -340,26 +340,26 @@ fn build_cache(identity: CacheIdentity&, config_sha256: str, documents: Vec<Sour
     let root = Object.new();
     root.insert("version", Value.Number(Number.Unsigned(CACHE_VERSION)));
     let tool = Object.new();
-    tool.insert("executable", Value.String(String.from(&identity.executable.as_str())));
-    tool.insert("target_triple", Value.String(String.from(&identity.target_triple.as_str())));
-    tool.insert("data_layout", Value.String(String.from(&identity.data_layout.as_str())));
-    tool.insert("llvm_version", Value.String(String.from(&identity.llvm_version.as_str())));
+    tool.insert("executable", Value.String(String.from(identity.executable.as_str())));
+    tool.insert("target_triple", Value.String(String.from(identity.target_triple.as_str())));
+    tool.insert("data_layout", Value.String(String.from(identity.data_layout.as_str())));
+    tool.insert("llvm_version", Value.String(String.from(identity.llvm_version.as_str())));
     tool.insert("raw_pointers", Value.Boolean(identity.raw_pointers));
     root.insert("tool", Value.Object(tool));
-    root.insert("config_sha256", Value.String(String.from(&config_sha256)));
+    root.insert("config_sha256", Value.String(String.from(config_sha256)));
 
     let inputs = Vec<Value>.new();
     let file_index = 0u64;
     while file_index < documents.len() {
         let record = Object.new();
-        record.insert("path", Value.String(String.from(&documents[file_index].path.as_str())));
+        record.insert("path", Value.String(String.from(documents[file_index].path.as_str())));
         let digest = document_digest(&documents[file_index]);
         record.insert("sha256", Value.String(digest));
         let file = match query.file(file_index) { Some(value) => value, None => break };
         record.insert("stdlib", Value.Boolean(file.stdlib));
         let module = file.module_name();
         record.insert("module", match module {
-                Some(value) => Value.String(String.from(&value)),
+                Some(value) => Value.String(String.from(value)),
                 None => Value.Null,
             });
         let tokens = file.tokens();
@@ -379,7 +379,7 @@ fn build_cache(identity: CacheIdentity&, config_sha256: str, documents: Vec<Sour
         record.insert("file", Value.Number(Number.Unsigned(declaration.file)));
         append_span(&record, declaration.span);
         record.insert("kind", Value.Number(Number.Unsigned(u64(declaration.kind.code()))));
-        record.insert("name", Value.String(String.from(&declaration.name.as_str())));
+        record.insert("name", Value.String(String.from(declaration.name.as_str())));
         match &declaration.owner {
             Some(span) => {
                 let owner = Object.new();
@@ -424,9 +424,9 @@ fn build_cache(identity: CacheIdentity&, config_sha256: str, documents: Vec<Sour
                 Some(path) => match &warning.span {
                     Some(span) => {
                         let record = Object.new();
-                        record.insert("path", Value.String(String.from(&path.as_str())));
+                        record.insert("path", Value.String(String.from(path.as_str())));
                         append_span(&record, *span);
-                        record.insert("message", Value.String(String.from(&warning.message.as_str())));
+                        record.insert("message", Value.String(String.from(warning.message.as_str())));
                         warnings.push(Value.Object(record));
                     },
                     None => {},
@@ -464,7 +464,7 @@ fn build_specs(root: Object&, documents: Vec<SourceDocument>&) -> Option<Vec<Que
     while cursor < documents.len() {
         let record = match inputs[cursor].as_object() { Some(value) => value, None => return Option<Vec<QueryFileSpec>>.None };
         let tokens = match field_u64_array(record, "tokens") { Some(value) => value, None => return Option<Vec<QueryFileSpec>>.None };
-        let module = match field_string(record, "module") { Some(value) => Option<String>.Some(String.from(&value)), None => Option<String>.None };
+        let module = match field_string(record, "module") { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
         let stdlib = match field_bool(record, "stdlib") {
             Some(value) => value,
             None => {
@@ -473,8 +473,8 @@ fn build_specs(root: Object&, documents: Vec<SourceDocument>&) -> Option<Vec<Que
                 return Option<Vec<QueryFileSpec>>.None;
             },
         };
-        specs.push(QueryFileSpec(path=String.from(&documents[cursor].path.as_str()),
-            text=String.from(&documents[cursor].text.as_str()), stdlib=stdlib,
+        specs.push(QueryFileSpec(path=String.from(documents[cursor].path.as_str()),
+            text=String.from(documents[cursor].text.as_str()), stdlib=stdlib,
             module_name=module, tokens=tokens));
         cursor += 1u64;
     }
@@ -555,23 +555,23 @@ pub fn publish(path: str, identity: CacheIdentity&, config_sha256: str,
     let document = build_cache(identity, config_sha256, documents, query);
     let encoded = match stringify(&document) {
         Ok(value) => value,
-        Err(_) => { document.drop(); return Result<bool, String>.Err(String.from(&"could not encode the analysis cache")); },
+        Err(_) => { document.drop(); return Result<bool, String>.Err(String.from("could not encode the analysis cache")); },
     };
     defer encoded.drop();
     document.drop();
     let parent = match Path.new(path).parent() {
         Some(value) => value,
-        None => return Result<bool, String>.Err(String.from(&"analysis cache path has no parent")),
+        None => return Result<bool, String>.Err(String.from("analysis cache path has no parent")),
     };
     match create_dir_all(parent.as_str()) {
         Ok(_) => {},
-        Err(error) => { error.drop(); return Result<bool, String>.Err(String.from(&"could not create the analysis cache directory")); },
+        Err(error) => { error.drop(); return Result<bool, String>.Err(String.from("could not create the analysis cache directory")); },
     }
     match write_atomic(path, encoded.as_str().as_slice()) {
         Ok(_) => Result<bool, String>.Ok(val=true),
         Err(error) => {
             error.drop();
-            Result<bool, String>.Err(String.from(&"could not publish the analysis cache"))
+            Result<bool, String>.Err(String.from("could not publish the analysis cache"))
         },
     }
 }

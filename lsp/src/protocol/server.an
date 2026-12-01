@@ -169,7 +169,7 @@ fn make_frame(message: Message&) -> Result<Vec<u8>, IoError> {
 fn frame_text(body: Vec<u8>) -> Result<String, IoError> {
     defer body.drop();
     match str.from_slice(body.as_slice()) {
-        Some(value) => Result<String, IoError>.Ok(String.from(&value)),
+        Some(value) => Result<String, IoError>.Ok(String.from(value)),
         None => Result<String, IoError>.Err(IoError.new(IoErrorKind.InvalidData, "LSP frame is not UTF-8")),
     }
 }
@@ -294,7 +294,7 @@ impl ServerState {
             exit_status=1i32,
             workspace_root=Option<String>.None,
             trace_file=match &config.trace_file {
-                Some(path) => Option<String>.Some(String.from(&path.as_str())),
+                Some(path) => Option<String>.Some(String.from(path.as_str())),
                 None => Option<String>.None,
             },
         );
@@ -318,12 +318,12 @@ impl ServerState {
     }
 
     fn error(id: RequestId, code: i64, text: str) -> Result<(), IoError> {
-        let detail = RpcError(code=code, message=String.from(&text), data=Option<Value>.None);
+        let detail = RpcError(code=code, message=String.from(text), data=Option<Value>.None);
         self.queue_client(Message.ErrorResponse(id, detail))
     }
 
     fn notification(method: str, params: Value) -> Result<(), IoError> {
-        let name = String.from(&method);
+        let name = String.from(method);
         self.queue_client(Message.Notification(name, Option<Value>.Some(params)))
     }
 
@@ -344,7 +344,7 @@ impl ServerState {
             index += 1u64;
         }
         bases.push(base_uri);
-        patterns.push(String.from(&pattern));
+        patterns.push(String.from(pattern));
         Result<(), IoError>.Ok(())
     }
 
@@ -356,7 +356,7 @@ impl ServerState {
             index += 1u64;
         }
         bases.push(String.new());
-        patterns.push(String.from(&pattern));
+        patterns.push(String.from(pattern));
     }
 
     fn send_watcher_unregistration() -> Result<(), IoError> {
@@ -366,14 +366,14 @@ impl ServerState {
         let request_id = self.next_server_request_id;
         self.next_server_request_id += 1i64;
         let registration = Object.new();
-        put(&registration, "id", Value.String(String.from(&"yian-watched-files")));
-        put(&registration, "method", Value.String(String.from(&"workspace/didChangeWatchedFiles")));
+        put(&registration, "id", Value.String(String.from("yian-watched-files")));
+        put(&registration, "method", Value.String(String.from("workspace/didChangeWatchedFiles")));
         let registrations = Vec<Value>.new();
         registrations.push(Value.Object(registration));
         let params = Object.new();
         put(&params, "unregisterations", Value.Array(registrations));
         self.queue_client(Message.Request(RequestId.Signed(request_id),
-            String.from(&"client/unregisterCapability"), Option<Value>.Some(Value.Object(params))))
+            String.from("client/unregisterCapability"), Option<Value>.Some(Value.Object(params))))
     }
 
     fn register_file_watchers() -> Result<(), IoError> {
@@ -477,11 +477,11 @@ impl ServerState {
             let watcher = Object.new();
             if self.supports_relative_watchers {
                 let glob = Object.new();
-                put(&glob, "baseUri", Value.String(String.from(&self.watcher_bases[watcher_index].as_str())));
-                put(&glob, "pattern", Value.String(String.from(&self.watcher_patterns[watcher_index].as_str())));
+                put(&glob, "baseUri", Value.String(String.from(self.watcher_bases[watcher_index].as_str())));
+                put(&glob, "pattern", Value.String(String.from(self.watcher_patterns[watcher_index].as_str())));
                 put(&watcher, "globPattern", Value.Object(glob));
             } else {
-                put(&watcher, "globPattern", Value.String(String.from(&self.watcher_patterns[watcher_index].as_str())));
+                put(&watcher, "globPattern", Value.String(String.from(self.watcher_patterns[watcher_index].as_str())));
             }
             put(&watcher, "kind", Value.Number(Number.Unsigned(7u64)));
             registrations_array.push(Value.Object(watcher));
@@ -490,8 +490,8 @@ impl ServerState {
         let options = Object.new();
         put(&options, "watchers", Value.Array(registrations_array));
         let registration = Object.new();
-        put(&registration, "id", Value.String(String.from(&"yian-watched-files")));
-        put(&registration, "method", Value.String(String.from(&"workspace/didChangeWatchedFiles")));
+        put(&registration, "id", Value.String(String.from("yian-watched-files")));
+        put(&registration, "method", Value.String(String.from("workspace/didChangeWatchedFiles")));
         put(&registration, "registerOptions", Value.Object(options));
         let registrations = Vec<Value>.new();
         registrations.push(Value.Object(registration));
@@ -504,7 +504,7 @@ impl ServerState {
         self.next_server_request_id += 1i64;
         self.watcher_pending_id = Option<i64>.Some(request_id);
         self.queue_client(Message.Request(RequestId.Signed(request_id),
-            String.from(&"client/registerCapability"), Option<Value>.Some(Value.Object(params))))
+            String.from("client/registerCapability"), Option<Value>.Some(Value.Object(params))))
     }
 
     static fn request_document_uri(params: Option<Value&>) -> Option<String> {
@@ -525,7 +525,7 @@ impl ServerState {
         };
         match document.get("uri") {
             Some(value) => match value.as_string() {
-                Some(uri) => Option<String>.Some(String.from(&uri)),
+                Some(uri) => Option<String>.Some(String.from(uri)),
                 None => Option<String>.None,
             },
             None => Option<String>.None,
@@ -551,7 +551,7 @@ impl ServerState {
             return Result<(), IoError>.Err(process_error("server request ID space exhausted"));
         }
         self.next_server_request_id += 1i64;
-        self.queue_client(Message.Request(RequestId.Signed(request_id), String.from(&method),
+        self.queue_client(Message.Request(RequestId.Signed(request_id), String.from(method),
             Option<Value>.Some(Value.Null)))
     }
 
@@ -744,7 +744,7 @@ impl ServerState {
 
         match object.get("rootPath") {
             Some(value) => match value.as_string() {
-                Some(path) if path.as_slice().len() != 0u64 => Option<String>.Some(String.from(&path)),
+                Some(path) if path.as_slice().len() != 0u64 => Option<String>.Some(String.from(path)),
                 _ => Option<String>.None,
             },
             None => Option<String>.None,
@@ -781,7 +781,7 @@ impl ServerState {
         }
         let internal_id = self.next_internal_id;
         self.next_internal_id += 1u64;
-        let name = String.from(&method);
+        let name = String.from(method);
         let message = Message.Request(
             RequestId.Unsigned(internal_id),
             name,
@@ -797,7 +797,7 @@ impl ServerState {
             internal_id=internal_id,
             revision=revision,
             topology_revision=topology_revision,
-            unit_key=String.from(&unit_key),
+            unit_key=String.from(unit_key),
             unit_revision=unit_revision,
             kind=kind,
             client_id=Option<RequestId>.None,
@@ -872,12 +872,12 @@ impl ServerState {
             Err(problem) => { problem.drop(); return; },
         };
         let fields = Object.new();
-        fields.insert("event", Value.String(String.from(&"server_sync_queued")));
-        fields.insert("operation", Value.String(String.from(&"sync")));
+        fields.insert("event", Value.String(String.from("server_sync_queued")));
+        fields.insert("operation", Value.String(String.from("sync")));
         fields.insert("monotonic_ns", Value.Number(Number.Signed(timestamp)));
         fields.insert("revision", Value.Number(Number.Unsigned(self.revision)));
         fields.insert("topology_revision", Value.Number(Number.Unsigned(self.topology_revision)));
-        fields.insert("unit_key", Value.String(String.from(&unit_key)));
+        fields.insert("unit_key", Value.String(String.from(unit_key)));
         fields.insert("unit_revision", Value.Number(Number.Unsigned(unit_revision)));
         fields.insert("refresh_all", Value.Boolean(refresh_all));
         fields.insert("worker_request_id", Value.Number(Number.Unsigned(self.next_internal_id - 1u64)));
@@ -887,7 +887,7 @@ impl ServerState {
             Err(_) => { value.drop(); return; },
         };
         value.drop();
-        let line = String.from(&encoded.as_str());
+        let line = String.from(encoded.as_str());
         line.push('\n');
         encoded.drop();
         match append(path, line.as_slice()) {
@@ -909,7 +909,7 @@ impl ServerState {
         let payload = Object.new();
         put(&payload, "revision", Value.Number(Number.Unsigned(self.revision)));
         put(&payload, "topology_revision", Value.Number(Number.Unsigned(self.topology_revision)));
-        put(&payload, "unit_key", Value.String(String.from(&unit_key)));
+        put(&payload, "unit_key", Value.String(String.from(unit_key)));
         put(&payload, "unit_revision", Value.Number(Number.Unsigned(unit_revision)));
         put(&payload, "refresh_all", Value.Boolean(refresh_all));
         match &self.workspace_root {
@@ -972,7 +972,7 @@ impl ServerState {
     -> Result<(), IoError> {
         let payload = Object.new();
         put(&payload, "method", Value.String(method));
-        put(&payload, "unit_key", Value.String(String.from(&unit_key)));
+        put(&payload, "unit_key", Value.String(String.from(unit_key)));
         put(&payload, "unit_revision", Value.Number(Number.Unsigned(unit_revision)));
         match params {
             Some(value) => put(&payload, "params", value),
@@ -999,7 +999,7 @@ impl ServerState {
             id=id,
             method=method,
             params=params,
-            unit_key=String.from(&unit_key),
+            unit_key=String.from(unit_key),
             unit_revision=unit_revision,
             route_provisional=!self.workspace_units.routes_known(),
             ));
@@ -1015,12 +1015,12 @@ impl ServerState {
                 None => Option<Value&>.None,
             }) {
                 Some(value) => value,
-                None => String.from(&self.deferred[index].unit_key.as_str()),
+                None => String.from(self.deferred[index].unit_key.as_str()),
             };
             if self.deferred[index].route_provisional &&
                 current_key.as_str() != self.deferred[index].unit_key.as_str() {
                 self.deferred[index].unit_key.drop();
-                self.deferred[index].unit_key = String.from(&current_key.as_str());
+                self.deferred[index].unit_key = String.from(current_key.as_str());
                 self.deferred[index].unit_revision = self.unit_revisions.revision(current_key.as_str());
                 self.deferred[index].route_provisional = false;
             } elif current_key.as_str() != self.deferred[index].unit_key.as_str() {
@@ -1068,7 +1068,7 @@ impl ServerState {
         put(&sync, "change", Value.Number(Number.Unsigned(1u64)));
         put(&sync, "save", Value.Boolean(true));
         put(&capabilities, "textDocumentSync", Value.Object(sync));
-        put(&capabilities, "positionEncoding", Value.String(String.from(&"utf-16")));
+        put(&capabilities, "positionEncoding", Value.String(String.from("utf-16")));
         put(&capabilities, "definitionProvider", Value.Boolean(true));
         put(&capabilities, "hoverProvider", Value.Boolean(true));
         put(&capabilities, "documentSymbolProvider", Value.Boolean(true));
@@ -1079,11 +1079,11 @@ impl ServerState {
         let legend = Object.new();
         let token_types = Vec<Value>.new();
         for token_type in ["type", "struct", "enum", "interface", "typeParameter", "function", "method", "property", "enumMember", "variable", "parameter"] {
-            token_types.push(Value.String(String.from(token_type)));
+            token_types.push(Value.String(String.from(*token_type)));
         }
         let token_modifiers = Vec<Value>.new();
-        token_modifiers.push(Value.String(String.from(&"declaration")));
-        token_modifiers.push(Value.String(String.from(&"defaultLibrary")));
+        token_modifiers.push(Value.String(String.from("declaration")));
+        token_modifiers.push(Value.String(String.from("defaultLibrary")));
         put(&legend, "tokenTypes", Value.Array(token_types));
         put(&legend, "tokenModifiers", Value.Array(token_modifiers));
         let semantic_provider = Object.new();
@@ -1100,8 +1100,8 @@ impl ServerState {
         put(&capabilities, "workspace", Value.Object(workspace));
 
         let server_info = Object.new();
-        put(&server_info, "name", Value.String(String.from(&"yian-lsp")));
-        put(&server_info, "version", Value.String(String.from(&"0.8.0")));
+        put(&server_info, "name", Value.String(String.from("yian-lsp")));
+        put(&server_info, "version", Value.String(String.from("0.8.0")));
 
         let result = Object.new();
         put(&result, "capabilities", Value.Object(capabilities));
@@ -1111,7 +1111,7 @@ impl ServerState {
 
     fn publish_empty_diagnostics(uri: str) -> Result<(), IoError> {
         let payload = Object.new();
-        put(&payload, "uri", Value.String(String.from(&uri)));
+        put(&payload, "uri", Value.String(String.from(uri)));
         put(&payload, "diagnostics", empty_array());
         match self.documents.find(uri) {
             Some(index) => match self.documents.at(index).version {
@@ -1188,7 +1188,7 @@ impl ServerState {
         let deadline = now + if debounce { 600000000i64 } else { 0i64 };
         let index = 0u64;
         while index < self.unit_revisions.count() {
-            let key = String.from(&self.unit_revisions.key_at(index));
+            let key = String.from(self.unit_revisions.key_at(index));
             self.unit_revisions.mark_changed(key.as_str(), deadline);
             self.invalidate_unit_requests(key.as_str())?;
             key.drop();
@@ -1208,7 +1208,7 @@ impl ServerState {
         };
         value.drop();
         let document = decoded.text_document;
-        let uri = String.from(&document.uri.as_str());
+        let uri = String.from(document.uri.as_str());
         self.documents.set(document.uri.as_str(), document.text.as_str(), Option<i64>.Some(document.version));
         document.drop();
         let key = self.workspace_units.key_for_uri(uri.as_str());
@@ -1244,14 +1244,14 @@ impl ServerState {
             None => { value.drop(); return Result<(), IoError>.Err(process_error("invalid didChange params")); },
         };
         value.drop();
-        let uri = String.from(&decoded.text_document.uri.as_str());
+        let uri = String.from(decoded.text_document.uri.as_str());
         let text = if decoded.content_changes.len() == 0u64 {
             match self.documents.find(uri.as_str()) {
-                Some(index) => String.from(&self.documents.at(index).text.as_str()),
+                Some(index) => String.from(self.documents.at(index).text.as_str()),
                 None => String.new(),
             }
         } else {
-            String.from(&decoded.content_changes[decoded.content_changes.len() - 1u64].text.as_str())
+            String.from(decoded.content_changes[decoded.content_changes.len() - 1u64].text.as_str())
         };
         self.documents.set(uri.as_str(), text.as_str(), Option<i64>.Some(decoded.text_document.version));
         let key = self.workspace_units.key_for_uri(uri.as_str());
@@ -1273,7 +1273,7 @@ impl ServerState {
             None => { value.drop(); return Result<(), IoError>.Err(process_error("invalid didClose params")); },
         };
         value.drop();
-        let uri = String.from(&decoded.text_document.uri.as_str());
+        let uri = String.from(decoded.text_document.uri.as_str());
         let key = self.workspace_units.key_for_uri(uri.as_str());
         self.documents.remove(uri.as_str());
         decoded.drop();
@@ -1323,7 +1323,7 @@ impl ServerState {
             self.documents.set(uri, text.as_str(), version);
         }
         let refresh_topology = Self.manifest_uri(uri) && self.workspace_units.is_primary_uri(uri);
-        let key = if refresh_topology { String.from(&"primary") }
+        let key = if refresh_topology { String.from("primary") }
             else { self.workspace_units.key_for_uri(uri) };
         decoded.drop();
         let result = self.update_revision(key.as_str(), refresh_topology, false);
@@ -1355,7 +1355,7 @@ impl ServerState {
             } elif primary && (manifest || source) {
                 let topology = manifest || (source &&
                     (event.kind.value() == 1u64 || event.kind.value() == 3u64));
-                let key = String.from(&"primary");
+                let key = String.from("primary");
                 self.update_revision(key.as_str(), topology, false)?;
                 key.drop();
             } elif open && source {
@@ -1431,11 +1431,11 @@ impl ServerState {
             Some(value) => value,
             None => return self.success(id, empty_array()),
         };
-        let text = String.from(&self.documents.at(index).text.as_str());
+        let text = String.from(self.documents.at(index).text.as_str());
         defer text.drop();
         let path = match uri_to_path(uri) {
             Ok(value) => value,
-            Err(_) => String.from(&uri),
+            Err(_) => String.from(uri),
         };
         defer path.drop();
         self.success(id, document_edits(text.as_str(), path.as_str()))
@@ -1593,7 +1593,7 @@ impl ServerState {
         };
         for item in *array {
             match item.as_string() {
-                Some(path) => result.push(String.from(&path)),
+                Some(path) => result.push(String.from(path)),
                 None => {},
             }
         }
@@ -1680,7 +1680,7 @@ impl ServerState {
         let index = self.unit_revisions.count();
         while index != 0u64 {
             index -= 1u64;
-            let key = String.from(&self.unit_revisions.key_at(index));
+            let key = String.from(self.unit_revisions.key_at(index));
             if key.as_str().starts_with("file:") {
                 let active = false;
                 for document in 0u64..self.documents.len() {
@@ -1702,7 +1702,7 @@ impl ServerState {
         let index = 0u64;
         while index < self.published_diagnostics.len() {
             if self.published_diagnostics[index].unit_key.as_str() == unit_key {
-                let uri = String.from(&self.published_diagnostics[index].uri.as_str());
+                let uri = String.from(self.published_diagnostics[index].uri.as_str());
                 let should_clear = diagnostics.get(uri.as_str()).is_none();
                 let removed = self.published_diagnostics.remove(index);
                 if should_clear { self.publish_empty_diagnostics(uri.as_str())?; }
@@ -1715,7 +1715,7 @@ impl ServerState {
         let iterator = diagnostics.iter();
         while let Some((uri, values)) = iterator.next() {
             let payload = Object.new();
-            put(&payload, "uri", Value.String(String.from(&uri)));
+            put(&payload, "uri", Value.String(String.from(uri)));
             put(&payload, "diagnostics", values.clone());
             match self.documents.find(uri) {
                 Some(index) => match self.documents.at(index).version {
@@ -1726,7 +1726,7 @@ impl ServerState {
             }
             self.notification("textDocument/publishDiagnostics", Value.Object(payload))?;
             self.published_diagnostics.push(PublishedDiagnostic(
-                uri=String.from(&uri), unit_key=String.from(&unit_key)));
+                uri=String.from(uri), unit_key=String.from(unit_key)));
         }
         Result<(), IoError>.Ok(())
     }
@@ -1841,7 +1841,7 @@ impl ServerState {
             },
             ErrorResponse(id, problem) => {
                 id.drop();
-                let message = String.from(&problem.message.as_str());
+                let message = String.from(problem.message.as_str());
                 let code = problem.code;
                 problem.drop();
                 if self.pending.len() == 0u64 { message.drop(); return Result<(), IoError>.Err(process_error("worker failed without a pending request")); }

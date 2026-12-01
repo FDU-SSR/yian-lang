@@ -35,7 +35,7 @@ pub struct LexDiagnostic {
 impl UserDiagnostic for LexDiagnostic {
     pub fn code() -> DiagnosticCode { self.code }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for LexDiagnostic {
@@ -51,7 +51,7 @@ pub struct ParseDiagnostic {
 impl UserDiagnostic for ParseDiagnostic {
     pub fn code() -> DiagnosticCode { self.code }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for ParseDiagnostic {
@@ -67,7 +67,7 @@ pub struct DesugarDiagnostic {
 impl UserDiagnostic for DesugarDiagnostic {
     pub fn code() -> DiagnosticCode { self.code }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for DesugarDiagnostic {
@@ -125,7 +125,7 @@ impl PreparedFile {
             Err(error) => {
                 defer error.drop();
                 return Result<(), FrontendStageError>.Err(FrontendStageError.Parse(ParseDiagnostic(
-                    parse_code(error.message()), SourceSpan(unit, error.span()), String.from(&error.message()))));
+                    parse_code(error.message()), SourceSpan(unit, error.span()), String.from(error.message()))));
             },
         };
         self.tree = Option<AstTree>.Some(tree);
@@ -139,7 +139,7 @@ impl PreparedFile {
             Err(error) => {
                 defer error.drop();
                 Result<(), FrontendStageError>.Err(FrontendStageError.Desugar(DesugarDiagnostic(
-                    parse_code(error.message()), SourceSpan(unit, error.span()), String.from(&error.message()))))
+                    parse_code(error.message()), SourceSpan(unit, error.span()), String.from(error.message()))))
             },
         }
     }
@@ -150,7 +150,7 @@ pub fn prepare_file(id: UnitId, path: str, source: str, phase: FrontendPhase, na
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
-            return Result<PreparedFile, FrontendStageError>.Err(FrontendStageError.Lex(LexDiagnostic(lex_code(error.message()), SourceSpan(id, error.span()), String.from(&error.message()))));
+            return Result<PreparedFile, FrontendStageError>.Err(FrontendStageError.Lex(LexDiagnostic(lex_code(error.message()), SourceSpan(id, error.span()), String.from(error.message()))));
         },
     };
 

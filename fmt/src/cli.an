@@ -69,7 +69,7 @@ fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
     while index < arguments.len() {
         let argument = arguments[index].as_str();
         if separated || !argument.starts_with("-") || argument == "-" {
-            paths.push(String.from(&argument));
+            paths.push(String.from(argument));
             index += 1u64;
             continue;
         }
@@ -95,7 +95,7 @@ fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
                 return usage_error("--stdin-filepath PATH cannot be empty");
             }
             match &stdin_path { Some(previous) => previous.drop(), None => {}, }
-            stdin_path = Option<String>.Some(String.from(&value));
+            stdin_path = Option<String>.Some(String.from(value));
             index += 2u64;
             continue;
         }

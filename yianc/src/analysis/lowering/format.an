@@ -62,7 +62,7 @@ struct FormatLibrary {
 }
 
 fn standard_unit(checker: ExprChecker&, relative: str) -> Result<UnitId, AnalysisError> {
-    let expected = String.from(&checker.ctx.stdlib_root);
+    let expected = String.from(checker.ctx.stdlib_root);
     defer expected.drop();
     expected.push_str("/");
     expected.push_str(relative);
@@ -79,7 +79,7 @@ fn standard_unit(checker: ExprChecker&, relative: str) -> Result<UnitId, Analysi
         index += 1;
     }
 
-    let message = String.from(&"standard library module '");
+    let message = String.from("standard library module '");
     defer message.drop();
     message.push_str(relative);
     message.push_str("' is absent from the compilation inputs");
@@ -103,7 +103,7 @@ fn nominal_definition(checker: ExprChecker&, symbol: SymbolId, what: str) -> Res
     match checker.ctx.types.require(symbol_type(checker, symbol))? {
         Nominal(value, _) => Result<DefId, AnalysisError>.Ok(*value),
         _ => {
-            let message = String.from(&what);
+            let message = String.from(what);
             defer message.drop();
             message.push_str(" is not a nominal type");
             @panic(message.as_str())
@@ -166,7 +166,7 @@ fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
 }
 
 fn hidden_name(span: Span, role: str) -> String {
-    let name = String.from(&"%fmt_");
+    let name = String.from("%fmt_");
     let row = span.start.row.to_string();
     defer row.drop();
     let column = span.start.column.to_string();
@@ -378,7 +378,7 @@ fn write_value_call(checker: ExprChecker&, span: Span, receiver: HirId, library:
             if problem.kind == AnalysisErrorKind.NoCandidate {
                 let name = type_text(checker.ctx, actual);
                 defer name.drop();
-                let message = String.from(&"type '");
+                let message = String.from("type '");
                 defer message.drop();
                 message.push_str(name.as_str());
                 message.push_str("' does not implement 'Format'");
@@ -420,7 +420,7 @@ fn write_value_call(checker: ExprChecker&, span: Span, receiver: HirId, library:
 // fixed precision, and no other type accepts a nonempty specification.
 fn check_spec_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, actual: TypeId,
     spec: FormatSpec&) -> Result<(), AnalysisError> {
-    let unsupported = String.from(&"format specification is not supported for this type");
+    let unsupported = String.from("format specification is not supported for this type");
     defer unsupported.drop();
 
     if actual == library.string_type {

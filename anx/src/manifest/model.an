@@ -6,7 +6,7 @@ pub enum PackageKind { Bin, Lib, Hybrid }
 pub struct DependencySpec { key: String, path: PathBuf }
 
 impl DependencySpec {
-    static pub fn new(key: str, path: PathBuf) -> Self { Self(key=String.from(&key), path=path) }
+    static pub fn new(key: str, path: PathBuf) -> Self { Self(key=String.from(key), path=path) }
     pub fn key() -> str { self.key.as_str() }
     pub fn path() -> str { self.path.as_str() }
 }
@@ -31,7 +31,7 @@ impl NativeLLVM {
         let components = Vec<String>.new();
         let index = 0u64;
         while index < self.components.len() {
-            components.push(String.from(&self.components[index].as_str()));
+            components.push(String.from(self.components[index].as_str()));
             index += 1u64;
         }
         let sources = Vec<PathBuf>.new();
@@ -109,7 +109,7 @@ impl Manifest {
     static pub fn new(name: str, kind: PackageKind, entry: Option<String>, version: str,
         dependencies: Vec<DependencySpec>, dev_dependencies: Vec<DependencySpec>, ffi_allowed: bool,
         native_llvm: Option<NativeLLVM>, native_c: Option<NativeC>) -> Self {
-        Self(name=String.from(&name), kind=kind, entry=entry, version=String.from(&version),
+        Self(name=String.from(name), kind=kind, entry=entry, version=String.from(version),
             dependencies=dependencies, dev_dependencies=dev_dependencies, ffi_allowed=ffi_allowed,
             native_llvm=native_llvm, native_c=native_c)
     }

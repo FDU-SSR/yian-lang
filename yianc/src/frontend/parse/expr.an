@@ -210,7 +210,7 @@ fn primary(parser: Parser&) -> Option<Expr&> {
     if token.is_eof() {
         parser.error("Unexpected end of file while parsing expression", span);
     } else {
-        let message = String.from(&"Unexpected token '");
+        let message = String.from("Unexpected token '");
         defer message.drop();
         message.push_str(token.value());
         message.push_str("' while parsing expression");
@@ -416,7 +416,7 @@ fn builtin_expr(parser: Parser&) -> Option<Expr&> {
     let spelling = name.data.name.as_str();
     let kind = BuiltinKind.from_text(spelling);
     if kind.is_none() {
-        let message = String.from(&"unknown builtin '");
+        let message = String.from("unknown builtin '");
         defer message.drop();
         message.push_str(spelling);
         message.push_str("' (expected '@name')");
@@ -769,7 +769,7 @@ fn take_format_marker(cursor: SpecCursor&, marker: char) -> Option<bool> {
 }
 
 fn format_count_range_error(parser: Parser&, span: Span, label: str) -> Option<FormatCount> {
-    let message = String.from(&label);
+    let message = String.from(label);
     defer message.drop();
     message.push_str(" out of range");
     parser.error(message.as_str(), span);

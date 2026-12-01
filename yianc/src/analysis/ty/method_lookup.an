@@ -178,7 +178,7 @@ fn trait_description(ctx: ResolutionContext&, trait_id: TypeId, target: TypeId) 
         },
         _ => @panic("trait diagnostic requires a nominal trait"),
     };
-    let message = String.from(&"trait '");
+    let message = String.from("trait '");
     message.push_str(ctx.names.text(definition.header().name));
     message.push_str("' for type '");
     let target_name = stored_type_text(ctx.types, ctx.names, target);
@@ -388,7 +388,7 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
         Some(value) => Result<TypeId, AnalysisError>.Ok(value),
         None => {
             if required.is_some() {
-                let message = String.from(&"No matching implementation of ");
+                let message = String.from("No matching implementation of ");
                 defer message.drop();
                 message.push_str(description.as_str());
                 message.push_str(" for '");
@@ -400,7 +400,7 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
                 return Result<TypeId, AnalysisError>.Err(problem);
             }
 
-            let message = String.from(&"Unknown method call '");
+            let message = String.from("Unknown method call '");
             defer message.drop();
             message.push_str(ctx.names.text(name));
             message.push_str("' on ");

@@ -57,8 +57,8 @@ fn report_argument_error(command: str, parser: ArgumentParser&, problem: CliErro
 
 fn argument_string(arg_matches: ArgMatches&, name: str, fallback: str) -> String {
     match arg_matches.get_string(name) {
-        Ok(Some(value)) => String.from(&value),
-        _ => String.from(&fallback),
+        Ok(Some(value)) => String.from(value),
+        _ => String.from(fallback),
     }
 }
 
@@ -77,7 +77,7 @@ fn argument_level(arg_matches: ArgMatches&, name: str) -> Option<u8> {
 }
 
 fn build_parser(command: str) -> ArgumentParser {
-    let name = String.from(&"anx ");
+    let name = String.from("anx ");
     name.push_str(command);
     let parser = ArgumentParser.new(name.as_str());
     name.drop();
@@ -275,7 +275,7 @@ fn new_command(argv: Vec<String>&) -> i32 {
             let name = argument_string(&arg_matches, "name", "");
             defer name.drop();
             let kind = if argument_bool(&arg_matches, "lib") {
-                String.from(&"lib")
+                String.from("lib")
             } else {
                 argument_string(&arg_matches, "kind", "bin")
             };
@@ -290,7 +290,7 @@ fn empty_report(start: str) -> LoadReport {
         Ok(value) => value,
         Err(problem) => { problem.drop(); PathBuf.from(start) },
     };
-    let message = String.from(&"no package.anx found in ");
+    let message = String.from("no package.anx found in ");
     message.push_str(resolved.as_str());
     message.push_str(" or any parent directory");
     defer message.drop();
@@ -371,7 +371,7 @@ fn build_dispatch(argv: Vec<String>&, command: str) -> i32 {
                 end = index;
                 index += 1u64;
                 while index < argv.len() {
-                    program_arguments.push(String.from(&argv[index].as_str()));
+                    program_arguments.push(String.from(argv[index].as_str()));
                     index += 1u64;
                 }
                 break;

@@ -18,7 +18,7 @@ fn pattern_literal(parser: Parser&) -> Option<Literal> {
         match &literal {
             Integer(value) => {
                 value.data.negative = true;
-                let raw = String.from(&"-");
+                let raw = String.from("-");
                 defer raw.drop();
                 raw.push_str(value.data.raw.as_str());
                 value.data.raw = parser.names.intern_text(raw.as_str());
@@ -158,7 +158,7 @@ fn pattern_atom(parser: Parser&) -> Option<Pattern&> {
     if token.is_identifier() || parser.keyword_token() {
         return named_pattern(parser);
     }
-    let message = String.from(&"Unexpected token '");
+    let message = String.from("Unexpected token '");
     defer message.drop();
     message.push_str(if token.is_eof() { token.value() } else { token.raw });
     message.push_str("' in pattern");

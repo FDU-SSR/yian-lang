@@ -57,7 +57,7 @@ impl Drop for StandaloneSnapshot {
     }
 }
 
-fn failure(message: str) -> String { String.from(&message) }
+fn failure(message: str) -> String { String.from(message) }
 
 fn timing_now_ns() -> i64 {
     match monotonic_now() {
@@ -161,7 +161,7 @@ pub struct WorkerFailure { pub code: i64, pub message: String }
 
 impl WorkerFailure {
     static fn new(code: i64, message: str) -> Self {
-        Self(code=code, message=String.from(&message))
+        Self(code=code, message=String.from(message))
     }
 }
 
@@ -245,7 +245,7 @@ fn location_value(query: QuerySnapshot&, file: u64, span: Span) -> Value {
     };
     defer uri.drop();
     let result = Object.new();
-    json_put(&result, "uri", Value.String(String.from(&uri.as_str())));
+    json_put(&result, "uri", Value.String(String.from(uri.as_str())));
     json_put(&result, "range", protocol_range(query, file, span));
     Value.Object(result)
 }
@@ -385,7 +385,7 @@ fn hover_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value
             None => continue,
         };
         let header = String.new();
-        let label = String.from(&hover_kind_label(declaration.kind));
+        let label = String.from(hover_kind_label(declaration.kind));
         header.push_str(label.as_str());
         label.drop();
         header.push(' ');
@@ -410,9 +410,9 @@ fn hover_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value
             },
             None => {},
         }
-        let key = String.from(&header.as_str());
+        let key = String.from(header.as_str());
         if !seen.contains(&key) {
-            seen.insert(String.from(&header.as_str()), true);
+            seen.insert(String.from(header.as_str()), true);
             if contents.as_slice().len() != 0u64 { contents.push_str("\n\n"); }
             contents.push_str("```yian\n\n");
             contents.push_str(header.as_str());
@@ -431,16 +431,16 @@ fn hover_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value
             None => continue,
         };
         let context = match &occurrence.signature {
-            Some(value) => Option<String>.Some(String.from(&value.as_str())),
+            Some(value) => Option<String>.Some(String.from(value.as_str())),
             None => match &occurrence.type_text {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             },
         };
         match &context {
             Some(text) => {
                 if !seen.contains(text) {
-                    seen.insert(String.from(&text.as_str()), true);
+                    seen.insert(String.from(text.as_str()), true);
                     if contents.as_slice().len() != 0u64 { contents.push_str("\n\n"); }
                     contents.push_str("```yian\n\n");
                     contents.push_str(text.as_str());
@@ -457,8 +457,8 @@ fn hover_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value
         return Value.Null;
     }
     let markup = Object.new();
-    json_put(&markup, "kind", Value.String(String.from(&"markdown")));
-    json_put(&markup, "value", Value.String(String.from(&contents.as_str())));
+    json_put(&markup, "kind", Value.String(String.from("markdown")));
+    json_put(&markup, "value", Value.String(String.from(contents.as_str())));
     let result = Object.new();
     json_put(&result, "contents", Value.Object(markup));
     json_put(&result, "range", protocol_cursor_range(query, file, row, column));
@@ -535,19 +535,19 @@ fn document_symbols_value(query: QuerySnapshot&, file: u64) -> Value {
         if !include { continue; }
         let rendered = protocol_range(query, file, declaration.span);
         let object = Object.new();
-        json_put(&object, "name", Value.String(String.from(&declaration.name.as_str())));
+        json_put(&object, "name", Value.String(String.from(declaration.name.as_str())));
         json_put(&object, "kind", Value.Number(Number.Unsigned(symbol_kind_value(declaration.kind))));
         json_put(&object, "range", rendered.clone());
         json_put(&object, "selectionRange", rendered);
         let detail = match &declaration.detail {
-            Some(value) => Option<String>.Some(String.from(&value.as_str())),
+            Some(value) => Option<String>.Some(String.from(value.as_str())),
             None => match &declaration.type_text {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             },
         };
         match &detail {
-            Some(value) => json_put(&object, "detail", Value.String(String.from(&value.as_str()))),
+            Some(value) => json_put(&object, "detail", Value.String(String.from(value.as_str()))),
             None => {},
         }
         match detail { Some(value) => value.drop(), None => {}, }
@@ -597,7 +597,7 @@ fn inlay_hint_value(query: QuerySnapshot&, file: u64, range: Range) -> Value {
         let end = declaration.span.end;
         let character = source.utf16_column(end.row, end.column);
         if !position_in_range(&range, end.row, character) { continue; }
-        let label = String.from(&": ");
+        let label = String.from(": ");
         label.push_str(hint.as_str());
         let item = Object.new();
         json_put(&item, "position", protocol_position(Position(line=end.row, character=character)));
@@ -616,7 +616,7 @@ fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
             match canonicalize(candidate.as_str()) {
                 Ok(path) => Result<PathBuf, String>.Ok(path),
                 Err(problem) => {
-                    let message = String.from(&"cannot locate standard library: ");
+                    let message = String.from("cannot locate standard library: ");
                     message.push_str(problem.msg());
                     problem.drop();
                     Result<PathBuf, String>.Err(message)
@@ -673,7 +673,7 @@ fn parse_open_inputs(value: Value&) -> Result<Vec<OpenInput>, String> {
             },
             None => Option<i64>.None,
         };
-        inputs.push(OpenInput(path=resolved, text=String.from(&text), version=version));
+        inputs.push(OpenInput(path=resolved, text=String.from(text), version=version));
     }
 
     transferred = true;
@@ -736,7 +736,7 @@ fn collect_standalone_paths(std_root: str, source_path: str) -> Result<Vec<PathB
     let collected = match collect_standalone_std_sources(std_root) {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"could not collect standard-library sources: ");
+            let message = String.from("could not collect standard-library sources: ");
             message.push_str(problem.error.msg());
             problem.drop();
             return Result<Vec<PathBuf>, String>.Err(message);
@@ -758,19 +758,19 @@ fn project_roots(project: Project&) -> Vec<String> {
     let roots = Vec<String>.new();
     let pending = Vec<String>.new();
     let visited = Vec<String>.new();
-    pending.push(String.from(&project.root_package()));
-    pending.push(String.from(&project.std_package()));
+    pending.push(String.from(project.root_package()));
+    pending.push(String.from(project.std_package()));
     while pending.len() != 0u64 {
         let name = match pending.pop() { Some(value) => value, None => break };
         if string_contains(&visited, name.as_str()) { name.drop(); continue; }
-        visited.push(String.from(&name.as_str()));
+        visited.push(String.from(name.as_str()));
         match project.package_by_name(name.as_str()) {
             Some(package) => {
                 let root = package.source_root();
-                if !string_contains(&roots, root) { roots.push(String.from(&root)); }
+                if !string_contains(&roots, root) { roots.push(String.from(root)); }
                 let dependency = 0u64;
                 while dependency < package.dependency_count() {
-                    pending.push(String.from(&package.dependency(dependency)));
+                    pending.push(String.from(package.dependency(dependency)));
                     dependency += 1u64;
                 }
             },
@@ -787,19 +787,19 @@ fn project_manifests(project: Project&) -> Vec<String> {
     let paths = Vec<String>.new();
     let pending = Vec<String>.new();
     let visited = Vec<String>.new();
-    pending.push(String.from(&project.root_package()));
-    pending.push(String.from(&project.std_package()));
+    pending.push(String.from(project.root_package()));
+    pending.push(String.from(project.std_package()));
     while pending.len() != 0u64 {
         let name = match pending.pop() { Some(value) => value, None => break };
         if string_contains(&visited, name.as_str()) { name.drop(); continue; }
-        visited.push(String.from(&name.as_str()));
+        visited.push(String.from(name.as_str()));
         match project.package_by_name(name.as_str()) {
             Some(package) => {
                 let manifest = package.manifest_path();
-                if !string_contains(&paths, manifest) { paths.push(String.from(&manifest)); }
+                if !string_contains(&paths, manifest) { paths.push(String.from(manifest)); }
                 let dependency = 0u64;
                 while dependency < package.dependency_count() {
-                    pending.push(String.from(&package.dependency(dependency)));
+                    pending.push(String.from(package.dependency(dependency)));
                     dependency += 1u64;
                 }
             },
@@ -816,7 +816,7 @@ fn project_files(project: Project&) -> Vec<String> {
     let paths = Vec<String>.new();
     let files = project.build_files();
     for path in files {
-        if !string_contains(&paths, path.as_str()) { paths.push(String.from(&path.as_str())); }
+        if !string_contains(&paths, path.as_str()) { paths.push(String.from(path.as_str())); }
         path.drop();
     }
     files.drop();
@@ -831,7 +831,7 @@ fn make_documents(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) -> Result<Vec<Sou
         let normalized = match resolve(path.as_str()) {
             Ok(value) => value,
             Err(problem) => {
-                let message = String.from(&problem.msg());
+                let message = String.from(problem.msg());
                 problem.drop();
                 return Result<Vec<SourceDocument>, String>.Err(message);
             },
@@ -844,14 +844,14 @@ fn make_documents(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) -> Result<Vec<Sou
         if already_loaded { continue; }
         let overlay = overlay_index(open, normalized.as_str());
         match overlay {
-            Some(index) => documents.push(SourceDocument(path=String.from(&normalized.as_str()),
-                text=String.from(&open[index].text.as_str()))),
+            Some(index) => documents.push(SourceDocument(path=String.from(normalized.as_str()),
+                text=String.from(open[index].text.as_str()))),
             None => match read_to_string(normalized.as_str()) {
                 Ok(text) => {
-                    documents.push(SourceDocument(path=String.from(&normalized.as_str()), text=text));
+                    documents.push(SourceDocument(path=String.from(normalized.as_str()), text=text));
                 },
                 Err(problem) => {
-                    let message = String.from(&problem.msg());
+                    let message = String.from(problem.msg());
                     problem.drop();
                     return Result<Vec<SourceDocument>, String>.Err(message);
                 },
@@ -867,7 +867,7 @@ fn primary_open_inputs(open: Vec<OpenInput>&, routes: WorkspaceUnits&) -> Vec<Op
     for input in *open {
         if routes.is_primary_path(input.path.as_str()) {
             result.push(OpenInput(path=PathBuf.from(input.path.as_str()),
-                text=String.from(&input.text.as_str()), version=input.version));
+                text=String.from(input.text.as_str()), version=input.version));
         }
     }
     result
@@ -885,7 +885,7 @@ fn append_open_paths(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) {
 fn one_open_input(input: OpenInput&) -> Vec<OpenInput> {
     let result = Vec<OpenInput>.new();
     result.push(OpenInput(path=PathBuf.from(input.path.as_str()),
-        text=String.from(&input.text.as_str()), version=input.version));
+        text=String.from(input.text.as_str()), version=input.version));
     result
 }
 
@@ -898,7 +898,7 @@ fn unit_revision(revisions: Object&, key: str, fallback: u64) -> u64 {
 
 fn string_array(values: Vec<String>&) -> Value {
     let result = Vec<Value>.with_capacity(values.len());
-    for value in *values { result.push(Value.String(String.from(&value.as_str()))); }
+    for value in *values { result.push(Value.String(String.from(value.as_str()))); }
     Value.Array(result)
 }
 
@@ -906,12 +906,12 @@ fn unit_result(key: str, revision: u64, ready: bool, full_analysis: bool,
     reuse_kind: str, strict_analysis_ns: i64, source_index_ns: i64,
     semantic_index_ns: i64, query_index_ns: i64, cache_state: str, diagnostics: Object&) -> Value {
     let result = Object.new();
-    json_put(&result, "key", Value.String(String.from(&key)));
+    json_put(&result, "key", Value.String(String.from(key)));
     json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
     json_put(&result, "analysis_ready", Value.Boolean(ready));
     json_put(&result, "full_analysis", Value.Boolean(full_analysis));
-    json_put(&result, "reuse_kind", Value.String(String.from(&reuse_kind)));
-    json_put(&result, "cache_state", Value.String(String.from(&cache_state)));
+    json_put(&result, "reuse_kind", Value.String(String.from(reuse_kind)));
+    json_put(&result, "cache_state", Value.String(String.from(cache_state)));
     json_put(&result, "session_released", Value.Boolean(ready));
     json_put(&result, "strict_analysis_count",
         Value.Number(Number.Unsigned(if full_analysis { 1u64 } else { 0u64 })));
@@ -949,7 +949,7 @@ fn query_document_uri(params: Value&) -> Option<String> {
         None => return Option<String>.None,
     };
     match field_string(document, "uri") {
-        Some(uri) => Option<String>.Some(String.from(&uri)),
+        Some(uri) => Option<String>.Some(String.from(uri)),
         None => Option<String>.None,
     }
 }
@@ -1009,9 +1009,9 @@ fn json_diagnostic(path: String, span: Span, code: str, severity: u64,
     let result = Object.new();
     json_put(&result, "range", Value.Object(range));
     json_put(&result, "severity", Value.Number(Number.Unsigned(severity)));
-    json_put(&result, "code", Value.String(String.from(&code)));
-    json_put(&result, "source", Value.String(String.from(&source)));
-    json_put(&result, "message", Value.String(String.from(&message)));
+    json_put(&result, "code", Value.String(String.from(code)));
+    json_put(&result, "source", Value.String(String.from(source)));
+    json_put(&result, "message", Value.String(String.from(message)));
     Value.Object(result)
 }
 
@@ -1041,9 +1041,9 @@ fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, grou
             None => { return; },
         },
     };
-    let path = String.from(&source_path);
+    let path = String.from(source_path);
     let text = match snapshot.text_for_path(source_path) {
-        Some(value) => String.from(&value),
+        Some(value) => String.from(value),
         None => String.new(),
     };
     let severity = match diagnostic.code.severity() {
@@ -1177,7 +1177,7 @@ impl WorkerState {
             },
         };
         let state = Self(
-            std_root=String.from(&std_root.as_str()),
+            std_root=String.from(std_root.as_str()),
             raw_pointers=config.raw_pointers,
             workspace_root=Option<String>.None,
             topology_revision=0u64,
@@ -1196,7 +1196,7 @@ impl WorkerState {
     fn reload_project(root: Option<str>) -> Result<(), String> {
         match self.project.take() { Some(value) => value.drop(), None => {}, }
         match &self.workspace_root { Some(value) => value.drop(), None => {}, }
-        self.workspace_root = match root { Some(value) => Option<String>.Some(String.from(&value)), None => Option<String>.None };
+        self.workspace_root = match root { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
         self.project_diagnostics.drop();
         self.project_diagnostics = empty_array();
         self.project_invalid = false;
@@ -1216,20 +1216,20 @@ impl WorkerState {
         defer project_root.drop();
         let fallback_roots = Vec<String>.new();
         let fallback_source_root = Path.new(project_root.as_str()).join("src");
-        fallback_roots.push(String.from(&fallback_source_root.as_str()));
+        fallback_roots.push(String.from(fallback_source_root.as_str()));
         fallback_source_root.drop();
         self.routes.set_primary_roots(fallback_roots);
         let fallback_manifests = Vec<String>.new();
         let manifest = Path.new(project_root.as_str()).join("package.anx");
-        fallback_manifests.push(String.from(&manifest.as_str()));
+        fallback_manifests.push(String.from(manifest.as_str()));
         manifest.drop();
         self.routes.set_primary_manifests(fallback_manifests);
         let report = load(project_root.as_str(), self.std_root.as_str());
         let diagnostics = Vec<Value>.new();
         for problem in report.diagnostics() {
             let path = match problem.path() {
-                Some(value) => String.from(&value),
-                None => String.from(&project_root.as_str()),
+                Some(value) => String.from(value),
+                None => String.from(project_root.as_str()),
             };
             let uri = match path_to_uri(path.as_str()) {
                 Ok(value) => value,
@@ -1244,9 +1244,9 @@ impl WorkerState {
             let item = Object.new();
             json_put(&item, "range", Value.Object(range));
             json_put(&item, "severity", Value.Number(Number.Unsigned(1u64)));
-            json_put(&item, "code", Value.String(String.from(&problem.code())));
-            json_put(&item, "source", Value.String(String.from(&"anx")));
-            json_put(&item, "message", Value.String(String.from(&problem.message())));
+            json_put(&item, "code", Value.String(String.from(problem.code())));
+            json_put(&item, "source", Value.String(String.from("anx")));
+            json_put(&item, "message", Value.String(String.from(problem.message())));
             let record = Object.new();
             json_put(&record, "uri", Value.String(uri));
             json_put(&record, "diagnostic", Value.Object(item));
@@ -1302,7 +1302,7 @@ impl WorkerState {
             }
         }
         self.standalone_snapshots.push(StandaloneSnapshot(
-            path=String.from(&path), snapshot=Option<Snapshot>.Some(snapshot)));
+            path=String.from(path), snapshot=Option<Snapshot>.Some(snapshot)));
     }
 
     fn remove_standalone_unit(unit_key: str) {
@@ -1357,8 +1357,8 @@ impl WorkerState {
             None => return Result<Value, String>.Err(failure("worker/sync topology_revision must be an integer")),
         };
         let selected_unit = match field_string(object, "unit_key") {
-            Some(value) => String.from(&value),
-            None => String.from(&"primary"),
+            Some(value) => String.from(value),
+            None => String.from("primary"),
         };
         defer selected_unit.drop();
         let requested_refresh_all = match field_bool(object, "refresh_all") {
@@ -1372,7 +1372,7 @@ impl WorkerState {
         let root = match object.get("workspace_root") {
             Some(value) => match value {
                 Null => Option<String>.None,
-                String(path) => Option<String>.Some(String.from(&path.as_str())),
+                String(path) => Option<String>.Some(String.from(path.as_str())),
                 _ => return Result<Value, String>.Err(failure("workspace_root must be a string or null")),
             },
             None => Option<String>.None,
@@ -1736,7 +1736,7 @@ impl WorkerState {
         json_put(&result, "primary_files", string_array(&files));
         json_put(&result, "primary_roots", string_array(&roots));
         json_put(&result, "primary_manifests", string_array(&manifests));
-        json_put(&result, "standard_library_root", Value.String(String.from(&stdlib.as_str())));
+        json_put(&result, "standard_library_root", Value.String(String.from(stdlib.as_str())));
         release_string_paths(&files);
         release_string_paths(&roots);
         release_string_paths(&manifests);
@@ -1956,7 +1956,7 @@ struct QueryPosition {
 }
 
 fn report_cache_error(message: str) {
-    let text = String.from(&"[yian-lsp ERROR] ");
+    let text = String.from("[yian-lsp ERROR] ");
     defer text.drop();
     text.push_str(message);
     text.push('\n');
@@ -1966,8 +1966,8 @@ fn report_cache_error(message: str) {
 fn overlay_documents(open: Vec<OpenInput>&) -> Vec<SourceDocument> {
     let result = Vec<SourceDocument>.with_capacity(open.len());
     for item in *open {
-        result.push(SourceDocument(path=String.from(&item.path.as_str()),
-            text=String.from(&item.text.as_str())));
+        result.push(SourceDocument(path=String.from(item.path.as_str()),
+            text=String.from(item.text.as_str())));
     }
     result
 }

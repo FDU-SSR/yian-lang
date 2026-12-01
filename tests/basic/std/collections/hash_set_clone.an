@@ -39,8 +39,8 @@ impl Clone for SKey {
 fn main() {
     let drops: i32 = 0;
     let s = HashSet<SKey>.with_capacity(4);
-    s.insert(SKey(tag=String.from(&"alpha"), drops=&drops));
-    s.insert(SKey(tag=String.from(&"beta"), drops=&drops));
+    s.insert(SKey(tag=String.from("alpha"), drops=&drops));
+    s.insert(SKey(tag=String.from("beta"), drops=&drops));
     assert drops == 0 && s.len() == 2;
 
     let c = s.clone();
@@ -48,14 +48,14 @@ fn main() {
     assert c.len() == 2;
 
     // The clone owns independent key copies: removing from it keeps s intact.
-    let probe_alpha = SKey(tag=String.from(&"alpha"), drops=&drops);
+    let probe_alpha = SKey(tag=String.from("alpha"), drops=&drops);
     assert c.remove(&probe_alpha);
     assert drops == 0: "clone remove must not clean the stored element";
     assert s.contains(&probe_alpha): "original set unaffected by clone removal";
 
     // Element String buffers are shared with the original; both copies see the same keys, but mutating
     // elements through the clone could grow/release shared buffers and leave the original dangling.
-    let probe_beta = SKey(tag=String.from(&"beta"), drops=&drops);
+    let probe_beta = SKey(tag=String.from("beta"), drops=&drops);
     assert c.contains(&probe_beta) && s.contains(&probe_beta): "clone shares element storage";
 
     assert s.remove(&probe_alpha);

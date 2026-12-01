@@ -1,5 +1,6 @@
+// `from` takes the source value; views such as `str` are passed directly, not re-borrowed.
 pub trait From<Src> {
-    static fn from(value: Src&) -> Self;
+    static fn from(value: Src) -> Self;
 }
 
 pub trait Into<Dst> {
@@ -7,7 +8,7 @@ pub trait Into<Dst> {
 }
 
 impl<T> From<T> for T {
-    pub static fn from(value: T&) -> Self {
-        *value
+    pub static fn from(value: T) -> Self {
+        value
     }
 }

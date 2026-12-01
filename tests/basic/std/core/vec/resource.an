@@ -43,10 +43,10 @@ fn case_vec_resource_element_ownership() {
     let one = String.with_capacity(8);
     one.push_str("one");
     strings.push(one);
-    strings.push(String.from(&"two"));
-    strings.push(String.from(&"three"));
-    strings.push(String.from(&"four"));
-    strings.push(String.from(&"five"));
+    strings.push(String.from("two"));
+    strings.push(String.from("three"));
+    strings.push(String.from("four"));
+    strings.push(String.from("five"));
     assert strings[0] == "one" && strings[4] == "five";
 
     // Vec::clone copies only its element buffer; cloned descriptors are independent, so pushing

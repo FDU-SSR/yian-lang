@@ -180,7 +180,7 @@ impl ExprChecker {
                         defer source_name.drop();
                         let target_name = type_text(self.ctx, expected);
                         defer target_name.drop();
-                        let message = String.from(&"cannot coerce '");
+                        let message = String.from("cannot coerce '");
                         defer message.drop();
                         message.push_str(source_name.as_str());
                         message.push_str("' to '");

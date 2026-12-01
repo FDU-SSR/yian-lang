@@ -5,7 +5,7 @@ from std.core.path import Path, PathBuf;
 from std.core.process import Command, ExitStatus, env_var, executable_path;
 
 fn invalid_formatter(path: str, reason: str) -> String {
-    let message = String.from(&"native YIAN formatter '");
+    let message = String.from("native YIAN formatter '");
     message.push_str(path);
     message.push_str("' ");
     message.push_str(reason);
@@ -14,14 +14,14 @@ fn invalid_formatter(path: str, reason: str) -> String {
 
 fn validate_formatter(path: PathBuf) -> Result<String, String> {
     defer path.drop();
-    let canonical = String.from(&path.as_str());
+    let canonical = String.from(path.as_str());
     defer canonical.drop();
 
     let info = match metadata(canonical.as_str()) {
         Ok(value) => value,
         Err(problem) => {
             let message = invalid_formatter(canonical.as_str(), "cannot be inspected");
-            let combined = String.from(&message.as_str());
+            let combined = String.from(message.as_str());
             combined.push_str(": ");
             combined.push_str(problem.msg());
             message.drop();
@@ -41,7 +41,7 @@ fn validate_formatter(path: PathBuf) -> Result<String, String> {
         Ok(status) => status.success(),
         Err(problem) => {
             let message = invalid_formatter(canonical.as_str(), "could not be checked for execute permission");
-            let combined = String.from(&message.as_str());
+            let combined = String.from(message.as_str());
             combined.push_str(": ");
             combined.push_str(problem.msg());
             message.drop();
@@ -57,7 +57,7 @@ fn validate_formatter(path: PathBuf) -> Result<String, String> {
         Ok(value) => value,
         Err(problem) => {
             let message = invalid_formatter(canonical.as_str(), "cannot be read");
-            let combined = String.from(&message.as_str());
+            let combined = String.from(message.as_str());
             combined.push_str(": ");
             combined.push_str(problem.msg());
             message.drop();
@@ -71,7 +71,7 @@ fn validate_formatter(path: PathBuf) -> Result<String, String> {
         Ok(_) => {},
         Err(problem) => {
             let message = invalid_formatter(canonical.as_str(), "does not contain a complete ELF header");
-            let combined = String.from(&message.as_str());
+            let combined = String.from(message.as_str());
             combined.push_str(": ");
             combined.push_str(problem.msg());
             message.drop();
@@ -82,7 +82,7 @@ fn validate_formatter(path: PathBuf) -> Result<String, String> {
     if header[0u64] != 127u8 || header[1u64] != 69u8 || header[2u64] != 76u8 || header[3u64] != 70u8 {
         return Result<String, String>.Err(msg=invalid_formatter(canonical.as_str(), "is not an ELF executable"));
     }
-    Result<String, String>.Ok(val=String.from(&canonical.as_str()))
+    Result<String, String>.Ok(val=String.from(canonical.as_str()))
 }
 
 fn inspect_candidate(candidate: str) -> Result<Option<String>, String> {
@@ -99,7 +99,7 @@ fn inspect_candidate(candidate: str) -> Result<Option<String>, String> {
                 return Result<Option<String>, String>.Ok(val=Option<String>.None);
             }
             let message = invalid_formatter(candidate, "could not be resolved");
-            let combined = String.from(&message.as_str());
+            let combined = String.from(message.as_str());
             combined.push_str(": ");
             combined.push_str(problem.msg());
             message.drop();
@@ -123,8 +123,8 @@ fn search_path(requested: str) -> Result<String, String> {
     let path_value = match env_var("PATH") {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"could not read PATH: ");
-            let combined = String.from(&message.as_str());
+            let message = String.from("could not read PATH: ");
+            let combined = String.from(message.as_str());
             combined.push_str(problem.msg());
             message.drop();
             problem.drop();
@@ -133,7 +133,7 @@ fn search_path(requested: str) -> Result<String, String> {
     };
     let search = match path_value {
         Some(value) => value,
-        None => return Result<String, String>.Err(msg=String.from(&"PATH is unset; cannot locate yian-fmt")),
+        None => return Result<String, String>.Err(msg=String.from("PATH is unset; cannot locate yian-fmt")),
     };
     defer search.drop();
 
@@ -160,14 +160,14 @@ fn search_path(requested: str) -> Result<String, String> {
         }
         index += 1u64;
     }
-    let message = String.from(&"native YIAN formatter was not found on PATH: ");
+    let message = String.from("native YIAN formatter was not found on PATH: ");
     message.push_str(requested);
     Result<String, String>.Err(msg=message)
 }
 
 fn resolve_requested(requested: str) -> Result<String, String> {
     if requested.as_slice().len() == 0u64 {
-        return Result<String, String>.Err(msg=String.from(&"native YIAN formatter name is empty"));
+        return Result<String, String>.Err(msg=String.from("native YIAN formatter name is empty"));
     }
     if has_path_separator(requested) {
         match inspect_candidate(requested)? {
@@ -185,8 +185,8 @@ pub fn formatter_program() -> Result<String, String> {
     let configured = match env_var("YIAN_FMT") {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"could not read YIAN_FMT: ");
-            let combined = String.from(&message.as_str());
+            let message = String.from("could not read YIAN_FMT: ");
+            let combined = String.from(message.as_str());
             combined.push_str(problem.msg());
             message.drop();
             problem.drop();
@@ -196,7 +196,7 @@ pub fn formatter_program() -> Result<String, String> {
     match &configured {
         Some(value) => {
             if value.as_slice().len() != 0u64 {
-                let requested = String.from(&value.as_str());
+                let requested = String.from(value.as_str());
                 defer requested.drop();
                 let result = resolve_requested(requested.as_str());
                 value.drop();
@@ -210,8 +210,8 @@ pub fn formatter_program() -> Result<String, String> {
     let executable = match executable_path() {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"could not resolve the formatter installation directory: ");
-            let combined = String.from(&message.as_str());
+            let message = String.from("could not resolve the formatter installation directory: ");
+            let combined = String.from(message.as_str());
             combined.push_str(problem.msg());
             message.drop();
             problem.drop();
@@ -234,13 +234,13 @@ pub fn formatter_program() -> Result<String, String> {
 
 fn decode_stdout(bytes: Vec<u8>&) -> Result<Option<String>, String> {
     match str.from_slice(bytes.as_slice()) {
-        Some(text) => Result<Option<String>, String>.Ok(val=Option<String>.Some(String.from(&text))),
-        None => Result<Option<String>, String>.Err(msg=String.from(&"formatter output is not valid UTF-8")),
+        Some(text) => Result<Option<String>, String>.Ok(val=Option<String>.Some(String.from(text))),
+        None => Result<Option<String>, String>.Err(msg=String.from("formatter output is not valid UTF-8")),
     }
 }
 
 fn child_failure(status: ExitStatus&, stderr: Vec<u8>&) -> String {
-    let message = String.from(&"yian-fmt failed");
+    let message = String.from("yian-fmt failed");
     match status {
         Exited(code) => {
             let suffix = code.to_string();
@@ -282,7 +282,7 @@ pub fn format_stdin(text: str, path: str) -> Result<Option<String>, String> {
     let output = match command.output() {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(&"could not run yian-fmt: ");
+            let message = String.from("could not run yian-fmt: ");
             message.push_str(problem.msg());
             problem.drop();
             return Result<Option<String>, String>.Err(msg=message);

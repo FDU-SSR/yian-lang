@@ -108,13 +108,13 @@ ffi fn captured(result: cptr<u8>, stream: i32) -> Result<Vec<u8>, IoError> {
 
 impl Command {
     static pub fn new(program: str) -> Self {
-        Self(program=String.from(&program), arguments=Vec<String>.new(),
+        Self(program=String.from(program), arguments=Vec<String>.new(),
             directory=Option<String>.None, input=Vec<u8>.new(), input_mode=0,
             interruptible=false, input_configured=false)
     }
 
     pub fn arg(value: str) {
-        self.arguments.push(String.from(&value));
+        self.arguments.push(String.from(value));
     }
 
     pub fn current_dir(path: str) {
@@ -122,7 +122,7 @@ impl Command {
             Some(value) => value.drop(),
             None => {},
         }
-        self.directory = Option<String>.Some(String.from(&path));
+        self.directory = Option<String>.Some(String.from(path));
     }
 
     // Input bytes are copied because the command may outlive the caller's buffer.
@@ -522,7 +522,7 @@ pub ffi fn executable_path() -> Result<String, IoError> {
             Some(value) => value,
             None => return Result<String, IoError>.Err(IoError.new(IoErrorKind.InvalidData, "executable path is not UTF-8")),
         };
-        return Result<String, IoError>.Ok(String.from(&text));
+        return Result<String, IoError>.Ok(String.from(text));
     }
     Result<String, IoError>.Err(IoError.other("executable path is too long"))
 }
@@ -555,7 +555,7 @@ pub ffi fn env_var(name: str) -> Result<Option<String>, IoError> {
             Some(value) => value,
             None => return Result<Option<String>, IoError>.Err(IoError.other("environment value is not UTF-8")),
         };
-        return Result<Option<String>, IoError>.Ok(Option<String>.Some(String.from(&text)));
+        return Result<Option<String>, IoError>.Ok(Option<String>.Some(String.from(text)));
     }
     Result<Option<String>, IoError>.Err(IoError.other("environment value is too large"))
 }
@@ -580,5 +580,5 @@ pub ffi fn temporary_directory(parent: str) -> Result<String, IoError> {
         Some(value) => value,
         None => return Result<String, IoError>.Err(IoError.other("temporary directory path is not UTF-8")),
     };
-    Result<String, IoError>.Ok(String.from(&text))
+    Result<String, IoError>.Ok(String.from(text))
 }

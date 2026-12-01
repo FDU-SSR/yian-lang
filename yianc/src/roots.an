@@ -22,7 +22,7 @@ pub fn standalone_std_root(config: CompilerConfig&) -> Result<PathBuf, InputErro
     for name in ["YIAN_LIB", "YIAN_ROOT"] {
         let path = match env_var(*name) {
             Ok(value) => value,
-            Err(problem) => { defer problem.drop(); return Result<PathBuf, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(&problem.msg()))); },
+            Err(problem) => { defer problem.drop(); return Result<PathBuf, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(problem.msg()))); },
         };
         match &path {
             Some(value) => {

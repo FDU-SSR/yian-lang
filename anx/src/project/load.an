@@ -54,7 +54,7 @@ struct IndexedPath { path: String, source_package: u64 }
 
 impl IndexedPath {
     static fn new(path: str, source_package: u64) -> Self {
-        Self(path=String.from(&path), source_package=source_package)
+        Self(path=String.from(path), source_package=source_package)
     }
 }
 
@@ -144,7 +144,7 @@ fn contains_name(items: Vec<String>&, name: str) -> bool {
 }
 
 fn push_unique(items: Vec<String>&, name: str) {
-    if !contains_name(items, name) { items.push(String.from(&name)); }
+    if !contains_name(items, name) { items.push(String.from(name)); }
 }
 
 fn sort_unique_names(items: Vec<String>&) {
@@ -172,7 +172,7 @@ fn merge_dependency_list(target: Vec<String>&, source: Vec<String>&) {
 
 fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>,
     records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Option<String> {
-    let name = String.from(&manifest.name());
+    let name = String.from(manifest.name());
     if name.as_str() == "std" {
         manifest.drop();
         root.drop();
@@ -183,13 +183,13 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
     match dependency_key {
         Some(key) => {
             if key != name.as_str() {
-                let message = String.from(&"Dependency key '");
+                let message = String.from("Dependency key '");
                 message.push_str(key);
                 message.push_str("' does not match the package name '");
                 message.push_str(name.as_str());
                 message.push('\'');
                 defer message.drop();
-                let hint = String.from(&"Rename the key to \"");
+                let hint = String.from("Rename the key to \"");
                 hint.push_str(name.as_str());
                 hint.push_str("\", or rename the package to \"");
                 hint.push_str(key);
@@ -207,7 +207,7 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
     match find_record(records, name.as_str()) {
         Some(existing) => {
             if records[existing].root.as_str() != root.as_str() {
-                let message = String.from(&"Package '");
+                let message = String.from("Package '");
                 message.push_str(name.as_str());
                 message.push_str("' is already resolved to ");
                 message.push_str(records[existing].root.as_str());
@@ -237,11 +237,11 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
     match dependency_key {
         Some(_) => {
             if manifest.kind() == PackageKind.Bin {
-                let message = String.from(&"Dependency '");
+                let message = String.from("Dependency '");
                 message.push_str(name.as_str());
                 message.push_str("' has kind 'bin' and cannot be used as a dependency");
                 defer message.drop();
-                let hint = String.from(&"Declare the package as kind \"lib\" or \"hybrid\" to expose a library interface.");
+                let hint = String.from("Declare the package as kind \"lib\" or \"hybrid\" to expose a library interface.");
                 defer hint.drop();
                 let manifest_path = manifest_path_for(root.as_str());
                 defer manifest_path.drop();
@@ -263,7 +263,7 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
     let normal = Vec<String>.new();
     let dependency_index = 0u64;
     while dependency_index < records[index].manifest.dependency_count() {
-        let key = String.from(&records[index].manifest.dependency(dependency_index).key());
+        let key = String.from(records[index].manifest.dependency(dependency_index).key());
         let path = PathBuf.from(records[index].manifest.dependency(dependency_index).path());
         let parent = manifest_path_for(records[index].root.as_str());
         let child = visit_dependency(key.as_str(), path, parent.as_str(), records, cycle_order, diagnostics);
@@ -275,12 +275,12 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
     sort_unique_names(&normal);
     records[index].dependencies = normal;
 
-    cycle_order.push(String.from(&records[index].manifest.name()));
+    cycle_order.push(String.from(records[index].manifest.name()));
 
     let development = Vec<String>.new();
     let development_index = 0u64;
     while development_index < records[index].manifest.dev_dependency_count() {
-        let key = String.from(&records[index].manifest.dev_dependency(development_index).key());
+        let key = String.from(records[index].manifest.dev_dependency(development_index).key());
         let path = PathBuf.from(records[index].manifest.dev_dependency(development_index).path());
         let parent = manifest_path_for(records[index].root.as_str());
         let child = visit_dependency(key.as_str(), path, parent.as_str(), records, cycle_order, diagnostics);
@@ -302,7 +302,7 @@ fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
         Err(problem) => { problem.drop(); false },
     };
     if !directory {
-        let message = String.from(&"Dependency '");
+        let message = String.from("Dependency '");
         message.push_str(key);
         message.push_str("': path ");
         message.push_str(root.as_str());
@@ -320,7 +320,7 @@ fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
         Err(problem) => { problem.drop(); false },
     };
     if !exists {
-        let message = String.from(&"Dependency '");
+        let message = String.from("Dependency '");
         message.push_str(key);
         message.push_str("': no package.anx in ");
         message.push_str(root.as_str());
@@ -352,7 +352,7 @@ fn manifest_path_for(root: str) -> String {
 fn find_cycle_from(index: u64, records: Vec<PackageRecord>&, colors: Vec<u8>&,
     stack: Vec<String>&) -> Option<String> {
     colors[index] = 1u8;
-    stack.push(String.from(&records[index].manifest.name()));
+    stack.push(String.from(records[index].manifest.name()));
     let edges = Vec<String>.new();
     for name in records[index].dependencies { push_unique(&edges, name.as_str()); }
     for name in records[index].dev_dependencies { push_unique(&edges, name.as_str()); }
@@ -364,7 +364,7 @@ fn find_cycle_from(index: u64, records: Vec<PackageRecord>&, colors: Vec<u8>&,
         match find_record(records, target_name) {
             Some(target) => {
                 if colors[target] == 1u8 {
-                    let cycle = String.from(&"Circular dependency: ");
+                    let cycle = String.from("Circular dependency: ");
                     let start = 0u64;
                     while start < stack.len() && stack[start].as_str() != target_name { start += 1u64; }
                     while start < stack.len() {
@@ -448,12 +448,12 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
         Err(problem) => { problem.drop(); false },
     };
     if !source_is_dir {
-        let message = String.from(&"Package '");
+        let message = String.from("Package '");
         message.push_str(record.manifest.name());
         message.push_str("' has no source root at ");
         message.push_str(unresolved_source.as_str());
         defer message.drop();
-        let hint = String.from(&"Create it and move the package sources into \"src/\".");
+        let hint = String.from("Create it and move the package sources into \"src/\".");
         defer hint.drop();
         add_diagnostic(diagnostics, AX_ENTRY_MISMATCH, message.as_str(),
             Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
@@ -470,11 +470,11 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
         match record.manifest.entry() {
             Some(_) => {
                 valid = false;
-                let message = String.from(&"Package '");
+                let message = String.from("Package '");
                 message.push_str(record.manifest.name());
                 message.push_str("' has kind 'lib' and must not declare 'entry'");
                 defer message.drop();
-                let hint = String.from(&"Remove \"entry\", or switch to kind \"hybrid\" if it also needs an executable.");
+                let hint = String.from("Remove \"entry\", or switch to kind \"hybrid\" if it also needs an executable.");
                 defer hint.drop();
                 add_diagnostic(diagnostics, AX_ENTRY_MISMATCH, message.as_str(),
                     Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
@@ -488,12 +488,12 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
         };
         if has_main {
             valid = false;
-            let message = String.from(&"Package '");
+            let message = String.from("Package '");
             message.push_str(record.manifest.name());
             message.push_str("' has kind 'lib' but contains ");
             message.push_str(default_entry.as_str());
             defer message.drop();
-            let hint = String.from(&"Move or remove src/main.an, or switch to kind \"hybrid\".");
+            let hint = String.from("Move or remove src/main.an, or switch to kind \"hybrid\".");
             defer hint.drop();
             add_diagnostic(diagnostics, AX_ENTRY_MISMATCH, message.as_str(),
                 Option<str>.Some(default_entry.as_str()), Option<str>.Some(hint.as_str()));
@@ -513,13 +513,13 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
         };
         if !candidate_is_file {
             valid = false;
-            let message = String.from(&"Package '");
+            let message = String.from("Package '");
             message.push_str(record.manifest.name());
             message.push_str("': entry file ");
             message.push_str(candidate.as_str());
             message.push_str(" does not exist");
             defer message.drop();
-            let hint = String.from(&"Create it, or point \"entry\" at an existing .an file under ");
+            let hint = String.from("Create it, or point \"entry\" at an existing .an file under ");
             hint.push_str(source_root.as_str());
             hint.push('.');
             defer hint.drop();
@@ -527,7 +527,7 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
                 Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
         } elif !candidate.as_str().ends_with(".an") {
             valid = false;
-            let message = String.from(&"Package '");
+            let message = String.from("Package '");
             message.push_str(record.manifest.name());
             message.push_str("': entry ");
             message.push_str(candidate.as_str());
@@ -537,7 +537,7 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
                 Option<str>.Some(manifest_path.as_str()), Option<str>.None);
         } elif !within_directory(source_root.as_str(), candidate.as_str()) {
             valid = false;
-            let message = String.from(&"Package '");
+            let message = String.from("Package '");
             message.push_str(record.manifest.name());
             message.push_str("': entry ");
             message.push_str(candidate.as_str());
@@ -570,7 +570,7 @@ fn package_from_record(record: PackageRecord&, layout: PackageLayout&, records: 
         match record_index(records, record.dependencies[index].as_str()) {
             Some(dependency_index) => {
                 if layouts[dependency_index].is_some() {
-                    dependencies.push(String.from(&record.dependencies[index].as_str()));
+                    dependencies.push(String.from(record.dependencies[index].as_str()));
                 }
             },
             None => {},
@@ -583,7 +583,7 @@ fn package_from_record(record: PackageRecord&, layout: PackageLayout&, records: 
         match record_index(records, record.dev_dependencies[index].as_str()) {
             Some(dependency_index) => {
                 if layouts[dependency_index].is_some() {
-                    dev_dependencies.push(String.from(&record.dev_dependencies[index].as_str()));
+                    dev_dependencies.push(String.from(record.dev_dependencies[index].as_str()));
                 }
             },
             None => {},
@@ -639,7 +639,7 @@ fn index_package_files(packages: Vec<Package>&, paths: Vec<IndexedPath>&) -> Vec
             let offset = 0u64;
             while offset <= module_path.as_slice().len() {
                 if offset == module_path.as_slice().len() || module_path.as_slice()[offset] == b'/' {
-                    module.push(String.from(&str.from_slice_unchecked(module_path.as_slice()[segment_start..offset])));
+                    module.push(String.from(str.from_slice_unchecked(module_path.as_slice()[segment_start..offset])));
                     segment_start = offset + 1u64;
                 }
                 offset += 1u64;
@@ -711,7 +711,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
                 Ok(value) => value,
                 Err(error) => { error.drop(); PathBuf.from(root) },
             };
-            let message = String.from(&"No package.anx found in ");
+            let message = String.from("No package.anx found in ");
             message.push_str(resolved.as_str());
             message.push_str(" or any parent directory");
             defer { message.drop(); resolved.drop(); problem.drop(); };
@@ -724,7 +724,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();
-            let message = String.from(&"Standard library source root does not exist: ");
+            let message = String.from("Standard library source root does not exist: ");
             message.push_str(std_root);
             defer message.drop();
             add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(), Option<str>.Some(std_root), Option<str>.None);
@@ -739,7 +739,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
         Err(problem) => { problem.drop(); false },
     };
     if !root_exists {
-        let message = String.from(&"No package.anx found in ");
+        let message = String.from("No package.anx found in ");
         message.push_str(root_path.as_str());
         message.push_str(" or any parent directory");
         defer message.drop();
@@ -776,7 +776,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     }
 
     let records = Vec<PackageRecord>.new();
-    let root_name = String.from(&manifest.name());
+    let root_name = String.from(manifest.name());
     let cycle_order = Vec<String>.new();
     let accepted = visit_manifest(manifest, PathBuf.from(root_path.as_str()), Option<str>.None,
         &records, &cycle_order, &diagnostics);
@@ -787,7 +787,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
         Some(cycle) => {
             release_diagnostics(&diagnostics);
             let cycle_diagnostics = Vec<Diagnostic>.new();
-            let hint = String.from(&"Remove one of the dependency edges in the cycle, or extract the shared code into a third package.");
+            let hint = String.from("Remove one of the dependency edges in the cycle, or extract the shared code into a third package.");
             let cycle_path = manifest_path_for(root_path.as_str());
             defer { hint.drop(); cycle.drop(); cycle_path.drop(); };
             add_diagnostic(&cycle_diagnostics, AX_DEPENDENCY_CYCLE, cycle.as_str(),
@@ -845,14 +845,14 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     let package_index = 0u64;
     while package_index < packages.len() {
         let input = Vec<String>.new();
-        input.push(String.from(&packages[package_index].source_root()));
+        input.push(String.from(packages[package_index].source_root()));
         let collected = match collect_sources(&input) {
             Ok(value) => value,
             Err(problem) => {
-                let message = String.from(&"Could not index sources: ");
+                let message = String.from("Could not index sources: ");
                 message.push_str(problem.error.msg());
                 defer message.drop();
-                let path = String.from(&packages[package_index].source_root());
+                let path = String.from(packages[package_index].source_root());
                 defer path.drop();
                 add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(),
                     Option<str>.Some(path.as_str()), Option<str>.None);
@@ -902,7 +902,7 @@ fn add_nested_source_diagnostics(packages: Vec<Package>&, diagnostics: Vec<Diagn
             if outer == inner || packages[inner].name() == STD_PACKAGE { inner += 1u64; continue; }
             if packages[outer].source_root() != packages[inner].source_root() &&
             within_directory(packages[outer].source_root(), packages[inner].source_root()) {
-                let message = String.from(&"Package '");
+                let message = String.from("Package '");
                 message.push_str(packages[inner].name());
                 message.push_str("' source root ");
                 message.push_str(packages[inner].source_root());
@@ -911,7 +911,7 @@ fn add_nested_source_diagnostics(packages: Vec<Package>&, diagnostics: Vec<Diagn
                 message.push_str("' source root ");
                 message.push_str(packages[outer].source_root());
                 defer message.drop();
-                let hint = String.from(&"Dependencies must live outside the depending package's src/ directory.");
+                let hint = String.from("Dependencies must live outside the depending package's src/ directory.");
                 defer hint.drop();
                 add_diagnostic(diagnostics, AX_NESTED_SOURCE_ROOTS, message.as_str(),
                     Option<str>.Some(packages[inner].source_root()), Option<str>.Some(hint.as_str()));

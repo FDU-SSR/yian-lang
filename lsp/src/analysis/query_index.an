@@ -174,8 +174,8 @@ fn module_name_for_path(analysis: CompilerAnalysis&, path: str) -> Option<String
     if analysis.source_info.standalone_entry().is_none() {
         match analysis.source_info.owner(path) {
             Some(package) => {
-                package_name = Option<String>.Some(String.from(&package.name.as_str()));
-                package_root = Option<String>.Some(String.from(&package.source_root.as_str()));
+                package_name = Option<String>.Some(String.from(package.name.as_str()));
+                package_root = Option<String>.Some(String.from(package.source_root.as_str()));
             },
             None => {},
         }
@@ -195,7 +195,7 @@ fn module_name_for_path(analysis: CompilerAnalysis&, path: str) -> Option<String
         match package_root { Some(value) => value.drop(), None => {}, }
         return Option<String>.None;
     }
-    let stem = String.from(&file_name);
+    let stem = String.from(file_name);
     let _ = stem.pop();
     let _ = stem.pop();
     let _ = stem.pop();
@@ -211,7 +211,7 @@ fn module_name_for_path(analysis: CompilerAnalysis&, path: str) -> Option<String
                 let directory = *parent.unwrap();
                 if directory.as_str() == root.as_str() { break; }
                 match directory.file_name() {
-                    Some(name) => directories.push(String.from(&name)),
+                    Some(name) => directories.push(String.from(name)),
                     None => { break; },
                 }
                 parent = directory.parent();
@@ -454,7 +454,7 @@ impl QuerySnapshot {
                 release_decls(&decls);
                 release_occurrences(&occurrences);
                 release_warnings(&warnings);
-                return Result<Self, String>.Err(String.from(&"cached token data is malformed"));
+                return Result<Self, String>.Err(String.from("cached token data is malformed"));
             }
             file_cursor += 1u64;
         }
@@ -465,7 +465,7 @@ impl QuerySnapshot {
                 release_decls(&decls);
                 release_occurrences(&occurrences);
                 release_warnings(&warnings);
-                return Result<Self, String>.Err(String.from(&"cached declaration file is invalid"));
+                return Result<Self, String>.Err(String.from("cached declaration file is invalid"));
             }
             decl_cursor += 1u64;
         }
@@ -476,7 +476,7 @@ impl QuerySnapshot {
                 release_decls(&decls);
                 release_occurrences(&occurrences);
                 release_warnings(&warnings);
-                return Result<Self, String>.Err(String.from(&"cached occurrence file is invalid"));
+                return Result<Self, String>.Err(String.from("cached occurrence file is invalid"));
             }
             match occurrences[occurrence_cursor].target {
                 Some(target) => {
@@ -485,7 +485,7 @@ impl QuerySnapshot {
                         release_decls(&decls);
                         release_occurrences(&occurrences);
                         release_warnings(&warnings);
-                        return Result<Self, String>.Err(String.from(&"cached occurrence target is invalid"));
+                        return Result<Self, String>.Err(String.from("cached occurrence target is invalid"));
                     }
                 },
                 None => {},
@@ -498,7 +498,7 @@ impl QuerySnapshot {
         for spec in file_specs {
             let file = QueryFile.new(spec.path, spec.text, spec.stdlib, spec.module_name);
             file.token_data = spec.tokens;
-            files_by_path.insert(String.from(&file.path.as_str()), files.len());
+            files_by_path.insert(String.from(file.path.as_str()), files.len());
             files.push(file);
         }
 
@@ -544,9 +544,9 @@ impl QuerySnapshot {
         let document_cursor = 0u64;
         while document_cursor < analysis.units.len() {
             let document = analysis.units.file(UnitId(document_cursor));
-            let path = String.from(&document.path());
+            let path = String.from(document.path());
             let module = module_name_for_path(analysis, document.path());
-            let file = QueryFile.new(path, String.from(&document.text()),
+            let file = QueryFile.new(path, String.from(document.text()),
                 index.is_stdlib_source(UnitId(document_cursor)), module);
             files.push(file);
             document_cursor += 1u64;
@@ -555,7 +555,7 @@ impl QuerySnapshot {
         let files_by_path = HashMap<String, u64>.new();
         let cursor = 0u64;
         while cursor < files.len() {
-            files_by_path.insert(String.from(&files[cursor].path.as_str()), cursor);
+            files_by_path.insert(String.from(files[cursor].path.as_str()), cursor);
             cursor += 1u64;
         }
 
@@ -569,19 +569,19 @@ impl QuerySnapshot {
                 None => Option<Span>.None,
             };
             let type_text = match &source.type_text {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             };
             let detail = match &source.detail {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             };
             let type_hint = match &source.type_hint {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             };
             decls.push(QueryDecl(file=file, span=source.span.span, kind=source.kind,
-                name=String.from(&source.name.as_str()), owner=owner,
+                name=String.from(source.name.as_str()), owner=owner,
                 type_text=type_text, detail=detail, type_hint=type_hint));
             files[file].decl_ids.push(decl_cursor);
             decl_cursor += 1u64;
@@ -604,11 +604,11 @@ impl QuerySnapshot {
                 None => Option<u64>.None,
             };
             let type_text = match &source.type_text {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             };
             let signature = match &source.signature {
-                Some(value) => Option<String>.Some(String.from(&value.as_str())),
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
                 None => Option<String>.None,
             };
             occurrences.push(QueryOccurrence(file=file, span=source.span.span, target=target,
@@ -645,7 +645,7 @@ impl QuerySnapshot {
     pub fn file(id: u64) -> Option<QueryFile&> { self.files.as_slice().get(id) }
 
     pub fn file_for_path(path: str) -> Option<u64> {
-        let key = String.from(&path);
+        let key = String.from(path);
         defer key.drop();
         match self.files_by_path.get(&key) {
             Some(value) => Option<u64>.Some(*value),

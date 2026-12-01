@@ -5,7 +5,7 @@ from std.core.string import String;
 from std.core.range import Range;
 
 fn invalid(name: str, text: str) -> CliError {
-    let message = String.from(&"invalid value or numeric overflow: ");
+    let message = String.from("invalid value or numeric overflow: ");
     message.push_str(text);
     defer message.drop();
     CliError.new(CliErrorKind.InvalidValue, name, message.as_str())
@@ -13,7 +13,7 @@ fn invalid(name: str, text: str) -> CliError {
 
 // Handle sign and magnitude separately to represent the minimum negative i64 value.
 pub fn convert(text: str, kind: ValueType, name: str) -> Result<ArgValue, CliError> {
-    if kind == ValueType.Text { return Result<ArgValue, CliError>.Ok(ArgValue.Text(String.from(&text))); }
+    if kind == ValueType.Text { return Result<ArgValue, CliError>.Ok(ArgValue.Text(String.from(text))); }
     if kind == ValueType.Bool {
         if text == "true" { return Result<ArgValue, CliError>.Ok(ArgValue.Bool(true)); }
         if text == "false" { return Result<ArgValue, CliError>.Ok(ArgValue.Bool(false)); }

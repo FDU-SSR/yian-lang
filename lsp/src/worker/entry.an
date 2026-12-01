@@ -39,7 +39,7 @@ fn send_message(output: Stdout&, message: Message&) -> Result<(), IoError> {
 }
 
 fn send_ready(output: Stdout&) -> Result<(), IoError> {
-    let method = String.from(&"worker/ready");
+    let method = String.from("worker/ready");
     let message = Message.Notification(method, Option<Value>.None);
     defer message.drop();
     send_message(output, &message)
@@ -103,7 +103,7 @@ fn trace_method(params: Option<Value>&) -> Option<String> {
         Some(value) => match value.as_object() {
             Some(object) => match object.get("method") {
                 Some(value) => match value.as_string() {
-                    Some(method) => Option<String>.Some(String.from(&method)),
+                    Some(method) => Option<String>.Some(String.from(method)),
                     None => Option<String>.None,
                 },
                 None => Option<String>.None,
@@ -127,16 +127,16 @@ fn write_trace(config: Config&, event: str, operation: str, method: Option<Strin
     };
 
     let fields = Object.new();
-    fields.insert("event", Value.String(String.from(&event)));
-    fields.insert("operation", Value.String(String.from(&operation)));
+    fields.insert("event", Value.String(String.from(event)));
+    fields.insert("operation", Value.String(String.from(operation)));
     fields.insert("monotonic_ns", Value.Number(Number.Signed(timestamp_ns)));
     fields.insert("revision", Value.Number(Number.Unsigned(revision)));
     match unit_key {
-        Some(value) => { fields.insert("unit_key", Value.String(String.from(&value))); },
+        Some(value) => { fields.insert("unit_key", Value.String(String.from(value))); },
         None => {},
     }
     match reuse_kind {
-        Some(value) => { fields.insert("reuse_kind", Value.String(String.from(&value))); },
+        Some(value) => { fields.insert("reuse_kind", Value.String(String.from(value))); },
         None => {},
     }
     match analysis_ready {
@@ -160,7 +160,7 @@ fn write_trace(config: Config&, event: str, operation: str, method: Option<Strin
         None => {},
     }
     match cache_state {
-        Some(value) => { fields.insert("cache_state", Value.String(String.from(&value))); },
+        Some(value) => { fields.insert("cache_state", Value.String(String.from(value))); },
         None => {},
     }
     match session_released {
@@ -208,7 +208,7 @@ fn write_trace(config: Config&, event: str, operation: str, method: Option<Strin
         },
     };
     value.drop();
-    let line = String.from(&encoded.as_str());
+    let line = String.from(encoded.as_str());
     line.push('\n');
     encoded.drop();
     match append(path, line.as_slice()) {
@@ -361,7 +361,7 @@ fn response(output: Stdout&, id: RequestId, value: Value) -> Result<bool, IoErro
 
 fn request_failed(output: Stdout&, id: RequestId, code: i64, message_text: str)
 -> Result<bool, IoError> {
-    let error = RpcError(code=code, message=String.from(&message_text), data=Option<Value>.None);
+    let error = RpcError(code=code, message=String.from(message_text), data=Option<Value>.None);
     let message = Message.ErrorResponse(id, error);
     defer message.drop();
     match send_message(output, &message) {
@@ -533,7 +533,7 @@ pub fn run_worker(arguments: Vec<String>&) -> i32 {
         };
 
         let text = match str.from_slice(body.as_slice()) {
-            Some(value) => String.from(&value),
+            Some(value) => String.from(value),
             None => {
                 body.drop();
                 decoder.drop();

@@ -118,7 +118,7 @@ fn leaf(path: str) -> String {
         if bytes[index] == b'/' { start = index + 1u64; }
         index += 1u64;
     }
-    String.from(&str.from_slice_unchecked(bytes[start..bytes.len()]))
+    String.from(str.from_slice_unchecked(bytes[start..bytes.len()]))
 }
 
 fn is_build_work(pass_id: str) -> bool {
@@ -184,52 +184,52 @@ fn signed_number(value: Value&) -> Option<i64> {
 fn valid_compiler_profile(text: str) -> Result<(Vec<CompilerTiming>, String, Option<i64>), String> {
     let document = match parse(text) {
         Ok(value) => value,
-        Err(_) => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"invalid compiler profile JSON")),
+        Err(_) => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("invalid compiler profile JSON")),
     };
     defer document.drop();
     match string_field(&document, "kind") {
         Some(value) if value == "yianc-profile" => {},
-        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile kind is invalid")),
+        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile kind is invalid")),
     }
     match bool_field(&document, "ok") {
         Some(_) => {},
-        None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile outcome is invalid")),
+        None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile outcome is invalid")),
     }
     match string_field(&document, "target") {
         Some(value) if value == "check" || value == "exe" || value == "ll" || value == "bc" => {},
-        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile target is invalid")),
+        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile target is invalid")),
     }
     match number_field(&document, "optimization") {
         Some(value) if value <= 3u64 => {},
-        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile optimization is invalid")),
+        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile optimization is invalid")),
     }
     match string_field(&document, "pointer_mode") {
         Some(value) if value == "fat" || value == "raw" => {},
-        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile pointer mode is invalid")),
+        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile pointer mode is invalid")),
     }
     let work_finished_at_ns = match field(&document, "work_finished_at_ns") {
         Some(value) => match value {
             Null => Option<i64>.None,
             _ => match signed_number(value) {
                 Some(timestamp) if timestamp >= 0i64 => Option<i64>.Some(timestamp),
-                _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler work completion time is invalid")),
+                _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler work completion time is invalid")),
             },
         },
-        None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler work completion time is missing")),
+        None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler work completion time is missing")),
     };
     if !array_field(&document, "telemetry_errors") {
-        return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile metadata arrays are invalid"));
+        return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile metadata arrays are invalid"));
     }
     let profiling_state = match string_field(&document, "profiling_state") {
-        Some(value) if value == "complete" || value == "partial" || value == "unavailable" => String.from(&value),
-        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile state is invalid")),
+        Some(value) if value == "complete" || value == "partial" || value == "unavailable" => String.from(value),
+        _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile state is invalid")),
     };
     let values = match field(&document, "timings") {
         Some(value) => match value.as_array() {
             Some(items) => items,
-            None => { profiling_state.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile timings are invalid")); },
+            None => { profiling_state.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile timings are invalid")); },
         },
-        None => { profiling_state.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler profile timings are missing")); },
+        None => { profiling_state.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile timings are missing")); },
     };
     let timings = Vec<CompilerTiming>.new();
     let accepted = false;
@@ -237,37 +237,37 @@ fn valid_compiler_profile(text: str) -> Result<(Vec<CompilerTiming>, String, Opt
     let timing_index = 0u64;
     for value in values {
         let pass_id = match string_field(value, "pass_id") {
-            Some(item) => String.from(&item),
-            None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing pass_id is invalid")),
+            Some(item) => String.from(item),
+            None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing pass_id is invalid")),
         };
         let parent = match field(value, "parent") {
             Some(item) => match item {
                 Null => Option<u64>.None,
                 _ => match number(item) {
                     Some(index) if index < timing_index => Option<u64>.Some(index),
-                    _ => { pass_id.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing parent is invalid")); },
+                    _ => { pass_id.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing parent is invalid")); },
                 },
             },
-            None => { pass_id.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing parent is missing")); },
+            None => { pass_id.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing parent is missing")); },
         };
         let kind = match string_field(value, "kind") {
-            Some(item) => String.from(&item),
-            None => { pass_id.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing kind is invalid")); },
+            Some(item) => String.from(item),
+            None => { pass_id.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing kind is invalid")); },
         };
         if kind.as_str() != "stage" && kind.as_str() != "pass" && kind.as_str() != "tool" {
             pass_id.drop();
             kind.drop();
-            return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing kind is invalid"));
+            return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing kind is invalid"));
         }
-        let calls = match number_field(value, "calls") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing calls is invalid")); } };
-        let duration = match number_field(value, "duration_ns") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing duration is invalid")); } };
-        let own = match number_field(value, "self_ns") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing self duration is invalid")); } };
-        let failed = match number_field(value, "failed_calls") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing failed_calls is invalid")); } };
-        let incomplete = match bool_field(value, "incomplete") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing incomplete is invalid")); } };
+        let calls = match number_field(value, "calls") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing calls is invalid")); } };
+        let duration = match number_field(value, "duration_ns") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing duration is invalid")); } };
+        let own = match number_field(value, "self_ns") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing self duration is invalid")); } };
+        let failed = match number_field(value, "failed_calls") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing failed_calls is invalid")); } };
+        let incomplete = match bool_field(value, "incomplete") { Some(item) => item, None => { pass_id.drop(); kind.drop(); return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing incomplete is invalid")); } };
         if own > duration || calls == 0u64 || failed > calls {
             pass_id.drop();
             kind.drop();
-            return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from(&"compiler timing values violate accounting invariants"));
+            return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler timing values violate accounting invariants"));
         }
         timings.push(CompilerTiming(pass_id, parent, kind, calls, duration, own, failed, incomplete));
         timing_index += 1u64;
@@ -284,7 +284,7 @@ impl BuildProfile {
     // profile_root is empty for the default build/profile location, an absolute path,
     // or a path interpreted relative to the project root when the report directory is allocated.
     static pub fn new_with_root(command: str, target: str, optimization: u8, pointer_mode: str, profile_root: str) -> Self {
-        Self(String.from(&command), String.from(&target), optimization, String.from(&pointer_mode), String.from(&profile_root), String.new(), String.new(), String.new(), false,
+        Self(String.from(command), String.from(target), optimization, String.from(pointer_mode), String.from(profile_root), String.new(), String.new(), String.new(), false,
             Vec<AnxTiming>.new(), Vec<ActiveSpan>.new(), Vec<Invocation>.new(), Vec<PassTotal>.new(), Vec<String>.new(),
             0u64, 1u64, 1u64, 0u8, false)
     }
@@ -295,7 +295,7 @@ impl BuildProfile {
             Ok(value) => value,
             Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
         };
-        self.project_root = String.from(&canonical.as_str());
+        self.project_root = String.from(canonical.as_str());
         canonical.drop();
         let base = if self.profile_root.is_empty() {
             Path.new(self.project_root.as_str()).join("build/profile")
@@ -315,7 +315,7 @@ impl BuildProfile {
             Ok(value) => value,
             Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
         };
-        self.run_dir = String.from(&directory.as_str());
+        self.run_dir = String.from(directory.as_str());
         self.run_id = leaf(directory.as_str());
         directory.drop();
         let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
@@ -331,7 +331,7 @@ impl BuildProfile {
     }
 
     fn warning(message: str) {
-        self.telemetry_errors.push(String.from(&message));
+        self.telemetry_errors.push(String.from(message));
         if self.state == 0u8 { self.state = 1u8; }
         write_warning(message);
     }
@@ -340,7 +340,7 @@ impl BuildProfile {
         let now = match monotonic_now() {
             Ok(value) => Option<i64>.Some(value.nanoseconds()),
             Err(problem) => {
-                let message = String.from(&"monotonic clock unavailable: ");
+                let message = String.from("monotonic clock unavailable: ");
                 message.push_str(problem.msg());
                 defer { message.drop(); problem.drop(); };
                 self.warning(message.as_str());
@@ -358,7 +358,7 @@ impl BuildProfile {
             let parent_matches = if self.timings[i].parent.is_none() { parent.is_none() } elif parent.is_none() { false } else { *self.timings[i].parent.unwrap() == *parent.unwrap() };
             if self.timings[i].pass_id.as_str() == pass_id && parent_matches { index = i; break; }
         }
-        if index == self.timings.len() { self.timings.push(AnxTiming(String.from(&pass_id), parent, 0u64, 0u64, 0u64, 0u64, false)); }
+        if index == self.timings.len() { self.timings.push(AnxTiming(String.from(pass_id), parent, 0u64, 0u64, 0u64, 0u64, false)); }
         self.timings[index].calls += 1u64;
         let (started, measured) = match now {
             Some(value) if value >= 0i64 => (value, true),
@@ -374,7 +374,7 @@ impl BuildProfile {
         let now = match monotonic_now() {
             Ok(value) => Option<i64>.Some(value.nanoseconds()),
             Err(problem) => {
-                let message = String.from(&"monotonic clock unavailable: ");
+                let message = String.from("monotonic clock unavailable: ");
                 message.push_str(problem.msg());
                 defer { message.drop(); problem.drop(); };
                 self.warning(message.as_str());
@@ -434,25 +434,25 @@ impl BuildProfile {
         let profile_path = if self.compiler_dir_ready {
             let number = ordinal.to_string();
             defer number.drop();
-            let leaf = String.from(&number.as_str());
+            let leaf = String.from(number.as_str());
             leaf.push_str(".json");
             let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
             defer compiler_dir.drop();
             let path = Path.new(compiler_dir.as_str()).join(leaf.as_str());
             defer { leaf.drop(); };
-            String.from(&path.as_str())
+            String.from(path.as_str())
         } else { String.new() };
         let report_status = if profile_path.is_empty() { "unavailable" } else { "pending" };
-        let test_path = match test_path { Some(value) => Option<String>.Some(String.from(&value)), None => Option<String>.None };
-        self.invocations.push(Invocation(ordinal, test_path, String.from(&pointer_mode), String.from(&target), optimization,
-            String.from(&compiler_program), Option<i32>.None, String.from(&profile_path.as_str()), String.from(&report_status),
-            String.from(&"unavailable"), Vec<CompilerTiming>.new()));
+        let test_path = match test_path { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
+        self.invocations.push(Invocation(ordinal, test_path, String.from(pointer_mode), String.from(target), optimization,
+            String.from(compiler_program), Option<i32>.None, String.from(profile_path.as_str()), String.from(report_status),
+            String.from("unavailable"), Vec<CompilerTiming>.new()));
         InvocationHandle(ordinal, profile_path)
     }
 
     pub fn finish_invocation(handle: InvocationHandle, status: Option<i32>) -> Option<i64> {
         let ordinal = handle.ordinal;
-        let path = String.from(&handle.profile_path.as_str());
+        let path = String.from(handle.profile_path.as_str());
         handle.drop();
         let index = self.invocations.len();
         for i in 0u64..self.invocations.len() {
@@ -465,14 +465,14 @@ impl BuildProfile {
         }
         self.invocations[index].compiler_status = status;
         if path.is_empty() {
-            self.invocations[index].report_status = String.from(&"unavailable");
+            self.invocations[index].report_status = String.from("unavailable");
             path.drop();
             return Option<i64>.None;
         }
         let text = match read_to_string(path.as_str()) {
             Ok(value) => value,
             Err(problem) => {
-                self.invocations[index].report_status = String.from(&"missing");
+                self.invocations[index].report_status = String.from("missing");
                 self.warning(problem.msg());
                 problem.drop();
                 path.drop();
@@ -485,18 +485,18 @@ impl BuildProfile {
                 let (timings, state, work_finished_at_ns) = parsed;
                 let degraded = state.as_str() != "complete";
                 let unavailable = state.as_str() == "unavailable";
-                let mode = String.from(&self.invocations[index].pointer_mode.as_str());
+                let mode = String.from(self.invocations[index].pointer_mode.as_str());
                 Self.merge_totals(&self.pass_totals, mode.as_str(), &timings);
                 mode.drop();
                 self.invocations[index].timings = timings;
                 self.invocations[index].profiling_state = state;
-                self.invocations[index].report_status = String.from(&"ok");
+                self.invocations[index].report_status = String.from("ok");
                 if unavailable { self.state = 2u8; } elif degraded && self.state == 0u8 { self.state = 1u8; }
                 path.drop();
                 return work_finished_at_ns;
             },
             Err(problem) => {
-                self.invocations[index].report_status = String.from(&"invalid");
+                self.invocations[index].report_status = String.from("invalid");
                 self.warning(problem.as_str());
                 problem.drop();
                 path.drop();
@@ -513,7 +513,7 @@ impl BuildProfile {
                 totals[i].pointer_mode.as_str() == pointer_mode { index = i; break; }
             }
             if index == totals.len() {
-                totals.push(PassTotal(String.from(&timing.pass_id.as_str()), String.from(&pointer_mode),
+                totals.push(PassTotal(String.from(timing.pass_id.as_str()), String.from(pointer_mode),
                     0u64, 0u64, 0u64, 0u64));
             }
             totals[index].calls += timing.calls;
@@ -654,7 +654,7 @@ impl BuildProfile {
         writer.end_object();
         match writer.finish() {
             Ok(value) => Result<String, String>.Ok(value),
-            Err(_) => Result<String, String>.Err(String.from(&"could not serialize anx profile")),
+            Err(_) => Result<String, String>.Err(String.from("could not serialize anx profile")),
         }
     }
 
@@ -662,7 +662,7 @@ impl BuildProfile {
         let whole = (nanoseconds / 1000000u64).to_string();
         let fraction = (nanoseconds % 1000000u64).to_string();
         defer fraction.drop();
-        let output = String.from(&whole.as_str());
+        let output = String.from(whole.as_str());
         whole.drop();
         output.push('.');
         let zeros = 6u64 - fraction.as_str().as_slice().len();
@@ -672,7 +672,7 @@ impl BuildProfile {
     }
 
     fn summary(build_ok: bool, exit_code: i32) -> String {
-        let output = String.from(&"anx compile profile\n");
+        let output = String.from("anx compile profile\n");
         output.push_str("run id: ");
         output.push_str(self.run_id.as_str());
         output.push('\n');

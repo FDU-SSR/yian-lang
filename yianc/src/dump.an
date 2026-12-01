@@ -5,7 +5,7 @@ from std.core.fs import create_dir_all;
 from std.core.path import Path, PathBuf;
 
 fn output_error(path: str, message: str) -> OutputError {
-    OutputError(String.from(&message), DiagnosticCode.OutputIo, DiagnosticLocation.File(String.from(&path)))
+    OutputError(String.from(message), DiagnosticCode.OutputIo, DiagnosticLocation.File(String.from(path)))
 }
 
 // Creates the dump directory and returns the path of one artifact under it.

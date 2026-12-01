@@ -67,7 +67,7 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
         start += 1;
     }
 
-    let filename = String.from(&path.as_str());
+    let filename = String.from(path.as_str());
     defer filename.drop();
     filename.push_str(".an");
     let canonical = match canonicalize(filename.as_str()) {
@@ -210,7 +210,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 
         if !ctx.permissions.get(unit.index).unwrap().is_stdlib {
             for entry in entries {
-                let filename = String.from(&ctx.stdlib_root);
+                let filename = String.from(ctx.stdlib_root);
                 defer filename.drop();
                 filename.push_str("/");
                 filename.push_str(entry[0]);
@@ -251,7 +251,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                             Import(_, target, alias, _) => {
                                 let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
                                 if binding == entry[1] {
-                                    let message = String.from(&"unnecessary import of '");
+                                    let message = String.from("unnecessary import of '");
                                     defer message.drop();
                                     message.push_str(entry[1]);
                                     message.push_str("': the prelude already provides it");

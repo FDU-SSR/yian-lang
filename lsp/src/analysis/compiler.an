@@ -117,14 +117,14 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
             Err(error) => {
                 defer error.drop();
                 let diagnosis = InputError(DiagnosticCode.Source,
-                    DiagnosticLocation.File(String.from(&document.path.as_str())), String.from(&error.msg()));
+                    DiagnosticLocation.File(String.from(document.path.as_str())), String.from(error.msg()));
                 defer diagnosis.drop();
                 let empty = SourceTable.new();
                 defer empty.drop();
                 return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&diagnosis, &empty));
             },
         };
-        files.push(SourceFile.new(canonical, String.from(&document.text.as_str()), &names));
+        files.push(SourceFile.new(canonical, String.from(document.text.as_str()), &names));
     }
     let built = SourceTable.from_files(files);
     files_transferred = true;

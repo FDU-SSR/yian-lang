@@ -12,7 +12,7 @@ fn main() {
             None => { break; },
         };
         defer owned.drop();
-        let line = String.from(&owned.as_str().trim());
+        let line = String.from(owned.as_str().trim());
         defer line.drop();
         if line == "exit" {
             break

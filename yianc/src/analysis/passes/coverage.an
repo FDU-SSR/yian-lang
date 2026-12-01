@@ -758,7 +758,7 @@ impl CoverageChecker {
                 if found {
                     match witness {
                         Some(output) => {
-                            output.push(String.from(&"_"));
+                            output.push(String.from("_"));
                             for child in children { output.push(*child); }
                             children.clear();
                         },
@@ -898,7 +898,7 @@ impl CoverageChecker {
             Reference(inner) => {
                 let label = self.constructor_label(*inner, constructor, children)?;
                 defer label.drop();
-                let result = String.from(&"ref(");
+                let result = String.from("ref(");
                 result.push_str(label.as_str());
                 result.push_str(")");
                 return Result<String, AnalysisError>.Ok(result);
@@ -981,8 +981,8 @@ fn release_strings(values: Vec<String>&) {
 }
 
 fn character_label(code: u64) -> String {
-    if code == u64('\'') { return String.from(&"\"'\""); }
-    let result = String.from(&"'");
+    if code == u64('\'') { return String.from("\"'\""); }
+    let result = String.from("'");
     if code == 9 { result.push_str("\\t"); } elif code == 10 { result.push_str("\\n"); } elif code == 13 { result.push_str("\\r"); } elif code == u64('\\') { result.push_str("\\\\"); } elif !is_printable(char(code)) {
         let width = if code < 256 { 2u64 } elif code < 65536 { 4u64 } else { 8u64 };
         result.push_str(if width == 2 { "\\x" } elif width == 4 { "\\u" } else { "\\U" });

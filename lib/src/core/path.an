@@ -49,7 +49,7 @@ impl Path {
     }
     pub fn join(other: str) -> PathBuf {
         if other.starts_with("/") { return PathBuf.from(other); }
-        let output = String.from(&self.value);
+        let output = String.from(self.value);
         if other.as_slice().len() != 0u64 {
             if self.value.as_slice().len() != 0u64 && !self.value.ends_with("/") { output.push('/'); }
             output.push_str(other);
@@ -62,7 +62,7 @@ impl Path {
         let prefix_end = end;
         match self.extension() { Some(value) => { prefix_end = end - value.as_slice().len() - 1u64; }, None => {}, }
         let prefix = str.from_slice_unchecked(self.value.as_slice()[0u64..prefix_end]);
-        let output = String.from(&prefix);
+        let output = String.from(prefix);
         if extension.as_slice().len() != 0u64 { output.push('.'); output.push_str(extension); }
         PathBuf(value=output)
     }
@@ -70,7 +70,7 @@ impl Path {
 pub struct PathBuf { value: String }
 impl PathBuf {
     static pub fn new() -> Self { Self(value=String.new()) }
-    static pub fn from(value: str) -> Self { Self(value=String.from(&value)) }
+    static pub fn from(value: str) -> Self { Self(value=String.from(value)) }
     pub fn as_str() -> str { self.value.as_str() }
     pub fn as_path() -> Path { Path.new(self.value.as_str()) }
     pub fn push(other: str) {

@@ -23,7 +23,7 @@ struct Value {
 }
 
 fn key(id: u64, label: str) -> Key {
-    Key(id, String.from(&label))
+    Key(id, String.from(label))
 }
 
 fn check_entries(map: HashMap<Key, Value>&) {

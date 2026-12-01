@@ -33,7 +33,7 @@ pub fn load_project(start: str) -> Option<Project> {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); PathBuf.from(start) },
             };
-            let message = String.from(&"no package.anx found in ");
+            let message = String.from("no package.anx found in ");
             message.push_str(path.as_str());
             message.push_str(" or any parent directory");
             defer { message.drop(); path.drop(); };

@@ -28,21 +28,21 @@ fn destination(config: CompilerConfig&) -> String {
             Ll => {
                 let path = Path.new(value.as_str()).with_extension("ll");
                 defer path.drop();
-                return String.from(&path.as_str());
+                return String.from(path.as_str());
             },
             Bc => {
                 let path = Path.new(value.as_str()).with_extension("bc");
                 defer path.drop();
-                return String.from(&path.as_str());
+                return String.from(path.as_str());
             },
-            Exe => return String.from(&value.as_str()),
+            Exe => return String.from(value.as_str()),
         },
         None => {},
     }
     match config.target {
-        Exe => String.from(&"build/a.out"),
-        Ll => String.from(&"build/a.ll"),
-        Bc => String.from(&"build/a.bc"),
+        Exe => String.from("build/a.out"),
+        Ll => String.from("build/a.ll"),
+        Bc => String.from("build/a.bc"),
     }
 }
 
@@ -122,7 +122,7 @@ impl BackendDriver {
         match create_dir_all(parent) {
             Ok(_) => {},
             Err(problem) => {
-                let message = String.from(&"create output directory ");
+                let message = String.from("create output directory ");
                 message.push_str(parent);
                 message.push_str(": ");
                 message.push_str(problem.msg());
@@ -132,7 +132,7 @@ impl BackendDriver {
         let directory = match temporary_directory(parent) {
             Ok(value) => value,
             Err(problem) => {
-                let message = String.from(&"create temporary directory in ");
+                let message = String.from("create temporary directory in ");
                 message.push_str(parent);
                 message.push_str(": ");
                 message.push_str(problem.msg());
@@ -151,7 +151,7 @@ impl BackendDriver {
             Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
             Err(problem) => {
                 match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
-                let message = String.from(&"write compiler artifact ");
+                let message = String.from("write compiler artifact ");
                 message.push_str(object.as_str());
                 message.push_str(": ");
                 message.push_str(problem.msg());
@@ -196,7 +196,7 @@ impl BackendDriver {
                 Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
-                    let message = String.from(&"publish native artifact ");
+                    let message = String.from("publish native artifact ");
                     message.push_str(path.as_str());
                     message.push_str(": ");
                     message.push_str(problem.msg());
@@ -209,7 +209,7 @@ impl BackendDriver {
                 Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
-                    let message = String.from(&"publish compiler artifact ");
+                    let message = String.from("publish compiler artifact ");
                     message.push_str(path.as_str());
                     message.push_str(": ");
                     message.push_str(problem.msg());

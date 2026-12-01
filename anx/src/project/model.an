@@ -22,7 +22,7 @@ impl Package {
         manifest_path: PathBuf, source_root: PathBuf, entry: Option<PathBuf>,
         dependencies: Vec<String>, dev_dependencies: Vec<String>, ffi_allowed: bool,
         native_llvm: Option<NativeLLVM>, native_c: Option<NativeC>) -> Self {
-        Self(name=String.from(&name), kind=kind, version=String.from(&version), root=root,
+        Self(name=String.from(name), kind=kind, version=String.from(version), root=root,
             manifest_path=manifest_path, source_root=source_root, entry=entry,
             dependencies=dependencies, dev_dependencies=dev_dependencies,
             ffi_allowed=ffi_allowed, native_llvm=native_llvm, native_c=native_c)
@@ -73,7 +73,7 @@ pub struct SourceFile { path: PathBuf, package: String, module: Vec<String> }
 
 impl SourceFile {
     static pub fn new(path: PathBuf, package: str, module: Vec<String>) -> Self {
-        Self(path=path, package=String.from(&package), module=module)
+        Self(path=path, package=String.from(package), module=module)
     }
     pub fn path() -> str { self.path.as_str() }
     pub fn package() -> str { self.package.as_str() }
@@ -100,8 +100,8 @@ pub struct Project {
 
 impl Project {
     static pub fn new(root_package: str, packages: Vec<Package>, files: Vec<SourceFile>, std_package: str) -> Self {
-        Self(root_package=String.from(&root_package), packages=packages, files=files,
-            std_package=String.from(&std_package))
+        Self(root_package=String.from(root_package), packages=packages, files=files,
+            std_package=String.from(std_package))
     }
 
     pub fn root_package() -> str { self.root_package.as_str() }
@@ -131,19 +131,19 @@ impl Project {
         let reachable = Vec<String>.new();
         let pending = Vec<String>.new();
         defer { drop_names(&reachable); drop_names(&pending); };
-        pending.push(String.from(&self.root_package.as_str()));
-        pending.push(String.from(&self.std_package.as_str()));
+        pending.push(String.from(self.root_package.as_str()));
+        pending.push(String.from(self.std_package.as_str()));
 
         while pending.len() > 0u64 {
             let name = match pending.pop() { Some(value) => value, None => break };
             if contains_name(&reachable, name.as_str()) { name.drop(); continue; }
-            reachable.push(String.from(&name.as_str()));
+            reachable.push(String.from(name.as_str()));
             match self.package_index(name.as_str()) {
                 Some(package_index) => {
                     let package = &self.packages[package_index];
                     let index = 0u64;
                     while index < package.dependency_count() {
-                        pending.push(String.from(&package.dependency(index)));
+                        pending.push(String.from(package.dependency(index)));
                         index += 1u64;
                     }
                 },

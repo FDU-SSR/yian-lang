@@ -45,7 +45,7 @@ fn sized_position(ctx: ResolutionContext&, type_id: TypeId, subject: str, suffix
     defer visited.drop();
     if !contains_unsized(ctx, type_id, &visited)? { return Result<(), AnalysisError>.Ok(()); }
 
-    let message = String.from(&subject);
+    let message = String.from(subject);
     defer message.drop();
     message.push_str(suffix);
     message.push_str("; use 'Trait&'");
@@ -61,7 +61,7 @@ pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
             Pointer(_) | Reference(_) | Array(_, _) | Tuple(_) | FunctionPointer(_, _) => {
                 let name = type_text(ctx, type_id);
                 defer name.drop();
-                let subject = String.from(&"type '");
+                let subject = String.from("type '");
                 defer subject.drop();
                 subject.push_str(name.as_str());
                 subject.push_str("'");
@@ -73,7 +73,7 @@ pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                 match definition.body()? {
                     Struct(body) => {
                         for field in body.fields {
-                            let subject = String.from(&"field '");
+                            let subject = String.from("field '");
                             defer subject.drop();
                             subject.push_str(ctx.names.text(field.name));
                             subject.push_str("'");
@@ -84,7 +84,7 @@ pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                         for variant in body.variants {
                             match variant.payload {
                                 Some(payload) => {
-                                    let subject = String.from(&"variant '");
+                                    let subject = String.from("variant '");
                                     defer subject.drop();
                                     subject.push_str(ctx.names.text(variant.name));
                                     subject.push_str("'");
@@ -96,13 +96,13 @@ pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                     },
                     Function(body) | Method(body) => {
                         for parameter in body.parameters {
-                            let subject = String.from(&"parameter '");
+                            let subject = String.from("parameter '");
                             defer subject.drop();
                             subject.push_str(ctx.names.text(parameter.name));
                             subject.push_str("'");
                             sized_position(ctx, parameter.type_id, subject.as_str(), " has unsized trait type", parameter.span)?;
                         }
-                        let subject = String.from(&"function '");
+                        let subject = String.from("function '");
                         defer subject.drop();
                         subject.push_str(ctx.names.text(definition.header().name));
                         subject.push_str("'");

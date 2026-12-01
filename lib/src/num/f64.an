@@ -415,8 +415,8 @@ impl f64 {
 }
 
 impl From<str> for f64 {
-    pub static fn from(value: str&) -> Self {
-        return match f64.parse(*value) {
+    pub static fn from(value: str) -> Self {
+        return match f64.parse(value) {
             Ok(parsed) => parsed,
             Err(_) => @panic("invalid f64 string"),
         };

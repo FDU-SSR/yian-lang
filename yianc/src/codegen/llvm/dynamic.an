@@ -39,7 +39,7 @@ impl LlvmLowering {
         match self.thunks.get(&key) { Some(value) => return Result<Function, CodegenError>.Ok(*value), None => {}, }
         let builder = self.module.builder();
         let original = builder.insertion_block();
-        let name = String.from(&"yian.thunk.");
+        let name = String.from("yian.thunk.");
         defer name.drop();
         let method_number = implementation.index.to_string();
         defer method_number.drop();

@@ -79,12 +79,12 @@ impl Preprocessor {
                     Err(problem) => {
                         defer problem.drop();
                         exit_with_error(trace, InputError(DiagnosticCode.Source,
-                            DiagnosticLocation.File(String.from(&path)), String.from(&problem.msg())))
+                            DiagnosticLocation.File(String.from(path)), String.from(problem.msg())))
                     },
                 };
                 if !info.is_file() || !path.ends_with(".an") {
-                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(&path)),
-                        String.from(&"standalone input must be an .an file")));
+                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(path)),
+                        String.from("standalone input must be an .an file")));
                 }
                 let entry = match normalize_path(path) {
                     Ok(value) => value,
@@ -101,13 +101,13 @@ impl Preprocessor {
                         defer problem.drop();
                         finish_profile(trace, "input.source_roots", false);
                         exit_with_error(trace, InputError(DiagnosticCode.Source,
-                            DiagnosticLocation.File(String.from(&root.as_str())), String.from(&problem.msg())))
+                            DiagnosticLocation.File(String.from(root.as_str())), String.from(problem.msg())))
                     },
                 };
                 if !root_info.is_dir() {
                     finish_profile(trace, "input.source_roots", false);
-                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(&root.as_str())),
-                        String.from(&"standard library root is not a directory")));
+                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(root.as_str())),
+                        String.from("standard library root is not a directory")));
                 }
                 finish_profile(trace, "input.source_roots", true);
                 start_profile(trace, "input.package_map");
@@ -142,7 +142,7 @@ impl Preprocessor {
                     }
                 },
                 Err(problem) => exit_with_error(trace, InputError(DiagnosticCode.Source,
-                    DiagnosticLocation.File(String.from(&root.as_str())), String.from(&problem.msg()))),
+                    DiagnosticLocation.File(String.from(root.as_str())), String.from(problem.msg()))),
             }
         }
         trust
@@ -157,7 +157,7 @@ impl Preprocessor {
             Some(entry) => match collect_standalone_std_sources(packages.find("std").unwrap().source_root.as_str()) {
                 Ok(std_paths) => {
                     let ordered = Vec<String>.new();
-                    ordered.push(String.from(&entry));
+                    ordered.push(String.from(entry));
                     let index = 0u64;
                     while index < std_paths.len() {
                         ordered.push(std_paths[index]);
@@ -174,7 +174,7 @@ impl Preprocessor {
         let paths = match paths_result {
             Ok(value) => value,
             Err(error) => exit_with_error(trace, InputError(DiagnosticCode.Source,
-                DiagnosticLocation.File(String.from(&error.path.as_str())), String.from(&error.error.msg()))),
+                DiagnosticLocation.File(String.from(error.path.as_str())), String.from(error.error.msg()))),
         };
         defer release_paths(&paths);
         start_profile(trace, "input.read_sources");
@@ -183,7 +183,7 @@ impl Preprocessor {
         match read_result {
             Ok(value) => value,
             Err(error) => exit_with_error(trace, InputError(DiagnosticCode.Source,
-                DiagnosticLocation.File(String.from(&error.path.as_str())), String.from(&error.error.msg()))),
+                DiagnosticLocation.File(String.from(error.path.as_str())), String.from(error.error.msg()))),
         }
     }
 }

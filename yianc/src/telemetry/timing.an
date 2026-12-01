@@ -8,7 +8,7 @@ from std.core.iter import Iterator, IntoIterator;
 struct Timing { name: String, elapsed: u64 }
 pub struct ProfileWarning { pub message: String }
 impl UserDiagnostic for ProfileWarning {
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
     pub fn code() -> DiagnosticCode { DiagnosticCode.ProfileOutput }
 }
@@ -31,17 +31,17 @@ impl CompilerTiming {
     static pub fn from_config(config: CompilerConfig&) -> Option<Self> {
         if !config.profile { return Option<Self>.None; }
         let output = match &config.profile_output {
-            Some(value) if !value.is_empty() => Option<String>.Some(String.from(&value.as_str())),
+            Some(value) if !value.is_empty() => Option<String>.Some(String.from(value.as_str())),
             _ => Option<String>.None,
         };
-        let target = if &config.action matches Check { String.from(&"check") } else { String.from(&target_name(config.target)) };
+        let target = if &config.action matches Check { String.from("check") } else { String.from(target_name(config.target)) };
         Option<Self>.Some(Self(ProfileRecorder.new(), Vec<Timing>.new(), output.is_none(), output, target, config.optimization, config.raw_pointers))
     }
 
     pub fn begin(pass_id: str, kind: ProfileKind) { self.recorder.begin(pass_id, kind); }
     pub fn end(name: str, success: bool) {
         match self.recorder.end(name, success) {
-            Some(elapsed) if self.terminal => self.timings.push(Timing(String.from(&name), elapsed)),
+            Some(elapsed) if self.terminal => self.timings.push(Timing(String.from(name), elapsed)),
             _ => {},
         }
     }
@@ -64,7 +64,7 @@ impl CompilerTiming {
             Some(path) => match self.recorder.write_report(path.as_str(), ok, self.target.as_str(), self.optimization, self.raw_pointers) {
                 Ok(_) => {},
                 Err(problem) => {
-                    let warning = String.from(&"[profile] could not write report: ");
+                    let warning = String.from("[profile] could not write report: ");
                     warning.push_str(problem.as_str());
                     problem.drop();
                     return Option<ProfileWarning>.Some(ProfileWarning(warning));

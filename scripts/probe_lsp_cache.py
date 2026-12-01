@@ -253,8 +253,8 @@ def run_fingerprint(yianc: Path, timeout: float) -> dict[str, str]:
         "from lsp.analysis.fingerprint import sha256;\n"
         "from std.core.drop import Drop;\n"
         "fn main() {\n"
-        '    let empty_bytes = String.from(&"");\n'
-        '    let abc_bytes = String.from(&"abc");\n'
+        '    let empty_bytes = String.from("");\n'
+        '    let abc_bytes = String.from("abc");\n'
         '    let empty = sha256(empty_bytes.as_slice());\n'
         '    let abc = sha256(abc_bytes.as_slice());\n'
         f'    assert empty == "{expected["empty"]}": "empty SHA-256";\n'

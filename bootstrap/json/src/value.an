@@ -47,7 +47,7 @@ impl Object {
             }
             i += 1;
         }
-        self.members.push(Member(key=String.from(&key), value=value));
+        self.members.push(Member(key=String.from(key), value=value));
         Option<Value>.None
     }
     // Remove a member while transferring its value to the caller.
@@ -101,7 +101,7 @@ impl Clone for Object {
 }
 
 impl Value {
-    static pub fn string(text: str) -> Self { Self.String(String.from(&text)) }
+    static pub fn string(text: str) -> Self { Self.String(String.from(text)) }
     static pub fn array() -> Self { Self.Array(Vec<Value>.new()) }
     static pub fn object() -> Self { Self.Object(Object.new()) }
     pub fn as_string() -> Option<str> {

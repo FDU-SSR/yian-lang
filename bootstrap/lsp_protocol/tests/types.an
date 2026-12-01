@@ -26,7 +26,7 @@ fn main() {
     let range_text = stringify(&encoded_range).unwrap();
     assert range_text.as_str() == "{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":3,\"character\":4}}": "range fields encode";
 
-    let location = Location(uri=String.from(&"file:///tmp/a.an"), range=*range);
+    let location = Location(uri=String.from("file:///tmp/a.an"), range=*range);
     let location_value = location.to_json();
     let location_text = stringify(&location_value).unwrap();
     assert location_text.as_str() == "{\"uri\":\"file:///tmp/a.an\",\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":3,\"character\":4}}}":
@@ -35,7 +35,7 @@ fn main() {
     location_value.drop();
     location.drop();
 
-    let edit = TextEdit(range=*range, new_text=String.from(&"replacement"));
+    let edit = TextEdit(range=*range, new_text=String.from("replacement"));
     let edit_value = edit.to_json();
     let edit_text = stringify(&edit_value).unwrap();
     assert edit_text.as_str() == "{\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":3,\"character\":4}},\"newText\":\"replacement\"}":

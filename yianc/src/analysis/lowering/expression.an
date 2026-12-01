@@ -281,7 +281,7 @@ impl ExprChecker {
                     Err(problem) => {
                         if problem.kind == AnalysisErrorKind.NotConstant {
                             problem.kind = AnalysisErrorKind.User;
-                            let message = String.from(&"comptime if condition is not compile-time evaluable: ");
+                            let message = String.from("comptime if condition is not compile-time evaluable: ");
                             defer message.drop();
                             message.push_str(if problem.message.as_str() == "expression is not compile-time evaluable" {
                                     "condition depends on runtime state or has side effects"
@@ -292,7 +292,7 @@ impl ExprChecker {
                             return Result<HirId, AnalysisError>.Err(problem);
                         }
 
-                        let message = String.from(&"comptime if condition evaluation failed: ");
+                        let message = String.from("comptime if condition evaluation failed: ");
                         defer message.drop();
                         message.push_str(problem.message.as_str());
                         return Result<HirId, AnalysisError>.Err(problem.with_message(message.as_str()));

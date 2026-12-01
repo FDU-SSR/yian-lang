@@ -146,7 +146,7 @@ impl ExprChecker {
                 },
                 Err(problem) => {
                     if static_call && problem.code == DiagnosticCode.NoSuchMethod {
-                        let message = String.from(&"Unknown static method call '");
+                        let message = String.from("Unknown static method call '");
                         defer message.drop();
                         message.push_str(spelling);
                         message.push_str("' on ");
@@ -193,7 +193,7 @@ impl ExprChecker {
         }
 
         if static_call {
-            let message = String.from(&"cannot call instance method '");
+            let message = String.from("cannot call instance method '");
             defer message.drop();
             message.push_str(spelling);
             message.push_str("' as a static method on '");

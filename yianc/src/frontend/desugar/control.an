@@ -13,7 +13,7 @@ fn append_decimal(output: String&, value: u64) {
 }
 
 fn assertion_message(path: str, span: Span) -> String {
-    let text = String.from(&"assertion failed at ");
+    let text = String.from("assertion failed at ");
     text.push_str(path);
     text.push('(');
     append_decimal(&text, span.start.row);
@@ -109,7 +109,7 @@ impl ControlLowerer {
         let value = if message.is_some() { *message.unwrap() } else {
             let text = assertion_message(self.path, span);
             defer text.drop();
-            let raw = String.from(&"\"");
+            let raw = String.from("\"");
             defer raw.drop();
             raw.push_str(text.as_str());
             raw.push('"');

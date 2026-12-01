@@ -42,7 +42,7 @@ struct ArgumentSpec {
 }
 impl ArgumentSpec {
     static fn new(name: str) -> Self {
-        Self(name=String.from(&name), longs=Vec<String>.new(), shorts=Vec<char>.new(),
+        Self(name=String.from(name), longs=Vec<String>.new(), shorts=Vec<char>.new(),
             action=Action.Store, kind=ValueType.Text, arity=Nargs.One, explicit_arity=false,
             explicit_type=false, required=false, help=String.new(), metavar=String.new(),
             defaults=Vec<String>.new(), has_default=false, constant=Option<String>.None,
@@ -67,7 +67,7 @@ impl ArgumentSpec {
         }
         if !accepted {
             value.drop();
-            let message = String.from(&"value is not among choices: ");
+            let message = String.from("value is not among choices: ");
             message.push_str(text);
             defer message.drop();
             return Result<ArgValue, CliError>.Err(CliError.new(CliErrorKind.InvalidValue, self.name.as_str(), message.as_str()));
@@ -109,7 +109,7 @@ pub struct ArgumentParser { program: String, description: String, definitions: V
 pub struct ArgumentBuilder { parser: ArgumentParser&, index: u64 }
 pub struct GroupBuilder { parser: ArgumentParser&, index: u64 }
 impl ArgumentBuilder {
-    pub fn long(name: str) -> Self { self.parser.definitions[self.index].longs.push(String.from(&name)); *self }
+    pub fn long(name: str) -> Self { self.parser.definitions[self.index].longs.push(String.from(name)); *self }
     pub fn short(name: char) -> Self { self.parser.definitions[self.index].shorts.push(name); *self }
     pub fn action(action: Action) -> Self {
         let spec = &self.parser.definitions[self.index];
@@ -133,13 +133,13 @@ impl ArgumentBuilder {
     pub fn help(text: str) -> Self {
         let spec = &self.parser.definitions[self.index];
         spec.help.drop();
-        spec.help = String.from(&text);
+        spec.help = String.from(text);
         *self
     }
     pub fn metavar(text: str) -> Self {
         let spec = &self.parser.definitions[self.index];
         spec.metavar.drop();
-        spec.metavar = String.from(&text);
+        spec.metavar = String.from(text);
         *self
     }
     // Single-value Append defaults form a list; multi-value defaults form one group. An empty list adds no group.
@@ -148,7 +148,7 @@ impl ArgumentBuilder {
         release_strings(&spec.defaults);
         spec.defaults = Vec<String>.new();
         let i = 0u64;
-        while i < texts.len() { spec.defaults.push(String.from(&texts[i])); i += 1u64; }
+        while i < texts.len() { spec.defaults.push(String.from(texts[i])); i += 1u64; }
         spec.has_default = true;
         *self
     }
@@ -156,7 +156,7 @@ impl ArgumentBuilder {
     pub fn const_value(text: str) -> Self {
         let spec = &self.parser.definitions[self.index];
         match spec.constant.take() { Some(old) => old.drop(), None => {}, }
-        spec.constant = Option<String>.Some(String.from(&text));
+        spec.constant = Option<String>.Some(String.from(text));
         *self
     }
     pub fn choices(texts: str[]) -> Self {
@@ -164,7 +164,7 @@ impl ArgumentBuilder {
         release_strings(&spec.choices);
         spec.choices = Vec<String>.new();
         let i = 0u64;
-        while i < texts.len() { spec.choices.push(String.from(&texts[i])); i += 1u64; };
+        while i < texts.len() { spec.choices.push(String.from(texts[i])); i += 1u64; };
         *self
     }
 }
@@ -177,9 +177,9 @@ impl GroupBuilder {
 }
 impl ArgumentParser {
     static pub fn new(program: str) -> Self {
-        Self(program=String.from(&program), description=String.new(), definitions=Vec<ArgumentSpec>.new(), groups=Vec<bool>.new())
+        Self(program=String.from(program), description=String.new(), definitions=Vec<ArgumentSpec>.new(), groups=Vec<bool>.new())
     }
-    pub fn description(text: str) { self.description.drop(); self.description = String.from(&text); }
+    pub fn description(text: str) { self.description.drop(); self.description = String.from(text); }
     pub fn add_argument(name: str) -> ArgumentBuilder {
         let index = self.definitions.len();
         self.definitions.push(ArgumentSpec.new(name));
@@ -326,7 +326,7 @@ impl ArgumentParser {
                 }
                 value = Option<ArgValue>.Some(ArgValue.List(values));
                 transferred_values = true;
-                result.entries.push(MatchEntry(name=String.from(&spec.name.as_str()), value=value, supplied=false));
+                result.entries.push(MatchEntry(name=String.from(spec.name.as_str()), value=value, supplied=false));
                 i += 1u64;
                 continue;
             }
@@ -344,7 +344,7 @@ impl ArgumentParser {
                 match value.take() { Some(item) => values.push(item), None => {}, }
                 value = Option<ArgValue>.Some(ArgValue.List(values));
             }
-            result.entries.push(MatchEntry(name=String.from(&spec.name.as_str()), value=value, supplied=false));
+            result.entries.push(MatchEntry(name=String.from(spec.name.as_str()), value=value, supplied=false));
             i += 1u64;
         }
         transferred = true;
@@ -537,7 +537,7 @@ impl ArgumentParser {
         }
     }
     fn usage_text() -> String {
-        let output = String.from(&"usage: ");
+        let output = String.from("usage: ");
         output.push_str(self.program.as_str());
         output.push_str(" [-h]");
         let emitted = Vec<bool>.new();

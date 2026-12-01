@@ -62,7 +62,7 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
         match &declaration.item.data {
             Alias(_, name, parameters, _) => {
                 if parameters.len() != ids.len() {
-                    let subject = String.from(&"Alias '");
+                    let subject = String.from("Alias '");
                     defer subject.drop();
                     subject.push_str(name.data.name.as_str());
                     subject.push_str("'");
@@ -131,7 +131,7 @@ pub fn resolve_alias(ctx: ResolutionContext&, symbol: SymbolId) -> Result<TypeId
     }
 
     if declaration.state == DeclarationState.Resolving {
-        let message = String.from(&"Circular type alias: ");
+        let message = String.from("Circular type alias: ");
         defer message.drop();
         let started = false;
         for entry in ctx.alias_stack {

@@ -57,7 +57,7 @@ fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical, String.from(&text), names));
+    files.push(SourceFile.new(canonical, String.from(text), names));
     match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
@@ -387,7 +387,7 @@ fn run_negative(index: u64) {
 // stays outside this process while its raw stderr and status are asserted.
 fn assert_child_panic(flag: str, expected: str) {
     let arguments = args();
-    let program = String.from(&arguments[0].as_str());
+    let program = String.from(arguments[0].as_str());
     defer program.drop();
     let command = Command.new(program.as_str());
     defer command.drop();

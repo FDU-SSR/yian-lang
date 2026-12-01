@@ -375,7 +375,7 @@ impl Directory {
             Ok(value) => value,
             Err(error) => { path.drop(); return Result<Option<DirEntry>, IoError>.Err(msg=error); },
         };
-        Result<Option<DirEntry>, IoError>.Ok(val=Option<DirEntry>.Some(DirEntry(name=String.from(&text), path=path, kind=info.file_type())))
+        Result<Option<DirEntry>, IoError>.Ok(val=Option<DirEntry>.Some(DirEntry(name=String.from(text), path=path, kind=info.file_type())))
     }
     pub ffi fn close() -> Result<(), IoError> {
         if self.handle == @ffi_null<DirHandle>() { return Result<(), IoError>.Ok(val=()); }

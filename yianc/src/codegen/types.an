@@ -341,7 +341,7 @@ impl BackendTypes {
     }
 
     fn named_type(type_id: TypeId) -> IrType {
-        let name = String.from(&"yian.type.");
+        let name = String.from("yian.type.");
         defer name.drop();
         let number = type_id.index.to_string();
         defer number.drop();

@@ -329,7 +329,7 @@ impl ExprChecker {
 
                         let receiver_name = type_text(self.ctx, type_id);
                         defer receiver_name.drop();
-                        let message = String.from(&"Struct '");
+                        let message = String.from("Struct '");
                         defer message.drop();
                         message.push_str(receiver_name.as_str());
                         message.push_str("' has no field named '");
@@ -407,7 +407,7 @@ impl ExprChecker {
             None => {},
         }
 
-        let message = String.from(&"Field '");
+        let message = String.from("Field '");
         defer message.drop();
         message.push_str(self.ctx.names.text(field.name));
         message.push_str("' of struct '");

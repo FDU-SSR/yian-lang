@@ -36,7 +36,7 @@ fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical, String.from(&text), names));
+    files.push(SourceFile.new(canonical, String.from(text), names));
     match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
@@ -251,7 +251,7 @@ fn alias_cycles_and_recursive_nominal_fields_keep_their_boundaries() {
 }
 
 fn check_alias_argument_failure(declaration: str, use: str, message: str, code: str) {
-    let source = String.from(&declaration);
+    let source = String.from(declaration);
     source.push_str("\nfn main() { let value: ");
     source.push_str(use);
     source.push_str("; }\n");

@@ -192,7 +192,7 @@ fn declaration(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
         return impl_item(parser);
     }
 
-    let message = String.from(&"Expected a declaration keyword (fn, const, struct, enum, trait, impl, typedef, opaque, extern, import, from) but got '");
+    let message = String.from("Expected a declaration keyword (fn, const, struct, enum, trait, impl, typedef, opaque, extern, import, from) but got '");
     defer message.drop();
     message.push_str(parser.peek().value());
     message.push('\'');

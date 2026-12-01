@@ -315,7 +315,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
 }
 
 fn format_kind(kind: str, name: str) -> String {
-    let text = String.from(&kind);
+    let text = String.from(kind);
     text.push(' ');
     text.push_str(name);
     text
@@ -669,7 +669,7 @@ pub fn build(index: SourceIndex&, analysis: CompilerAnalysis&) -> Result<Semanti
             Ok(_) => {},
             Err(problem) => {
                 problem.drop();
-                return Result<SemanticIndex, String>.Err(String.from(&"could not traverse checked procedure HIR"));
+                return Result<SemanticIndex, String>.Err(String.from("could not traverse checked procedure HIR"));
             },
         }
     }

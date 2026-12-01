@@ -46,8 +46,8 @@ fn release_documents(documents: Vec<SourceDocument>&) {
 fn copy_documents(documents: Vec<SourceDocument>&) -> Vec<SourceDocument> {
     let result = Vec<SourceDocument>.with_capacity(documents.len());
     for document in *documents {
-        result.push(SourceDocument(path=String.from(&document.path.as_str()),
-            text=String.from(&document.text.as_str())));
+        result.push(SourceDocument(path=String.from(document.path.as_str()),
+            text=String.from(document.text.as_str())));
     }
     result
 }
@@ -86,7 +86,7 @@ impl Snapshot {
                 let diagnostics = failure.take_diagnostics();
                 failure.drop();
                 let snapshot = Self(revision=revision, topology_revision=topology_revision,
-                    configuration_identity=String.from(&configuration_identity),
+                    configuration_identity=String.from(configuration_identity),
                     identity=identity,
                     strict_analysis_ns=elapsed_ns(strict_started_ns, strict_finished_ns),
                     source_index_ns=0i64, semantic_index_ns=0i64, query_index_ns=0i64,
@@ -134,7 +134,7 @@ impl Snapshot {
                 analysis.drop();
                 release_documents(&owned);
                 let snapshot = Self(revision=revision, topology_revision=topology_revision,
-                    configuration_identity=String.from(&configuration_identity),
+                    configuration_identity=String.from(configuration_identity),
                     identity=identity,
                     strict_analysis_ns=elapsed_ns(strict_started_ns, strict_finished_ns),
                     source_index_ns=elapsed_ns(source_started_ns, source_finished_ns),
@@ -153,7 +153,7 @@ impl Snapshot {
         documents: Vec<SourceDocument>&, query: QuerySnapshot) -> Self {
         let identity = InputIdentity.build(configuration_identity, documents);
         Self(revision=revision, topology_revision=topology_revision,
-            configuration_identity=String.from(&configuration_identity), identity=identity,
+            configuration_identity=String.from(configuration_identity), identity=identity,
             strict_analysis_ns=0i64, source_index_ns=0i64, semantic_index_ns=0i64,
             query_index_ns=0i64, state=SnapshotState.Ready(query=query))
     }

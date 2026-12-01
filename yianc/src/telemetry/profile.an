@@ -56,7 +56,7 @@ impl ProfileRecorder {
     }
 
     fn error(message: str) {
-        self.telemetry_errors.push(String.from(&message));
+        self.telemetry_errors.push(String.from(message));
         if self.state == 0u8 { self.state = 1u8; }
     }
 
@@ -67,7 +67,7 @@ impl ProfileRecorder {
                 Some(_) => suppressed = true,
                 None => {
                     if self.timings[span.timing].pass_id.as_str() == pass_id {
-                        let message = String.from(&"duplicate active profile span: ");
+                        let message = String.from("duplicate active profile span: ");
                         message.push_str(pass_id);
                         self.error(message.as_str());
                         message.drop();
@@ -86,7 +86,7 @@ impl ProfileRecorder {
                     break;
                 }
             }
-            self.active.push(ActiveSpan(Option<String>.Some(String.from(&pass_id)), 0u64, 0i64, 0u64, false));
+            self.active.push(ActiveSpan(Option<String>.Some(String.from(pass_id)), 0u64, 0i64, 0u64, false));
         }
         suppressed
     }
@@ -96,7 +96,7 @@ impl ProfileRecorder {
         let now = match monotonic_now() {
             Ok(value) => Option<i64>.Some(value.nanoseconds()),
             Err(problem) => {
-                let message = String.from(&"monotonic clock unavailable: ");
+                let message = String.from("monotonic clock unavailable: ");
                 message.push_str(problem.msg());
                 defer { message.drop(); problem.drop(); };
                 self.error(message.as_str());
@@ -135,7 +135,7 @@ impl ProfileRecorder {
             }
         }
         if timing_index == self.timings.len() {
-            self.timings.push(PassTiming(String.from(&pass_id), parent, kind, 0u64, 0u64, 0u64, 0u64, false));
+            self.timings.push(PassTiming(String.from(pass_id), parent, kind, 0u64, 0u64, 0u64, 0u64, false));
         }
         self.timings[timing_index].calls += 1u64;
         let (started_ns, measured) = match now {
@@ -152,7 +152,7 @@ impl ProfileRecorder {
         let now = match monotonic_now() {
             Ok(value) => Option<i64>.Some(value.nanoseconds()),
             Err(problem) => {
-                let message = String.from(&"monotonic clock unavailable: ");
+                let message = String.from("monotonic clock unavailable: ");
                 message.push_str(problem.msg());
                 defer { message.drop(); problem.drop(); };
                 self.error(message.as_str());
@@ -231,12 +231,12 @@ impl ProfileRecorder {
                 let span = *self.active.last().unwrap();
                 match &span.suppressed_id {
                     Some(value) => {
-                        let id = String.from(&value.as_str());
+                        let id = String.from(value.as_str());
                         self.end(id.as_str(), false);
                         id.drop();
                     },
                     None => {
-                        let id = String.from(&self.timings[span.timing].pass_id.as_str());
+                        let id = String.from(self.timings[span.timing].pass_id.as_str());
                         self.end(id.as_str(), false);
                         id.drop();
                         self.timings[span.timing].incomplete = true;
@@ -308,7 +308,7 @@ impl ProfileRecorder {
         writer.end_object();
         match writer.finish() {
             Ok(text) => Result<String, String>.Ok(text),
-            Err(_) => Result<String, String>.Err(String.from(&"could not serialize compiler profile")),
+            Err(_) => Result<String, String>.Err(String.from("could not serialize compiler profile")),
         }
     }
 
@@ -324,7 +324,7 @@ impl ProfileRecorder {
     }
 
     fn summary(ok: bool, target: str, optimization: u8, raw_pointers: bool) -> String {
-        let output = String.from(&"YIAN compiler profile\n");
+        let output = String.from("YIAN compiler profile\n");
         output.push_str("outcome: ");
         output.push_str(if ok { "ok\n" } else { "failed\n" });
         output.push_str("target: ");
@@ -379,7 +379,7 @@ impl ProfileRecorder {
         let work_finished_at_ns = match monotonic_now() {
             Ok(value) => Option<i64>.Some(value.nanoseconds()),
             Err(problem) => {
-                let message = String.from(&"monotonic clock unavailable before profile serialization: ");
+                let message = String.from("monotonic clock unavailable before profile serialization: ");
                 message.push_str(problem.msg());
                 self.error(message.as_str());
                 message.drop();
@@ -394,7 +394,7 @@ impl ProfileRecorder {
         };
         match create_dir_all(parent) {
             Ok(_) => {},
-            Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(&problem.msg())); },
+            Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); },
         }
         let text_path = Path.new(path).with_extension("txt");
         defer text_path.drop();
@@ -405,7 +405,7 @@ impl ProfileRecorder {
             Ok(_) => {},
             Err(problem) => {
                 self.error(problem.msg());
-                summary_error = Option<String>.Some(String.from(&problem.msg()));
+                summary_error = Option<String>.Some(String.from(problem.msg()));
                 problem.drop();
             },
         }
@@ -414,7 +414,7 @@ impl ProfileRecorder {
         match write_atomic(path, json.as_slice()) {
             Ok(_) => {},
             Err(problem) => {
-                let message = String.from(&problem.msg());
+                let message = String.from(problem.msg());
                 problem.drop();
                 match summary_error.take() { Some(previous) => { previous.drop(); }, None => {}, }
                 return Result<(), String>.Err(message);

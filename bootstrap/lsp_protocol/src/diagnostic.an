@@ -44,7 +44,7 @@ pub fn decode_diagnostic(value: Value&) -> Option<Diagnostic> {
     };
     defer message_value.drop();
     let message = match message_value.as_string() {
-        Some(value) => String.from(&value),
+        Some(value) => String.from(value),
         None => return Option<Diagnostic>.None,
     };
 

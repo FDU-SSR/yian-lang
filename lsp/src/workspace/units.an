@@ -9,17 +9,17 @@ fn release_strings(values: Vec<String>&) {
 fn normalize(path: str) -> String {
     match resolve(path) {
         Ok(value) => {
-            let normalized = String.from(&value.as_str());
+            let normalized = String.from(value.as_str());
             value.drop();
             normalized
         },
-        Err(problem) => { problem.drop(); String.from(&path) },
+        Err(problem) => { problem.drop(); String.from(path) },
     }
 }
 
 fn within(path: str, root: str) -> bool {
     if path == root { return true; }
-    let prefix = String.from(&root);
+    let prefix = String.from(root);
     if !prefix.as_str().ends_with("/") { prefix.push('/'); }
     let is_match = path.starts_with(prefix.as_str());
     prefix.drop();
@@ -63,25 +63,25 @@ impl WorkspaceUnits {
 
     pub fn primary_file_paths() -> Vec<String> {
         let result = Vec<String>.with_capacity(self.primary_files.len());
-        for path in self.primary_files { result.push(String.from(&path.as_str())); }
+        for path in self.primary_files { result.push(String.from(path.as_str())); }
         result
     }
 
     pub fn primary_source_roots() -> Vec<String> {
         let result = Vec<String>.with_capacity(self.primary_roots.len());
-        for path in self.primary_roots { result.push(String.from(&path.as_str())); }
+        for path in self.primary_roots { result.push(String.from(path.as_str())); }
         result
     }
 
     pub fn primary_manifest_paths() -> Vec<String> {
         let result = Vec<String>.with_capacity(self.primary_manifests.len());
-        for path in self.primary_manifests { result.push(String.from(&path.as_str())); }
+        for path in self.primary_manifests { result.push(String.from(path.as_str())); }
         result
     }
 
     pub fn standard_library_path() -> String {
         match &self.standard_library_root {
-            Some(root) => String.from(&root.as_str()),
+            Some(root) => String.from(root.as_str()),
             None => String.new(),
         }
     }
@@ -157,9 +157,9 @@ impl WorkspaceUnits {
         let candidate = normalize(path);
         if self.is_primary_path(candidate.as_str()) {
             candidate.drop();
-            return String.from(&"primary");
+            return String.from("primary");
         }
-        let key = String.from(&"file:");
+        let key = String.from("file:");
         key.push_str(candidate.as_str());
         candidate.drop();
         key
@@ -174,7 +174,7 @@ impl WorkspaceUnits {
             },
             Err(problem) => {
                 let _ = problem.kind;
-                let key = String.from(&"uri:");
+                let key = String.from("uri:");
                 key.push_str(uri);
                 key
             },
@@ -186,14 +186,14 @@ impl WorkspaceUnits {
             Ok(path) => {
                 let normalized = normalize(path.as_str());
                 path.drop();
-                let key = String.from(&"file:");
+                let key = String.from("file:");
                 key.push_str(normalized.as_str());
                 normalized.drop();
                 key
             },
             Err(problem) => {
                 let _ = problem.kind;
-                let key = String.from(&"file:");
+                let key = String.from("file:");
                 key.push_str(uri);
                 key
             },
@@ -244,7 +244,7 @@ impl UnitRevisions {
 
     pub fn ensure(key: str) {
         if self.find(key).is_some() { return; }
-        self.entries.push(UnitRevision(key=String.from(&key), revision=0u64,
+        self.entries.push(UnitRevision(key=String.from(key), revision=0u64,
             analyzed_revision=Option<u64>.None, deadline_ns=Option<i64>.None));
     }
 
@@ -323,7 +323,7 @@ impl UnitRevisions {
             if due {
                 self.entries[index].deadline_ns = Option<i64>.None;
                 self.schedule_cursor = (index + 1u64) % self.entries.len();
-                return Option<String>.Some(String.from(&self.entries[index].key.as_str()));
+                return Option<String>.Some(String.from(self.entries[index].key.as_str()));
             }
             inspected += 1u64;
         }

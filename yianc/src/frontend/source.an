@@ -84,7 +84,7 @@ impl Drop for SourceCollectionError {
 }
 
 fn collection_error(path: str, error: IoError) -> SourceCollectionError {
-    SourceCollectionError(String.from(&path), error)
+    SourceCollectionError(String.from(path), error)
 }
 
 impl SourceFile {
@@ -152,10 +152,10 @@ impl SourceTable {
             let next = index + 1u64;
             while next < files.len() {
                 if files[index].path() == files[next].path() && files[index].text() != files[next].text() {
-                    let path = String.from(&files[index].path());
+                    let path = String.from(files[index].path());
                     files.drop();
                     return Result<Self, InputError>.Err(InputError(DiagnosticCode.Source,
-                        DiagnosticLocation.File(path), String.from(&"conflicting source text for path")));
+                        DiagnosticLocation.File(path), String.from("conflicting source text for path")));
                 }
                 next += 1u64;
             }
@@ -291,7 +291,7 @@ fn collect_dir(path: str, paths: Vec<String>&) -> Result<(), SourceCollectionErr
             collect_dir(child, paths)?;
         } elif kind == DirEntryKind.File {
             if entry.name().ends_with(".an") {
-                paths.push(String.from(&child));
+                paths.push(String.from(child));
             }
         } elif kind == DirEntryKind.Link {
             let info = match entry.metadata() {
@@ -299,7 +299,7 @@ fn collect_dir(path: str, paths: Vec<String>&) -> Result<(), SourceCollectionErr
                 Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(child, error)),
             };
             if info.is_file() && entry.name().ends_with(".an") {
-                paths.push(String.from(&child));
+                paths.push(String.from(child));
             }
         }
     }
@@ -362,7 +362,7 @@ pub fn collect_sources(inputs: Vec<String>&) -> Result<Vec<String>, SourceCollec
             sort_paths(&paths, start);
         } elif info.is_file() {
             if root.ends_with(".an") {
-                paths.push(String.from(&root));
+                paths.push(String.from(root));
             }
         } else {
             let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");

@@ -59,7 +59,7 @@ fn check_use(function: CfgFunction&, id: ValueId, block: BlockId, order: u64,
         Temporary(origin, position) => {
             function.block(*origin)?;
             if (*origin == block && *position >= order) || (*origin != block && !dominates.dominates(*origin, block)?) {
-                let message = String.from(&"CFG value does not dominate its use; value/definition block/use block: ");
+                let message = String.from("CFG value does not dominate its use; value/definition block/use block: ");
                 defer message.drop();
                 let identities = [id.index, origin.index, block.index];
                 for identity in identities {
@@ -90,7 +90,7 @@ fn pointee(types: BackendTypes&, type_id: TypeId) -> Result<TypeId, CodegenError
 
 fn same(left: TypeId, right: TypeId) -> Result<(), CodegenError> {
     if left != right {
-        let message = String.from(&"CFG operand type is inconsistent: expected ");
+        let message = String.from("CFG operand type is inconsistent: expected ");
         defer message.drop();
         let expected = left.index.to_string();
         defer expected.drop();

@@ -437,7 +437,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
     match node_kind(document, table_id) {
         Some(NodeKind.Table) => {},
         _ => {
-            let message = String.from(&"[");
+            let message = String.from("[");
             message.push_str(table_name);
             message.push_str("] must be a table");
             defer message.drop();
@@ -455,7 +455,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
         defer key.drop();
 
         if !identifier(key.as_str()) {
-            let message = String.from(&"'");
+            let message = String.from("'");
             message.push_str(key.as_str());
             message.push_str("' is not a valid dependency name");
             defer message.drop();
@@ -471,7 +471,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
         let path_id = match dependency_table {
             Some(id) => id,
             None => {
-                let message = String.from(&"Dependency '");
+                let message = String.from("Dependency '");
                 message.push_str(key.as_str());
                 message.push_str("' in [");
                 message.push_str(table_name);
@@ -485,7 +485,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
         let dependency_path = match string_value(document, path_id) {
             Some(path) => path,
             None => {
-                let message = String.from(&"Dependency '");
+                let message = String.from("Dependency '");
                 message.push_str(key.as_str());
                 message.push_str("' in [");
                 message.push_str(table_name);
@@ -498,7 +498,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
         };
         defer dependency_path.drop();
         if dependency_path.as_str() == "" {
-            let message = String.from(&"Dependency '");
+            let message = String.from("Dependency '");
             message.push_str(key.as_str());
             message.push_str("' in [");
             message.push_str(table_name);
@@ -518,7 +518,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
             Ok(value) => value,
             Err(problem) => {
                 problem.drop();
-                let message = String.from(&"Could not resolve dependency path '");
+                let message = String.from("Could not resolve dependency path '");
                 message.push_str(dependency_path.as_str());
                 message.push('\'');
                 defer message.drop();
@@ -537,7 +537,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
 
 fn read_failure(path: str, problem: IoError) -> ManifestReport {
     let diagnostics = Vec<Diagnostic>.new();
-    let message = String.from(&"Could not read manifest: ");
+    let message = String.from("Could not read manifest: ");
     message.push_str(problem.msg());
     defer message.drop();
     problem.drop();
@@ -592,7 +592,7 @@ pub fn read_manifest(path: str) -> ManifestReport {
     if name.as_str() == "" {
         diagnostic(&diagnostics, AX_BAD_MANIFEST, "Missing or empty [package].name", path, Option<str>.None);
     } elif !identifier(name.as_str()) {
-        let message = String.from(&"'");
+        let message = String.from("'");
         message.push_str(name.as_str());
         message.push_str("' is not a valid package name");
         defer message.drop();
@@ -605,7 +605,7 @@ pub fn read_manifest(path: str) -> ManifestReport {
 
     let kind_value = match table_child(&document, package_id, "kind") {
         Some(id) => match string_value(&document, id) { Some(value) => value, None => String.new() },
-        None => String.from(&"bin"),
+        None => String.from("bin"),
     };
     let kind = match kind_value.as_str() {
         "bin" => Option<PackageKind>.Some(PackageKind.Bin),
@@ -645,16 +645,16 @@ pub fn read_manifest(path: str) -> ManifestReport {
                     value.drop();
                     diagnostic(&diagnostics, AX_BAD_MANIFEST,
                         "[package].version must be a version string such as \"0.1.0\"", path, Option<str>.None);
-                    String.from(&DEFAULT_VERSION)
+                    String.from(DEFAULT_VERSION)
                 }
             },
             None => {
                 diagnostic(&diagnostics, AX_BAD_MANIFEST,
                     "[package].version must be a version string such as \"0.1.0\"", path, Option<str>.None);
-                String.from(&DEFAULT_VERSION)
+                String.from(DEFAULT_VERSION)
             },
         },
-        None => String.from(&DEFAULT_VERSION),
+        None => String.from(DEFAULT_VERSION),
     };
 
     let dependencies = read_dependencies(&document, root, "dependencies", path, &diagnostics);

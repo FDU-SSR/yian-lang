@@ -265,10 +265,10 @@ pub fn ir_dump(bytes: Vec<u8>&, directory: str) -> Result<(), OutputError> {
     match write(path.as_str(), bytes.as_slice()) {
         Ok(_) => Result<(), OutputError>.Ok(()),
         Err(problem) => {
-            let message = String.from(&problem.msg());
+            let message = String.from(problem.msg());
             problem.drop();
             Result<(), OutputError>.Err(OutputError(message, DiagnosticCode.OutputIo,
-                DiagnosticLocation.File(String.from(&path.as_str()))))
+                DiagnosticLocation.File(String.from(path.as_str()))))
         },
     }
 }

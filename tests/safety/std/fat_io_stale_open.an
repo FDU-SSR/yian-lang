@@ -8,7 +8,7 @@ fn main() {
     p[1] = 116u8;
     p[2] = 109u8;
     p[3] = 112u8;
-    let path: str = str.from(&p[0u64..4]);
+    let path: str = str.from(p[0u64..4]);
     del p;
     File.open(path, OpenMode.Read).unwrap();
 }

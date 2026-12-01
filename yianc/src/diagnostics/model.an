@@ -177,7 +177,7 @@ impl DiagnosticLocation {
     pub fn copy() -> Self {
         match self {
             Global => Self.Global,
-            File(path) => Self.File(String.from(&path.as_str())),
+            File(path) => Self.File(String.from(path.as_str())),
             Source(value) => Self.Source(*value),
         }
     }
@@ -215,7 +215,7 @@ impl AnalysisError {
     }
 
     pub fn with_message(message: str) -> Self {
-        let owned = String.from(&message);
+        let owned = String.from(message);
         self.message.drop();
         self.message = owned;
         *self
@@ -227,11 +227,11 @@ impl AnalysisError {
             Some(value) => DiagnosticLocation.Source(value),
             None => DiagnosticLocation.Global,
         };
-        Self(AnalysisErrorKind.User, code, primary, String.from(&message), Option<AnalysisStage>.None)
+        Self(AnalysisErrorKind.User, code, primary, String.from(message), Option<AnalysisStage>.None)
     }
 
     static pub fn named(code: DiagnosticCode, location: Option<SourceSpan>, prefix: str, name: str, suffix: str) -> Self {
-        let message = String.from(&prefix);
+        let message = String.from(prefix);
         defer message.drop();
         message.push_str(name);
         message.push_str(suffix);
@@ -239,7 +239,7 @@ impl AnalysisError {
     }
 
     static pub fn arity(location: Option<SourceSpan>, subject: str, expected: u64, actual: u64, generic: bool) -> Self {
-        let message = String.from(&subject);
+        let message = String.from(subject);
         defer message.drop();
         let wanted = expected.to_string();
         defer wanted.drop();
@@ -260,7 +260,7 @@ impl AnalysisError {
 }
 
 impl UserDiagnostic for AnalysisError {
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
     pub fn location() -> DiagnosticLocation { self.location.copy() }
     pub fn code() -> DiagnosticCode { self.code }
 }

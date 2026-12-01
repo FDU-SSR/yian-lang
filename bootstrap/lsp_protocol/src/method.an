@@ -57,7 +57,7 @@ impl Method {
             "workspace/applyEdit" => Self.ApplyWorkspaceEdit,
             "client/registerCapability" => Self.RegisterCapability,
             "client/unregisterCapability" => Self.UnregisterCapability,
-            _ => Self.Unknown(String.from(&name)),
+            _ => Self.Unknown(String.from(name)),
         }
     }
 

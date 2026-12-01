@@ -39,7 +39,7 @@ fn constant_template(ctx: ResolutionContext&, symbol: SymbolId) -> Result<HirId,
     let declaration = *ctx.for_symbol(symbol).unwrap();
 
     if declaration.state == DeclarationState.Resolving {
-        let message = String.from(&"Circular constant dependency: ");
+        let message = String.from("Circular constant dependency: ");
         defer message.drop();
         for dependency in ctx.constant_stack {
             let record = ctx.symbols.get(*dependency).unwrap();
@@ -84,7 +84,7 @@ fn constant_template(ctx: ResolutionContext&, symbol: SymbolId) -> Result<HirId,
             if problem.kind == AnalysisErrorKind.NotConstant {
                 problem.kind = AnalysisErrorKind.User;
                 problem.code = DiagnosticCode.Resolution;
-                let message = String.from(&"constant initializer is not compile-time evaluable: ");
+                let message = String.from("constant initializer is not compile-time evaluable: ");
                 defer message.drop();
                 message.push_str(if problem.message.as_str() == "expression is not compile-time evaluable" {
                         "condition depends on runtime state or has side effects"

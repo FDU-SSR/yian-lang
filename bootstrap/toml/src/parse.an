@@ -148,7 +148,7 @@ impl TomlTable {
     fn insert(key: str, value: NodeId) -> bool {
         if self.closed || self.indices.contains(&key) { return false; }
         let index = self.entries.len();
-        let owned = String.from(&key);
+        let owned = String.from(key);
         self.indices.insert(owned.as_str(), index);
         self.entries.push(Entry(key=owned, value=value));
         true
@@ -316,7 +316,7 @@ pub fn table_entry(document: Document&, id: NodeId, index: u64) -> Option<(Strin
     match document.nodes.get(id.index) {
         Some(node) => match &node.value {
             Table(table) if index < table.entries.len() => {
-                Option<(String, NodeId)>.Some((String.from(&table.entries[index].key.as_str()), table.entries[index].value))
+                Option<(String, NodeId)>.Some((String.from(table.entries[index].key.as_str()), table.entries[index].value))
             },
             _ => Option<(String, NodeId)>.None,
         },
@@ -348,7 +348,7 @@ pub fn array_child(document: Document&, parent: NodeId, index: u64) -> Option<No
 pub fn string_value(document: Document&, id: NodeId) -> Option<String> {
     match document.nodes.get(id.index) {
         Some(node) => match node.as_string() {
-            Some(value) => Option<String>.Some(String.from(&value)),
+            Some(value) => Option<String>.Some(String.from(value)),
             None => Option<String>.None,
         },
         None => Option<String>.None,
@@ -447,7 +447,7 @@ impl Parser {
     }
 
     fn error(message: str) -> ParseError {
-        ParseError(message=String.from(&message), offset=self.index, row=self.row, column=self.column)
+        ParseError(message=String.from(message), offset=self.index, row=self.row, column=self.column)
     }
 
     fn eof() -> bool { self.index >= self.bytes.len() }
@@ -619,7 +619,7 @@ impl Parser {
             let digits = self.digit_run(&cursor, base)?;
             defer digits.drop();
             if cursor.index != bytes.len() { return Result<Value, ParseError>.Err(self.error("invalid integer")); }
-            return Result<Value, ParseError>.Ok(Value.IntegerValue(value=Integer(negative=false, base=base, digits=String.from(&digits.as_str()))));
+            return Result<Value, ParseError>.Ok(Value.IntegerValue(value=Integer(negative=false, base=base, digits=String.from(digits.as_str()))));
         }
 
         let integer_digits = self.digit_run(&cursor, 10u32)?;
@@ -661,7 +661,7 @@ impl Parser {
             };
             return Result<Value, ParseError>.Ok(Value.Float(value=if negative { -magnitude } else { magnitude }));
         }
-        Result<Value, ParseError>.Ok(Value.IntegerValue(value=Integer(negative=negative, base=10u32, digits=String.from(&integer_digits.as_str()))))
+        Result<Value, ParseError>.Ok(Value.IntegerValue(value=Integer(negative=negative, base=10u32, digits=String.from(integer_digits.as_str()))))
     }
 
     static fn looks_like_date(token: str) -> bool {
@@ -899,7 +899,7 @@ impl Parser {
                     self.next();
                 }
                 if start == self.index { return Result<String, ParseError>.Err(self.error("expected a key")); }
-                Result<String, ParseError>.Ok(String.from(&str.from_slice_unchecked(self.bytes[start..self.index])))
+                Result<String, ParseError>.Ok(String.from(str.from_slice_unchecked(self.bytes[start..self.index])))
             },
         }
     }
@@ -1135,7 +1135,7 @@ impl Parser {
         if token == "true" { return Result<NodeId, ParseError>.Ok(self.new_node(Value.Boolean(value=true), TableForm.Other)); }
         if token == "false" { return Result<NodeId, ParseError>.Ok(self.new_node(Value.Boolean(value=false), TableForm.Other)); }
         if Self.looks_like_date(token) || Self.looks_like_time(token) {
-            let temporal = String.from(&token);
+            let temporal = String.from(token);
             defer temporal.drop();
             if Self.looks_like_date(token) && self.space_time_follows() {
                 self.next();
@@ -1235,7 +1235,7 @@ pub fn parse(source: str) -> Result<Document, ParseError> {
         Some(value) => value,
         None => {
             return Result<Document, ParseError>.Err(ParseError(
-                message=String.from(&"input is not valid UTF-8"), offset=0u64, row=1u64, column=1u64));
+                message=String.from("input is not valid UTF-8"), offset=0u64, row=1u64, column=1u64));
         },
     };
     let parser = Parser.new(valid_source);

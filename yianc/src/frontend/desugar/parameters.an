@@ -14,7 +14,7 @@ impl ParameterNormalizer {
             let parameter = params[i];
             match parameter {
                 Pattern(value) => {
-                    let label = String.from(&"%arg_");
+                    let label = String.from("%arg_");
                     let digits = i.to_string_radix(10);
                     label.push_str(digits.as_str());
                     digits.drop();

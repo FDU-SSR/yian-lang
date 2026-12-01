@@ -72,7 +72,7 @@ impl Parser {
             return;
         }
         self.problem.message.drop();
-        self.problem.message = String.from(&message);
+        self.problem.message = String.from(message);
         self.problem.span = span;
         self.failed = true;
     }
@@ -104,7 +104,7 @@ impl Parser {
             return span;
         }
 
-        let message = String.from(&"Expected punctuator 'PunctuatorKind.");
+        let message = String.from("Expected punctuator 'PunctuatorKind.");
         message.push_str(symbol.name());
         message.push_str("' but got '");
         message.push_str(self.peek().value());

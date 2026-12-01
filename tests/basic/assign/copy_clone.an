@@ -43,8 +43,8 @@ fn case_direct_assignment() {
 
 fn case_repeated_generic_clone_bounds() {
     let pair: (String, String) = (
-        String.from(&"left"),
-        String.from(&"right"),
+        String.from("left"),
+        String.from("right"),
     );
     let pair_copy: (String, String) = pair.clone();
 

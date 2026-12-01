@@ -227,7 +227,7 @@ fn module_stem(path: str) -> String {
     let file = Path.new(path);
     match file.file_name() {
         Some(value) => {
-            let stem = String.from(&value);
+            let stem = String.from(value);
             if stem.as_slice().len() >= 3u64 {
                 let _ = stem.pop();
                 let _ = stem.pop();
@@ -745,7 +745,7 @@ impl SourceIndex {
             decl_spans=HashMap<SpanKey, bool>.new(),
             occurrence_keys=HashMap<OccurrenceKey, bool>.new(),
             covered_values=HashMap<SpanKey, bool>.new(),
-            std_root=String.from(&std_root),
+            std_root=String.from(std_root),
             package_roots=Vec<(String, String)>.new(),
         );
         let completed = false;
@@ -755,8 +755,8 @@ impl SourceIndex {
             let package_index = 0u64;
             while package_index < source_info.package_count() {
                 match source_info.package_at(package_index) {
-                    Some(spec) => index.package_roots.push((String.from(&spec.name.as_str()),
-                        String.from(&spec.source_root.as_str()))),
+                    Some(spec) => index.package_roots.push((String.from(spec.name.as_str()),
+                        String.from(spec.source_root.as_str()))),
                     None => {},
                 }
                 package_index += 1u64;
@@ -767,14 +767,14 @@ impl SourceIndex {
         while source_index < units.len() {
             let source = UnitId(source_index);
             let file = units.file(source);
-            let path = String.from(&file.path());
+            let path = String.from(file.path());
             let is_stdlib = stdlib[source_index];
             let scanned = match Lexer.new(file.text(), names).run() {
                 Ok(value) => value,
                 Err(error) => {
                     defer error.drop();
                     path.drop();
-                    return Result<Self, String>.Err(String.from(&"could not lex an analyzed source"));
+                    return Result<Self, String>.Err(String.from("could not lex an analyzed source"));
                 },
             };
             let parser = Parser.new(&scanned, names);
@@ -785,7 +785,7 @@ impl SourceIndex {
                     defer error.drop();
                     scanned.drop();
                     path.drop();
-                    return Result<Self, String>.Err(String.from(&"could not parse an analyzed source"));
+                    return Result<Self, String>.Err(String.from("could not parse an analyzed source"));
                 },
             };
             index.paths.push(path);
@@ -1001,7 +1001,7 @@ impl SourceIndex {
                 for entry in entries {
                     let name_id = names.intern(entry[1]);
                     if self.module_names[source].get(&name_id).is_some() { continue; }
-                    let relative = String.from(&entry[0]);
+                    let relative = String.from(entry[0]);
                     defer relative.drop();
                     relative.push_str(".an");
                     let path = Path.new(self.std_root.as_str()).join(relative.as_str());
@@ -1149,7 +1149,7 @@ impl SourceIndex {
             Some(value) => Option<SourceSpan>.Some(*value),
             None => Option<SourceSpan>.None,
         };
-        self.decls.push(DeclInfo(source=source, span=span, kind=kind, name=String.from(&name),
+        self.decls.push(DeclInfo(source=source, span=span, kind=kind, name=String.from(name),
             owner=owner_copy, type_text=Option<String>.None, detail=Option<String>.None,
             binding=false, annotated=false, symbol_span=Option<SourceSpan>.None,
             type_hint=Option<String>.None));
@@ -1178,11 +1178,11 @@ impl SourceIndex {
             return;
         }
         let type_copy = match &type_text {
-            Some(value) => Option<String>.Some(String.from(&value.as_str())),
+            Some(value) => Option<String>.Some(String.from(value.as_str())),
             None => Option<String>.None,
         };
         let signature_copy = match &signature {
-            Some(value) => Option<String>.Some(String.from(&value.as_str())),
+            Some(value) => Option<String>.Some(String.from(value.as_str())),
             None => Option<String>.None,
         };
         self.occurrences.push(Occurrence(source=source, span=span, target=target, kind=kind,
@@ -1276,7 +1276,7 @@ impl SourceIndex {
         let index = 0u64;
         while index < self.package_roots.len() {
             if self.package_roots[index][0].as_str() == name {
-                return Option<String>.Some(String.from(&self.package_roots[index][1].as_str()));
+                return Option<String>.Some(String.from(self.package_roots[index][1].as_str()));
             }
             index += 1u64;
         }

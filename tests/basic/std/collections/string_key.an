@@ -11,14 +11,14 @@ fn main() {
 
     // Same-variable duplicate insert: the incoming copy shares the stored
     // key's buffer and is discarded without drop, so len stays 1.
-    let alpha = String.from(&"alpha");
+    let alpha = String.from("alpha");
     m.insert(alpha, 10);
     m.insert(alpha, 20);
     assert m.len() == 1: "duplicate insert replaces the value only";
     assert **m.get(&alpha).unwrap() == 20: "replaced value is visible";
 
     // Lookup matches by content, not by descriptor identity.
-    let other = String.from(&"alpha");
+    let other = String.from("alpha");
     assert m.contains(&other): "hash via Deref<str> and String equality agree";
     assert **m.get(&other).unwrap() == 20;
 
@@ -31,11 +31,11 @@ fn main() {
     // original alias and the independent lookup value remain caller-owned.
 
     let s = HashSet<String>.new();
-    let beta = String.from(&"beta");
+    let beta = String.from("beta");
     assert s.insert(beta);
     assert !s.insert(beta): "same-variable duplicate insert returns false";
     assert s.len() == 1;
-    let beta2 = String.from(&"beta");
+    let beta2 = String.from("beta");
     assert s.contains(&beta2): "content-equivalent String found in the set";
     assert s.remove(&beta2): "remove discards the stored element and returns true";
     assert !s.contains(&beta2) && s.is_empty();

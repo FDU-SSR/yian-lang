@@ -12,7 +12,7 @@ pub enum LogLevel { Off, Error, Warn, Info, Debug, Trace }
 
 pub struct LogConfigError { pub message: String }
 impl UserDiagnostic for LogConfigError {
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
     pub fn code() -> DiagnosticCode { DiagnosticCode.LogConfiguration }
 }
@@ -67,7 +67,7 @@ fn parse_log_level(text: str) -> Option<LogLevel> {
 fn part(text: str, begin: u64, end: u64) -> str { str.from_slice_unchecked(text.as_slice()[begin..end]) }
 
 fn environment(name: str) -> Result<Option<String>, String> {
-    match env_var(name) { Ok(value) => Result<Option<String>, String>.Ok(value), Err(problem) => { defer problem.drop(); Result<Option<String>, String>.Err(String.from(&problem.msg())) }, }
+    match env_var(name) { Ok(value) => Result<Option<String>, String>.Ok(value), Err(problem) => { defer problem.drop(); Result<Option<String>, String>.Err(String.from(problem.msg())) }, }
 }
 
 impl CompilerLog {
@@ -81,7 +81,7 @@ impl CompilerLog {
 
     fn configure_logs(config: CompilerConfig&, check: bool) -> Result<(), String> {
         let spec = match &config.log_spec {
-            Some(value) => if !value.is_empty() { Option<String>.Some(String.from(&value.as_str())) } else { environment("YIAN_LOG")? },
+            Some(value) => if !value.is_empty() { Option<String>.Some(String.from(value.as_str())) } else { environment("YIAN_LOG")? },
             None => environment("YIAN_LOG")?,
         };
         match &spec {
@@ -92,13 +92,13 @@ impl CompilerLog {
                     if entry == "" { continue; }
                     let split = match entry.find("@") { Some(offset) => offset, None => entry.as_slice().len(), };
                     let declaration = part(entry, 0, split);
-                    let equal = match declaration.find("=") { Some(offset) => offset, None => return Result<(), String>.Err(String.from(&"invalid log spec: expected name=level")), };
+                    let equal = match declaration.find("=") { Some(offset) => offset, None => return Result<(), String>.Err(String.from("invalid log spec: expected name=level")), };
                     let channel = part(declaration, 0, equal).trim();
                     let threshold = match parse_log_level(part(declaration, equal + 1, declaration.as_slice().len()).trim()) {
-                        Some(value) => value, None => return Result<(), String>.Err(String.from(&"unknown log level")),
+                        Some(value) => value, None => return Result<(), String>.Err(String.from("unknown log level")),
                     };
                     let filter = if split < entry.as_slice().len() { part(entry, split + 1, entry.as_slice().len()).trim() } else { "" };
-                    self.rules.push(LogRule(String.from(&if channel == "" { "all" } else { channel }), threshold, String.from(&filter)));
+                    self.rules.push(LogRule(String.from(if channel == "" { "all" } else { channel }), threshold, String.from(filter)));
                 }
             },
             None => {},
@@ -116,12 +116,12 @@ impl CompilerLog {
     fn open(path: str) -> Result<(), String> {
         match Path.new(path).parent() {
             Some(parent) => if parent.as_str() != "" {
-                match create_dir_all(parent.as_str()) { Ok(_) => {}, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(&problem.msg())); }, }
+                match create_dir_all(parent.as_str()) { Ok(_) => {}, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); }, }
             },
             None => {},
         }
         let file = match File.open(path, OpenMode.Write) {
-            Ok(value) => value, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(&problem.msg())); },
+            Ok(value) => value, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); },
         };
         self.files.push(file);
         Result<(), String>.Ok(())
@@ -130,7 +130,7 @@ impl CompilerLog {
     pub fn event(channel: str, severity: LogLevel, message: str, path: Option<str>) {
         let threshold = LogLevel.Warn;
         for rule in self.rules {
-            let prefix = String.from(&rule.channel.as_str());
+            let prefix = String.from(rule.channel.as_str());
             defer prefix.drop();
             prefix.push('.');
             if rule.channel.as_str() == "all" || rule.channel.as_str() == channel || channel.starts_with(prefix.as_str()) {
@@ -140,7 +140,7 @@ impl CompilerLog {
             }
         }
         if !threshold.allows(severity) { return; }
-        let text = String.from(&"[");
+        let text = String.from("[");
         defer text.drop();
         text.push_str(severity.name());
         text.push_str("][");

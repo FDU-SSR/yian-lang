@@ -97,13 +97,13 @@ impl PackageMap {
         let parent = entry.as_path().parent().unwrap();
         let source_root = PathBuf.from(parent.as_str());
         let dependencies = Vec<String>.new();
-        dependencies.push(String.from(&"std"));
+        dependencies.push(String.from("std"));
         let packages = Vec<PackageSpec>.new();
-        packages.push(PackageSpec(String.from(&"__standalone"), source_root, String.from(&"bin"),
+        packages.push(PackageSpec(String.from("__standalone"), source_root, String.from("bin"),
             Option<PathBuf>.Some(entry), dependencies, false, Option<NativeLLVM>.None, Option<NativeC>.None));
-        packages.push(PackageSpec(String.from(&"std"), std_root, String.from(&"lib"),
+        packages.push(PackageSpec(String.from("std"), std_root, String.from("lib"),
             Option<PathBuf>.None, Vec<String>.new(), true, Option<NativeLLVM>.None, Option<NativeC>.None));
-        Self(String.from(&"__standalone"), packages, Vec<String>.new(), true)
+        Self(String.from("__standalone"), packages, Vec<String>.new(), true)
     }
 
     pub fn standalone_entry() -> Option<str> {

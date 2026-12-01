@@ -10,10 +10,20 @@ from std.core.iter import Iterator, IntoIterator;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE_ERROR: i32 = 2;
 
-pub struct CliError { pub message: String, pub status: i32, pub usage: Option<String> }
+struct CliError {
+    message: String,
+    status: i32,
+    usage: Option<String>,
+}
+
+impl CliError {
+    static fn new(message: String, status: i32, usage: Option<String>) -> Self {
+        Self(message, status, usage)
+    }
+}
 
 impl UserDiagnostic for CliError {
-    pub fn message() -> String { String.from(&self.message.as_str()) }
+    pub fn message() -> String { String.from(self.message.as_str()) }
     pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
     pub fn code() -> DiagnosticCode { DiagnosticCode.CommandLine }
 }
@@ -21,16 +31,8 @@ impl UserDiagnostic for CliError {
 impl Drop for CliError {
     pub fn drop() {
         self.message.drop();
-        match &self.usage { Some(value) => value.drop(), None => {}, }
+        if let Some(value) = &self.usage { value.drop(); }
     }
-}
-
-fn config_error(text: String, status: i32) -> CliError {
-    let trimmed = text.as_str().trim();
-    let body = if trimmed.starts_with("error: ") { str.from_slice_unchecked(trimmed.as_slice()[7u64..trimmed.as_slice().len()]) } else { trimmed };
-    let message = String.from(&body);
-    text.drop();
-    CliError(message, status, Option<String>.None)
 }
 
 pub enum CompilerAction {
@@ -82,9 +84,8 @@ fn environment_switch(name: str, fallback: bool) -> Result<bool, String> {
                 if value.as_str() == "0" { return Result<bool, String>.Ok(false); }
                 if value.as_str() == "1" { return Result<bool, String>.Ok(true); }
                 let message = String.new();
-                message.push_str("error: ");
                 message.push_str(name);
-                message.push_str(" must be 0 or 1\n");
+                message.push_str(" must be 0 or 1");
                 Result<bool, String>.Err(message)
             },
             None => Result<bool, String>.Ok(fallback),
@@ -92,11 +93,10 @@ fn environment_switch(name: str, fallback: bool) -> Result<bool, String> {
         Err(problem) => {
             defer problem.drop();
             let message = String.new();
-            message.push_str("error: could not read ");
+            message.push_str("could not read ");
             message.push_str(name);
             message.push_str(": ");
             message.push_str(problem.msg());
-            message.push('\n');
             Result<bool, String>.Err(message)
         },
     }
@@ -107,7 +107,7 @@ fn string_values(arg_matches: ArgMatches&, name: str) -> Vec<String> {
     match arg_matches.get_many(name) {
         Ok(Some(values)) => {
             for value in values {
-                match value { Text(text) => result.push(String.from(&text.as_str())), _ => {}, }
+                match value { Text(text) => result.push(String.from(text.as_str())), _ => {}, }
             }
         },
         _ => {},
@@ -131,22 +131,22 @@ impl CompilerConfig {
         let inputs = string_values(arg_matches, "inputs");
         if inputs.is_empty() {
             inputs.drop();
-            return Result<Self, CliError>.Err(config_error(String.from(&"error: the following arguments are required: PATH\n"), EXIT_USAGE_ERROR));
+            return Result<Self, CliError>.Err(CliError.new(String.from("the following arguments are required: PATH"), EXIT_USAGE_ERROR, Option<String>.None));
         }
 
         let root = match arg_matches.get_string("compiler-root") {
-            Ok(Some(value)) => String.from(&value),
-            _ => String.from(&"."),
+            Ok(Some(value)) => String.from(value),
+            _ => String.from("."),
         };
         let packages = match arg_matches.get_string("packages") {
-            Ok(Some(value)) => Option<String>.Some(String.from(&value)),
+            Ok(Some(value)) => Option<String>.Some(String.from(value)),
             _ => Option<String>.None,
         };
         if packages.is_none() && inputs.len() != 1u64 {
             for input in inputs { input.drop(); }
             inputs.drop();
             root.drop();
-            return Result<Self, CliError>.Err(config_error(String.from(&"error: standalone compilation requires one .an file; use anx or --packages for multiple files\n"), EXIT_USAGE_ERROR));
+            return Result<Self, CliError>.Err(CliError.new(String.from("standalone compilation requires one .an file; use anx or --packages for multiple files"), EXIT_USAGE_ERROR, Option<String>.None));
         }
         let raw = *arg_matches.get_bool("raw-pointers").unwrap().unwrap();
         let target_explicit = match arg_matches.was_provided("target") { Ok(value) => value, Err(_) => false, };
@@ -157,7 +157,7 @@ impl CompilerConfig {
             _ => OutputKind.Exe,
         };
         let output = match arg_matches.get_string("output") {
-            Ok(Some(text)) => Option<String>.Some(String.from(&text)),
+            Ok(Some(text)) => Option<String>.Some(String.from(text)),
             _ => Option<String>.None,
         };
         let optimization = match arg_matches.get_string("optimization") {
@@ -165,17 +165,17 @@ impl CompilerConfig {
             _ => 0u8,
         };
         let dump = match arg_matches.get_string("dump") {
-            Ok(Some(value)) => Option<String>.Some(String.from(&value)),
+            Ok(Some(value)) => Option<String>.Some(String.from(value)),
             _ => Option<String>.None,
         };
         let log_enabled = *arg_matches.get_bool("log").unwrap().unwrap();
         let profile = *arg_matches.get_bool("profile").unwrap().unwrap();
         let profile_output = match arg_matches.get_string("profile-output") {
-            Ok(Some(value)) => Option<String>.Some(String.from(&value)),
+            Ok(Some(value)) => Option<String>.Some(String.from(value)),
             _ => Option<String>.None,
         };
-        let log_spec = match arg_matches.get_string("log-spec") { Ok(Some(value)) => Option<String>.Some(String.from(&value)), _ => Option<String>.None, };
-        let log_file = match arg_matches.get_string("log-file") { Ok(Some(value)) => Option<String>.Some(String.from(&value)), _ => Option<String>.None, };
+        let log_spec = match arg_matches.get_string("log-spec") { Ok(Some(value)) => Option<String>.Some(String.from(value)), _ => Option<String>.None, };
+        let log_file = match arg_matches.get_string("log-file") { Ok(Some(value)) => Option<String>.Some(String.from(value)), _ => Option<String>.None, };
         let link_libraries = string_values(arg_matches, "link-lib");
         let link_searches = string_values(arg_matches, "link-search");
         let cfg_inline_disabled = *arg_matches.get_bool("no-cfg-inline").unwrap().unwrap();
@@ -192,37 +192,37 @@ impl CompilerConfig {
                 if !is_alphanumeric(current) && !"_+.-".contains_char(current) { valid = false; }
             }
             if !valid {
-                return Result<Self, CliError>.Err(config_error(String.from(&"invalid --link-lib name"), EXIT_FAILURE));
+                return Result<Self, CliError>.Err(CliError.new(String.from("invalid --link-lib name"), EXIT_FAILURE, Option<String>.None));
             }
         }
         config.cfg_inline = match environment_switch("YIAN_CFG_INLINE", true) {
             Ok(value) => value && !cfg_inline_disabled,
-            Err(message) => return Result<Self, CliError>.Err(config_error(message, EXIT_USAGE_ERROR)),
+            Err(message) => return Result<Self, CliError>.Err(CliError.new(message, EXIT_USAGE_ERROR, Option<String>.None)),
         };
         config.fat_check_elimination = match environment_switch("YIAN_FAT_CHECK_ELIMINATION", true) {
             Ok(value) => value && !eliminate_disabled,
-            Err(message) => return Result<Self, CliError>.Err(config_error(message, EXIT_USAGE_ERROR)),
+            Err(message) => return Result<Self, CliError>.Err(CliError.new(message, EXIT_USAGE_ERROR, Option<String>.None)),
         };
 
-        if !log_enabled && config.log_spec.is_some() { return Result<Self, CliError>.Err(config_error(String.from(&"--log-spec requires --log"), EXIT_FAILURE)); }
-        if !log_enabled && config.log_file.is_some() { return Result<Self, CliError>.Err(config_error(String.from(&"--log-file requires --log"), EXIT_FAILURE)); }
+        if !log_enabled && config.log_spec.is_some() { return Result<Self, CliError>.Err(CliError.new(String.from("--log-spec requires --log"), EXIT_FAILURE, Option<String>.None)); }
+        if !log_enabled && config.log_file.is_some() { return Result<Self, CliError>.Err(CliError.new(String.from("--log-file requires --log"), EXIT_FAILURE, Option<String>.None)); }
         match &config.profile_output {
             Some(value) => {
-                if !profile { return Result<Self, CliError>.Err(config_error(String.from(&"--profile-output requires --profile"), EXIT_FAILURE)); }
-                if value.is_empty() { return Result<Self, CliError>.Err(config_error(String.from(&"--profile-output PATH cannot be empty"), EXIT_FAILURE)); }
+                if !profile { return Result<Self, CliError>.Err(CliError.new(String.from("--profile-output requires --profile"), EXIT_FAILURE, Option<String>.None)); }
+                if value.is_empty() { return Result<Self, CliError>.Err(CliError.new(String.from("--profile-output PATH cannot be empty"), EXIT_FAILURE, Option<String>.None)); }
             },
             None => {},
         }
         match &config.dump {
             Some(value) => {
-                if value.is_empty() { return Result<Self, CliError>.Err(config_error(String.from(&"--dump DIR cannot be empty"), EXIT_FAILURE)); }
+                if value.is_empty() { return Result<Self, CliError>.Err(CliError.new(String.from("--dump DIR cannot be empty"), EXIT_FAILURE, Option<String>.None)); }
             },
             None => {},
         }
-        if check && target_explicit { return Result<Self, CliError>.Err(config_error(String.from(&"--check does not accept --target"), EXIT_FAILURE)); }
-        if check && config.output.is_some() { return Result<Self, CliError>.Err(config_error(String.from(&"--check does not accept --output"), EXIT_FAILURE)); }
+        if check && target_explicit { return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept --target"), EXIT_FAILURE, Option<String>.None)); }
+        if check && config.output.is_some() { return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept --output"), EXIT_FAILURE, Option<String>.None)); }
         if check && (!config.link_libraries.is_empty() || !config.link_searches.is_empty()) {
-            return Result<Self, CliError>.Err(config_error(String.from(&"--check does not accept native link options"), EXIT_FAILURE));
+            return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept native link options"), EXIT_FAILURE, Option<String>.None));
         }
         transferred = true;
         Result<Self, CliError>.Ok(config)
@@ -367,7 +367,7 @@ pub fn parse_args() -> CompilerConfig {
             let message = String.new();
             if error.argument() != "" { message.push_str(error.argument()); message.push_str(": "); }
             message.push_str(error.message());
-            exit_with_error(CliError(message, EXIT_USAGE_ERROR, usage))
+            exit_with_error(CliError.new(message, EXIT_USAGE_ERROR, usage))
         },
     }
 }

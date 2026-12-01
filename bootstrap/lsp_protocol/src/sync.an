@@ -39,7 +39,7 @@ fn optional_text(object: Object&) -> Option<Option<String>> {
     match object.get("text") {
         None => Option<Option<String>>.Some(Option<String>.None),
         Some(value) => match value.as_string() {
-            Some(text) => Option<Option<String>>.Some(Option<String>.Some(String.from(&text))),
+            Some(text) => Option<Option<String>>.Some(Option<String>.Some(String.from(text))),
             None => Option<Option<String>>.None,
         },
     }
@@ -73,7 +73,7 @@ impl FileEvent {
         };
         let uri = match object.get("uri") {
             Some(value) => match value.as_string() {
-                Some(text) => String.from(&text),
+                Some(text) => String.from(text),
                 None => return Option<Self>.None,
             },
             None => return Option<Self>.None,
