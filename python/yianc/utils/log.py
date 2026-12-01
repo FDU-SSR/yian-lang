@@ -399,8 +399,8 @@ class CompilerLog:
 
         "all=INFO,type_check=TRACE@is_char_boundary,cfg=DEBUG"
 
-    The spec can come from the ``YIAN_LOG`` environment variable or
-    the ``--log-spec`` CLI argument (the latter takes precedence).
+    The ``--log-spec`` CLI argument supplies the spec. Channels without
+    a matching rule use the default warning level.
     """
 
     __instance: CompilerLog | None = None
@@ -416,14 +416,14 @@ class CompilerLog:
 
     @classmethod
     def instance(cls) -> CompilerLog:
-        """Return the global singleton, initialising from ENV if needed."""
+        """Return the global singleton, initialising with default rules if needed."""
         if cls.__instance is None:
-            cls.__instance = cls.__from_env()
+            cls.__instance = cls()
         return cls.__instance
 
     @classmethod
     def init(cls, spec: str = "", file: str = "", *, noop: bool = False) -> CompilerLog:
-        """Explicitly initialise the singleton (CLI takes precedence over ENV).
+        """Explicitly initialise the singleton with the supplied rules.
 
         Args:
             spec: Comma-separated configuration string.
@@ -450,8 +450,6 @@ class CompilerLog:
         self.__entries: list[CompilerLog.__SpecEntry] = []
         if spec:
             self.__parse_spec(spec)
-        elif env_spec := os.environ.get("YIAN_LOG", ""):
-            self.__parse_spec(env_spec)
 
     # ── channel factory ────────────────────────────────────────────────────
 
@@ -512,15 +510,6 @@ class CompilerLog:
         if file_path := os.environ.get("YIAN_LOG_FILE"):
             outputs.append(FileOutput(file_path))
         return MultiOutput(outputs) if len(outputs) > 1 else outputs[0]
-
-    # ── ENV initialisation ─────────────────────────────────────────────────
-
-    @classmethod
-    def __from_env(cls) -> CompilerLog:
-        spec = os.environ.get("YIAN_LOG", "")
-        noop = spec.upper() == "OFF"
-        return cls(spec=spec, noop=noop)
-
 
 # =============================================================================
 # Logging dumps and main.py's --dump output share these formatting functions.

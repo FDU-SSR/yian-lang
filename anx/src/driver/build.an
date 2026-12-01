@@ -195,7 +195,11 @@ fn compiler_command(program: str, project: Project&, target: str, options: Compi
         None => Option<InvocationHandle>.None,
     };
     match &invocation {
-        Some(value) => if !value.profile_path.is_empty() { command.arg("--profile"); command.arg("--profile-output"); command.arg(value.profile_path.as_str()); },
+        Some(value) => if !value.profile_path.is_empty() {
+            let directory = Path.new(value.profile_path.as_str()).parent().unwrap();
+            command.arg("--profile-output");
+            command.arg(directory.as_str());
+        },
         None => {},
     }
     let files = project.build_files();

@@ -8,7 +8,6 @@ from yianc.input_error import InputError;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust, normalize_path;
 from yianc.package.source_info import SourceInfo;
-from yianc.roots import standalone_std_root;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
@@ -92,7 +91,7 @@ impl Preprocessor {
                     Err(problem) => exit_with_error(trace, problem),
                 };
                 start_profile(trace, "input.source_roots");
-                let root = match standalone_std_root(config) {
+                let root = match config.standard_library_root() {
                     Ok(value) => value,
                     Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
                 };
@@ -123,6 +122,17 @@ impl Preprocessor {
         let trace = self.trace;
         if packages.standalone_entry().is_none() {
             start_profile(trace, "input.source_roots");
+            let expected = match self.config.standard_library_root() {
+                Ok(path) => path,
+                Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
+            };
+            defer expected.drop();
+            let mapped = packages.find("std").unwrap().source_root.as_str();
+            if mapped != expected.as_str() {
+                finish_profile(trace, "input.source_roots", false);
+                exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(mapped)),
+                    String.from("package map std.sourceRoot must match lib/src under the compiler resource root")));
+            }
             finish_profile(trace, "input.source_roots", true);
         }
         let trust = match SourceTrust.new(packages.find("std").unwrap().source_root.as_str()) {

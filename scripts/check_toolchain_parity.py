@@ -260,10 +260,9 @@ def _preview(
 
 def _environment(prefix: Path, yianc: Path) -> dict[str, str]:
     environment = os.environ.copy()
-    for name in ("YIAN_LIB", "YIAN_ROOT", "YIAN_LOG", "YIAN_LOG_FILE", "YIANC"):
+    for name in ("YIAN_ROOT", "YIAN_LOG_FILE", "YIANC"):
         environment.pop(name, None)
-    environment["YIAN_ROOT"] = str(ROOT)
-    environment["YIAN_LIB"] = str(prefix / "share" / "yian" / "lib" / "src")
+    environment["YIAN_ROOT"] = str(prefix / "share" / "yian")
     environment["YIANC"] = str(yianc)
     return environment
 
@@ -306,7 +305,7 @@ def _observe(
             run_result = {"status": run.returncode, "stdout": run.stdout, "stderr": run.stderr}
         return {
             "command": command,
-            "environment": {"YIANC": str(yianc), "YIAN_LIB": environment["YIAN_LIB"]},
+            "environment": {"YIANC": str(yianc), "YIAN_ROOT": environment["YIAN_ROOT"]},
             "status": process.returncode,
             "stdout": process.stdout,
             "stderr": process.stderr,
@@ -338,7 +337,7 @@ def _observe(
             run_result = {"status": run.returncode, "stdout": run.stdout, "stderr": run.stderr}
     return {
         "command": command,
-        "environment": {"YIANC": str(yianc), "YIAN_LIB": environment["YIAN_LIB"]},
+        "environment": {"YIANC": str(yianc), "YIAN_ROOT": environment["YIAN_ROOT"]},
         "status": process.returncode,
         "stdout": stdout,
         "stderr": process.stderr,
@@ -389,6 +388,8 @@ def oracle_passes(case_id: str, observation: dict[str, Json]) -> bool:
         if not isinstance(package_map, dict) or not isinstance(run, dict) or project is None:
             return False
         packages = package_map.get("packages")
+        environment = observation.get("environment")
+        resource_root = environment.get("YIAN_ROOT") if isinstance(environment, dict) else None
         root_name = package_map.get("root")
         root_package = packages.get(root_name) if isinstance(packages, dict) and isinstance(root_name, str) else None
         std = packages.get("std") if isinstance(packages, dict) else None
@@ -401,7 +402,8 @@ def oracle_passes(case_id: str, observation: dict[str, Json]) -> bool:
             and root_package.get("sourceRoot") == str((project / "src").resolve())
             and root_package.get("entry") == str((project / "src/main.an").resolve())
             and isinstance(std, dict)
-            and std.get("sourceRoot") == observation.get("environment", {}).get("YIAN_LIB")
+            and isinstance(resource_root, str)
+            and std.get("sourceRoot") == str((Path(resource_root) / "lib" / "src").resolve())
             and run.get("status") == 0
             and run.get("stdout") == ""
             and run.get("stderr") == ""

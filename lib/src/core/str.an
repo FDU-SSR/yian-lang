@@ -102,6 +102,10 @@ impl str {
         true
     }
 
+    pub fn is_empty() -> bool {
+        @str_get_len(*self) == 0
+    }
+
     // Get the byte slice of the str
     pub fn as_slice() -> u8[] {
         @slice_from_parts(@str_get_ptr(*self), @str_get_len(*self))

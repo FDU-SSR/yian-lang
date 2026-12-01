@@ -34,7 +34,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 | 位置 | 职责 |
 |------|------|
 | `src/main.an` | 程序入口、阶段组合和顶层错误出口 |
-| `src/config.an` | 命令行解析与编译器配置 |
+| `src/config.an` | 命令行解析、编译器配置与资源根选择 |
 | `src/preprocess/driver.an`、`src/input_error.an` | 输入预处理驱动（包图、源码根/信任、源码收集）与共享输入诊断 |
 | `src/frontend/driver.an`、`src/analysis/driver.an`、`src/codegen/driver.an` | 各阶段的组合入口：pass 顺序、CFG/LLVM 与发布 |
 | `src/frontend/` | 源码/单元表、词法、语法、AST、去糖、遍历和前端转储 |
@@ -42,7 +42,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 | `src/analysis/` | 权限分类、解析、类型登记与关系、符号、HIR、常量求值、lowering、检查 pass 和 HIR 转储 |
 | `src/codegen/` | CFG、LLVM lowering、指针安全检查、原生链接和阶段转储 |
 | `src/telemetry/` | 日志、计时与 profile 记录 |
-| `src/host.an`、`src/roots.an` | 主机/安装资源定位、标准库源码根与运行时资源根 |
+| `src/host.an` | 主机资源定位与单调时钟 |
 | `src/common/` | 会话内 ID、源码位置、名字驻留、共享整数值和共享遍历控制 |
 | `src/diagnostics/` | 诊断模型、渲染和 stderr 输出 |
 | `src/package/` | 包图校验、源码来源信任与 `SourceInfo` 输入聚合 |
@@ -60,7 +60,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 已有可用的原生 `anx` 与 `yianc` 时，可以直接构建 checkout 中的编译器包：
 
 ```bash
-PATH="$HOME/.local/bin:$PATH" YIAN_ROOT="$PWD" YIAN_LIB="$PWD/lib/src" anx build yianc -O2
+PATH="$HOME/.local/bin:$PATH" YIAN_ROOT="$PWD" anx build yianc -O2
 yianc/build/app --check --compiler-root . tests/basic/array/access.an
 yianc/build/app --compiler-root . -O2 -o build/access tests/basic/array/access.an
 ```
@@ -80,7 +80,7 @@ yianc --check --compiler-root . tests/basic/array/access.an
 ```bash
 yianc --dump build --compiler-root . tests/basic/array/access.an
 yianc --log --log-spec "main=DEBUG" tests/basic/array/access.an
-yianc --profile --profile-output build/profile/compiler.json tests/basic/array/access.an
+yianc --profile-output build/profile tests/basic/array/access.an
 ```
 
 格式化统一由独立的 `yian-fmt` 完成，`yianc` 不提供格式化参数：
@@ -98,7 +98,7 @@ yian-fmt -w yianc/src/main.an
 包测试由原生 `anx` 驱动：
 
 ```bash
-YIAN_ROOT="$PWD" YIAN_LIB="$PWD/lib/src" anx test yianc
+YIAN_ROOT="$PWD" anx test yianc
 ```
 
 该命令运行整个 `yianc` 包的测试矩阵。日常修改应按仓库的局部验证规则选择最小范围的

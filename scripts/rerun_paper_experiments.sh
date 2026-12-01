@@ -67,7 +67,7 @@ if ! file -b "$YIANC_BIN" | grep -q ELF; then
     exit 2
 fi
 # Benchmark compilation also needs the checkout's standard library as trust root.
-export YIAN_LIB=${YIAN_LIB:-"$ROOT_DIR/lib/src"}
+export YIAN_ROOT=${YIAN_ROOT:-"$ROOT_DIR"}
 export YIANC="$YIANC_BIN"
 
 if [[ "$PIN" == "0" ]]; then

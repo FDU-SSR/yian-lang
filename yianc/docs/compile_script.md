@@ -56,7 +56,7 @@ yianc [options] <source.an>
 | `ll`   | LLVM IR 文本 (.ll)       |
 | `bc`   | LLVM bitcode (.bc)       |
 
-`--check` 是独立的检查模式，不通过 `-t` 选择；它仍建立目标布局以按真实 LLVM 布局求编译期 `sizeof`，但不构造后端、CFG 或发布路径。
+`--check` 可以与 `-t` 一起使用。该模式按真实 LLVM 布局求编译期 `sizeof`，在语义检查结束后退出。所选产物类型只在生成产物时生效。
 
 ```bash
 yianc -t ll tests/basic/array/assign.an
@@ -70,7 +70,7 @@ yianc -t ll tests/basic/array/assign.an
 yianc -o my_prog tests/basic/array/assign.an
 ```
 
-默认路径：`build/a.out`（exe）、`build/a.ll`（ll）、`build/a.bc`（bc）。
+默认路径为 `build/a.out`（exe）、`build/a.ll`（ll）和 `build/a.bc`（bc）。指定 `-o` 时，可执行文件使用给定路径，LLVM IR 和 bitcode 文件分别使用 `.ll` 和 `.bc` 后缀。
 
 ### 2.4 `-O` — 优化等级
 
@@ -87,14 +87,14 @@ yianc -O2 tests/basic/array/assign.an
 `-t ll` 输出始终为**未优化**的 IR（零优化保留，供调试）；`-t bc` 导出的是序列化后的 IR，
 按同一个 `-O` 档位处理。
 
-### 2.5 `--profile` / `--profile-output PATH` — 编译耗时报告
+### 2.5 `--profile` / `--profile-output DIR` — 编译耗时报告
 
 ```bash
-yianc --profile --profile-output build/profile/compiler.json tests/basic/array/assign.an
+yianc --profile-output build/profile tests/basic/array/assign.an
 ```
 
-`--profile` 启用采集，未指定输出路径时向 stderr 写 `[profile]` 文本汇总。`--profile-output PATH` 要求 `--profile`，写结构化 JSON 和同目录 `.txt` 汇总，不输出
-终端 profile 文本。报告含目标、优化级别、指针模式、成功状态、每项的 `pass_id`、父项、类型、调用次数、
+`--profile` 开启计时，并将 `profile.json` 和 `profile.txt` 写入默认目录 `build/profile`。`--profile-output DIR` 也会开启计时，并将这两个文件写入指定目录。两者同时出现时使用指定目录。
+报告含目标、优化级别、指针模式、成功状态、每项的 `pass_id`、父项、类型、调用次数、
 累计耗时、自耗时、失败次数、不完整标记和统计错误。耗时为包含子项的总耗时，`self_ns` 扣除
 直接子项；重复执行的 pass 累计调用次数及耗时。
 `work_finished_at_ns` 记录编译工作结束、profile 序列化开始前的 monotonic 时间；anx 用它关闭子进程等待区间，
@@ -154,7 +154,7 @@ yianc --packages pkg.json <source.an|dir>...
 - 导入方所属的包由「文件落在哪个 `sourceRoot` 之下」确定，命中多个时取最长前缀。
 - 导入路径必须解析到一个存在的 `.an` 文件（`from pkg import x` 中的 `pkg` 是目录，会报错），且任何包的 `entry` 都不可被导入。
 
-不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_LIB` / `YIAN_ROOT` 或安装关联资源定位，包模式下取 `packages.std.sourceRoot`；它不从输入路径推断，因此不会因为路径里出现 `lib` 就获得标准库权限。受限内建只在标准库根与仓库自身的低层测试夹具根（`tests/basic/std`、`tests/safety/std`）中可用。
+不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_ROOT` 或安装关联资源定位，包模式下校验 `packages.std.sourceRoot` 与该根一致；它不从输入路径推断，因此不会因为路径里出现 `lib` 就获得标准库权限。受限内建只在标准库根与仓库自身的低层测试夹具根（`tests/basic/std`、`tests/safety/std`）中可用。
 
 通常不直接使用，由 `anx build` / `anx check` 自动生成并传入。
 
@@ -174,9 +174,10 @@ yianc --dump build tests/basic/array/assign.an
 yianc --check --compiler-root /path/to/yian main.an
 ```
 
-Standalone 的标准库取 `<PATH>/lib/src`。查找顺序是 `--compiler-root` → 非空 `YIAN_LIB`（标准库源码根本身）
-→ 非空 `YIAN_ROOT`（检出根）→ 可执行文件关联的安装资源 `share/yian/lib/src`。安装后的工具按最后一项自动定位共享资源；
-显式包模式改用 `packages.std.sourceRoot`。标准库根不从输入路径推断。
+Standalone 的标准库取 `<PATH>/lib/src`。查找顺序是 `--compiler-root` → 非空 `YIAN_ROOT`（检出根）→ 可执行文件关联的安装资源 `share/yian/lib/src`。安装后的工具按最后一项自动定位共享资源；
+显式包模式要求 `packages.std.sourceRoot` 与该标准库根一致。标准库根不从输入路径推断。
+
+原生运行时使用 `--compiler-root`、非空 `YIAN_ROOT` 或可执行文件关联的资源根，按此顺序选取。CLI 在构造编译配置时选定该根目录。
 
 ### 2.9 `--raw-pointers` — 裸指针表示
 
@@ -202,8 +203,8 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；包模式使用根包声明的入口文件。入口缺失、`main` 泛型或返回类型不是 `void` 都会报错；Standalone 缺少 `main` 报 `E599`。
 全部输入文件（含标准库）都参与解析、受限操作预检、签名解析、常量求值及声明校验。函数体的类型、模式覆盖与确定赋值检查只处理从入口可达的具体过程；standalone 也按使用检查标准库函数体。
 
-`--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-O`、`--dump DIR`、
-`--profile`、`--profile-output` 和日志选项；显式 `-t`、`-o`、`--link-lib`、`--link-search` 会报配置错误。
+`--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump DIR`、
+`--profile`、`--profile-output` 和日志选项。显式 `-o`、`--link-lib`、`--link-search` 会报配置错误。
 `--dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
 
 ### 2.11 `--no-cfg-inline` 与 `--no-fat-check-elimination` — 关闭 CFG 优化
@@ -258,7 +259,7 @@ Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-sp
 
 ### 3.1 `--log-spec` — 配置日志级别
 
-规则用 `channel=level` 表示，多条规则以逗号分隔。第一条匹配规则决定阈值。频道名可匹配同名频道和以点分隔的子频道，`all` 匹配全部频道。
+规则用 `channel=level` 表示，多条规则以逗号分隔。第一条匹配规则决定阈值。频道名可匹配同名频道和以点分隔的子频道，`all` 匹配全部频道。省略 `--log-spec` 或传入空字符串时，使用默认的 `WARN` 阈值。
 
 ```bash
 # DEBUG summaries for all stages.
@@ -269,6 +270,8 @@ yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 ```
 
 ### 3.2 日志级别
+
+级别名称不区分 ASCII 大小写。未知级别会报 `E602`，诊断会显示该值。
 
 | 级别    | 说明                     |
 | ------- | ------------------------ |
@@ -281,7 +284,7 @@ yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 
 ### 3.3 `--log-file` — 覆盖默认日志路径
 
-通过筛选的日志写到 stderr 和已打开的日志文件。编译模式默认打开 `build/compile.log`，`--check` 模式按显式配置打开文件。`--log-file` 可为两种模式指定文件。
+通过筛选的日志写到 stderr 和已打开的日志文件。普通编译和 `--check` 启用日志时都默认打开 `build/compile.log`，`--log-file` 可覆盖该路径。
 
 ```bash
 yianc --log --log-spec "all=DEBUG" --log-file /tmp/debug.log tests/basic/array/assign.an
@@ -290,14 +293,8 @@ yianc --log --log-spec "all=DEBUG" --log-file /tmp/debug.log tests/basic/array/a
 ### 3.4 环境变量
 
 ```bash
-# Equivalent to --log-spec; --log-spec takes precedence.
-YIAN_LOG="type_check=TRACE,all=DEBUG" yianc --log tests/basic/array/assign.an
-
 # Write an additional log to PATH.
 YIAN_LOG_FILE=/tmp/debug.log yianc --log tests/basic/array/assign.an
-
-# Filter all log messages; enabled logging still opens its configured files.
-YIAN_LOG="all=OFF" yianc --log tests/basic/array/assign.an
 ```
 
 ### 3.5 日志频道列表
@@ -399,7 +396,7 @@ python3 runtime/build.py --asan     # ASan/UBSan self-tests.
 
 ## 6. 日志输出位置
 
-- 启用 `--log` 时，通过筛选的日志输出到 stderr，编译模式默认另写 `build/compile.log`
+- 启用 `--log` 时，通过筛选的日志输出到 stderr，默认另写 `build/compile.log`
 - stderr 输出可以用 `2>/dev/null` 丢弃
 - `--log-file PATH`：覆盖默认路径
 - `YIAN_LOG_FILE=PATH`：环境变量方式指定额外文件

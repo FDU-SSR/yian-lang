@@ -441,7 +441,6 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                     "FAKE_FMT": str(fmt_template),
                     "FAKE_LSP": str(lsp_template),
                     "YIAN_ROOT": "/invalid/inherited/root",
-                    "YIAN_LIB": "/invalid/inherited/lib",
                     "PYTHONPATH": "/invalid/inherited/pythonpath",
                 }
             )

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -98,20 +97,20 @@ def __cases() -> list[Case]:
         Case("character-witness", "analyze", ("tests/basic/diagnostics/non_exhaustive_char.err.an",), ("--check",)),
         Case("multiple-standalone-inputs", "cli", ("tests/basic/array/access.an", "tests/basic/literal/str.an"), ("--check",), expected_error="requires one .an file"),
         Case("default-roots", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False),
-        Case("explicit-root-precedence", "cli", ("tests/basic/array/access.an",), ("--check",), environment=(("YIAN_LIB", "/nonexistent/library"), ("YIAN_ROOT", "/nonexistent/checkout"))),
+        Case("explicit-root-precedence", "cli", ("tests/basic/array/access.an",), ("--check",), environment=(("YIAN_ROOT", "/nonexistent/checkout"),)),
         Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump", "build")),
         Case("missing-package-entry", "cli", ("tests/basic/array/access.an",), ("--check",), package=True),
         Case("profile", "observability", ("tests/basic/array/access.an",), ("--check", "--profile"), observability="profile"),
         Case("log-file", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG", "--log-file", "requested.log"), observability="log"),
         Case("log-off", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "all=OFF", "--log-file", "requested.log"), observability="off"),
-        Case("log-empty-environment", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "", "--log-file", "requested.log"), observability="log", environment=(("YIAN_LOG", "main=DEBUG"),)),
+        Case("log-empty-spec", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "", "--log-file", "requested.log"), observability="off"),
         Case("log-invalid-spec", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "OFF")),
         Case("log-empty-path", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-file", "")),
-        Case("log-file-environment", "observability", ("tests/basic/array/access.an",), ("--check", "--log",), observability="log", environment=(("YIAN_LOG", "main=DEBUG"), ("YIAN_LOG_FILE", "requested.log"))),
+        Case("log-file-environment", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG"), observability="log", environment=(("YIAN_LOG_FILE", "requested.log"),)),
         Case("dump-none", "observability", ("tests/basic/array/access.an",), ("--check", "--dump", "build"), observability="dump"),
         Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump", "build"), observability="dump"),
-        Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_LIB", ""), ("YIAN_ROOT", ""))),
-        Case("library-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_LIB", str(__ROOT / "lib/src")), ("YIAN_ROOT", "/nonexistent"))),
+        Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", ""),)),
+        Case("checkout-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", str(__ROOT)),)),
         Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' is only allowed in the standard library", expected_error_code="E501", expected_error_count=1),
         Case("no-input", "cli", (), ("--check",)),
         Case("invalid-option", "cli", (), ("--unknown-option",)),
@@ -214,7 +213,7 @@ def __run_format(
     }
     command = [*formatter, *case.arguments, *sources]
     environment = os.environ.copy()
-    for name in ("YIAN_FMT", "YIANC", "YIAN_ROOT", "YIAN_LIB", "YIAN_LOG", "YIAN_LOG_FILE"):
+    for name in ("YIAN_FMT", "YIANC", "YIAN_ROOT", "YIAN_LOG_FILE"):
         environment.pop(name, None)
     process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
                              text=True, check=False)
@@ -383,10 +382,9 @@ def __run(
     if case.interleave:
         command = [*native, sources[0], *arguments, *sources[1:]]
     environment = os.environ.copy()
-    for name in ("YIAN_LIB", "YIAN_ROOT", "YIAN_LOG", "YIAN_LOG_FILE", "YIANC"):
+    for name in ("YIAN_ROOT", "YIAN_LOG_FILE", "YIANC"):
         environment.pop(name, None)
-    environment["YIAN_ROOT"] = str(__ROOT)
-    environment["YIAN_LIB"] = str(default_library.resolve())
+    environment["YIAN_ROOT"] = str(default_library.parent.parent.resolve())
     environment["YIANC"] = native[0]
     environment.update(dict(case.environment))
     process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
@@ -448,8 +446,19 @@ def __run(
             for source in case.sources
         }
     if case.observability == "profile":
-        durations = [float(value) for value in re.findall(r"(\d+\.\d+)(?:\s*ms|s\s*\()", process.stderr)]
-        result["profile_measured"] = len(durations) >= 3 and sum(durations) > 0
+        profile_dir = directory / "build" / "profile"
+        try:
+            report = json.loads((profile_dir / "profile.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            report = {}
+        timings = report.get("timings") if isinstance(report, dict) else None
+        durations = [
+            timing["duration_ns"] for timing in timings
+            if isinstance(timing, dict) and isinstance(timing.get("duration_ns"), int)
+        ] if isinstance(timings, list) else []
+        result["profile_measured"] = (
+            (profile_dir / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
+        )
     elif case.observability in ("log", "off"):
         log = directory / "requested.log"
         result["log_created"] = log.is_file()
@@ -517,10 +526,9 @@ def __run_package_build(
         command.append("--raw-pointers")
 
     environment = os.environ.copy()
-    for name in ("YIAN_LOG", "YIAN_LOG_FILE", "YIANC"):
+    for name in ("YIAN_LOG_FILE", "YIANC"):
         environment.pop(name, None)
-    environment["YIAN_ROOT"] = str(__ROOT)
-    environment["YIAN_LIB"] = str(default_library.resolve())
+    environment["YIAN_ROOT"] = str(default_library.parent.parent.resolve())
     environment["YIANC"] = native[0]
     environment["PATH"] = str(Path(native[0]).resolve().parent) + os.pathsep + environment.get("PATH", "")
     process = subprocess.run(
@@ -562,7 +570,7 @@ def __run_package_build(
     }
     return {
         "command": [str(value) for value in command],
-        "environment": {"YIANC": environment["YIANC"], "YIAN_LIB": environment["YIAN_LIB"]},
+        "environment": {"YIANC": environment["YIANC"], "YIAN_ROOT": environment["YIAN_ROOT"]},
         "observation": __normalize(observation, directory, default_library),
         "raw_stdout": process.stdout,
         "raw_stderr": process.stderr,

@@ -225,7 +225,7 @@ build_component() {
     fi
     local -a arguments=("$builder" build "$project" -O2 --raw-pointers)
     printf 'Building %s with %s and %s...\n' "$label" "$builder" "$compiler"
-    (cd "$ROOT_DIR" && env -u PYTHONPATH YIAN_ROOT="$ROOT_DIR" YIAN_LIB="$ROOT_DIR/lib/src" YIANC="$compiler" YIAN_CC="$CLANG_BIN" "${arguments[@]}") || code=$?
+    (cd "$ROOT_DIR" && env -u PYTHONPATH YIAN_ROOT="$ROOT_DIR" YIANC="$compiler" YIAN_CC="$CLANG_BIN" "${arguments[@]}") || code=$?
     record_command "build-$label" "$code" "${arguments[@]}"
     if [[ "$code" -ne 0 ]]; then
         restore_active_build || { KEEP_RUN_DIR=1; die "previous build output could not be restored; backup remains at $backup"; }
@@ -273,7 +273,7 @@ fmt_version="$(env -u YIAN_FMT "$staged_fmt" --version 2>&1)" || die 'staged yia
 [[ "$fmt_version" == yian-fmt\ * ]] || die "unexpected yian-fmt version output: $fmt_version"
 fmt_help="$(env -u YIAN_FMT "$staged_fmt" --help 2>&1)" || die 'staged yian-fmt failed its help check'
 [[ "$fmt_help" == *'Usage: yian-fmt'* ]] || die 'staged yian-fmt help output is unrecognized'
-printf 'fn main(){let (a,b)=(1,2);}\n' | env -u YIAN_FMT -u YIAN_ROOT -u YIAN_LIB timeout 10 "$staged_fmt" --stdin --stdin-filepath smoke.an >"$RUN_DIR/fmt.stdout" 2>"$RUN_DIR/fmt.stderr" || {
+printf 'fn main(){let (a,b)=(1,2);}\n' | env -u YIAN_FMT -u YIAN_ROOT timeout 10 "$staged_fmt" --stdin --stdin-filepath smoke.an >"$RUN_DIR/fmt.stdout" 2>"$RUN_DIR/fmt.stderr" || {
     KEEP_RUN_DIR=1
     die "staged yian-fmt stdin smoke check failed; see $RUN_DIR/fmt.stderr"
 }
@@ -301,7 +301,7 @@ frame() {
     frame "$initialized_body"
     frame "$shutdown_body"
     frame "$exit_body"
-} | env -u YIAN_ROOT -u YIAN_LIB -u YIAN_LSP_TRACE_FILE -u YIAN_LSP_PROFILE_FILE \
+} | env -u YIAN_ROOT -u YIAN_LSP_TRACE_FILE -u YIAN_LSP_PROFILE_FILE \
     YIAN_FMT="$staged_fmt" timeout 10 "$staged_lsp" --stdio >"$RUN_DIR/lsp.stdout" 2>"$RUN_DIR/lsp.stderr" || {
         KEEP_RUN_DIR=1
         die "staged yian-lsp stdio handshake failed; see $RUN_DIR/lsp.stderr"

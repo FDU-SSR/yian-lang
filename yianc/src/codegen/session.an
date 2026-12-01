@@ -190,12 +190,8 @@ pub struct CodegenSession {
 impl CodegenSession {
     static pub fn new(store: TypeSpace&, compilation: CompilationSession&) -> Self {
         let trace = &compilation.trace;
-        let optimization = compilation.config.optimization;
         trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
-        if optimization > 3u8 {
-            @panic("inconsistent backend configuration");
-        }
-        let value = match Module.try_new("yian", optimization) {
+        let value = match Module.try_new("yian", compilation.config.optimization.number()) {
             Ok(value) => value,
             Err(message) => match str.from_slice(message.as_slice()) {
                 Some(detail) => @panic(detail),

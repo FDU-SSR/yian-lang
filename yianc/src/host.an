@@ -17,7 +17,11 @@ pub ffi fn associated_root() -> Result<String, InputError> {
     if length < 0 {
         return Result<String, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from("cannot locate compiler resources")));
     }
-    let text = *str.from_slice(bytes.as_slice()[0u64..u64(length)]).unwrap();
+    let text = match str.from_slice(bytes.as_slice()[0u64..u64(length)]) {
+        Some(value) => value,
+        None => return Result<String, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global,
+            String.from("compiler resource path is not UTF-8"))),
+    };
     Result<String, InputError>.Ok(String.from(text))
 }
 

@@ -226,7 +226,7 @@ def main() -> int:
             args.anx = str(resolve_native(args.anx))
             args.yianc = str(resolve_native(args.yianc))
             environment["YIANC"] = args.yianc
-            environment["YIAN_LIB"] = str(__ROOT / "lib" / "src")
+            environment["YIAN_ROOT"] = str(__ROOT)
             tools.update({"anx": args.anx, "yianc": args.yianc})
         if args.language in ("c", "both"):
             compiler = shutil.which(args.cc)

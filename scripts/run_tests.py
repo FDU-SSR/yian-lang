@@ -75,7 +75,6 @@ _suite_name = "basic"
 _source_dir = TESTS_DIR / _suite_name
 _output_dir = TESTS_DIR / "output" / _suite_name
 _input_dir = TESTS_DIR / "input" / _suite_name
-LIB_DIR = ROOT_DIR / "lib" / "src"
 BUILD_DIR = ROOT_DIR / "build"
 
 
@@ -1273,12 +1272,11 @@ def __require_native_yianc(yianc_binary: Path) -> bool:
 
 def __make_toolchain(native_bin: Path, compiler: Path, anx: Path | None) -> Toolchain:
     environment = os.environ.copy()
-    for variable in ("YIANC", "YIAN_ROOT", "YIAN_LIB"):
+    for variable in ("YIANC", "YIAN_ROOT"):
         environment.pop(variable, None)
 
     # Give native anx the checkout's explicit source and trust roots.
     environment["YIAN_ROOT"] = str(ROOT_DIR)
-    environment["YIAN_LIB"] = str(LIB_DIR)
     environment["YIANC"] = str(compiler)
     environment["PATH"] = str(native_bin) + os.pathsep + environment.get("PATH", "")
     return Toolchain(

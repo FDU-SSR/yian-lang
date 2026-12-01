@@ -6,16 +6,10 @@ Cache artifacts in build/runtime/ and rebuild only when runtime sources are newe
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[2]
-RUNTIME_DIR = ROOT / "runtime"
-BUILD_DIR = ROOT / "build" / "runtime"
-ARCHIVE = BUILD_DIR / "libyian_rt.a"
-OBJECT = BUILD_DIR / "libyian_rt.o"
-BUILD_SCRIPT = RUNTIME_DIR / "build.py"
 
 
 class RuntimeBuildError(Exception):
@@ -40,44 +34,36 @@ def class_index_for_payload(payload: int) -> int | None:
     return None
 
 
-def __sources() -> list[Path]:
-    return (
-        sorted(RUNTIME_DIR.rglob("*.c"))
-        + sorted(RUNTIME_DIR.rglob("*.h"))
-        + [BUILD_SCRIPT]
-    )
-
-
-def __is_stale() -> bool:
-    if not (ARCHIVE.exists() and OBJECT.exists()):
-        return True
-    built = min(ARCHIVE.stat().st_mtime, OBJECT.stat().st_mtime)
-    return max(path.stat().st_mtime for path in __sources()) > built
-
-
-def __ensure_built() -> None:
-    if not __is_stale():
-        return
+def __ensure_built(root: Path) -> Path:
+    runtime = root / "runtime"
+    script = Path(__file__).resolve().parents[2] / "runtime" / "build.py"
+    build = root / "build" / "runtime"
+    archive = build / "libyian_rt.a"
+    obj = build / "libyian_rt.o"
+    if not (runtime / "include/yian_rt.h").is_file() or not any((runtime / "src").glob("*.c")):
+        raise RuntimeBuildError(f"missing runtime sources under {runtime}")
+    if not script.is_file():
+        raise RuntimeBuildError(f"missing recovery runtime build script: {script}")
+    if archive.is_file() and obj.is_file():
+        built = min(archive.stat().st_mtime, obj.stat().st_mtime)
+        sources = [script, *runtime.rglob("*.c"), *runtime.rglob("*.h")]
+        if all(path.stat().st_mtime <= built for path in sources):
+            return build
     proc = subprocess.run(
-        [sys.executable, str(BUILD_SCRIPT), "--quiet"],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-        check=False,
+        [sys.executable, str(script), "--quiet"],
+        capture_output=True, text=True, cwd=root, check=False,
+        env={**os.environ, "YIAN_ROOT": str(root)},
     )
     if proc.returncode != 0:
-        raise RuntimeBuildError(
-            f"runtime build failed:\n{proc.stdout}\n{proc.stderr}"
-        )
+        raise RuntimeBuildError(f"runtime build failed:\n{proc.stdout}\n{proc.stderr}")
+    return build
 
 
-def ensure_archive() -> Path:
-    """Return the runtime static library path for -t exe linking."""
-    __ensure_built()
-    return ARCHIVE
+def ensure_archive(root: Path) -> Path:
+    """Return the selected checkout's runtime static library."""
+    return __ensure_built(root) / "libyian_rt.a"
 
 
-def ensure_object() -> Path:
-    """Return the runtime relocatable object path for -t obj merging."""
-    __ensure_built()
-    return OBJECT
+def ensure_object(root: Path) -> Path:
+    """Return the selected checkout's relocatable runtime object."""
+    return __ensure_built(root) / "libyian_rt.o"

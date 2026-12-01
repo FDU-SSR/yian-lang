@@ -18,13 +18,14 @@ size-class table. Python compiler ABI modules are recovery mirrors, not daily ch
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get("YIAN_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 RUNTIME_DIR = ROOT / "runtime"
 HEADER = RUNTIME_DIR / "include" / "yian_rt.h"
 SOURCES = sorted((RUNTIME_DIR / "src").glob("*.c"))
@@ -53,7 +54,7 @@ ABI_MESSAGE_MACROS = {
 
 
 def __sources() -> list[Path]:
-    return SOURCES + sorted((RUNTIME_DIR / "include").glob("*.h")) + [SELFTEST, Path(__file__).resolve()]
+    return SOURCES + sorted((RUNTIME_DIR / "include").glob("*.h")) + [Path(__file__).resolve()]
 
 
 def __is_fresh() -> bool:

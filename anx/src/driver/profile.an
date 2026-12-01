@@ -434,13 +434,11 @@ impl BuildProfile {
         let profile_path = if self.compiler_dir_ready {
             let number = ordinal.to_string();
             defer number.drop();
-            let leaf = String.from(number.as_str());
-            leaf.push_str(".json");
             let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
             defer compiler_dir.drop();
-            let path = Path.new(compiler_dir.as_str()).join(leaf.as_str());
-            defer { leaf.drop(); };
-            String.from(path.as_str())
+            let invocation_dir = compiler_dir.as_path().join(number.as_str());
+            defer invocation_dir.drop();
+            invocation_dir.as_path().join("profile.json").into_string()
         } else { String.new() };
         let report_status = if profile_path.is_empty() { "unavailable" } else { "pending" };
         let test_path = match test_path { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };

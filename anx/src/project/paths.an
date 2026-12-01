@@ -1,6 +1,5 @@
 from std.core.fs import canonicalize;
 from std.core.path import Path, PathBuf;
-from std.core.process import env_var;
 from yianc.host import associated_root;
 
 fn checkout_library(root: str) -> Result<PathBuf, String> {
@@ -27,61 +26,7 @@ fn checkout_library(root: str) -> Result<PathBuf, String> {
     }
 }
 
-fn library_directory(path: str) -> Result<PathBuf, String> {
-    match canonicalize(path) {
-        Ok(value) => Result<PathBuf, String>.Ok(val=value),
-        Err(problem) => {
-            let message = String.from("Standard library source root does not exist: ");
-            message.push_str(path);
-            problem.drop();
-            Result<PathBuf, String>.Err(msg=message)
-        },
-    }
-}
-
 pub fn standard_library_root() -> Result<PathBuf, String> {
-    let library = match env_var("YIAN_LIB") {
-        Ok(value) => value,
-        Err(problem) => {
-            let message = String.from("Could not read YIAN_LIB: ");
-            message.push_str(problem.msg());
-            problem.drop();
-            return Result<PathBuf, String>.Err(msg=message);
-        },
-    };
-    match library {
-        Some(value) => {
-            if !value.is_empty() {
-                let result = library_directory(value.as_str());
-                value.drop();
-                return result;
-            }
-            value.drop();
-        },
-        None => {},
-    }
-
-    let checkout = match env_var("YIAN_ROOT") {
-        Ok(value) => value,
-        Err(problem) => {
-            let message = String.from("Could not read YIAN_ROOT: ");
-            message.push_str(problem.msg());
-            problem.drop();
-            return Result<PathBuf, String>.Err(msg=message);
-        },
-    };
-    match checkout {
-        Some(value) => {
-            if !value.is_empty() {
-                let result = checkout_library(value.as_str());
-                value.drop();
-                return result;
-            }
-            value.drop();
-        },
-        None => {},
-    }
-
     match associated_root() {
         Ok(root) => {
             let result = checkout_library(root.as_str());
@@ -90,7 +35,7 @@ pub fn standard_library_root() -> Result<PathBuf, String> {
         },
         Err(problem) => {
             problem.drop();
-            Result<PathBuf, String>.Err(msg=String.from("Cannot locate the compiler checkout; set YIAN_LIB or YIAN_ROOT"))
+            Result<PathBuf, String>.Err(msg=String.from("Cannot locate the compiler checkout; set YIAN_ROOT"))
         },
     }
 }

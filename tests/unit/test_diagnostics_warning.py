@@ -69,7 +69,6 @@ class WarningDiagnosticTests(unittest.TestCase):
         cls.environment = os.environ.copy()
         cls.environment["YIANC"] = str(cls.yianc)
         cls.environment["YIAN_ROOT"] = str(ROOT)
-        cls.environment["YIAN_LIB"] = str(LIB)
         cls.environment["YIAN_CC"] = cls.environment.get("YIAN_CC", "/usr/lib/llvm-22/bin/clang")
         cls.environment["PATH"] = str(cls.prefix / "bin") + os.pathsep + cls.environment.get("PATH", "")
 

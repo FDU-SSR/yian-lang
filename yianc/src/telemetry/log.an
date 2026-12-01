@@ -1,4 +1,3 @@
-from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
 from std.core.fs import create_dir_all;
@@ -19,6 +18,30 @@ impl UserDiagnostic for LogConfigError {
 impl Drop for LogConfigError { pub fn drop() { self.message.drop(); } }
 
 impl LogLevel {
+    static pub fn from_str(text: str) -> Result<Self, String> {
+        let upper = String.new();
+        defer upper.drop();
+        for current in text.chars() {
+            upper.push(if u32(current) >= u32('a') && u32(current) <= u32('z') { char(u32(current) - 32) } else { current });
+        }
+
+        let level = match upper.as_str() {
+            "OFF" => Self.Off,
+            "ERROR" => Self.Error,
+            "WARN" => Self.Warn,
+            "INFO" => Self.Info,
+            "DEBUG" => Self.Debug,
+            "TRACE" => Self.Trace,
+            _ => {
+                let message = String.from("unknown log level '");
+                message.push_str(text);
+                message.push('\'');
+                return Result<Self, String>.Err(message);
+            },
+        };
+        Result<Self, String>.Ok(level)
+    }
+
     fn name() -> str {
         match self {
             Off => "OFF",
@@ -42,72 +65,58 @@ impl LogLevel {
     }
 }
 
-struct LogRule { channel: String, level: LogLevel, filter: String }
-impl Drop for LogRule { pub fn drop() { self.channel.drop(); self.filter.drop(); } }
-
-pub struct CompilerLog { rules: Vec<LogRule>, files: Vec<File> }
-
-fn parse_log_level(text: str) -> Option<LogLevel> {
-    let upper = String.new();
-    defer upper.drop();
-    for current in text.chars() {
-        upper.push(if u32(current) >= u32('a') && u32(current) <= u32('z') { char(u32(current) - 32) } else { current });
-    }
-    match upper.as_str() {
-        "OFF" => Option<LogLevel>.Some(LogLevel.Off),
-        "ERROR" => Option<LogLevel>.Some(LogLevel.Error),
-        "WARN" => Option<LogLevel>.Some(LogLevel.Warn),
-        "INFO" => Option<LogLevel>.Some(LogLevel.Info),
-        "DEBUG" => Option<LogLevel>.Some(LogLevel.Debug),
-        "TRACE" => Option<LogLevel>.Some(LogLevel.Trace),
-        _ => Option<LogLevel>.None,
-    }
+pub struct LogRule {
+    channel: String,
+    level: LogLevel,
+    filter: String,
 }
 
 fn part(text: str, begin: u64, end: u64) -> str { str.from_slice_unchecked(text.as_slice()[begin..end]) }
+
+impl LogRule {
+    static fn new(channel: str, level: LogLevel, filter: str) -> Self {
+        Self(String.from(channel), level, String.from(filter))
+    }
+
+    static pub fn from_str(text: str) -> Result<Self, String> {
+        let end = text.as_slice().len();
+        let split = match text.find("@") { Some(offset) => offset, None => end, };
+        let declaration = part(text, 0, split);
+        let equal = match declaration.find("=") {
+            Some(offset) => offset,
+            None => return Result<Self, String>.Err(String.from("invalid log spec: expected name=level")),
+        };
+        let channel = part(declaration, 0, equal).trim();
+        let level_text = part(declaration, equal + 1, declaration.as_slice().len()).trim();
+        let level = LogLevel.from_str(level_text)?;
+        let filter = if split < end { part(text, split + 1, end).trim() } else { "" };
+        Result<Self, String>.Ok(Self.new(if channel == "" { "all" } else { channel }, level, filter))
+    }
+}
+
+impl Drop for LogRule { pub fn drop() { self.channel.drop(); self.filter.drop(); } }
+
+pub struct CompilerLog { rules: Vec<LogRule>, files: Vec<File> }
 
 fn environment(name: str) -> Result<Option<String>, String> {
     match env_var(name) { Ok(value) => Result<Option<String>, String>.Ok(value), Err(problem) => { defer problem.drop(); Result<Option<String>, String>.Err(String.from(problem.msg())) }, }
 }
 
 impl CompilerLog {
-    static pub fn new(config: Config&) -> Result<Self, LogConfigError> {
-        let log = Self(Vec<LogRule>.new(), Vec<File>.new());
-        match log.configure_logs(config, config.check) {
+    static pub fn new(rules: LogRule[], file: str) -> Result<Self, LogConfigError> {
+        let owned_rules = Vec<LogRule>.new();
+        for rule in rules {
+            owned_rules.push(LogRule.new(rule.channel.as_str(), rule.level, rule.filter.as_str()));
+        }
+        let log = Self(owned_rules, Vec<File>.new());
+        match log.open_files(file) {
             Ok(_) => Result<Self, LogConfigError>.Ok(log),
             Err(problem) => { log.drop(); Result<Self, LogConfigError>.Err(LogConfigError(problem)) },
         }
     }
 
-    fn configure_logs(config: Config&, check: bool) -> Result<(), String> {
-        let spec = match &config.log_spec {
-            Some(value) => if !value.is_empty() { Option<String>.Some(String.from(value.as_str())) } else { environment("YIAN_LOG")? },
-            None => environment("YIAN_LOG")?,
-        };
-        match &spec {
-            Some(value) => {
-                defer value.drop();
-                for entry in value.as_str().split(",") {
-                    let entry = entry.trim();
-                    if entry == "" { continue; }
-                    let split = match entry.find("@") { Some(offset) => offset, None => entry.as_slice().len(), };
-                    let declaration = part(entry, 0, split);
-                    let equal = match declaration.find("=") { Some(offset) => offset, None => return Result<(), String>.Err(String.from("invalid log spec: expected name=level")), };
-                    let channel = part(declaration, 0, equal).trim();
-                    let threshold = match parse_log_level(part(declaration, equal + 1, declaration.as_slice().len()).trim()) {
-                        Some(value) => value, None => return Result<(), String>.Err(String.from("unknown log level")),
-                    };
-                    let filter = if split < entry.as_slice().len() { part(entry, split + 1, entry.as_slice().len()).trim() } else { "" };
-                    self.rules.push(LogRule(String.from(if channel == "" { "all" } else { channel }), threshold, String.from(filter)));
-                }
-            },
-            None => {},
-        }
-        // Check mode has no default build log; an explicit --log-file is honored in both modes.
-        match &config.log_file {
-            Some(value) => { self.open(if value.is_empty() { "." } else { value.as_str() })?; },
-            None => { if !check { self.open("build/compile.log")?; } },
-        }
+    fn open_files(primary: str) -> Result<(), String> {
+        self.open(if primary == "" { "." } else { primary })?;
         let file = environment("YIAN_LOG_FILE")?;
         match &file { Some(value) => { defer value.drop(); if !value.is_empty() { self.open(value.as_str())?; } }, None => {}, }
         Result<(), String>.Ok(())

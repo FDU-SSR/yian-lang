@@ -507,7 +507,7 @@ def build_yian(
         command.append("--raw-pointers")
     environment = _clean_build_env()
     environment["YIANC"] = str(compiler_path)
-    environment["YIAN_LIB"] = str(library_root.resolve())
+    environment["YIAN_ROOT"] = str(compiler_root_path)
     environment["YIAN_CC"] = str(clang)
     _run(command, staged_yian, environment, key, "YIAN build")
     return _publish(build_dir / "app", Path(output), bench_root, key)

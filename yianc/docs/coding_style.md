@@ -17,7 +17,8 @@
 | `common/`      | 编译内 ID、源码位置、名字驻留与共享整数值等不依赖分析或 codegen 的基础类型 |
 | `diagnostics/` | 诊断模型、渲染和 stderr 输出                          |
 | `package/`     | 包图校验、来源信任与 `SourceInfo` 输入聚合，不依赖 AST 或 HIR |
-| `host.an`、`roots.an` | 主机资源定位、标准库源码根与运行时资源根       |
+| `config.an` | 命令行解析、编译器配置与资源根选择 |
+| `host.an` | 主机资源定位与单调时钟 |
 | `preprocess/` | 输入预处理阶段驱动（包图、源码根/信任、源码收集） |
 | `input_error.an` | 共享输入诊断 |
 
@@ -25,7 +26,7 @@
 
 ```text
 common → frontend → types → analysis → codegen
-host/roots、telemetry、diagnostics 与 package 可被需要它的阶段使用
+host、telemetry、diagnostics 与 package 可被需要它的阶段使用
 ```
 
 `common` 不依赖 `analysis`，`types` 不依赖 `analysis` 或 `codegen`，`package/` 不依赖 AST/HIR，诊断模型不依赖渲染。
@@ -46,7 +47,7 @@ host/roots、telemetry、diagnostics 与 package 可被需要它的阶段使用
 
 - 错误联合类型按变体转发 `code`、`location`、`message` 和 `drop`，不要复制下层诊断逻辑。
 - 用户可见诊断码由 `DiagnosticCode` 统一定义；不要在消息文本里临时发明新的 `E`/`W` 编号。
-- warning 通过同步的 `DiagnosticReporter` 立即报告；阶段用户错误沿 `Result` 返回 `main`，命令行参数和日志配置错误分别由 `parse_args`、`CompilerTrace.new` 直接输出并以进程状态退出。
+- warning 通过同步的 `DiagnosticReporter` 立即报告；阶段用户错误沿 `Result` 返回 `main`，命令行参数及日志规则错误由 `parse_args` 直接输出，日志文件配置错误由 `CompilerTrace.new` 直接输出。这两处均以进程状态退出。
 - 不要根据诊断消息文本判断错误类别；需要分类时增加枚举变体或诊断码。
 
 诊断消息使用英文。诊断码和消息属于用户可见契约。无效编译内 ID 等内部不变量在发现处触发 `@panic`。

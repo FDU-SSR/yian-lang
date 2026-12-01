@@ -14,7 +14,7 @@ running the fixture:
 python tests/fixtures/native_c_chain/build_archives.py
 ```
 
-With `anx`, `yianc` and `YIAN_LIB` built from the current checkout, the focused
+With `anx`, `yianc` built from the current checkout and `YIAN_ROOT` pointing to it, the focused
 acceptance commands are:
 
 ```sh

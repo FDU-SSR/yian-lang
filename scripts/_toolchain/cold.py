@@ -272,12 +272,10 @@ def _build(args: argparse.Namespace) -> None:
 
         initial_sources = _source_snapshot(root)
         clean_environment = os.environ.copy()
-        for variable in ("YIANC", "YIAN_ROOT", "YIAN_LIB", "YIAN_FMT", "PYTHONPATH"):
+        for variable in ("YIANC", "YIAN_ROOT", "YIAN_FMT", "PYTHONPATH"):
             clean_environment.pop(variable, None)
         build_environment = clean_environment.copy()
-        build_environment.update(
-            {"YIAN_ROOT": str(root), "YIAN_LIB": str(root / "lib" / "src")}
-        )
+        build_environment["YIAN_ROOT"] = str(root)
         python_environment = build_environment.copy()
         python_environment["PYTHONPATH"] = str(root / "python")
 

@@ -51,6 +51,15 @@ fn main() {
     let c2: Option<char> = s_pop.pop();
     assert c2.is_none(): "pop should return None for empty string";
 
+    let s_utf8 = String.from("Aé字🦀");
+    defer s_utf8.drop();
+    assert *s_utf8.pop().unwrap() == '🦀': "pop should return the four-byte character";
+    assert s_utf8 == "Aé字": "pop should remove all four bytes";
+    assert *s_utf8.pop().unwrap() == '字': "pop should return the three-byte character";
+    assert s_utf8 == "Aé": "pop should remove all three bytes";
+    assert *s_utf8.pop().unwrap() == 'é': "pop should return the two-byte character";
+    assert s_utf8 == "A": "pop should remove both bytes";
+
     // Test clear.
     let s_clear: String = String.from("NotEmpty");
     s_clear.clear();

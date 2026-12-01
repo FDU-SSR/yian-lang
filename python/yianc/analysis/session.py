@@ -160,9 +160,8 @@ class AnalysisSession:
 
         ``compiler_root`` is a YIAN *checkout* root (the same value as
         ``--compiler-root``); the standard library source root is derived from it
-        by :func:`resolve_stdlib_root`, which also covers ``$YIAN_LIB`` /
-        ``$YIAN_ROOT`` and this checkout.  In package mode the map's ``std`` entry
-        wins.
+        by :func:`resolve_stdlib_root`, which also covers ``$YIAN_ROOT`` and this checkout.
+        CLI package maps carry the same canonical standard-library root.
         """
         self.__packages = packages
         self.__raw_pointers = raw_pointers

@@ -1,11 +1,9 @@
-from yianc.config import Config, OutputKind;
+from yianc.config import Config, OptimizationLevel, OutputKind;
 from yianc.telemetry.profile import ProfileRecorder, ProfileKind;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
-from std.core.fmt import ToString;
-from std.core.iter import Iterator, IntoIterator;
+from std.core.path import PathBuf;
 
-struct Timing { name: String, elapsed: u64 }
 pub struct ProfileWarning { pub message: String }
 impl UserDiagnostic for ProfileWarning {
     pub fn message() -> String { String.from(self.message.as_str()) }
@@ -15,11 +13,9 @@ impl UserDiagnostic for ProfileWarning {
 impl Drop for ProfileWarning { pub fn drop() { self.message.drop(); } }
 pub struct CompilerTiming {
     recorder: ProfileRecorder,
-    timings: Vec<Timing>,
-    terminal: bool,
-    output: Option<String>,
+    report_path: PathBuf,
     target: String,
-    optimization: u8,
+    optimization: OptimizationLevel,
     raw_pointers: bool,
 }
 
@@ -29,65 +25,38 @@ fn target_name(target: OutputKind) -> str {
 
 impl CompilerTiming {
     static pub fn from_config(config: Config&) -> Option<Self> {
-        if !config.profile { return Option<Self>.None; }
-        let output = match &config.profile_output {
-            Some(value) if !value.is_empty() => Option<String>.Some(String.from(value.as_str())),
-            _ => Option<String>.None,
+        let report_path = match &config.profile_output {
+            Some(directory) => directory.as_path().join("profile.json"),
+            None => return Option<Self>.None,
         };
         let target = if config.check {
             String.from("check")
         } else {
-            match config.target {
-                Some(value) => String.from(target_name(value)),
-                None => String.from(target_name(OutputKind.Exe)),
-            }
+            String.from(target_name(config.target))
         };
-        Option<Self>.Some(Self(ProfileRecorder.new(), Vec<Timing>.new(), output.is_none(), output, target, config.optimization, config.raw_mode))
+        Option<Self>.Some(Self(ProfileRecorder.new(), report_path, target, config.optimization, config.raw_mode))
     }
 
     pub fn begin(pass_id: str, kind: ProfileKind) { self.recorder.begin(pass_id, kind); }
-    pub fn end(name: str, success: bool) {
-        match self.recorder.end(name, success) {
-            Some(elapsed) if self.terminal => self.timings.push(Timing(String.from(name), elapsed)),
-            _ => {},
-        }
-    }
-    pub fn report() {
-        if !self.terminal { return; }
-        for timing in self.timings {
-            let elapsed = (f64(timing.elapsed) / 1000000.0f64).to_string();
-            defer elapsed.drop();
-            @eprint("[profile] ");
-            @eprint(timing.name.as_str());
-            @eprint(": ");
-            @eprint(elapsed);
-            @eprintln(" ms");
-        }
-    }
+    pub fn end(name: str, success: bool) { self.recorder.end(name, success); }
 
     pub fn finalize(ok: bool) -> Option<ProfileWarning> {
-        self.report();
-        match &self.output {
-            Some(path) => match self.recorder.write_report(path.as_str(), ok, self.target.as_str(), self.optimization, self.raw_pointers) {
-                Ok(_) => {},
-                Err(problem) => {
-                    let warning = String.from("[profile] could not write report: ");
-                    warning.push_str(problem.as_str());
-                    problem.drop();
-                    return Option<ProfileWarning>.Some(ProfileWarning(warning));
-                },
+        match self.recorder.write_report(self.report_path.as_str(), ok, self.target.as_str(),
+            self.optimization.number(), self.raw_pointers) {
+            Ok(_) => Option<ProfileWarning>.None,
+            Err(problem) => {
+                let warning = String.from("[profile] could not write report: ");
+                warning.push_str(problem.as_str());
+                problem.drop();
+                Option<ProfileWarning>.Some(ProfileWarning(warning))
             },
-            None => {},
         }
-        Option<ProfileWarning>.None
     }
 
 }
 impl Drop for CompilerTiming {
     pub fn drop() {
-        for timing in self.timings { timing.name.drop(); }
-        self.timings.drop();
-        match &self.output { Some(value) => value.drop(), None => {}, }
+        self.report_path.drop();
         self.recorder.drop();
         self.target.drop();
     }

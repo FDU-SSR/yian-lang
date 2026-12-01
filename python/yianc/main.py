@@ -21,6 +21,7 @@ from yianc.analysis.diagnostics import (
 )
 from yianc.analysis.documents import Document, DocumentStore
 from yianc.analysis.package_map import PackageMap
+from yianc.analysis.source_provenance import resolve_compiler_root, stdlib_root_of
 from yianc.interop.positions import path_to_uri, to_lsp_range
 from yianc.analysis.session import AnalysisResult, AnalysisSession, collect_an_files
 from yianc.utils.log import CompilerLog
@@ -136,7 +137,7 @@ def parse_cli(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "YIAN checkout root used to locate the standard library "
-            "(default: $YIAN_LIB, then $YIAN_ROOT, then this checkout)."
+            "(default: $YIAN_ROOT, then this checkout)."
         ),
     ))
     __register(parser.add_argument(
@@ -219,6 +220,13 @@ def __report_error(error: Exception, *, stage: Stage | None = None) -> NoReturn:
     raise _CompilationFailed
 
 
+def __load_packages(path: Path, compiler_root: Path) -> PackageMap:
+    packages = PackageMap.parse(path)
+    if packages.packages["std"].source_root != stdlib_root_of(compiler_root):
+        raise CompilerError("package map std.sourceRoot must match lib/src under the compiler resource root")
+    return packages
+
+
 def __analyze(args: argparse.Namespace) -> int:
     """Run full semantic analysis and report diagnostics; no codegen or build/ output.
 
@@ -228,16 +236,17 @@ def __analyze(args: argparse.Namespace) -> int:
     """
     CompilerLog.init(spec=args.log_spec, file="", noop=not args.log_spec)
 
+    compiler_root = resolve_compiler_root(args.compiler_root)
     packages: PackageMap | None = None
     if args.packages:
         try:
-            packages = PackageMap.parse(args.packages)
+            packages = __load_packages(args.packages, compiler_root)
         except CompilerError as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
 
     session = AnalysisSession(
-        compiler_root=args.compiler_root,
+        compiler_root=compiler_root,
         packages=packages,
         raw_pointers=args.raw_pointers,
         type_size_factory=type_size_provider,
@@ -362,7 +371,7 @@ def __select_linker() -> str:
 
 def __link_exe(
     obj_path: Path, output_path: Path, opt_level: int, native: NativeLink,
-    libraries: list[str], search_paths: list[Path], profile: bool = False,
+    libraries: list[str], search_paths: list[Path], compiler_root: Path, profile: bool = False,
 ) -> None:
     """Link a .o file plus the runtime library to a native executable via clang."""
     linker = __select_linker()
@@ -372,7 +381,7 @@ def __link_exe(
         first_line = version.stdout.splitlines()[0] if version.stdout else "version unknown"
         print(f"  linker: {linker} ({first_line})", file=sys.stderr)
 
-    runtime_archive = ensure_archive()
+    runtime_archive = ensure_archive(compiler_root)
     with tempfile.TemporaryDirectory(prefix="yian-native-", dir=output_path.parent) as temp:
         shim_objects = native.compile_shims(linker, Path(temp))
         cmd = [
@@ -391,7 +400,7 @@ def __link_exe(
         obj_path.unlink()
 
 
-def __merge_runtime_object(obj_path: Path, output_path: Path, native: NativeLink) -> None:
+def __merge_runtime_object(obj_path: Path, output_path: Path, native: NativeLink, compiler_root: Path) -> None:
     """Merge the user object with the runtime object into one relocatable object.
 
     The -t obj output is self-contained: clang -r merges user and runtime objects,
@@ -399,7 +408,7 @@ def __merge_runtime_object(obj_path: Path, output_path: Path, native: NativeLink
     """
     linker = __select_linker()
     native.verify_linker(linker)
-    runtime_object = ensure_object()
+    runtime_object = ensure_object(compiler_root)
     with tempfile.TemporaryDirectory(prefix="yian-native-", dir=output_path.parent) as temp:
         shim_objects = native.compile_shims(linker, Path(temp))
         merged_path = Path(temp) / "merged.o"
@@ -515,10 +524,11 @@ def __run(argv: list[str] | None = None) -> int:
     timings: dict[str, float] = {}
     t0 = time.perf_counter() if args.profile else 0.0
 
+    compiler_root = resolve_compiler_root(args.compiler_root)
     packages: PackageMap | None = None
     if args.packages:
         try:
-            packages = PackageMap.parse(args.packages)
+            packages = __load_packages(args.packages, compiler_root)
         except CompilerError as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
@@ -529,15 +539,14 @@ def __run(argv: list[str] | None = None) -> int:
             print(f"error: invalid --link-lib name {library!r}", file=sys.stderr)
             return 1
     session = AnalysisSession(
-        compiler_root=args.compiler_root, packages=packages, raw_pointers=args.raw_pointers,
+        compiler_root=compiler_root, packages=packages, raw_pointers=args.raw_pointers,
         type_size_factory=type_size_provider,
     )
     trust_root = session.std_root
     if not trust_root.is_dir():
         print(
             f"error: standard library source root {trust_root} does not exist.\n"
-            "       Point the compiler at a checkout with YIAN_LIB (the stdlib src\n"
-            "       directory) or YIAN_ROOT / --compiler-root (a checkout root);\n"
+            "       Point the compiler at a checkout with YIAN_ROOT or --compiler-root;\n"
             "       a non-editable install does not carry lib/.",
             file=sys.stderr,
         )
@@ -634,12 +643,12 @@ def __run(argv: list[str] | None = None) -> int:
             if args.target in ("ll", "bc", "obj", "asm"):
                 emitted = Path(emitter.emit_module(llvm_module, str(out_dir), args.target, stem, opt_level=args.O))
                 if args.target == "obj":
-                    __merge_runtime_object(emitted, output_path, native)
+                    __merge_runtime_object(emitted, output_path, native, compiler_root)
             elif args.target == "exe":
                 obj_path = out_dir / (stem + ".o")
                 emitter.emit_module(llvm_module, str(out_dir), "obj", stem, opt_level=args.O)
                 __link_exe(
-                    obj_path, output_path, args.O, native, args.link_lib, args.link_search,
+                    obj_path, output_path, args.O, native, args.link_lib, args.link_search, compiler_root,
                     profile=args.profile,
                 )
         except (RuntimeBuildError, CompilerError) as exc:

@@ -145,9 +145,10 @@ impl ProfileRecorder {
         self.active.push(ActiveSpan(Option<String>.None, timing_index, started_ns, 0u64, measured));
     }
 
-    pub fn end(pass_id: str, success: bool) -> Option<u64> {
+    pub fn end(pass_id: str, success: bool) {
         if !self.active.is_empty() && self.active[self.active.len() - 1u64].suppressed_id.is_some() {
-            return self.end_at(pass_id, success, Option<i64>.None);
+            self.end_at(pass_id, success, Option<i64>.None);
+            return;
         }
         let now = match monotonic_now() {
             Ok(value) => Option<i64>.Some(value.nanoseconds()),
@@ -160,13 +161,13 @@ impl ProfileRecorder {
                 Option<i64>.None
             },
         };
-        self.end_at(pass_id, success, now)
+        self.end_at(pass_id, success, now);
     }
 
-    pub fn end_at(pass_id: str, success: bool, now: Option<i64>) -> Option<u64> {
+    fn end_at(pass_id: str, success: bool, now: Option<i64>) {
         if self.active.is_empty() {
             self.error("profile span stack is empty");
-            return Option<u64>.None;
+            return;
         }
         let last = self.active.len() - 1u64;
         let matches_id = match &self.active[last].suppressed_id {
@@ -183,11 +184,11 @@ impl ProfileRecorder {
                     break;
                 }
             }
-            return Option<u64>.None;
+            return;
         }
         let span = *self.active.pop().unwrap();
         match &span.suppressed_id {
-            Some(value) => { value.drop(); return Option<u64>.None; },
+            Some(value) => { value.drop(); return; },
             None => {},
         }
         if !success { self.timings[span.timing].failed_calls += 1u64; }
@@ -198,7 +199,6 @@ impl ProfileRecorder {
                     self.timings[span.timing].incomplete = true;
                     if !self.active.is_empty() { self.active[self.active.len() - 1u64].measured = false; }
                     self.error("child profile duration exceeds its parent");
-                    Option<u64>.None
                 } else {
                     self.timings[span.timing].duration_ns += duration;
                     self.timings[span.timing].self_ns += duration - span.child_ns;
@@ -209,14 +209,12 @@ impl ProfileRecorder {
                         let parent = self.active.len() - 1u64;
                         self.active[parent].child_ns += duration;
                     }
-                    Option<u64>.Some(duration)
                 }
             },
             _ => {
                 self.timings[span.timing].incomplete = true;
                 self.state = 2u8;
                 if !self.active.is_empty() { self.active[self.active.len() - 1u64].measured = false; }
-                Option<u64>.None
             },
         }
     }

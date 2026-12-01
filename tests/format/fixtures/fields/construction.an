@@ -5,4 +5,14 @@ fn f() {
     let holder=Holder(values = [1,2],pair = (3,4));
     let closure = |x_in = 1| (y: i32) -> i32 { x_in + y };
     let or_pipe: i32 = 1 | 2;
+    let file = PathBuf.from(match requested_file {
+            Some(value) => value,
+            None => "build/compile.log",
+        });
+    let continued = PathBuf.from(
+        match requested_file {
+           Some(value) => value,
+       None => "build/compile.log",
+            },
+        );
 }

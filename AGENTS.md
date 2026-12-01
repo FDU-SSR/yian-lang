@@ -74,7 +74,7 @@ setup, refresh and uninstall are documented in the
 - Native verification must use binaries matching the relevant sources, environment and install prefix. Verify identity before treating results as evidence. Reuse a verified current binary; do not reinstall unnecessarily. Missing prerequisites may be reported to the user for setup; record checks that could not run.
 - Native linking and package C-shim compilation select `YIAN_CC`, then `clang`, then `cc`. `runtime/build.py` independently uses `clang` and `llvm-ar` on PATH. LLVM consumer packages validate their native requirements.
 - Installed tools use associated resources and need no Python/source checkout at runtime.
-- `YIAN_LIB` names the standard-library source directory; `YIAN_ROOT` names a checkout root. Native runtime lookup uses `--compiler-root`, nonempty `YIAN_ROOT`, then installation resources. Native `anx` resolves standard-library resources from these environment roots or its installation and has no `--compiler-root` flag.
+- `YIAN_ROOT` selects the shared resource root for lib/src and runtime. Native runtime lookup uses `--compiler-root`, nonempty `YIAN_ROOT`, then installation resources. Native `anx` resolves standard-library resources from this resource root or its installation and has no `--compiler-root` flag.
 - Trust and package ownership use canonical roots and path-component boundaries, never a directory merely named `lib`, `std` or `tests`. Restricted-operation and FFI permissions are distinct; raw-pointer mode grants neither.
 
 ## Daily commands and recovery boundary

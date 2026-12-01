@@ -3,6 +3,7 @@ from std.core.vec import Vec;
 from std.core.clone import Clone;
 from std.core.ops import PartialEq, Add, AddAssign, Deref, Index;
 from std.core.convert import From;
+from std.core.iter import Iterator;
 from std.core.option import Option;
 from std.core.range import Range;
 from std.core.drop import Drop;
@@ -56,11 +57,6 @@ impl String {
     pub fn len() -> u64 {
         self.data.len()
     }
-
-    // Return true if the string is empty.
-    pub fn is_empty() -> bool {
-        self.len() == 0
-    }
 }
 
 // =============================================================================
@@ -109,37 +105,12 @@ impl String {
 
     // Pop the last char from the string, returning None if empty.
     pub fn pop() -> Option<char> {
-        if self.is_empty() {
-            return Option<char>.None;
+        let chars = self.as_str().chars().rev();
+        let last = chars.next();
+        if last.is_some() {
+            self.data.truncate(chars.byte_iter.len());
         }
-
-        let len = self.len();
-        let bytes = self.as_slice();
-
-        // Walk backward through continuation bytes (10xxxxxx) to find the
-        // start of the last UTF-8 character.
-        let i: u64 = 1;
-        while i <= 4 && i <= len {
-            let byte = bytes[len - i];
-            if (byte & 0xC0) != 0x80 {
-                let code: u32 = 0;
-
-                if i == 1 {
-                    code = u32(byte);
-                } elif i == 2 {
-                    code = u32(((bytes[len - 2] & 0x1F) << 6) | (byte & 0x3F));
-                } elif i == 3 {
-                    code = u32(((bytes[len - 3] & 0x0F) << 12) | ((bytes[len - 2] & 0x3F) << 6) | (byte & 0x3F));
-                } elif i == 4 {
-                    code = u32(((bytes[len - 4] & 0x07) << 18) | ((bytes[len - 3] & 0x3F) << 12) | ((bytes[len - 2] & 0x3F) << 6) | (byte & 0x3F));
-                }
-
-                self.data.truncate(len - i);
-                return Option<char>.Some(char(code));
-            }
-            i += 1
-        }
-        return Option<char>.None;
+        last
     }
 
     // Return a whitespace-trimmed copy of the string.

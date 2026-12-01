@@ -43,6 +43,8 @@ fn annotations(tokens: Vec<Token>&, count: u64) -> Vec<Flags> {
     flags
 }
 
+struct BlockIndent { level: u64, parens: u64 }
+
 struct Layout {
     tokens: Vec<Token>&,
     source: SourceText,
@@ -51,14 +53,14 @@ struct Layout {
     output: String,
     line_open: bool,
     pending: u64,
-    depth: u64,
+    blocks: Vec<BlockIndent>,
     parens: u64,
     blank_pending: bool,
 }
 
 impl Layout {
     static fn new(text: str, tokens: Vec<Token>&, count: u64) -> Self {
-        Self(tokens, SourceText.new(text), annotations(tokens, count), count, String.new(), false, 0, 0, 0, false)
+        Self(tokens, SourceText.new(text), annotations(tokens, count), count, String.new(), false, 0, Vec<BlockIndent>.new(), 0, false)
     }
 
     fn write(text: str) {
@@ -85,13 +87,22 @@ impl Layout {
         self.blank_pending = blank && !self.output.is_empty();
     }
 
+    fn content_indent(closing_paren: bool) -> u64 {
+        let (level, opening_parens) = match self.blocks.last() {
+            Some(block) => (block.level + 1u64, block.parens),
+            None => (0u64, 0u64),
+        };
+        let closed = if closing_paren { 1u64 } else { 0u64 };
+        // A block already includes the continuation indent of its opening line.
+        level + if self.parens > opening_parens + closed { 1u64 } else { 0u64 }
+    }
+
     fn indent(index: u64) -> u64 {
         let token = &self.tokens[index];
-        let level = self.depth;
-        if token.is_punct(PunctuatorKind.RBrace) && !self.flags[index].inline_ && level > 0 { level -= 1; }
-        let closes = token.is_punct(PunctuatorKind.RParen) || token.is_punct(PunctuatorKind.RBracket);
-        if self.parens > (if closes { 1u64 } else { 0u64 }) { level += 1; }
-        level
+        if token.is_punct(PunctuatorKind.RBrace) && !self.flags[index].inline_ {
+            if let Some(block) = self.blocks.last() { return block.level; }
+        }
+        self.content_indent(token.is_punct(PunctuatorKind.RParen) || token.is_punct(PunctuatorKind.RBracket))
     }
 
     fn breaks(index: u64, trivia: Gap&) -> bool {
@@ -145,7 +156,7 @@ impl Layout {
             defer body.drop();
             if comment.own_line || !self.line_open {
                 self.end_line();
-                self.newline(self.depth + (if self.parens > 0 { 1u64 } else { 0u64 }), comment.blank_before);
+                self.newline(self.content_indent(false), comment.blank_before);
                 self.write(body.as_str());
             } else { self.write(" "); self.write(body.as_str()); }
             self.end_line();
@@ -154,7 +165,15 @@ impl Layout {
 
     fn track(index: u64) {
         let token = &self.tokens[index];
-        if token.is_punct(PunctuatorKind.LParen) || token.is_punct(PunctuatorKind.LBracket) { self.parens += 1; } elif token.is_punct(PunctuatorKind.RParen) || token.is_punct(PunctuatorKind.RBracket) { if self.parens > 0 { self.parens -= 1; } } elif token.is_punct(PunctuatorKind.LBrace) && !self.flags[index].inline_ { self.depth += 1; } elif token.is_punct(PunctuatorKind.RBrace) && !self.flags[index].inline_ && self.depth > 0 { self.depth -= 1; }
+        if token.is_punct(PunctuatorKind.LParen) || token.is_punct(PunctuatorKind.LBracket) {
+            self.parens += 1;
+        } elif token.is_punct(PunctuatorKind.RParen) || token.is_punct(PunctuatorKind.RBracket) {
+            if self.parens > 0 { self.parens -= 1; }
+        } elif token.is_punct(PunctuatorKind.LBrace) && !self.flags[index].inline_ {
+            self.blocks.push(BlockIndent(self.pending, self.parens));
+        } elif token.is_punct(PunctuatorKind.RBrace) && !self.flags[index].inline_ {
+            self.blocks.pop();
+        }
     }
 
     fn render() -> String {
@@ -207,7 +226,7 @@ impl Layout {
 }
 
 impl Drop for Layout {
-    pub fn drop() { self.source.drop(); self.flags.drop(); self.output.drop(); }
+    pub fn drop() { self.source.drop(); self.flags.drop(); self.blocks.drop(); self.output.drop(); }
 }
 
 fn clean_comment(text: str) -> String {

@@ -20,12 +20,13 @@ fn exit_with_error(error: LogConfigError) -> ! {
 impl CompilerTrace {
     static pub fn disabled() -> Self { Self(Option<CompilerLog>.None, Option<CompilerTiming>.None) }
     static pub fn new(config: Config&) -> Self {
-        let log = if config.log_enabled {
-            match CompilerLog.new(config) {
+        let log = match &config.log {
+            Some(options) => match CompilerLog.new(options.spec.as_slice(), options.file.as_str()) {
                 Ok(value) => Option<CompilerLog>.Some(value),
                 Err(problem) => exit_with_error(problem),
-            }
-        } else { Option<CompilerLog>.None };
+            },
+            None => Option<CompilerLog>.None,
+        };
         Self(log, CompilerTiming.from_config(config))
     }
     pub fn event(channel: str, severity: LogLevel, message: str, path: Option<str>) {
@@ -41,7 +42,6 @@ impl CompilerTrace {
     fn end_pass(name: str, success: bool) {
         match &self.timing { Some(timing) => timing.end(name, success), None => {}, }
     }
-    pub fn report() { match &self.timing { Some(timing) => timing.report(), None => {}, } }
     pub fn finalize(ok: bool) -> Option<ProfileWarning> {
         match &self.timing { Some(timing) => timing.finalize(ok), None => Option<ProfileWarning>.None, }
     }
