@@ -1,1 +1,1 @@
-'continue' is not allowed inside a deferred action
+'continue' requires a loop inside the deferred action

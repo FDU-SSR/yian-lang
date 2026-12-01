@@ -22,7 +22,7 @@ pub struct ExprChecker {
     pub scope: ScopeId,
     pub ffi_allowed: bool,
     loops: Vec<LoopContext>,
-    deferred: u64,
+    defer_loop_base: Option<u64>,
     pub parameter_binding: bool,
 }
 
@@ -67,7 +67,14 @@ impl Drop for ExprChecker {
 
 impl ExprChecker {
     static pub fn new(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId) -> Self {
-        Self(ctx, unit, scope, false, Vec<LoopContext>.new(), 0, false)
+        Self(ctx, unit, scope, false, Vec<LoopContext>.new(), Option<u64>.None, false)
+    }
+
+    fn at_defer_loop_base() -> bool {
+        match self.defer_loop_base {
+            Some(base) => base == self.loops.len(),
+            None => false,
+        }
     }
 
     pub fn node(span: Span, type_id: TypeId, place: bool, kind: HirKind) -> HirId {

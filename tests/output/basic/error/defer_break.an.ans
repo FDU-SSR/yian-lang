@@ -1,1 +1,1 @@
-'break' is not allowed inside a deferred action
+'break' requires a loop inside the deferred action

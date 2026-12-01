@@ -229,7 +229,7 @@ impl ExprChecker {
                 span, if method_name.data.synthetic { Option<Span>.None } else { Option<Span>.Some(method_name.span) },
                 *receiver, method_name.data.name.as_str(), generics, args),
             Return(value) => {
-                if self.deferred != 0 {
+                if self.defer_loop_base.is_some() {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "'return' is not allowed inside a deferred action"));
                 }
 
@@ -332,8 +332,8 @@ impl ExprChecker {
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Loop(branch)))
             },
             Break(value) => {
-                if self.deferred != 0 {
-                    return Result<HirId, AnalysisError>.Err(self.error(span, "'break' is not allowed inside a deferred action"));
+                if self.at_defer_loop_base() {
+                    return Result<HirId, AnalysisError>.Err(self.error(span, "'break' requires a loop inside the deferred action"));
                 }
 
                 if self.loops.len() == 0 {
@@ -354,8 +354,8 @@ impl ExprChecker {
                 Result<HirId, AnalysisError>.Ok(id)
             },
             Continue => {
-                if self.deferred != 0 {
-                    return Result<HirId, AnalysisError>.Err(self.error(span, "'continue' is not allowed inside a deferred action"));
+                if self.at_defer_loop_base() {
+                    return Result<HirId, AnalysisError>.Err(self.error(span, "'continue' requires a loop inside the deferred action"));
                 }
 
                 if self.loops.len() == 0 {
@@ -365,12 +365,12 @@ impl ExprChecker {
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Continue))
             },
             Defer(action) => {
-                if self.deferred != 0 {
+                if self.defer_loop_base.is_some() {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "nested defer is not allowed inside a deferred action"));
                 }
 
-                self.deferred += 1;
-                defer self.deferred -= 1;
+                self.defer_loop_base = Option<u64>.Some(self.loops.len());
+                defer self.defer_loop_base = Option<u64>.None;
                 let action = self.expression(*action)?;
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Defer(action)))
             },

@@ -113,7 +113,38 @@ fn case_loop_scope_defer_order() {
     assert break_value == 7: "break value must survive cleanup";
 }
 
+fn case_deferred_action_loops() {
+    loop {
+        defer @print("older\n");
+        defer {
+            for item in 0..4 {
+                if item == 0 {
+                    continue;
+                }
+                if item == 2 {
+                    break;
+                }
+                @print("item\n");
+            }
+
+            let count: i32 = 0;
+            while count < 2 {
+                count += 1;
+            }
+            assert count == 2: "while must exit at its condition";
+
+            let value: i32 = loop {
+                break 7;
+            };
+            assert value == 7: "local break must produce the loop value";
+            @print("after\n");
+        };
+        break;
+    }
+}
+
 fn main() {
     case_function_scope_defer_order();
     case_loop_scope_defer_order();
+    case_deferred_action_loops();
 }
