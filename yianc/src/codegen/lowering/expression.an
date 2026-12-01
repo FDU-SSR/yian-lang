@@ -15,7 +15,7 @@ from std.core.ops import Index;
 
 impl Lowering {
     pub fn expression(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         assert_cfg_type(self.types.semantic_store(), node.type_id);
         if self.current.is_none() {
             return Result<ValueId, CodegenError>.Ok(self.zero(node.type_id));
@@ -27,7 +27,7 @@ impl Lowering {
     }
 
     fn lower_expression(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         let result = match &node.kind {
             IntLiteral(value) => {
                 self.function.add_value(node.type_id, ValueKind.Integer(
@@ -151,7 +151,7 @@ impl Lowering {
                 let arguments = Vec<ValueId>.new();
                 let transferred = false;
                 defer { if !transferred { arguments.drop(); } };
-                let callable_type = self.hir.require(value.callable)?.type_id;
+                let callable_type = self.table.require_expr(value.callable)?.type_id;
                 let closure_method = match self.types.semantic_store().require(callable_type)? {
                     Closure(_, _, _, _, _, method) => {
                         let address = self.address(value.callable)?;
@@ -333,7 +333,7 @@ impl Lowering {
     }
 
     pub fn address(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         match self.lower_address(id) {
             Ok(value) => Result<ValueId, CodegenError>.Ok(value),
             Err(problem) => Result<ValueId, CodegenError>.Err(problem.with_location(node.span)),
@@ -341,7 +341,7 @@ impl Lowering {
     }
 
     fn lower_address(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         let reference = self.types.semantic_store().reference(node.type_id);
         match &node.kind {
             Block(value) => {
@@ -361,12 +361,12 @@ impl Lowering {
                 @panic("non-dereference unary expression reached address lowering")
             },
             FieldAccess(value) => {
-                let receiver = self.hir.require(value.receiver)?;
+                let receiver = self.table.require_expr(value.receiver)?;
                 let address = self.address(value.receiver)?;
                 self.emit(node.span, reference, Operation.FieldAddress(address, receiver.type_id, value.field.index))
             },
             TupleAccess(value) => {
-                let receiver = self.hir.require(value.receiver)?;
+                let receiver = self.table.require_expr(value.receiver)?;
                 let address = self.address(value.receiver)?;
                 self.emit(node.span, reference, Operation.FieldAddress(address, receiver.type_id, value.index))
             },
@@ -475,7 +475,7 @@ impl Lowering {
         };
         if op != value.op {
             let address = self.address(value.left)?;
-            let lhs_type = self.hir.require(value.left)?.type_id;
+            let lhs_type = self.table.require_expr(value.left)?.type_id;
             let lhs = self.emit(node.span, lhs_type, Operation.Read(address))?;
             let rhs = self.expression(value.right)?;
             let pointer = match self.types.semantic_store().require(lhs_type)? { Pointer(_) | CPointer(_) => true, _ => false, };

@@ -93,7 +93,7 @@ fn main() {
     trace.finish("semantic_analysis");
 
     if let Some(directory) = &config.dump {
-        match hir_dump(output.hir(), &output, directory.as_str()) {
+        match hir_dump(&output, directory.as_str()) {
             Ok(_) => {},
             Err(problem) => {
                 report(&problem, &units);
@@ -110,7 +110,7 @@ fn main() {
         trace.finish("compiler.total");
     } else {
         let backend = BackendDriver.new(&output, &units, &source_info, &names, &symbols,
-            &types, &codegen, &config, Option<CompilerTrace&>.Some(&trace));
+            &codegen, &config, Option<CompilerTrace&>.Some(&trace));
         let compile_result = backend.run();
         match &compile_result {
             Ok(_) => {

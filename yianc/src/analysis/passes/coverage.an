@@ -5,7 +5,7 @@ from yianc.analysis.constant.interval import Interval, Boundary, scalar_key, sca
 from yianc.analysis.constant.value import ConstValue;
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import AnalyzedProcedure;
 from yianc.common.ids import PatternId, TypeId, HirId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
@@ -85,7 +85,6 @@ fn boundary_less(left: Boundary&, right: Boundary&) -> bool {
 
 struct CoverageChecker {
     ctx: ResolutionContext&,
-    output: AnalysisOutput&,
 }
 
 impl CoverageChecker {
@@ -1154,10 +1153,10 @@ impl HirVisitor for CoverageChecker {
     }
 }
 
-pub fn check_coverage(ctx: ResolutionContext&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
-    let checker = CoverageChecker(ctx, output);
+pub fn check_coverage(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&) -> Result<(), AnalysisError> {
+    let checker = CoverageChecker(ctx);
 
-    for procedure in output.procedures {
+    for procedure in *procedures {
         match walk_expr(ctx.hir, procedure.root, &checker) {
             Ok(_) => {},
             Err(problem) => return Result<(), AnalysisError>.Err(problem),

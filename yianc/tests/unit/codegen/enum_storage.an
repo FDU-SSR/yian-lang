@@ -4,7 +4,7 @@ from std.core.fs import resolve;
 // The probe builds a valid graph with EnumInitAt, EnumTagAt, EnumFieldAt and
 // EnumCopyAt, then rejects malformed graphs before LLVM lowering.
 
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import ProcedureTable;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.frontend.unit import UnitTable;
 from yianc.telemetry.trace import CompilerTrace;
@@ -337,7 +337,7 @@ fn probe_units(names: NameInterner&, reporter: DiagnosticReporter&) -> UnitTable
 }
 
 fn analyze_probe(units: UnitTable&, types: TypeSpace&, names: NameInterner&,
-    symbols: SymbolSpace&, reporter: DiagnosticReporter&) -> AnalysisOutput {
+    symbols: SymbolSpace&, reporter: DiagnosticReporter&) -> ProcedureTable {
     let trace = CompilerTrace.disabled();
     defer trace.drop();
     let codegen = CodegenSession.new(types, false, 0u8, &trace);

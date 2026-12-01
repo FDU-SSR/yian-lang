@@ -1,5 +1,4 @@
-from yianc.analysis.session.output import AnalysisOutput, AnalyzedProcedure;
-from yianc.analysis.hir.store import HirStore;
+from yianc.analysis.session.output import ProcedureTable, AnalyzedProcedure;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.types import BackendTypes;
 from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
@@ -36,7 +35,7 @@ impl Drop for LoopTarget {
 
 // Lowering borrows the HIR and symbol tables and owns per-function lowering state.
 pub struct Lowering {
-    pub hir: HirStore&,
+    pub table: ProcedureTable&,
     pub symbols: SymbolSpace&,
     pub types: BackendTypes&,
     pub function: CfgFunction&,
@@ -48,9 +47,9 @@ pub struct Lowering {
 }
 
 impl Lowering {
-    static pub fn new(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&,
+    static pub fn new(table: ProcedureTable&, symbols: SymbolSpace&, types: BackendTypes&,
         function: CfgFunction&) -> Self {
-        Self(hir, symbols, types, function, Option<BlockId>.Some(function.add_block()),
+        Self(table, symbols, types, function, Option<BlockId>.Some(function.add_block()),
             HashMap<SymbolId, LocalId>.new(), HashMap<SymbolId, ValueId>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new())
     }
 
@@ -127,7 +126,7 @@ impl Lowering {
     }
 
     pub fn finish(procedure: AnalyzedProcedure&) -> Result<(), CodegenError> {
-        let root = self.hir.require(procedure.root)?;
+        let root = self.table.require_expr(procedure.root)?;
         // The root scope enters once before any parameter or local address is observed.
         self.effect(root.span, Operation.ScopeEnter(ScopeId(0u64)))?;
         let parameter_start = 0u64;
@@ -187,30 +186,17 @@ impl Drop for Lowering {
     }
 }
 
-// The analysis contract leaves exactly one reachable top-level function named main:
-// the program entry. Methods named main are allowed and must not be selected.
-fn entry_callable(types: BackendTypes&, names: NameInterner&, output: AnalysisOutput&) -> TypeId {
-    let selected = Option<TypeId>.None;
-    for body in output.procedures {
-        let header = types.semantic_store().definition(body.definition).unwrap().header();
-        if header.kind == NominalKind.Function && names.text(header.name) == "main" {
-            if selected.is_some() { @panic("multiple reachable main functions reached code generation"); }
-            selected = Option<TypeId>.Some(body.type_id);
-        }
-    }
-    match selected {
-        Some(value) => value,
-        None => @panic("analysis output has no reachable main function"),
-    }
-}
-
-pub fn lower_module(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&, names: NameInterner&,
-    output: AnalysisOutput&) -> Result<CfgModule, CodegenError> {
-    let entry = entry_callable(types, names, output);
-    let module = CfgModule.new(types.semantic_store(), Option<TypeId>.Some(entry));
+pub fn lower_module(table: ProcedureTable&, symbols: SymbolSpace&, types: BackendTypes&,
+    names: NameInterner&) -> Result<CfgModule, CodegenError> {
+    let module = CfgModule.new(types.semantic_store(), Option<TypeId>.None);
     let accepted = false;
     defer { if !accepted { module.drop(); } };
-    for body in output.procedures {
+    for i in 0u64..table.len() {
+        let body = &table[i];
+        let header = types.semantic_store().definition(body.definition).unwrap().header();
+        if header.kind == NominalKind.Function && names.text(header.name) == "main" {
+            module.entry = Option<TypeId>.Some(body.type_id);
+        }
         let callable = body.type_id;
         let signature = types.signature(callable)?;
 
@@ -236,7 +222,7 @@ pub fn lower_module(hir: HirStore&, symbols: SymbolSpace&, types: BackendTypes&,
         let function = CfgFunction.new(callable, signature.result, parameters);
         let owns_function = true;
         defer { if owns_function { function.drop(); } };
-        let lowering = Lowering.new(hir, symbols, types, &function);
+        let lowering = Lowering.new(table, symbols, types, &function);
         defer lowering.drop();
         lowering.finish(body)?;
         // Module receives the function after lowering has relinquished its borrowed state.

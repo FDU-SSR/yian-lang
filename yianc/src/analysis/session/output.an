@@ -1,9 +1,13 @@
-from yianc.common.ids import DefId, TypeId, SymbolId, HirId, UnitId, NameId;
+from yianc.common.ids import DefId, TypeId, SymbolId, HirId, PatternId, UnitId, NameId;
+from yianc.analysis.hir.node import HirNode;
+from yianc.analysis.hir.pattern import PatternNode;
+from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
 from yianc.analysis.hir.store import HirStore;
 from yianc.common.location import SourceSpan;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.ops import Index;
 
 // IDs in this result refer to the shared tables kept alive by the compilation entry point.
 pub struct AnalyzedProcedure {
@@ -22,45 +26,45 @@ impl Drop for AnalyzedProcedure {
     }
 }
 
-// The output owns its procedure list. A successful
-// MiddleEndDriver.run transfers the middle-end HIR store into the output.
-pub struct AnalysisOutput {
-    pub procedures: Vec<AnalyzedProcedure>,
-    hir_store: Option<HirStore>,
-    pub raw_pointers: bool,
+pub fn drop_procedures(procedures: Vec<AnalyzedProcedure>&) {
+    for procedure in *procedures { procedure.drop(); }
+    procedures.drop();
 }
 
-impl AnalysisOutput {
-    static pub fn new(raw_pointers: bool) -> Self {
-        Self(Vec<AnalyzedProcedure>.new(), Option<HirStore>.None, raw_pointers)
+// A completed analysis transfers the checked procedures and their HIR together.
+pub struct ProcedureTable {
+    procedures: Vec<AnalyzedProcedure>,
+    hir: HirStore,
+}
+
+impl ProcedureTable {
+    static pub fn new(procedures: Vec<AnalyzedProcedure>, hir: HirStore) -> Self {
+        Self(procedures, hir)
     }
 
-    // The middle-end driver transfers its HIR store exactly once on success.
-    pub fn attach_hir(hir: HirStore) {
-        match &self.hir_store {
-            Some(_) => @panic("analysis output already owns a HIR store"),
-            None => {},
-        }
-        self.hir_store = Option<HirStore>.Some(hir);
+    pub fn len() -> u64 { self.procedures.len() }
+
+    pub fn walk_body(i: u64, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+        walk_expr(&self.hir, self[i].root, visitor)
     }
 
-    // Valid after a successful MiddleEndDriver.run or explicit attach_hir.
-    pub fn hir() -> HirStore& {
-        match &self.hir_store {
-            Some(value) => value,
-            None => @panic("analysis output has no HIR store"),
-        }
+    pub fn require_expr(id: HirId) -> Result<HirNode&, AnalysisError> {
+        self.hir.require(id)
+    }
+
+    pub fn require_pattern(id: PatternId) -> Result<PatternNode&, AnalysisError> {
+        self.hir.require_pattern(id)
     }
 }
 
-impl Drop for AnalysisOutput {
+impl Index<u64, AnalyzedProcedure&> for ProcedureTable {
+    pub fn index(i: u64&) -> AnalyzedProcedure& { &self.procedures[*i] }
+}
+
+impl Drop for ProcedureTable {
     pub fn drop() {
-        for procedure in self.procedures {
-            procedure.drop();
-        }
-
-        self.procedures.drop();
-        match self.hir_store.take() { Some(value) => value.drop(), None => {}, }
+        drop_procedures(&self.procedures);
+        self.hir.drop();
     }
 }
 

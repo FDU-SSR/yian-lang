@@ -37,7 +37,7 @@ impl Lowering {
 
     // Normalized storage forms can supply an enum address without materializing a value.
     fn enum_place_addressable(id: HirId) -> Result<bool, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         let addressable = match &node.kind {
             Var(_) => true,
             FieldAccess(_) | TupleAccess(_) | ArrayAccess(_) | SliceAccess(_) | Block(_) => node.is_place,
@@ -63,7 +63,7 @@ impl Lowering {
     // Reads a by-value enum operand into an independent snapshot place so later
     // guards cannot observe the source and later source writes cannot change it.
     pub fn enum_snapshot(id: HirId, type_id: TypeId) -> Result<EnumPlace, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         let span = node.span;
         let local = self.function.add_local(type_id);
         if self.enum_place_addressable(id)? {
@@ -136,7 +136,7 @@ impl Lowering {
 
     // Direct enum initializers store into the destination instead of rebuilding a value.
     pub fn enum_construct(id: HirId, destination: EnumPlace&) -> Result<bool, CodegenError> {
-        let node = self.hir.require(id)?;
+        let node = self.table.require_expr(id)?;
         let construction = match &node.kind {
             VariantConstruct(value) => value,
             _ => return Result<bool, CodegenError>.Ok(false),
@@ -150,7 +150,7 @@ impl Lowering {
     // Initializes a fresh local in place; returns the value to store when the
     // initializer keeps the general value path.
     pub fn enum_let(span: SourceSpan, local: LocalId, expression: HirId) -> Result<Option<ValueId>, CodegenError> {
-        let node = self.hir.require(expression)?;
+        let node = self.table.require_expr(expression)?;
         let direct = match &node.kind { VariantConstruct(_) => true, _ => false };
         if !direct || !self.enum_place_supported(node.type_id)? {
             return Result<Option<ValueId>, CodegenError>.Ok(Option<ValueId>.Some(self.expression(expression)?));

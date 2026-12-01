@@ -1,8 +1,7 @@
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
-from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
-from yianc.analysis.hir.store import HirStore;
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.hir.traversal import HirVisitor;
+from yianc.analysis.session.output import ProcedureTable;
 from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
@@ -12,6 +11,7 @@ from yianc.json_output import write_json;
 from json.write import Writer;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.ops import Index;
 
 struct HirDump {
     output: Writer&,
@@ -84,14 +84,15 @@ impl HirVisitor for HirDump {
     }
 }
 
-pub fn hir_dump(hir: HirStore&, result: AnalysisOutput&, directory: str) -> Result<(), OutputError> {
+pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), OutputError> {
     let path = dump_path(directory, "hir.txt")?;
     defer path.drop();
     let output = Writer.with_max_depth(512u64);
     defer output.drop();
     let visitor = HirDump(&output);
     output.begin_array();
-    for procedure in result.procedures {
+    for i in 0u64..table.len() {
+        let procedure = &table[i];
         output.begin_object();
         output.key("definition");
         output.write_u64(procedure.definition.index);
@@ -104,7 +105,7 @@ pub fn hir_dump(hir: HirStore&, result: AnalysisOutput&, directory: str) -> Resu
         for parameter in procedure.parameters { output.write_u64(parameter.index); }
         output.end_array();
         output.key("root");
-        match walk_expr(hir, procedure.root, &visitor) {
+        match table.walk_body(i, &visitor) {
             Ok(_) => {},
             Err(problem) => { @panic("invalid HIR while dumping"); },
         }

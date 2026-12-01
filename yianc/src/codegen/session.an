@@ -1,4 +1,4 @@
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.ids import TypeId;
 from yianc.common.names import NameInterner;
@@ -96,17 +96,12 @@ fn llvm_observer(trace: Option<CompilerTrace&>) -> Option<OperationObserver&> {
     match trace { Some(value) => Option<OperationObserver&>.Some(value), None => Option<OperationObserver&>.None }
 }
 
-// Reference equality compares the type space address; TypeSpace has no structural equality.
-fn same_type_space(left: TypeSpace&, right: TypeSpace&) -> bool {
-    left == right
-}
-
 fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, names: NameInterner&,
-    output: AnalysisOutput&, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
+    table: ProcedureTable&, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
     start_profile(trace, "cfg.lower", ProfileKind.Pass);
     let success = false;
     defer end_profile(trace, "cfg.lower", success);
-    let cfg = lower_module(output.hir(), symbols, types, names, output)?;
+    let cfg = lower_module(table, symbols, types, names)?;
     success = true;
     Result<CfgModule, CodegenError>.Ok(cfg)
 }
@@ -220,20 +215,11 @@ impl CodegenSession {
         Self(module, types)
     }
 
-    pub fn require_compatible(types: TypeSpace&, raw_pointers: bool) {
-        if !same_type_space(self.types.semantic_store(), types) {
-            @panic("backend layout uses a different type space");
-        }
-        if self.types.raw_pointers() != raw_pointers {
-            @panic("inconsistent backend configuration");
-        }
-    }
-
-    pub fn prepare_cfg(output: AnalysisOutput&, symbols: SymbolSpace&, names: NameInterner&,
+    pub fn prepare_cfg(table: ProcedureTable&, symbols: SymbolSpace&, names: NameInterner&,
         options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
         let types = &self.types;
         finish_analysis_observed(types, trace);
-        let cfg = lower_cfg(symbols, types, names, output, trace)?;
+        let cfg = lower_cfg(symbols, types, names, table, trace)?;
         let accepted = false;
         defer { if !accepted { cfg.drop(); } };
         verify_structure_observed(&cfg, trace)?;

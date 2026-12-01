@@ -1,6 +1,6 @@
 from yianc.analysis.hir.node import HirKind, HirNode;
 from yianc.analysis.hir.pattern import PatternKind, PatternNode;
-from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
+from yianc.analysis.hir.traversal import HirVisitor;
 from yianc.types.model import CallableDefinition;
 from lsp.analysis.compiler import CompilerAnalysis;
 from yianc.types.callable import store_signature;
@@ -660,12 +660,12 @@ impl HirVisitor for SemanticCollector {
 
 // One successful analysis and its output are read once; the result adds links to the source index.
 pub fn build(index: SourceIndex&, analysis: CompilerAnalysis&) -> Result<SemanticIndex, String> {
-    let semantic = SemanticIndex(procedure_count=analysis.output.procedures.len(), reference_count=0u64);
+    let semantic = SemanticIndex(procedure_count=analysis.output.len(), reference_count=0u64);
     enrich_definitions(analysis, index);
     enrich_symbols(analysis, index);
     let collector = SemanticCollector(analysis=analysis, index=index, semantic=&semantic);
-    for procedure in analysis.output.procedures {
-        match walk_expr(analysis.output.hir(), procedure.root, &collector) {
+    for i in 0u64..analysis.output.len() {
+        match analysis.output.walk_body(i, &collector) {
             Ok(_) => {},
             Err(problem) => {
                 problem.drop();

@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.definition.registry import DefinitionKind;
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.session.output import AnalysisOutput, AnalyzedProcedure;
+from yianc.analysis.session.output import drop_procedures, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.analysis.ty.callable import signature, schedule;
 from yianc.analysis.passes.entry import select_entry;
@@ -14,15 +14,7 @@ from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
 from std.core.iter import Iterator, IntoIterator;
 
-pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Result<AnalysisOutput, AnalysisError> {
-    let output = AnalysisOutput.new(ctx.raw_pointers);
-    let accepted = false;
-    defer {
-        if !accepted {
-            output.drop();
-        }
-    };
-
+pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Result<Vec<AnalyzedProcedure>, AnalysisError> {
     trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
     let entry_result = select_entry(ctx);
     match &entry_result {
@@ -37,12 +29,13 @@ pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Resul
     // Constant initializers can visit call expressions before the entry is selected.
     ctx.worklist.clear();
     schedule(ctx, entry)?;
-    drain(ctx, trace, &output, entry)?;
-    accepted = true;
-    Result<AnalysisOutput, AnalysisError>.Ok(output)
+    let procedures = Vec<AnalyzedProcedure>.new();
+    defer drop_procedures(&procedures);
+    drain(ctx, trace, &procedures, entry)?;
+    Result<Vec<AnalyzedProcedure>, AnalysisError>.Ok(procedures.take())
 }
 
-fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&, entry: TypeId) -> Result<(), AnalysisError> {
+fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<AnalyzedProcedure>&, entry: TypeId) -> Result<(), AnalysisError> {
     while true {
         let type_id = match ctx.worklist.next() {
             Some(value) => value,
@@ -62,7 +55,7 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, output: AnalysisOutput&
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
         };
-        output.procedures.push(checked);
+        procedures.push(checked);
 
         ctx.worklist.finish(type_id, false)?;
         finished = true;

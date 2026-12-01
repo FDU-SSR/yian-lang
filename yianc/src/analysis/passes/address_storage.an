@@ -1,5 +1,5 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import AnalyzedProcedure;
 from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Let as HirLet;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
@@ -200,8 +200,8 @@ fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> Result<(),
     Result<(), AnalysisError>.Ok(())
 }
 
-pub fn normalize_address_storage(ctx: ResolutionContext&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
-    for procedure in output.procedures {
+pub fn normalize_address_storage(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&) -> Result<(), AnalysisError> {
+    for procedure in *procedures {
         let collector = AddressUseCollector.new();
         defer collector.drop();
         walk_expr(ctx.hir, procedure.root, &collector)?;

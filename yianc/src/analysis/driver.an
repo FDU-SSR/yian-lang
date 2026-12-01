@@ -6,7 +6,7 @@ from yianc.analysis.definition.worklist import DefinitionWorklist;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.ty.impl_registry import ImplRegistry;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import drop_procedures, ProcedureTable;
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import collect_declarations;
 from yianc.analysis.resolution.imports import resolve_imports;
@@ -41,7 +41,6 @@ pub struct MiddleEndDriver {
     types: TypeSpace&,
     symbols: SymbolSpace&,
     sizes: TypeSizeProvider&,
-    hir: Option<HirStore>,
     raw_pointers: bool,
     pub permissions: Vec<SourcePermissions>,
     definitions: DefinitionRegistry,
@@ -69,16 +68,9 @@ impl MiddleEndDriver {
     static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
         types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&,
         raw_pointers: bool, trace: CompilerTrace&, reporter: DiagnosticReporter&) -> Self {
-        Self(units, source_info, names, types, symbols, sizes, Option<HirStore>.Some(HirStore.new()), raw_pointers,
+        Self(units, source_info, names, types, symbols, sizes, raw_pointers,
             Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
             ImplRegistry.new(), trace, reporter)
-    }
-
-    fn hir_store() -> HirStore& {
-        match &self.hir {
-            Some(value) => value,
-            None => @panic("middle-end HIR store is not available"),
-        }
     }
 
     fn classify_sources() {
@@ -96,7 +88,7 @@ impl MiddleEndDriver {
     }
 
     // The pass sequence is the middle-end contract; the first error terminates it.
-    pub fn run() -> Result<AnalysisOutput, AnalysisError> {
+    pub fn run() -> Result<ProcedureTable, AnalysisError> {
         let trace = self.trace;
         let reporter = self.reporter;
 
@@ -106,8 +98,11 @@ impl MiddleEndDriver {
         start_stage(trace, "analysis.restricted", AnalysisStage.Restricted);
         at_stage(check_restricted(self.units, &self.permissions), "analysis.restricted", AnalysisStage.Restricted, trace)?;
         start_stage(trace, "analysis.context", AnalysisStage.Resolve);
+        let hir = HirStore.new();
+        let transferred = false;
+        defer { if !transferred { hir.drop(); } };
         let context_result = ResolutionContext.new(self.units, self.source_info, self.names, self.types,
-            self.symbols, self.hir_store(), &self.permissions, &self.definitions,
+            self.symbols, &hir, &self.permissions, &self.definitions,
             &self.worklist, &self.impls, self.raw_pointers, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));
         match &context_result {
@@ -115,8 +110,7 @@ impl MiddleEndDriver {
             Err(_) => finish_stage(trace, "analysis.context", false),
         }
         let context = context_result?;
-        let context_live = true;
-        defer { if context_live { context.drop(); } };
+        defer context.drop();
         start_stage(trace, "analysis.collect_declarations", AnalysisStage.Resolve);
         at_stage(collect_declarations(&context), "analysis.collect_declarations", AnalysisStage.Resolve, trace)?;
         start_stage(trace, "analysis.resolve_imports", AnalysisStage.Resolve);
@@ -141,61 +135,29 @@ impl MiddleEndDriver {
             Ok(_) => finish_stage(trace, "analysis.check_procedures", true),
             Err(_) => finish_stage(trace, "analysis.check_procedures", false),
         }
-        let output = match checked {
+        let procedures = match checked {
             Ok(value) => value,
-            Err(problem) => return Result<AnalysisOutput, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
+            Err(problem) => return Result<ProcedureTable, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
         };
-        let accepted_output = false;
         defer {
-            if !accepted_output {
-                output.drop();
+            if !transferred {
+                drop_procedures(&procedures);
             }
         };
         start_stage(trace, "analysis.normalize_address_storage", AnalysisStage.TypeCheck);
-        let normalized = normalize_address_storage(&context, &output);
-        match &normalized {
-            Ok(_) => finish_stage(trace, "analysis.normalize_address_storage", true),
-            Err(_) => finish_stage(trace, "analysis.normalize_address_storage", false),
-        }
-        match normalized {
-            Ok(_) => {},
-            Err(problem) => return Result<AnalysisOutput, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
-        }
+        at_stage(normalize_address_storage(&context, &procedures), "analysis.normalize_address_storage", AnalysisStage.TypeCheck, trace)?;
         start_stage(trace, "analysis.finalize_hir_types", AnalysisStage.TypeCheck);
-        let finalized = finalize_hir_types(&context, &output);
-        match &finalized {
-            Ok(_) => finish_stage(trace, "analysis.finalize_hir_types", true),
-            Err(_) => finish_stage(trace, "analysis.finalize_hir_types", false),
-        }
-        match finalized {
-            Ok(_) => {},
-            Err(problem) => return Result<AnalysisOutput, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
-        }
+        at_stage(finalize_hir_types(&context, &procedures), "analysis.finalize_hir_types", AnalysisStage.TypeCheck, trace)?;
         start_stage(trace, "analysis.check_coverage", AnalysisStage.Coverage);
-        at_stage(check_coverage(&context, &output), "analysis.check_coverage", AnalysisStage.Coverage, trace)?;
+        at_stage(check_coverage(&context, &procedures), "analysis.check_coverage", AnalysisStage.Coverage, trace)?;
 
-        for procedure in output.procedures {
+        for procedure in procedures {
             start_stage(trace, "analysis.check_assignment", AnalysisStage.Assignment);
-            let checked_assignment = check_assignment(&context, procedure);
-            match &checked_assignment {
-                Ok(_) => finish_stage(trace, "analysis.check_assignment", true),
-                Err(_) => finish_stage(trace, "analysis.check_assignment", false),
-            }
-            match checked_assignment {
-                Ok(_) => {},
-                Err(problem) => return Result<AnalysisOutput, AnalysisError>.Err(problem.with_stage(AnalysisStage.Assignment)),
-            }
+            at_stage(check_assignment(&context, procedure), "analysis.check_assignment", AnalysisStage.Assignment, trace)?;
         }
 
-        context.drop();
-        context_live = false;
-        let hir = match self.hir.take() {
-            Some(value) => value,
-            None => @panic("middle-end HIR store is not available"),
-        };
-        output.attach_hir(hir);
-        accepted_output = true;
-        Result<AnalysisOutput, AnalysisError>.Ok(output)
+        transferred = true;
+        Result<ProcedureTable, AnalysisError>.Ok(ProcedureTable.new(procedures, hir))
     }
 }
 
@@ -205,6 +167,5 @@ impl Drop for MiddleEndDriver {
         self.worklist.drop();
         self.definitions.drop();
         self.impls.drop();
-        match self.hir.take() { Some(value) => value.drop(), None => {}, }
     }
 }

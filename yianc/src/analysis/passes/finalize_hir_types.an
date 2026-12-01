@@ -1,5 +1,5 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import AnalyzedProcedure;
 from yianc.analysis.hir.node import HirNode, HirKind;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
@@ -82,8 +82,8 @@ impl HirVisitor for TypeFinalizer {
     }
 }
 
-pub fn finalize_hir_types(ctx: ResolutionContext&, output: AnalysisOutput&) -> Result<(), AnalysisError> {
-    for procedure in output.procedures {
+pub fn finalize_hir_types(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&) -> Result<(), AnalysisError> {
+    for procedure in *procedures {
         for index in 0u64..procedure.parameters.len() {
             finalize_symbol(ctx, procedure.parameters[index]);
         }

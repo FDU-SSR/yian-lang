@@ -1,8 +1,7 @@
 from yianc.config import CompilerConfig, OutputKind;
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import ProcedureTable;
 from yianc.common.names import NameInterner;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.types.space import TypeSpace;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.source_info import SourceInfo;
 from yianc.codegen.session import CodegenSession;
@@ -90,7 +89,7 @@ fn destination(config: CompilerConfig&, units: UnitTable&) -> String {
 // The backend driver owns the CFG and publishes the selected artifact.
 pub struct BackendDriver {
     // The orchestrator owns these inputs for the driver's lifetime.
-    output: AnalysisOutput&,
+    table: ProcedureTable&,
     units: UnitTable&,
     source_info: SourceInfo&,
     names: NameInterner&,
@@ -103,15 +102,11 @@ pub struct BackendDriver {
 }
 
 impl BackendDriver {
-    static pub fn new(output: AnalysisOutput&, units: UnitTable&, source_info: SourceInfo&,
-        names: NameInterner&, symbols: SymbolSpace&, types: TypeSpace&, session: CodegenSession&,
+    static pub fn new(table: ProcedureTable&, units: UnitTable&, source_info: SourceInfo&,
+        names: NameInterner&, symbols: SymbolSpace&, session: CodegenSession&,
         config: CompilerConfig&, trace: Option<CompilerTrace&>) -> Self {
-        session.require_compatible(types, output.raw_pointers);
-        if config.raw_pointers != output.raw_pointers {
-            @panic("inconsistent backend configuration");
-        }
         let pass_options = CfgPassOptions(config.cfg_inline, config.fat_check_elimination);
-        Self(output, units, source_info, names, symbols, session, config, trace,
+        Self(table, units, source_info, names, symbols, session, config, trace,
             Option<CfgModule>.None, pass_options)
     }
 
@@ -123,7 +118,7 @@ impl BackendDriver {
     }
 
     fn lower(trace: Option<CompilerTrace&>) -> Result<CfgModule&, CodegenError> {
-        let cfg = self.session.prepare_cfg(self.output, self.symbols, self.names, self.pass_options, trace)?;
+        let cfg = self.session.prepare_cfg(self.table, self.symbols, self.names, self.pass_options, trace)?;
         self.cfg = Option<CfgModule>.Some(cfg);
         Result<CfgModule&, CodegenError>.Ok(self.cfg())
     }

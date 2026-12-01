@@ -181,7 +181,7 @@ fn check_strict_lifecycle(raw: bool) {
         Err(_) => @panic("strict analysis failed"),
     };
     defer output.drop();
-    assert output.procedures.len() >= 2u64: "strict analysis exports checked procedure roots";
+    assert output.len() >= 2u64: "strict analysis exports checked procedure roots";
     assert reporter.count == 0u64: "a clean strict analysis emits no warnings";
     assert units.len() == 1u64: "the caller keeps its prepared unit alive after analysis";
 }

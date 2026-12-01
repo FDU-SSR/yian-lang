@@ -15,7 +15,7 @@ from std.core.ops import Index;
 
 impl Lowering {
     pub fn pattern_binding(node: HirNode&, binding: PatternLet&) -> Result<ValueId, CodegenError> {
-        let type_id = self.hir.require(binding.value)?.type_id;
+        let type_id = self.table.require_expr(binding.value)?.type_id;
         let value = Option<ValueId>.None;
         let address = Option<ValueId>.None;
         // A by-value pattern tests a snapshot; a reference pattern tests the borrowed place.
@@ -51,7 +51,7 @@ impl Lowering {
     // Tests emit branches directly so payload reads only occur after their tag succeeds.
     fn pattern_test(id: PatternId, value: Option<ValueId>, address: Option<ValueId>, yes: BlockId, no: BlockId)
     -> Result<(), CodegenError> {
-        let pattern = self.hir.require_pattern(id)?;
+        let pattern = self.table.require_pattern(id)?;
         match self.lower_pattern_test(id, value, address, yes, no) {
             Ok(value) => Result<(), CodegenError>.Ok(value),
             Err(problem) => Result<(), CodegenError>.Err(problem.with_location(pattern.span)),
@@ -72,7 +72,7 @@ impl Lowering {
 
     fn lower_pattern_test(id: PatternId, value: Option<ValueId>, address: Option<ValueId>, yes: BlockId, no: BlockId)
     -> Result<(), CodegenError> {
-        let pattern = self.hir.require_pattern(id)?;
+        let pattern = self.table.require_pattern(id)?;
         match &pattern.kind {
             WildcardPattern => self.end(Terminator.Jump(yes)),
             BindPattern(binding) => {
@@ -317,7 +317,7 @@ impl Lowering {
         let index = 0u64;
         for field in *fields {
             index += 1u64;
-            let pattern = self.hir.require_pattern(field[1])?;
+            let pattern = self.table.require_pattern(field[1])?;
             let element = self.emit(span, pattern.type_id, Operation.Extract(aggregate, field[0]))?;
             let pointer = match address {
                 Some(pointer) => {
@@ -342,7 +342,7 @@ impl Lowering {
         let index = 0u64;
         for field in *fields {
             index += 1u64;
-            let pattern = self.hir.require_pattern(field[1])?;
+            let pattern = self.table.require_pattern(field[1])?;
             let element = self.emit(span, pattern.type_id, Operation.EnumFieldAt(address, enum_type, discriminant, field[0]))?;
             let reference = self.types.semantic_store().reference(pattern.type_id);
             let pointer = self.emit(span, reference, Operation.FieldAddress(payload, payload_type, field[0]))?;
@@ -354,7 +354,7 @@ impl Lowering {
     }
 
     pub fn match_value(node: HirNode&, value: Match&) -> Result<ValueId, CodegenError> {
-        let target_type = self.hir.require(value.value)?.type_id;
+        let target_type = self.table.require_expr(value.value)?.type_id;
         let matched = Option<ValueId>.None;
         let address = Option<ValueId>.None;
         if value.is_ref {

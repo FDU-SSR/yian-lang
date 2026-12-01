@@ -1,4 +1,4 @@
-from yianc.analysis.session.output import AnalysisOutput;
+from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.names import NameInterner;
 from yianc.codegen.session import CodegenSession;
@@ -25,7 +25,7 @@ pub struct CompilerAnalysis {
     pub names: NameInterner,
     pub symbols: SymbolSpace,
     pub stdlib: Vec<bool>,
-    pub output: AnalysisOutput,
+    pub output: ProcedureTable,
     warnings: Option<Vec<LspDiagnostic>>,
     types: TypeSpace*,
 }
