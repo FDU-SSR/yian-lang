@@ -191,7 +191,7 @@ impl CodegenSession {
     static pub fn new(store: TypeSpace&, compilation: CompilationSession&) -> Self {
         let trace = &compilation.trace;
         trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
-        let value = match Module.try_new("yian", compilation.config.optimization.number()) {
+        let value = match Module.try_new("yian", compilation.config.opt.level.number()) {
             Ok(value) => value,
             Err(message) => match str.from_slice(message.as_slice()) {
                 Some(detail) => @panic(detail),

@@ -1,5 +1,4 @@
 from std.cli import ArgumentParser, Nargs, ArgMatches, Action;
-from std.core.process import env_var;
 from std.core.path import Path, PathBuf;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.diagnostics.report import report;
@@ -25,6 +24,10 @@ struct CliError {
 impl CliError {
     static fn new(message: String, status: i32, usage: Option<String>) -> Self {
         Self(DiagnosticCode.CommandLine, message, status, usage)
+    }
+
+    static fn command_line(message: str, status: i32) -> Self {
+        Self.new(String.from(message), status, Option<String>.None)
     }
 
     static fn source(message: String) -> Self {
@@ -83,39 +86,164 @@ impl OptimizationLevel {
     }
 }
 
-pub struct LogConfig {
-    pub spec: Vec<LogRule>,
-    pub file: PathBuf,
+pub struct OptConfig {
+    pub level: OptimizationLevel,
+    pub cfg_inline: bool,
+    pub fat_check_elimination: bool,
 }
 
-impl LogConfig {
-    static fn from_options(requested_spec: Option<str>, requested_file: Option<str>) -> Result<Self, CliError> {
-        let file = PathBuf.from(match requested_file {
-            Some(value) => value,
-            None => "build/compile.log",
-        });
-        let config = Self(Vec<LogRule>.new(), file);
-        let text = match requested_spec { Some(value) => value, None => "", };
-        for entry in text.split(",") {
-            let entry = entry.trim();
-            if entry.is_empty() { continue; }
-            match LogRule.from_str(entry) {
-                Ok(rule) => config.spec.push(rule),
-                Err(message) => {
-                    config.drop();
-                    return Result<Self, CliError>.Err(CliError.log_config(message));
-                },
-            }
-        }
-        Result<Self, CliError>.Ok(config)
+impl OptConfig {
+    static fn new() -> Self {
+        Self(OptimizationLevel.O0, true, true)
+    }
+
+    static fn from_matches(arg_matches: ArgMatches&) -> Self {
+        let level = match arg_matches.get_string("optimization") {
+            Ok(Some(text)) => match text {
+                "1" => OptimizationLevel.O1,
+                "2" => OptimizationLevel.O2,
+                "3" => OptimizationLevel.O3,
+                _ => OptimizationLevel.O0,
+            },
+            _ => OptimizationLevel.O0,
+        };
+        let cfg_inline_disabled = *arg_matches.get_bool("no-cfg-inline").unwrap().unwrap();
+        let eliminate_disabled = *arg_matches.get_bool("no-fat-check-elimination").unwrap().unwrap();
+        Self(level, !cfg_inline_disabled, !eliminate_disabled)
     }
 }
 
-impl Drop for LogConfig {
+pub struct InputConfig {
+    // The input files or directories to compile
+    pub paths: Vec<PathBuf>,
+    // The JSON package map with a required root package
+    pub packages: Option<PathBuf>,
+}
+
+impl InputConfig {
+    static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
+        let paths = *arg_matches.get_paths("inputs").unwrap().unwrap();
+        if paths.is_empty() {
+            paths.drop();
+            return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH", EXIT_USAGE_ERROR));
+        }
+
+        let packages = match arg_matches.get_string("packages") {
+            Ok(Some(value)) => Option<PathBuf>.Some(PathBuf.from(value)),
+            _ => Option<PathBuf>.None,
+        };
+        let input = Self(paths, packages);
+        if input.packages.is_none() && input.paths.len() != 1 {
+            input.drop();
+            let message = "standalone compilation requires one .an file; use anx or --packages for multiple files";
+            return Result<Self, CliError>.Err(CliError.command_line(message, EXIT_USAGE_ERROR));
+        }
+        Result<Self, CliError>.Ok(input)
+    }
+}
+
+impl Drop for InputConfig {
     pub fn drop() {
-        for rule in self.spec { rule.drop(); }
-        self.spec.drop();
-        self.file.drop();
+        for path in self.paths { path.drop(); }
+        self.paths.drop();
+        if let Some(path) = &self.packages { path.drop(); }
+    }
+}
+
+pub struct OutputConfig {
+    // The output kind
+    pub kind: OutputKind,
+    // The final path used when publishing an artifact
+    pub path: PathBuf,
+    // The native libraries to link
+    pub link_libraries: Vec<String>,
+    // The native library directories to search
+    pub link_searches: Vec<PathBuf>,
+}
+
+impl OutputConfig {
+    static fn new() -> Self {
+        Self(OutputKind.Exe, OutputKind.Exe.output_path(Option<str>.None), Vec<String>.new(), Vec<PathBuf>.new())
+    }
+
+    static fn from_matches(arg_matches: ArgMatches&, requested_path: Option<str>) -> Self {
+        let kind = match arg_matches.get_string("target") {
+            Ok(Some(text)) => match text {
+                "ll" => OutputKind.Ll,
+                "bc" => OutputKind.Bc,
+                _ => OutputKind.Exe,
+            },
+            _ => OutputKind.Exe,
+        };
+        let libraries = *arg_matches.get_strings("link-lib").unwrap().unwrap();
+        let searches = *arg_matches.get_paths("link-search").unwrap().unwrap();
+        Self(kind, kind.output_path(requested_path), libraries, searches)
+    }
+}
+
+impl Drop for OutputConfig {
+    pub fn drop() {
+        self.path.drop();
+        for library in self.link_libraries { library.drop(); }
+        for directory in self.link_searches { directory.drop(); }
+        self.link_libraries.drop();
+        self.link_searches.drop();
+    }
+}
+
+pub struct DebugConfig {
+    // The directory for intermediate compilation outputs, if explicitly requested
+    pub dump: Option<PathBuf>,
+    // The report directory when compiler profiling is enabled
+    pub profile_output: Option<PathBuf>,
+    // The log file when compiler logging is enabled
+    pub log_file: Option<PathBuf>,
+    // The logging rules
+    pub log_rules: Vec<LogRule>,
+}
+
+impl DebugConfig {
+    static fn new() -> Self {
+        Self(Option<PathBuf>.None, Option<PathBuf>.None, Option<PathBuf>.None, Vec<LogRule>.new())
+    }
+
+    static fn from_matches(arg_matches: ArgMatches&) -> Self {
+        let config = Self.new();
+        if let Ok(Some(path)) = arg_matches.get_string("dump") {
+            config.dump = Option<PathBuf>.Some(PathBuf.from(path));
+        }
+        if let Ok(Some(path)) = arg_matches.get_string("profile-output") {
+            config.profile_output = Option<PathBuf>.Some(PathBuf.from(path));
+        } elif *arg_matches.get_bool("profile").unwrap().unwrap() {
+            config.profile_output = Option<PathBuf>.Some(PathBuf.from("build/profile"));
+        }
+        config
+    }
+
+    fn enable_log(requested_spec: Option<str>, requested_file: Option<str>) -> Result<(), CliError> {
+        if let Some(text) = requested_spec {
+            for entry in text.split(",") {
+                let entry = entry.trim();
+                if entry.is_empty() { continue; }
+                match LogRule.from_str(entry) {
+                    Ok(rule) => self.log_rules.push(rule),
+                    Err(message) => return Result<(), CliError>.Err(CliError.log_config(message)),
+                }
+            }
+        }
+        let file = match requested_file { Some(path) => path, None => "build/compile.log", };
+        self.log_file = Option<PathBuf>.Some(PathBuf.from(file));
+        Result<(), CliError>.Ok(())
+    }
+}
+
+impl Drop for DebugConfig {
+    pub fn drop() {
+        if let Some(path) = &self.dump { path.drop(); }
+        if let Some(path) = &self.profile_output { path.drop(); }
+        if let Some(path) = &self.log_file { path.drop(); }
+        for rule in self.log_rules { rule.drop(); }
+        self.log_rules.drop();
     }
 }
 
@@ -124,80 +252,20 @@ pub struct Config {
     pub check: bool,
     // True if the compiler should compile in raw-pointer mode
     pub raw_mode: bool,
-    // The optimization level for code generation and linking
-    pub optimization: OptimizationLevel,
-    // The input files or directories to compile
-    pub inputs: Vec<PathBuf>,
     // The compiler resource root selected for a CLI invocation
     pub compiler_root: PathBuf,
-    // The JSON package map with a required root package
-    pub packages: Option<PathBuf>,
-    // The output kind used when generating an artifact
-    pub target: OutputKind,
-    // The final path used when publishing an artifact
-    pub output: PathBuf,
-    // The directory for intermediate compilation outputs, if explicitly requested
-    pub dump: Option<PathBuf>,
-    // The report directory when compiler profiling is enabled
-    pub profile_output: Option<PathBuf>,
-    // The configuration when compiler logging is enabled
-    pub log: Option<LogConfig>,
-    pub link_libraries: Vec<String>,
-    pub link_searches: Vec<String>,
-    pub cfg_inline: bool,
-    pub fat_check_elimination: bool,
-}
-
-// Empty and unset select the default; only 0 and 1 are accepted values.
-fn environment_switch(name: str, fallback: bool) -> Result<bool, String> {
-    // Nested Result/Option patterns are avoided so the value branch is unambiguous.
-    match env_var(name) {
-        Ok(option) => match option {
-            Some(value) => {
-                defer value.drop();
-                if value.as_str() == "" { return Result<bool, String>.Ok(fallback); }
-                if value.as_str() == "0" { return Result<bool, String>.Ok(false); }
-                if value.as_str() == "1" { return Result<bool, String>.Ok(true); }
-                let message = String.new();
-                message.push_str(name);
-                message.push_str(" must be 0 or 1");
-                Result<bool, String>.Err(message)
-            },
-            None => Result<bool, String>.Ok(fallback),
-        },
-        Err(problem) => {
-            defer problem.drop();
-            let message = String.new();
-            message.push_str("could not read ");
-            message.push_str(name);
-            message.push_str(": ");
-            message.push_str(problem.msg());
-            Result<bool, String>.Err(message)
-        },
-    }
-}
-
-fn string_values(arg_matches: ArgMatches&, name: str) -> Vec<String> {
-    let result = Vec<String>.new();
-    match arg_matches.get_many(name) {
-        Ok(Some(values)) => {
-            for value in values {
-                match value { Text(text) => result.push(String.from(text.as_str())), _ => {}, }
-            }
-        },
-        _ => {},
-    }
-    result
+    pub input: InputConfig,
+    pub output: OutputConfig,
+    pub debug: DebugConfig,
+    pub opt: OptConfig,
 }
 
 impl Config {
     // Analysis-only callers supply their own sources and do not use compiler resources.
     static pub fn analysis(raw_mode: bool) -> Self {
-        Self(true, raw_mode, OptimizationLevel.O0, Vec<PathBuf>.new(), PathBuf.new(),
-            Option<PathBuf>.None, OutputKind.Exe, OutputKind.Exe.output_path(Option<str>.None),
-            Option<PathBuf>.None, Option<PathBuf>.None, Option<LogConfig>.None,
-            Vec<String>.new(), Vec<String>.new(),
-            true, true)
+        Self(check=true, raw_mode=raw_mode, compiler_root=PathBuf.new(),
+            input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+            output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
     }
 
     pub fn standard_library_root() -> Result<PathBuf, InputError> {
@@ -231,119 +299,61 @@ impl Config {
 
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let check = *arg_matches.get_bool("check").unwrap().unwrap();
-
-        let raw_inputs = string_values(arg_matches, "inputs");
-        let inputs = Vec<PathBuf>.new();
-        for input in raw_inputs {
-            inputs.push(PathBuf.from(input.as_str()));
-            input.drop();
-        }
-        raw_inputs.drop();
-        if inputs.is_empty() {
-            inputs.drop();
-            return Result<Self, CliError>.Err(CliError.new(String.from("the following arguments are required: PATH"), EXIT_USAGE_ERROR, Option<String>.None));
-        }
-
-        let packages = match arg_matches.get_string("packages") {
-            Ok(Some(value)) => Option<PathBuf>.Some(PathBuf.from(value)),
-            _ => Option<PathBuf>.None,
-        };
-        if packages.is_none() && inputs.len() != 1u64 {
-            for input in inputs { input.drop(); }
-            inputs.drop();
-            return Result<Self, CliError>.Err(CliError.new(String.from("standalone compilation requires one .an file; use anx or --packages for multiple files"), EXIT_USAGE_ERROR, Option<String>.None));
-        }
+        let input = InputConfig.from_matches(arg_matches)?;
         let raw = *arg_matches.get_bool("raw-pointers").unwrap().unwrap();
-        let target = match arg_matches.get_string("target") {
-            Ok(Some(text)) => match text {
-                "ll" => OutputKind.Ll,
-                "bc" => OutputKind.Bc,
-                _ => OutputKind.Exe,
-            },
-            _ => OutputKind.Exe,
-        };
         let requested_output = match arg_matches.get_string("output") {
             Ok(value) => value,
             Err(_) => Option<str>.None,
         };
-        let output = target.output_path(requested_output);
-        let optimization = match arg_matches.get_string("optimization") {
-            Ok(Some(text)) => match text {
-                "1" => OptimizationLevel.O1,
-                "2" => OptimizationLevel.O2,
-                "3" => OptimizationLevel.O3,
-                _ => OptimizationLevel.O0,
-            },
-            _ => OptimizationLevel.O0,
-        };
-        let dump = match arg_matches.get_string("dump") {
-            Ok(Some(value)) => Option<PathBuf>.Some(PathBuf.from(value)),
-            _ => Option<PathBuf>.None,
-        };
-        let profile_output = match arg_matches.get_string("profile-output") {
-            Ok(Some(directory)) => Option<PathBuf>.Some(PathBuf.from(directory)),
-            _ => if *arg_matches.get_bool("profile").unwrap().unwrap() {
-                Option<PathBuf>.Some(PathBuf.from("build/profile"))
-            } else {
-                Option<PathBuf>.None
-            },
-        };
-        let link_libraries = string_values(arg_matches, "link-lib");
-        let link_searches = string_values(arg_matches, "link-search");
-        let cfg_inline_disabled = *arg_matches.get_bool("no-cfg-inline").unwrap().unwrap();
-        let eliminate_disabled = *arg_matches.get_bool("no-fat-check-elimination").unwrap().unwrap();
-        let config = Self(check, raw, optimization, inputs, PathBuf.new(), packages, target, output,
-            dump, profile_output, Option<LogConfig>.None, link_libraries, link_searches,
-            true, true);
+        let config = Self(check=check, raw_mode=raw, compiler_root=PathBuf.new(), input=input,
+            output=OutputConfig.from_matches(arg_matches, requested_output),
+            debug=DebugConfig.from_matches(arg_matches), opt=OptConfig.from_matches(arg_matches));
         let transferred = false;
         defer { if !transferred { config.drop(); } };
-        for library in config.link_libraries {
+        for library in config.output.link_libraries {
             let valid = !library.is_empty() && !library.as_str().starts_with("-");
             for current in library.as_str().chars() {
                 if !is_alphanumeric(current) && !"_+.-".contains_char(current) { valid = false; }
             }
             if !valid {
-                return Result<Self, CliError>.Err(CliError.new(String.from("invalid --link-lib name"), EXIT_FAILURE, Option<String>.None));
+                return Result<Self, CliError>.Err(CliError.command_line("invalid --link-lib name", EXIT_FAILURE));
             }
         }
-        config.cfg_inline = match environment_switch("YIAN_CFG_INLINE", true) {
-            Ok(value) => value && !cfg_inline_disabled,
-            Err(message) => return Result<Self, CliError>.Err(CliError.new(message, EXIT_USAGE_ERROR, Option<String>.None)),
-        };
-        config.fat_check_elimination = match environment_switch("YIAN_FAT_CHECK_ELIMINATION", true) {
-            Ok(value) => value && !eliminate_disabled,
-            Err(message) => return Result<Self, CliError>.Err(CliError.new(message, EXIT_USAGE_ERROR, Option<String>.None)),
-        };
-
         let log_enabled = *arg_matches.get_bool("log").unwrap().unwrap();
         let requested_log_spec = *arg_matches.get_string("log-spec").unwrap();
         let requested_log_file = *arg_matches.get_string("log-file").unwrap();
         if !log_enabled && requested_log_spec.is_some() {
-            return Result<Self, CliError>.Err(CliError.new(String.from("--log-spec requires --log"), EXIT_FAILURE, Option<String>.None));
+            return Result<Self, CliError>.Err(CliError.command_line("--log-spec requires --log", EXIT_FAILURE));
         }
         if !log_enabled && requested_log_file.is_some() {
-            return Result<Self, CliError>.Err(CliError.new(String.from("--log-file requires --log"), EXIT_FAILURE, Option<String>.None));
+            return Result<Self, CliError>.Err(CliError.command_line("--log-file requires --log", EXIT_FAILURE));
         }
-        match &config.profile_output {
+        match &config.debug.profile_output {
             Some(value) => {
-                if value.as_str() == "" { return Result<Self, CliError>.Err(CliError.new(String.from("--profile-output DIR cannot be empty"), EXIT_FAILURE, Option<String>.None)); }
+                if value.as_str() == "" {
+                    return Result<Self, CliError>.Err(CliError.command_line("--profile-output DIR cannot be empty", EXIT_FAILURE));
+                }
             },
             None => {},
         }
-        match &config.dump {
+        match &config.debug.dump {
             Some(value) => {
-                if value.as_str() == "" { return Result<Self, CliError>.Err(CliError.new(String.from("--dump DIR cannot be empty"), EXIT_FAILURE, Option<String>.None)); }
+                if value.as_str() == "" {
+                    return Result<Self, CliError>.Err(CliError.command_line("--dump DIR cannot be empty", EXIT_FAILURE));
+                }
             },
             None => {},
         }
-        if check && requested_output.is_some() { return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept --output"), EXIT_FAILURE, Option<String>.None)); }
-        if check && (!config.link_libraries.is_empty() || !config.link_searches.is_empty()) {
-            return Result<Self, CliError>.Err(CliError.new(String.from("--check does not accept native link options"), EXIT_FAILURE, Option<String>.None));
+        if check && requested_output.is_some() {
+            return Result<Self, CliError>.Err(CliError.command_line("--check does not accept --output", EXIT_FAILURE));
+        }
+        if check && (!config.output.link_libraries.is_empty() || !config.output.link_searches.is_empty()) {
+            return Result<Self, CliError>.Err(CliError.command_line("--check does not accept native link options", EXIT_FAILURE));
         }
 
         config.select_compiler_root(arg_matches)?;
         if log_enabled {
-            config.log = Option<LogConfig>.Some(LogConfig.from_options(requested_log_spec, requested_log_file)?);
+            config.debug.enable_log(requested_log_spec, requested_log_file)?;
         }
         transferred = true;
         Result<Self, CliError>.Ok(config)
@@ -352,28 +362,10 @@ impl Config {
 
 impl Drop for Config {
     pub fn drop() {
-        let index = 0u64;
-
-        while index < self.inputs.len() {
-            self.inputs[index].drop();
-            index += 1u64;
-        }
-
-        self.inputs.drop();
         self.compiler_root.drop();
-
-        match &self.packages {
-            Some(value) => value.drop(),
-            None => {},
-        }
+        self.input.drop();
         self.output.drop();
-        match &self.dump { Some(value) => value.drop(), None => {}, }
-        match &self.log { Some(value) => value.drop(), None => {}, }
-        match &self.profile_output { Some(value) => value.drop(), None => {}, }
-        for value in self.link_libraries { value.drop(); }
-        for value in self.link_searches { value.drop(); }
-        self.link_libraries.drop();
-        self.link_searches.drop();
+        self.debug.drop();
     }
 }
 

@@ -63,7 +63,7 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
-    if let Some(directory) = &config.dump {
+    if let Some(directory) = &config.debug.dump {
         if let Err(problem) = dump_tokens(&units, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
         if let Err(problem) = dump_ast(&units, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
     }
@@ -87,7 +87,7 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
-    if let Some(directory) = &config.dump {
+    if let Some(directory) = &config.debug.dump {
         if let Err(problem) = hir_dump(&procedures, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
     }
     session.trace.finish("semantic_analysis");
@@ -102,7 +102,7 @@ fn main() {
     // Run the backend
     let backend = BackendDriver.new(&procedures, &symbols, &codegen, &session);
     backend.run();
-    if let Some(directory) = &config.dump {
+    if let Some(directory) = &config.debug.dump {
         if let Err(problem) = cfg_dump(backend.cfg(), directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
         let ir = backend.snapshot();
         defer ir.drop();

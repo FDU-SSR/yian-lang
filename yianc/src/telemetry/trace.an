@@ -20,8 +20,8 @@ fn exit_with_error(error: LogConfigError) -> ! {
 impl CompilerTrace {
     static pub fn disabled() -> Self { Self(Option<CompilerLog>.None, Option<CompilerTiming>.None) }
     static pub fn new(config: Config&) -> Self {
-        let log = match &config.log {
-            Some(options) => match CompilerLog.new(options.spec.as_slice(), options.file.as_str()) {
+        let log = match &config.debug.log_file {
+            Some(file) => match CompilerLog.new(config.debug.log_rules.as_slice(), file.as_str()) {
                 Ok(value) => Option<CompilerLog>.Some(value),
                 Err(problem) => exit_with_error(problem),
             },

@@ -217,8 +217,6 @@ yianc --no-fat-check-elimination main.an
 yianc --no-cfg-inline --no-fat-check-elimination main.an
 ```
 
-对应环境变量为 `YIAN_CFG_INLINE` 与 `YIAN_FAT_CHECK_ELIMINATION`：未设置或为空时使用默认值（开启），`0` 关闭，`1` 开启；其他非空值作为用法错误退出 2。命令行禁用优先于环境变量。
-
 关闭优化不关闭安全激活：检查插入、逻辑子帧和表示选择仍然执行，程序语义不变。`--raw-pointers` 下不插入胖指针生命周期检查或帧锁，原有裸指针边界与范围检查保留。`--check` 接受这两个开关，但不运行后端 pass。
 
 ### 2.12 格式化源码 — `yian-fmt`

@@ -3,6 +3,8 @@ from std.core.vec import Vec;
 from std.core.option import Option;
 from std.core.result import Result;
 from std.core.drop import Drop;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.path import PathBuf;
 
 pub enum ValueType { Text, Bool, I64, U64, F64 }
 pub enum Action { Store, StoreTrue, StoreFalse, Append, Count }
@@ -142,6 +144,46 @@ impl ArgMatches {
             None => Result<Option<ArgValue[]>, QueryError>.Ok(Option<ArgValue[]>.None),
             Some(value) => match value { List(values) => Result<Option<ArgValue[]>, QueryError>.Ok(Option<ArgValue[]>.Some(values.as_slice())), _ => Result<Option<ArgValue[]>, QueryError>.Err(QueryError.WrongShape) },
         }
+    }
+
+    // Return independently owned copies of the text values in their original order.
+    pub fn get_strings(name: str) -> Result<Option<Vec<String>>, QueryError> {
+        let values = match self.get_many(name)? {
+            Some(values) => values,
+            None => return Result<Option<Vec<String>>, QueryError>.Ok(Option<Vec<String>>.None),
+        };
+        let strings = Vec<String>.with_capacity(values.len());
+        for value in values {
+            match value {
+                Text(text) => strings.push(String.from(text.as_str())),
+                _ => {
+                    for text in strings { text.drop(); }
+                    strings.drop();
+                    return Result<Option<Vec<String>>, QueryError>.Err(QueryError.WrongType);
+                },
+            }
+        }
+        Result<Option<Vec<String>>, QueryError>.Ok(Option<Vec<String>>.Some(strings))
+    }
+
+    // Return independently owned paths in the original argument order.
+    pub fn get_paths(name: str) -> Result<Option<Vec<PathBuf>>, QueryError> {
+        let values = match self.get_many(name)? {
+            Some(values) => values,
+            None => return Result<Option<Vec<PathBuf>>, QueryError>.Ok(Option<Vec<PathBuf>>.None),
+        };
+        let paths = Vec<PathBuf>.with_capacity(values.len());
+        for value in values {
+            match value {
+                Text(text) => paths.push(PathBuf.from(text.as_str())),
+                _ => {
+                    for path in paths { path.drop(); }
+                    paths.drop();
+                    return Result<Option<Vec<PathBuf>>, QueryError>.Err(QueryError.WrongType);
+                },
+            }
+        }
+        Result<Option<Vec<PathBuf>>, QueryError>.Ok(Option<Vec<PathBuf>>.Some(paths))
     }
 }
 impl Drop for ArgMatches {

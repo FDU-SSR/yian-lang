@@ -37,7 +37,8 @@ impl BackendDriver {
     static pub fn new(table: ProcedureTable&,
         symbols: SymbolSpace&, session: CodegenSession&,
         compilation: CompilationSession&) -> Self {
-        let pass_options = CfgPassOptions(compilation.config.cfg_inline, compilation.config.fat_check_elimination);
+        let opt = compilation.config.opt;
+        let pass_options = CfgPassOptions(opt.cfg_inline, opt.fat_check_elimination);
         Self(table, symbols, session, compilation,
             Option<CfgModule>.None, pass_options)
     }
@@ -71,7 +72,7 @@ impl BackendDriver {
 
     pub fn run() {
         let config = self.compilation.config;
-        let target = config.target;
+        let target = config.output.kind;
         let trace = Option<CompilerTrace&>.Some(&self.compilation.trace);
         match trace { Some(value) => value.start_pass("cfg_pipeline", "cfg", "HIR to CFG", ProfileKind.Stage), None => {}, };
         match self.lower(trace) {
@@ -92,7 +93,7 @@ impl BackendDriver {
         let bytes = self.emit(target, trace);
         match trace { Some(observer) => observer.finish("llvm_pipeline"), None => {}, }
         defer bytes.drop();
-        let path = &config.output;
+        let path = &config.output.path;
         match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool), None => {}, };
         let parent = match path.as_path().parent() { Some(value) => if value.as_str() == "" { "." } else { value.as_str() }, None => ".", };
         match create_dir_all(parent) {
@@ -157,8 +158,8 @@ impl BackendDriver {
             };
             match trace { Some(observer) => observer.finish("native.prepare"), None => {}, }
             defer driver.drop();
-            match driver.link_observed(object.as_str(), temporary.as_str(), config.optimization.number(),
-                &config.link_libraries, &config.link_searches, trace) {
+            match driver.link_observed(object.as_str(), temporary.as_str(), config.opt.level.number(),
+                config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(), trace) {
                 Ok(artifact) => artifact.drop(),
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("native_pipeline"), None => {}, }

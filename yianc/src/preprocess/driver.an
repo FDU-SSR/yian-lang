@@ -61,7 +61,7 @@ impl Preprocessor {
     fn load_packages() -> PackageMap {
         let config = self.config;
         let trace = self.trace;
-        match &config.packages {
+        match &config.input.packages {
             Some(path) => {
                 start_profile(trace, "input.package_map");
                 match PackageMap.load(path.as_str()) {
@@ -73,7 +73,7 @@ impl Preprocessor {
                 }
             },
             None => {
-                let path = config.inputs[0].as_str();
+                let path = config.input.paths[0].as_str();
                 let info = match metadata(path) {
                     Ok(value) => value,
                     Err(problem) => {
@@ -179,7 +179,7 @@ impl Preprocessor {
                 },
                 Err(error) => Result<Vec<PathBuf>, SourceCollectionError>.Err(error),
             },
-            None => collect_source_paths(&config.inputs),
+            None => collect_source_paths(&config.input.paths),
         };
         finish_profile(trace, "input.collect_sources", match &paths_result { Ok(_) => true, Err(_) => false });
         let paths = match paths_result {

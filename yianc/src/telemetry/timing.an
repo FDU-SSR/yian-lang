@@ -25,16 +25,16 @@ fn target_name(target: OutputKind) -> str {
 
 impl CompilerTiming {
     static pub fn from_config(config: Config&) -> Option<Self> {
-        let report_path = match &config.profile_output {
+        let report_path = match &config.debug.profile_output {
             Some(directory) => directory.as_path().join("profile.json"),
             None => return Option<Self>.None,
         };
         let target = if config.check {
             String.from("check")
         } else {
-            String.from(target_name(config.target))
+            String.from(target_name(config.output.kind))
         };
-        Option<Self>.Some(Self(ProfileRecorder.new(), report_path, target, config.optimization, config.raw_mode))
+        Option<Self>.Some(Self(ProfileRecorder.new(), report_path, target, config.opt.level, config.raw_mode))
     }
 
     pub fn begin(pass_id: str, kind: ProfileKind) { self.recorder.begin(pass_id, kind); }
