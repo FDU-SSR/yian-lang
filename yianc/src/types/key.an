@@ -71,7 +71,7 @@ pub enum TypeKey {
 }
 
 impl PartialEq<TypeKey> for TypeKey {
-    pub fn eq(other: TypeKey&) -> bool {
+    fn eq(other: TypeKey&) -> bool {
         let pair = (self, other);
 
         match pair {
@@ -105,7 +105,7 @@ impl PartialEq<TypeKey> for TypeKey {
 }
 
 impl Hash<Murmur3Hasher> for TypeKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         match self {
             Void => {
                 0u32.hash(hasher);
@@ -209,7 +209,7 @@ impl Hash<Murmur3Hasher> for TypeKey {
 }
 
 impl Drop for TypeKey {
-    pub fn drop() {
+    fn drop() {
         match self {
             Tuple(elements) => {
                 elements.drop();

@@ -7,7 +7,7 @@ pub struct OpenDocument {
 }
 
 impl Drop for OpenDocument {
-    pub fn drop() {
+    fn drop() {
         self.uri.drop();
         self.text.drop();
     }
@@ -73,7 +73,7 @@ impl Documents {
 }
 
 impl Drop for Documents {
-    pub fn drop() {
+    fn drop() {
         for entry in self.entries { entry.drop(); }
         self.entries.drop();
     }

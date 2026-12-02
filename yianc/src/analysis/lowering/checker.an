@@ -21,8 +21,8 @@ pub struct ExprChecker {
     pub unit: UnitId,
     pub scope: ScopeId,
     pub ffi_allowed: bool,
-    loops: Vec<LoopContext>,
-    defer_loop_base: Option<u64>,
+    pub loops: Vec<LoopContext>,
+    pub defer_loop_base: Option<u64>,
     pub parameter_binding: bool,
 }
 
@@ -50,13 +50,13 @@ impl LoopContext {
 }
 
 impl Drop for LoopContext {
-    pub fn drop() {
+    fn drop() {
         self.breaks.drop();
     }
 }
 
 impl Drop for ExprChecker {
-    pub fn drop() {
+    fn drop() {
         for loop_context in self.loops {
             loop_context.drop();
         }
@@ -70,7 +70,7 @@ impl ExprChecker {
         Self(ctx, unit, scope, false, Vec<LoopContext>.new(), Option<u64>.None, false)
     }
 
-    fn at_defer_loop_base() -> bool {
+    pub fn at_defer_loop_base() -> bool {
         match self.defer_loop_base {
             Some(base) => base == self.loops.len(),
             None => false,
@@ -86,19 +86,19 @@ impl ExprChecker {
     }
 
     // The nearest callable scope supplies the result context; module/const scopes have none.
-    fn required_return_type(span: Span) -> Result<TypeId, AnalysisError> {
+    pub fn required_return_type(span: Span) -> Result<TypeId, AnalysisError> {
         match self.ctx.symbols.return_type(self.scope)? {
             Some(value) => Result<TypeId, AnalysisError>.Ok(value),
             None => Result<TypeId, AnalysisError>.Err(self.error(span, "return is only allowed inside a callable")),
         }
     }
 
-    fn error(span: Span, message: str) -> AnalysisError {
+    pub fn error(span: Span, message: str) -> AnalysisError {
         self.ctx.error(self.unit, span, DiagnosticCode.Type, message)
     }
 
     // Failed constraints and unresolved parameters use distinct diagnostic categories.
-    fn inference_error(span: Span, expected: TypeId, actual: TypeId) -> AnalysisError {
+    pub fn inference_error(span: Span, expected: TypeId, actual: TypeId) -> AnalysisError {
         let wanted = type_text(self.ctx, expected);
         defer wanted.drop();
         let observed = type_text(self.ctx, actual);
@@ -130,7 +130,7 @@ impl ExprChecker {
         self.ctx.error(self.unit, span, DiagnosticCode.Inference, message.as_str())
     }
 
-    fn unbound_arguments(span: Span, type_id: TypeId) -> AnalysisError {
+    pub fn unbound_arguments(span: Span, type_id: TypeId) -> AnalysisError {
         let name = type_text(self.ctx, type_id);
         defer name.drop();
         let message = String.from("cannot infer generic type '");

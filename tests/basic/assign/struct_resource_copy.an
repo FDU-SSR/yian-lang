@@ -5,7 +5,7 @@ struct StructResourceData {
 }
 
 impl Clone for StructResourceData {
-    pub fn clone() -> Self { StructResourceData(self.value) }
+    fn clone() -> Self { StructResourceData(self.value) }
 }
 
 struct StructResourceValue {
@@ -24,7 +24,7 @@ struct NestedResourceInner {
 }
 
 impl Clone for NestedResourceInner {
-    pub fn clone() -> Self { NestedResourceInner(self.data) }
+    fn clone() -> Self { NestedResourceInner(self.data) }
 }
 
 struct NestedResourceOuter {
@@ -43,7 +43,7 @@ struct EnumResourceData {
 }
 
 impl Clone for EnumResourceData {
-    pub fn clone() -> Self { EnumResourceData(self.value) }
+    fn clone() -> Self { EnumResourceData(self.value) }
 }
 
 enum EnumResourceValue {

@@ -35,7 +35,7 @@ impl Diagnostic {
 }
 
 impl Drop for Diagnostic {
-    pub fn drop() {
+    fn drop() {
         self.code.drop();
         self.message.drop();
         match self.path.take() { Some(value) => value.drop(), None => {}, }

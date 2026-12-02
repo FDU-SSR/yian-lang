@@ -25,7 +25,7 @@ pub struct CacheIdentity {
 }
 
 impl Drop for CacheIdentity {
-    pub fn drop() {
+    fn drop() {
         self.executable.drop();
         self.target_triple.drop();
         self.data_layout.drop();
@@ -48,7 +48,7 @@ fn version_text(major: u32, minor: u32, patch: u32) -> String {
 }
 
 pub fn gather_identity(raw_pointers: bool) -> Result<CacheIdentity, String> {
-    let executable = match read("/proc/self/exe") {
+    let executable = match read(Path.new("/proc/self/exe")) {
         Ok(value) => value,
         Err(error) => { error.drop(); return Result<CacheIdentity, String>.Err(String.from("could not read the server executable")); },
     };
@@ -487,7 +487,7 @@ fn build_specs(root: Object&, documents: Vec<SourceDocument>&) -> Option<Vec<Que
 // so the caller falls back to strict analysis.
 pub fn load(path: str, identity: CacheIdentity&, config_sha256: str,
     documents: Vec<SourceDocument>&) -> Option<QuerySnapshot> {
-    let text = match read_to_string(path) { Ok(value) => value, Err(problem) => { problem.drop(); return Option<QuerySnapshot>.None; } };
+    let text = match read_to_string(Path.new(path)) { Ok(value) => value, Err(problem) => { problem.drop(); return Option<QuerySnapshot>.None; } };
     defer text.drop();
     let parsed = match parse(text.as_str()) { Ok(value) => value, Err(_) => return Option<QuerySnapshot>.None };
     defer parsed.drop();
@@ -540,7 +540,7 @@ pub fn publish(path: str, identity: CacheIdentity&, config_sha256: str,
     query: QuerySnapshot&) -> Result<bool, String> {
     let cursor = 0u64;
     while cursor < overlays.len() {
-        let disk = match read_to_string(overlays[cursor].path.as_str()) {
+        let disk = match read_to_string(Path.new(overlays[cursor].path.as_str())) {
             Ok(value) => value,
             Err(error) => {
                 error.drop();
@@ -563,11 +563,11 @@ pub fn publish(path: str, identity: CacheIdentity&, config_sha256: str,
         Some(value) => value,
         None => return Result<bool, String>.Err(String.from("analysis cache path has no parent")),
     };
-    match create_dir_all(parent.as_str()) {
+    match create_dir_all(parent) {
         Ok(_) => {},
         Err(error) => { error.drop(); return Result<bool, String>.Err(String.from("could not create the analysis cache directory")); },
     }
-    match write_atomic(path, encoded.as_str().as_slice()) {
+    match write_atomic(Path.new(path), encoded.as_str().as_slice()) {
         Ok(_) => Result<bool, String>.Ok(val=true),
         Err(error) => {
             error.drop();

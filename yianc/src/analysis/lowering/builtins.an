@@ -33,7 +33,7 @@ fn arity(kind: BuiltinKind) -> (u64, u64) {
 }
 
 impl ExprChecker {
-    fn c_element(span: Span, type_id: TypeId, incomplete: bool) -> Result<(), AnalysisError> {
+    pub fn c_element(span: Span, type_id: TypeId, incomplete: bool) -> Result<(), AnalysisError> {
         let legal = match self.ctx.types.require(type_id)? {
             Integer(_, _) => true,
             CScalar(_) => true,
@@ -272,7 +272,7 @@ impl ExprChecker {
     }
 
     // Desugar normalizes print arguments to templates; append/write already require templates.
-    fn format_builtin(span: Span, kind: BuiltinKind, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
+    pub fn format_builtin(span: Span, kind: BuiltinKind, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
         for argument in *args {
             if argument.data.name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(argument.span, "formatting arguments cannot be named"));

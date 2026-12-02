@@ -5,7 +5,7 @@ from std.core.ops import Index;
 pub struct Comment { pub text: str, pub own_line: bool, pub blank_before: bool }
 pub struct Gap { pub comments: Vec<Comment>, pub broken: bool, pub blank_before: bool }
 
-impl Drop for Gap { pub fn drop() { self.comments.drop(); } }
+impl Drop for Gap { fn drop() { self.comments.drop(); } }
 
 pub fn gap(piece: str, start_column: u64) -> Gap {
     let comments = Vec<Comment>.new();

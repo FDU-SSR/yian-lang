@@ -157,7 +157,7 @@ impl MiddleEndDriver {
 }
 
 impl Drop for MiddleEndDriver {
-    pub fn drop() {
+    fn drop() {
         self.permissions.drop();
         self.worklist.drop();
         self.definitions.drop();

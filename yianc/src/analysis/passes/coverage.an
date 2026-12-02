@@ -25,7 +25,7 @@ struct Row {
 }
 
 impl Drop for Row {
-    pub fn drop() {
+    fn drop() {
         self.cells.drop();
     }
 }
@@ -58,7 +58,7 @@ struct Constructor {
 }
 
 impl Drop for Constructor {
-    pub fn drop() {
+    fn drop() {
         self.fields.drop();
     }
 }
@@ -1020,7 +1020,7 @@ fn equal_constant(left: ConstValue&, right: ConstValue&) -> bool {
 }
 
 impl HirVisitor for CoverageChecker {
-    pub fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
             Match(value) => {
                 let guarded = false;

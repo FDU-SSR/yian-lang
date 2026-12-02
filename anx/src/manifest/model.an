@@ -12,7 +12,7 @@ impl DependencySpec {
 }
 
 impl Drop for DependencySpec {
-    pub fn drop() { self.key.drop(); self.path.drop(); }
+    fn drop() { self.key.drop(); self.path.drop(); }
 }
 
 pub struct NativeLLVM { major: u64, components: Vec<String>, sources: Vec<PathBuf> }
@@ -45,7 +45,7 @@ impl NativeLLVM {
 }
 
 impl Drop for NativeLLVM {
-    pub fn drop() {
+    fn drop() {
         let index = 0u64;
         while index < self.components.len() { self.components[index].drop(); index += 1u64; }
         self.components.drop();
@@ -80,7 +80,7 @@ impl NativeC {
 }
 
 impl Drop for NativeC {
-    pub fn drop() {
+    fn drop() {
         let index = 0u64;
         while index < self.sources.len() { self.sources[index].drop(); index += 1u64; }
         self.sources.drop();
@@ -133,7 +133,7 @@ impl Manifest {
 }
 
 impl Drop for Manifest {
-    pub fn drop() {
+    fn drop() {
         self.name.drop();
         match self.entry.take() { Some(value) => value.drop(), None => {}, }
         self.version.drop();
@@ -164,7 +164,7 @@ impl ManifestReport {
 }
 
 impl Drop for ManifestReport {
-    pub fn drop() {
+    fn drop() {
         match self.manifest.take() { Some(value) => value.drop(), None => {}, }
         release_diagnostics(&self.diagnostics);
     }

@@ -1,5 +1,6 @@
 from std.core.fs import read, read_to_string, write, write_string, append, metadata, symlink_metadata;
 from std.core.fs import create_dir, create_dir_all, remove_file, remove_dir, rename, try_exists, canonicalize, current_dir, Directory;
+from std.core.path import Path;
 from std.core.io import File, OpenMode, OpenOptions, SeekFrom, IoError, IoErrorKind;
 
 fn error_kind<T>(result: Result<T, IoError>, kind: IoErrorKind) {
@@ -10,9 +11,9 @@ fn error_kind<T>(result: Result<T, IoError>, kind: IoErrorKind) {
 }
 fn main() {
     let root = "/tmp/yian-io-infrastructure";
-    create_dir_all(root).unwrap();
+    create_dir_all(Path.new(root)).unwrap();
     let path = "/tmp/yian-io-infrastructure/data";
-    write_string(path, "abcdef").unwrap();
+    write_string(Path.new(path), "abcdef").unwrap();
     let file = *File.open(path, OpenMode.ReadWrite).unwrap(); defer file.drop();
     assert file.metadata().unwrap().len() == 6u64: "file metadata";
     assert *file.seek(SeekFrom.Start(offset=2u64)).unwrap() == 2u64: "seek start";
@@ -33,34 +34,34 @@ fn main() {
     error_kind(invalid.open(path), IoErrorKind.InvalidInput);
     let contradictory = OpenOptions.new(); contradictory.append(true); contradictory.truncate(true);
     error_kind(contradictory.open(path), IoErrorKind.InvalidInput);
-    append(path, "de".as_slice()).unwrap();
-    let text = *read_to_string(path).unwrap(); defer text.drop();
+    append(Path.new(path), "de".as_slice()).unwrap();
+    let text = *read_to_string(Path.new(path)).unwrap(); defer text.drop();
     assert text.as_str() == "abcde": "truncate then append";
     let binary: u8[4] = [0u8, 255u8, 128u8, 10u8];
-    write(path, binary.as_slice()).unwrap();
-    let bytes = *read(path).unwrap(); defer bytes.drop();
+    write(Path.new(path), binary.as_slice()).unwrap();
+    let bytes = *read(Path.new(path)).unwrap(); defer bytes.drop();
     assert bytes.as_slice() == binary.as_slice(): "binary round trip";
-    error_kind(read_to_string(path), IoErrorKind.InvalidData);
+    error_kind(read_to_string(Path.new(path)), IoErrorKind.InvalidData);
     error_kind(File.open("bad\0path", OpenMode.Read), IoErrorKind.InvalidInput);
-    error_kind(metadata("bad\0path"), IoErrorKind.InvalidInput);
-    error_kind(metadata("/tmp/yian-io-infrastructure/data/child"), IoErrorKind.NotADirectory);
-    error_kind(create_dir_all(path), IoErrorKind.AlreadyExists);
-    error_kind(remove_dir(root), IoErrorKind.DirectoryNotEmpty);
+    error_kind(metadata(Path.new("bad\0path")), IoErrorKind.InvalidInput);
+    error_kind(metadata(Path.new("/tmp/yian-io-infrastructure/data/child")), IoErrorKind.NotADirectory);
+    error_kind(create_dir_all(Path.new(path)), IoErrorKind.AlreadyExists);
+    error_kind(remove_dir(Path.new(root)), IoErrorKind.DirectoryNotEmpty);
     let missing = "/tmp/yian-io-infrastructure/missing";
-    assert !*try_exists(missing).unwrap(): "missing path";
-    error_kind(metadata(missing), IoErrorKind.NotFound);
+    assert !*try_exists(Path.new(missing)).unwrap(): "missing path";
+    error_kind(metadata(Path.new(missing)), IoErrorKind.NotFound);
     let a = "/tmp/yian-io-infrastructure/a";
     let b = "/tmp/yian-io-infrastructure/b";
-    write_string(a, "a").unwrap(); write_string(b, "b").unwrap();
-    rename(a, b).unwrap();
-    assert !*try_exists(a).unwrap(): "rename removes source";
-    let replacement = *read_to_string(b).unwrap(); defer replacement.drop();
+    write_string(Path.new(a), "a").unwrap(); write_string(Path.new(b), "b").unwrap();
+    rename(Path.new(a), Path.new(b)).unwrap();
+    assert !*try_exists(Path.new(a)).unwrap(): "rename removes source";
+    let replacement = *read_to_string(Path.new(b)).unwrap(); defer replacement.drop();
     assert replacement.as_str() == "a": "rename replaces destination";
-    create_dir_all("/tmp/yian-io-infrastructure/nested/deep").unwrap();
-    create_dir_all("/tmp/yian-io-infrastructure/nested/deep").unwrap();
-    assert metadata("/tmp/yian-io-infrastructure/nested/deep").unwrap().is_dir(): "recursive directories";
-    assert symlink_metadata(path).unwrap().is_file(): "ordinary file type";
-    let directory = *Directory.open(root).unwrap();
+    create_dir_all(Path.new("/tmp/yian-io-infrastructure/nested/deep")).unwrap();
+    create_dir_all(Path.new("/tmp/yian-io-infrastructure/nested/deep")).unwrap();
+    assert metadata(Path.new("/tmp/yian-io-infrastructure/nested/deep")).unwrap().is_dir(): "recursive directories";
+    assert symlink_metadata(Path.new(path)).unwrap().is_file(): "ordinary file type";
+    let directory = *Directory.open(Path.new(root)).unwrap();
     let entry = *directory.next().unwrap().unwrap();
     let saved = entry.name();
     loop {
@@ -75,10 +76,10 @@ fn main() {
     entry.drop();
     let cwd = *current_dir().unwrap(); defer cwd.drop();
     assert cwd.as_path().is_absolute(): "current directory";
-    let canonical = *canonicalize("/tmp/yian-io-infrastructure/nested/../data").unwrap(); defer canonical.drop();
+    let canonical = *canonicalize(Path.new("/tmp/yian-io-infrastructure/nested/../data")).unwrap(); defer canonical.drop();
     assert canonical.as_str() == path: "canonical path";
-    remove_file(path).unwrap(); remove_file(b).unwrap();
-    remove_dir("/tmp/yian-io-infrastructure/nested/deep").unwrap();
-    remove_dir("/tmp/yian-io-infrastructure/nested").unwrap();
-    remove_dir(root).unwrap();
+    remove_file(Path.new(path)).unwrap(); remove_file(Path.new(b)).unwrap();
+    remove_dir(Path.new("/tmp/yian-io-infrastructure/nested/deep")).unwrap();
+    remove_dir(Path.new("/tmp/yian-io-infrastructure/nested")).unwrap();
+    remove_dir(Path.new(root)).unwrap();
 }

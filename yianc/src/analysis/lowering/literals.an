@@ -19,7 +19,7 @@ from yianc.analysis.ty.validation import contains_ffi;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
-    fn integer_literal(span: Span, magnitude: u64, negative: bool, suffix: IntSuffix) -> Result<HirId, AnalysisError> {
+    pub fn integer_literal(span: Span, magnitude: u64, negative: bool, suffix: IntSuffix) -> Result<HirId, AnalysisError> {
         let type_id = match &suffix {
             Unsuffixed => TypeId(INT_LITERAL_TYPE_ID),
             I8 => self.ctx.types.primitive(TypeData.Integer(8, true))?,
@@ -51,7 +51,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.IntLiteral(integer)))
     }
 
-    fn literal(span: Span, literal: Literal&) -> Result<HirId, AnalysisError> {
+    pub fn literal(span: Span, literal: Literal&) -> Result<HirId, AnalysisError> {
         let result = match literal {
             Integer(value) => return self.integer_literal(span, value.data.value, value.data.negative, value.data.suffix),
             Float(value) => {
@@ -86,7 +86,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(result)
     }
 
-    fn type_item_node(span: Span, type_id: TypeId) -> Result<HirId, AnalysisError> {
+    pub fn type_item_node(span: Span, type_id: TypeId) -> Result<HirId, AnalysisError> {
         match self.ctx.types.require(type_id)? {
             Nominal(definition, _) => match self.ctx.types.definition(*definition).unwrap().header().kind {
                 Function | Method => {
@@ -103,7 +103,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Ty))
     }
 
-    fn identifier(span: Span, name: str, synthetic: bool) -> Result<HirId, AnalysisError> {
+    pub fn identifier(span: Span, name: str, synthetic: bool) -> Result<HirId, AnalysisError> {
         if name == "c_int" || name == "c_uint" || name == "c_size" || name == "c_char" {
             if !self.ffi_allowed {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "extern C function calls require an ffi fn"));

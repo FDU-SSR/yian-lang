@@ -7,7 +7,7 @@ from yianc.frontend.desugar.build import identifier, name_expr, method_call, arg
 
 struct ExpressionLowerer { arena: AstArena&, names: NameInterner& }
 impl AstRewriter for ExpressionLowerer {
-    pub fn rewrite_expr(node: Expr&) -> Expr& {
+    fn rewrite_expr(node: Expr&) -> Expr& {
         rewrite_expr_children(node, self);
 
         match &node.data {

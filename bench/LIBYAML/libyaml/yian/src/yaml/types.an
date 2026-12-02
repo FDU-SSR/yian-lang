@@ -317,7 +317,7 @@ pub fn token_rank(kind: TokenKind) -> u8 {
 }
 
 impl PartialEq<TokenKind> for TokenKind {
-    pub fn eq(rhs: TokenKind&) -> bool {
+    fn eq(rhs: TokenKind&) -> bool {
         token_rank(*self) == token_rank(*rhs)
     }
 }
@@ -338,7 +338,7 @@ pub fn event_rank(kind: EventKind) -> u8 {
 }
 
 impl PartialEq<EventKind> for EventKind {
-    pub fn eq(rhs: EventKind&) -> bool {
+    fn eq(rhs: EventKind&) -> bool {
         event_rank(*self) == event_rank(*rhs)
     }
 }

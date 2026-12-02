@@ -9,11 +9,11 @@ from json.parse import parse;
 
 struct Visitor { types: u64 }
 impl AstVisitor for Visitor {
-    pub fn enter_type_syntax(node: TypeSyntax&) -> bool { self.types += 1; true }
+    fn enter_type_syntax(node: TypeSyntax&) -> bool { self.types += 1; true }
 }
 struct Rewriter { replacement: TypeSyntax&, types: u64 }
 impl AstRewriter for Rewriter {
-    pub fn rewrite_type_syntax(node: TypeSyntax&) -> TypeSyntax& { self.types += 1; self.replacement }
+    fn rewrite_type_syntax(node: TypeSyntax&) -> TypeSyntax& { self.types += 1; self.replacement }
 }
 fn main() {
     let names = NameInterner.new();

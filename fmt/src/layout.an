@@ -226,7 +226,7 @@ impl Layout {
 }
 
 impl Drop for Layout {
-    pub fn drop() { self.source.drop(); self.flags.drop(); self.blocks.drop(); self.output.drop(); }
+    fn drop() { self.source.drop(); self.flags.drop(); self.blocks.drop(); self.output.drop(); }
 }
 
 fn clean_comment(text: str) -> String {

@@ -60,7 +60,7 @@ pub struct AggregateDefinition {
 }
 
 impl Drop for AggregateDefinition {
-    pub fn drop() {
+    fn drop() {
         self.fields.drop();
         self.methods.drop();
     }
@@ -72,7 +72,7 @@ pub struct EnumDefinition {
 }
 
 impl Drop for EnumDefinition {
-    pub fn drop() {
+    fn drop() {
         self.variants.drop();
         self.methods.drop();
     }
@@ -93,7 +93,7 @@ pub struct CallableDefinition {
 }
 
 impl Drop for CallableDefinition {
-    pub fn drop() {
+    fn drop() {
         self.parameters.drop();
     }
 }
@@ -129,7 +129,7 @@ impl DefinitionBody {
 }
 
 impl Drop for DefinitionBody {
-    pub fn drop() {
+    fn drop() {
         match self {
             Struct(value) => value.drop(),
             Enum(value) => value.drop(),
@@ -211,7 +211,7 @@ impl TypeDefinition {
 }
 
 impl Drop for TypeDefinition {
-    pub fn drop() {
+    fn drop() {
         match &self.status {
             Declared => {},
             Complete(body) => body.drop()
@@ -291,7 +291,7 @@ pub enum TypeData {
 }
 
 impl Drop for TypeData {
-    pub fn drop() {
+    fn drop() {
         match self {
             Tuple(elements) => elements.drop(),
             FunctionPointer(parameters, _) => parameters.drop(),

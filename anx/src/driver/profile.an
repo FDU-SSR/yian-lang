@@ -17,7 +17,7 @@ struct AnxTiming {
     pub failed_calls: u64,
     pub incomplete: bool,
 }
-impl Drop for AnxTiming { pub fn drop() { self.pass_id.drop(); } }
+impl Drop for AnxTiming { fn drop() { self.pass_id.drop(); } }
 
 struct ActiveSpan { token: u64, timing: u64, started_ns: i64, child_ns: u64, measured: bool }
 
@@ -32,7 +32,7 @@ struct CompilerTiming {
     pub incomplete: bool,
 }
 impl Drop for CompilerTiming {
-    pub fn drop() { self.pass_id.drop(); self.kind.drop(); }
+    fn drop() { self.pass_id.drop(); self.kind.drop(); }
 }
 
 struct Invocation {
@@ -49,7 +49,7 @@ struct Invocation {
     pub timings: Vec<CompilerTiming>,
 }
 impl Drop for Invocation {
-    pub fn drop() {
+    fn drop() {
         match &self.test_path { Some(value) => value.drop(), None => {}, }
         self.pointer_mode.drop();
         self.target.drop();
@@ -71,10 +71,10 @@ struct PassTotal {
     pub self_ns: u64,
     pub failed_calls: u64,
 }
-impl Drop for PassTotal { pub fn drop() { self.pass_id.drop(); self.pointer_mode.drop(); } }
+impl Drop for PassTotal { fn drop() { self.pass_id.drop(); self.pointer_mode.drop(); } }
 
 pub struct InvocationHandle { pub ordinal: u64, pub profile_path: String }
-impl Drop for InvocationHandle { pub fn drop() { self.profile_path.drop(); } }
+impl Drop for InvocationHandle { fn drop() { self.profile_path.drop(); } }
 
 // This recorder is owned by one anx command. Compiler processes write one JSON file
 // per invocation; the parent only parses that file after the process exits.
@@ -291,7 +291,7 @@ impl BuildProfile {
 
     pub fn set_project_root(root: str) {
         if !self.project_root.is_empty() { return; }
-        let canonical = match canonicalize(root) {
+        let canonical = match canonicalize(Path.new(root)) {
             Ok(value) => value,
             Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
         };
@@ -307,7 +307,7 @@ impl BuildProfile {
             Path.new(self.project_root.as_str()).join(self.profile_root.as_str())
         };
         defer base.drop();
-        match create_dir_all(base.as_str()) {
+        match create_dir_all(base.as_path()) {
             Ok(_) => {},
             Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
         }
@@ -320,7 +320,7 @@ impl BuildProfile {
         directory.drop();
         let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
         defer compiler_dir.drop();
-        match create_dir_all(compiler_dir.as_str()) {
+        match create_dir_all(compiler_dir.as_path()) {
             Ok(_) => self.compiler_dir_ready = true,
             Err(problem) => { self.warning(problem.msg()); problem.drop(); },
         }
@@ -467,7 +467,7 @@ impl BuildProfile {
             path.drop();
             return Option<i64>.None;
         }
-        let text = match read_to_string(path.as_str()) {
+        let text = match read_to_string(Path.new(path.as_str())) {
             Ok(value) => value,
             Err(problem) => {
                 self.invocations[index].report_status = String.from("missing");
@@ -780,7 +780,7 @@ impl BuildProfile {
         defer summary.drop();
         let text_path = Path.new(self.run_dir.as_str()).join("summary.txt");
         defer text_path.drop();
-        match write_atomic(text_path.as_str(), summary.as_slice()) {
+        match write_atomic(text_path.as_path(), summary.as_slice()) {
             Ok(_) => {},
             Err(problem) => { self.warning(problem.msg()); problem.drop(); },
         }
@@ -791,7 +791,7 @@ impl BuildProfile {
         defer json.drop();
         let json_path = Path.new(self.run_dir.as_str()).join("profile.json");
         defer json_path.drop();
-        match write_atomic(json_path.as_str(), json.as_slice()) {
+        match write_atomic(json_path.as_path(), json.as_slice()) {
             Ok(_) => {},
             Err(problem) => { self.warning(problem.msg()); problem.drop(); },
         }
@@ -799,7 +799,7 @@ impl BuildProfile {
 }
 
 impl Drop for BuildProfile {
-    pub fn drop() {
+    fn drop() {
         self.command.drop();
         self.target.drop();
         self.pointer_mode.drop();

@@ -20,13 +20,13 @@ pub struct ThunkKey {
 }
 
 impl PartialEq<ThunkKey> for ThunkKey {
-    pub fn eq(other: ThunkKey&) -> bool {
+    fn eq(other: ThunkKey&) -> bool {
         self.implementation == other.implementation && self.object == other.object
     }
 }
 
 impl Hash<Murmur3Hasher> for ThunkKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.implementation.hash(hasher);
         self.object.hash(hasher);
     }

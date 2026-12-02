@@ -205,7 +205,7 @@ impl FrameDecoder {
     }
 }
 
-impl Drop for FrameDecoder { pub fn drop() { self.bytes.drop(); } }
+impl Drop for FrameDecoder { fn drop() { self.bytes.drop(); } }
 
 // A flat queue preserves partial-write offsets without allocating one object per frame.
 pub struct WriteQueue { bytes: Vec<u8>, offset: u64, limit: u64 }
@@ -270,4 +270,4 @@ impl WriteQueue {
     }
 }
 
-impl Drop for WriteQueue { pub fn drop() { self.bytes.drop(); } }
+impl Drop for WriteQueue { fn drop() { self.bytes.drop(); } }

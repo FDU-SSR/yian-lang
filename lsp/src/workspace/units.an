@@ -1,4 +1,5 @@
 from std.core.fs import resolve;
+from std.core.path import Path;
 from lsp_protocol.uri import uri_to_path;
 
 fn release_strings(values: Vec<String>&) {
@@ -7,7 +8,7 @@ fn release_strings(values: Vec<String>&) {
 }
 
 fn normalize(path: str) -> String {
-    match resolve(path) {
+    match resolve(Path.new(path)) {
         Ok(value) => {
             let normalized = String.from(value.as_str());
             value.drop();
@@ -202,7 +203,7 @@ impl WorkspaceUnits {
 }
 
 impl Drop for WorkspaceUnits {
-    pub fn drop() {
+    fn drop() {
         release_strings(&self.primary_files);
         release_strings(&self.primary_roots);
         release_strings(&self.primary_manifests);
@@ -218,7 +219,7 @@ struct UnitRevision {
 }
 
 impl Drop for UnitRevision {
-    pub fn drop() {
+    fn drop() {
         self.key.drop();
     }
 }
@@ -347,7 +348,7 @@ impl UnitRevisions {
 }
 
 impl Drop for UnitRevisions {
-    pub fn drop() {
+    fn drop() {
         for entry in self.entries { entry.drop(); }
         self.entries.drop();
     }

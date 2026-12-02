@@ -51,7 +51,7 @@ impl Package {
 }
 
 impl Drop for Package {
-    pub fn drop() {
+    fn drop() {
         self.name.drop();
         self.version.drop();
         self.root.drop();
@@ -82,7 +82,7 @@ impl SourceFile {
 }
 
 impl Drop for SourceFile {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         self.package.drop();
         let index = 0u64;
@@ -179,7 +179,7 @@ impl LoadReport {
 }
 
 impl Drop for LoadReport {
-    pub fn drop() {
+    fn drop() {
         match self.project.take() { Some(value) => value.drop(), None => {}, }
         release_diagnostics(&self.diagnostics);
     }
@@ -201,7 +201,7 @@ fn drop_names(names: Vec<String>&) {
 }
 
 impl Drop for Project {
-    pub fn drop() {
+    fn drop() {
         self.root_package.drop();
         let index = 0u64;
         while index < self.packages.len() { self.packages[index].drop(); index += 1u64; }

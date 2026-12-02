@@ -11,7 +11,7 @@ from yianc.analysis.ty.method_lookup import lookup_method_args;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
-    fn source_type(span: Span, source: TypeSource&, args: Vec<HirId>&) -> Result<TypeId, AnalysisError> {
+    pub fn source_type(span: Span, source: TypeSource&, args: Vec<HirId>&) -> Result<TypeId, AnalysisError> {
         match source {
             Syntax(value) => self.local_type(*value),
             ArgumentType(index) => {

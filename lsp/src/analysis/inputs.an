@@ -7,7 +7,7 @@ pub struct SourceDocument {
 }
 
 impl Drop for SourceDocument {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         self.text.drop();
     }
@@ -19,7 +19,7 @@ struct InputFileIdentity {
 }
 
 impl Drop for InputFileIdentity {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         self.content_sha256.drop();
     }
@@ -74,7 +74,7 @@ impl InputIdentity {
 }
 
 impl Drop for InputIdentity {
-    pub fn drop() {
+    fn drop() {
         self.configuration.drop();
         for file in self.files { file.drop(); }
         self.files.drop();

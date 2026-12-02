@@ -13,7 +13,7 @@ pub fn dump_path(directory: str, name: str) -> Result<PathBuf, OutputError> {
     if directory.as_slice().len() == 0u64 {
         return Result<PathBuf, OutputError>.Err(output_error(directory, "dump directory is empty"));
     }
-    match create_dir_all(directory) {
+    match create_dir_all(Path.new(directory)) {
         Ok(_) => {},
         Err(problem) => { defer problem.drop(); return Result<PathBuf, OutputError>.Err(output_error(directory, problem.msg())); },
     }

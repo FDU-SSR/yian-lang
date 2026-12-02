@@ -33,7 +33,7 @@ pub struct TargetIdentity {
 }
 
 impl Drop for TargetIdentity {
-    pub fn drop() {
+    fn drop() {
         self.target_triple.drop();
         self.data_layout.drop();
     }
@@ -263,13 +263,13 @@ impl CodegenSession {
 }
 
 impl TypeSizeProvider for CodegenSession {
-    pub fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+    fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
         self.types.size_of(type_id)
     }
 }
 
 impl Drop for CodegenSession {
-    pub fn drop() {
+    fn drop() {
         self.types.drop();
         self.module.close();
         del self.module;

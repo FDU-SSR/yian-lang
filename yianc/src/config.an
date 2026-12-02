@@ -40,13 +40,13 @@ impl CliError {
 }
 
 impl UserDiagnostic for CliError {
-    pub fn message() -> String { String.from(self.message.as_str()) }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
-    pub fn code() -> DiagnosticCode { self.code }
+    fn message() -> String { String.from(self.message.as_str()) }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
+    fn code() -> DiagnosticCode { self.code }
 }
 
 impl Drop for CliError {
-    pub fn drop() {
+    fn drop() {
         self.message.drop();
         if let Some(value) = &self.usage { value.drop(); }
     }
@@ -93,7 +93,7 @@ pub struct OptConfig {
 }
 
 impl OptConfig {
-    static fn new() -> Self {
+    static pub fn new() -> Self {
         Self(OptimizationLevel.O0, true, true)
     }
 
@@ -143,7 +143,7 @@ impl InputConfig {
 }
 
 impl Drop for InputConfig {
-    pub fn drop() {
+    fn drop() {
         for path in self.paths { path.drop(); }
         self.paths.drop();
         if let Some(path) = &self.packages { path.drop(); }
@@ -162,7 +162,7 @@ pub struct OutputConfig {
 }
 
 impl OutputConfig {
-    static fn new() -> Self {
+    static pub fn new() -> Self {
         Self(OutputKind.Exe, OutputKind.Exe.output_path(Option<str>.None), Vec<String>.new(), Vec<PathBuf>.new())
     }
 
@@ -182,7 +182,7 @@ impl OutputConfig {
 }
 
 impl Drop for OutputConfig {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         for library in self.link_libraries { library.drop(); }
         for directory in self.link_searches { directory.drop(); }
@@ -203,7 +203,7 @@ pub struct DebugConfig {
 }
 
 impl DebugConfig {
-    static fn new() -> Self {
+    static pub fn new() -> Self {
         Self(Option<PathBuf>.None, Option<PathBuf>.None, Option<PathBuf>.None, Vec<LogRule>.new())
     }
 
@@ -238,7 +238,7 @@ impl DebugConfig {
 }
 
 impl Drop for DebugConfig {
-    pub fn drop() {
+    fn drop() {
         if let Some(path) = &self.dump { path.drop(); }
         if let Some(path) = &self.profile_output { path.drop(); }
         if let Some(path) = &self.log_file { path.drop(); }
@@ -261,13 +261,6 @@ pub struct Config {
 }
 
 impl Config {
-    // Analysis-only callers supply their own sources and do not use compiler resources.
-    static pub fn analysis(raw_mode: bool) -> Self {
-        Self(check=true, raw_mode=raw_mode, compiler_root=PathBuf.new(),
-            input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
-            output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
-    }
-
     pub fn standard_library_root() -> Result<PathBuf, InputError> {
         let root = normalize_path(self.compiler_root.as_str())?;
         defer root.drop();
@@ -361,7 +354,7 @@ impl Config {
 }
 
 impl Drop for Config {
-    pub fn drop() {
+    fn drop() {
         self.compiler_root.drop();
         self.input.drop();
         self.output.drop();

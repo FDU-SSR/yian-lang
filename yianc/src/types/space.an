@@ -331,7 +331,7 @@ impl TypeSpace {
 }
 
 impl Drop for TypeSpace {
-    pub fn drop() {
+    fn drop() {
         for entry in self.index.entries() {
             entry[0].drop();
         }

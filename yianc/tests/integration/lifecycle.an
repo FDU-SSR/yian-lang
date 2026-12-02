@@ -15,7 +15,7 @@ from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import Config;
+from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -25,16 +25,16 @@ from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.provenance import SourceTrust;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.model import PackageMap;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 
 struct DiagnosticCounter { count: u64 }
 impl DiagnosticReporter for DiagnosticCounter {
-    pub fn report(diagnostic: UserDiagnostic&) { self.count += 1; }
+    fn report(diagnostic: UserDiagnostic&) { self.count += 1; }
 }
 
 struct Counter { owned_names: u64 }
 impl AstVisitor for Counter {
-    pub fn enter_identifier(node: Identifier&) -> bool {
+    fn enter_identifier(node: Identifier&) -> bool {
         if node.data.name.as_str() == "owned" { self.owned_names += 1; }
         true
     }
@@ -127,7 +127,7 @@ fn unfinished_parser() {
 }
 
 fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
-    let canonical = match resolve(path) {
+    let canonical = match resolve(Path.new(path)) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
@@ -144,6 +144,13 @@ fn trust() -> SourceTrust {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("could not create source trust"); },
     }
+}
+
+// Analysis fixtures supply their own sources and never use compiler resources.
+fn analysis_config(raw: bool) -> Config {
+    Config(check=true, raw_mode=raw, compiler_root=PathBuf.new(),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
 fn strict_lifecycle_units(compilation: CompilationSession&) -> UnitTable {
@@ -167,7 +174,7 @@ fn check_strict_lifecycle(raw: bool) {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/yian-native-strict-lifecycle.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = Config.analysis(raw);
+    let config = analysis_config(raw);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -205,7 +212,7 @@ fn strict_analysis_reports_first_error() {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/yian-native-strict-error.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = Config.analysis(false);
+    let config = analysis_config(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -242,16 +249,17 @@ fn strict_analysis_reports_first_error() {
 fn unit_table_contract() {
     let names = NameInterner.new();
     defer names.drop();
-    let first_path = match resolve("/tmp/yian-native-unit-table-first.an") {
+    let first_path = match resolve(Path.new("/tmp/yian-native-unit-table-first.an")) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
-    let second_path = match resolve("/tmp/yian-native-unit-table-second.an") {
+    defer first_path.drop();
+    let second_path = match resolve(Path.new("/tmp/yian-native-unit-table-second.an")) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(first_path, String.from("fn first() {}\n"), &names));
+    files.push(SourceFile.new(PathBuf.from(first_path.as_str()), String.from("fn first() {}\n"), &names));
     files.push(SourceFile.new(second_path, String.from("fn second() {}\n"), &names));
     let sources = match SourceTable.from_files(files) {
         Ok(value) => value,
@@ -263,7 +271,7 @@ fn unit_table_contract() {
     let packages = PackageMap.standalone(PathBuf.from(first_path.as_str()), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = Config.analysis(false);
+    let config = analysis_config(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();

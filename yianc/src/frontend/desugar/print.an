@@ -5,7 +5,7 @@ from yianc.frontend.ast.traversal import AstRewriter, rewrite_expr_children;
 struct PrintArgumentLowerer { arena: AstArena& }
 
 impl AstRewriter for PrintArgumentLowerer {
-    pub fn rewrite_expr(node: Expr&) -> Expr& {
+    fn rewrite_expr(node: Expr&) -> Expr& {
         rewrite_expr_children(node, self);
 
         match &node.data {

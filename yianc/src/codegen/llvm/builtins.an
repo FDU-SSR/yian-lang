@@ -9,7 +9,7 @@ from llvm.ir import IrValue, IrType, IntCompare, BinaryOp, CastOp;
 from std.core.ops import Index;
 
 impl FunctionLowering {
-    fn external_call(name: str, result: IrType, parameters: IrType[], arguments: IrValue[]) -> Result<IrValue, CodegenError> {
+    pub fn external_call(name: str, result: IrType, parameters: IrType[], arguments: IrValue[]) -> Result<IrValue, CodegenError> {
         let signature = self.owner.module.function_type(result, parameters);
         let function = self.owner.runtime_function(name, signature)?;
         Result<IrValue, CodegenError>.Ok(self.builder.call(signature, function.value(), arguments, ""))

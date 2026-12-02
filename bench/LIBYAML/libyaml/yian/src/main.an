@@ -17,6 +17,7 @@ from libyaml.yaml.types import CollectionStyle, Encoding, ErrorKind, Event, Even
     VersionDirective, event_delete, limits_new, token_delete;
 from std.core.env import args, exit;
 from std.core.fs import read;
+from std.core.path import Path;
 from std.core.io import IoError, Read, Stderr, Stdout, Write;
 from std.core.vec import Vec;
 
@@ -655,7 +656,7 @@ struct FileChunk {
 }
 
 impl Read for FileChunk {
-    pub fn read(target: u8[]) -> Result<u64, IoError> {
+    fn read(target: u8[]) -> Result<u64, IoError> {
         if self.fail_after >= 0i64 && self.position >= u64(self.fail_after) {
             return Result<u64, IoError>.Err(msg=IoError.other("injected read failure"));
         }
@@ -949,7 +950,7 @@ fn run_inspect(argv: Vec<String>&) -> i32 {
             return 2i32;
         },
     }
-    let bytes = match read(selected) {
+    let bytes = match read(Path.new(selected)) {
         Ok(value) => value,
         Err(error) => {
             error.drop();
@@ -975,7 +976,7 @@ fn run_inspect(argv: Vec<String>&) -> i32 {
 // ---------------------------------------------------------------------------
 
 fn run_file_checksum(path: str) -> i32 {
-    let text = match read(path) {
+    let text = match read(Path.new(path)) {
         Ok(value) => value,
         Err(error) => {
             error.drop();
@@ -1093,7 +1094,7 @@ fn run_corpus_args(argv: Vec<String>&) -> i32 {
     let loaded: u64 = 0u64;
     let index: u64 = 0u64;
     while index < path_count {
-        match read(argv[2u64 + index].as_str()) {
+        match read(Path.new(argv[2u64 + index].as_str())) {
             Ok(data) => {
                 files.push(data);
                 loaded += 1u64;

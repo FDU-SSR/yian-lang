@@ -31,11 +31,11 @@ impl CompilationSession {
 }
 
 impl Drop for CompilationSession {
-    pub fn drop() { self.trace.drop(); }
+    fn drop() { self.trace.drop(); }
 }
 
 impl DiagnosticReporter for CompilationSession {
-    pub fn report(diagnostic: UserDiagnostic&) {
+    fn report(diagnostic: UserDiagnostic&) {
         self.reporter.report(diagnostic);
     }
 }

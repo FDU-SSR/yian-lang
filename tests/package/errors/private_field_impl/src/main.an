@@ -1,0 +1,10 @@
+from private_field_impl.a import Foreign;
+
+impl Foreign {
+    pub fn raw() -> i32 { self.value }
+}
+
+fn main() {
+    let foreign = Foreign.make(1);
+    @print(f"{foreign.raw()}\n");
+}

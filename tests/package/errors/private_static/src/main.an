@@ -1,0 +1,6 @@
+from private_static.a import Counter;
+
+fn main() {
+    let counter = Counter.hidden_new(1);
+    @print(f"{counter.count}\n");
+}

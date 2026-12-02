@@ -9,6 +9,7 @@ from json.write import Writer;
 from std.core.convert import From;
 from std.core.fmt import ToString;
 from std.core.fs import write;
+from std.core.path import Path;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
@@ -262,7 +263,7 @@ pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), OutputError> {
 pub fn ir_dump(bytes: Vec<u8>&, directory: str) -> Result<(), OutputError> {
     let path = dump_path(directory, "ir.ll")?;
     defer path.drop();
-    match write(path.as_str(), bytes.as_slice()) {
+    match write(path.as_path(), bytes.as_slice()) {
         Ok(_) => Result<(), OutputError>.Ok(()),
         Err(problem) => {
             let message = String.from(problem.msg());

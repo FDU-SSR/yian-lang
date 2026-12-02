@@ -59,7 +59,7 @@ pub struct ProcessOutput {
 }
 
 impl Drop for ProcessOutput {
-    pub fn drop() {
+    fn drop() {
         self.stdout.drop();
         self.stderr.drop();
     }
@@ -281,7 +281,7 @@ impl Command {
 }
 
 impl Drop for Command {
-    pub fn drop() {
+    fn drop() {
         self.program.drop();
         for argument in self.arguments { argument.drop(); }
         self.arguments.drop();
@@ -344,7 +344,7 @@ impl PipeWriter {
 }
 
 impl Read for PipeReader {
-    pub ffi fn read(buffer: u8[]) -> Result<u64, IoError> {
+    ffi fn read(buffer: u8[]) -> Result<u64, IoError> {
         let (data, length) = @ffi_parts(buffer);
         let count = yian_child_read(self.owner, self.stream, data, length);
         if count < 0 { return Result<u64, IoError>.Err(IoError.from_os_error(i32(-count), "read child pipe")); }
@@ -353,14 +353,14 @@ impl Read for PipeReader {
 }
 
 impl Write for PipeWriter {
-    pub ffi fn write(data: u8[]) -> Result<u64, IoError> {
+    ffi fn write(data: u8[]) -> Result<u64, IoError> {
         let (bytes, length) = @ffi_parts(data);
         let count = yian_child_write(self.owner, self.stream, bytes, length);
         if count < 0 { return Result<u64, IoError>.Err(IoError.from_os_error(i32(-count), "write child pipe")); }
         Result<u64, IoError>.Ok(u64(count))
     }
 
-    pub fn flush() -> Result<(), IoError> { Result<(), IoError>.Ok(()) }
+    fn flush() -> Result<(), IoError> { Result<(), IoError>.Ok(()) }
 }
 
 pub struct Child {
@@ -492,7 +492,7 @@ impl Child {
 }
 
 impl Drop for Child {
-    pub ffi fn drop() {
+    ffi fn drop() {
         if self.native == @ffi_null<NativeChild>() { return; }
         yian_child_drop(self.native);
         self.native = @ffi_null<NativeChild>();

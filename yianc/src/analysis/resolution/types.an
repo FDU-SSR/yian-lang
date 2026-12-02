@@ -196,7 +196,7 @@ pub fn resolve_const(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, expr
 }
 
 struct ConstInteger { value: ConstValue, type_id: TypeId }
-impl Drop for ConstInteger { pub fn drop() { self.value.drop(); } }
+impl Drop for ConstInteger { fn drop() { self.value.drop(); } }
 
 // Arithmetic subtrees keep untyped values arbitrary precision; only the final argument enters a type key.
 fn resolve_arithmetic(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, expr: ConstExpr&) -> Result<TypeId, AnalysisError> {

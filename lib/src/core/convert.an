@@ -8,7 +8,7 @@ pub trait Into<Dst> {
 }
 
 impl<T> From<T> for T {
-    pub static fn from(value: T) -> Self {
+    static fn from(value: T) -> Self {
         value
     }
 }

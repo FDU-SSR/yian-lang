@@ -3,7 +3,7 @@ from std.core.ops import Index;
 
 struct Reader { data: u8[], position: u64, chunk: u64, fail_at: u64, failed: bool }
 impl Read for Reader {
-    pub fn read(buffer: u8[]) -> Result<u64, IoError> {
+    fn read(buffer: u8[]) -> Result<u64, IoError> {
         if buffer.len() == 0u64 { return Result<u64, IoError>.Ok(val=0u64); }
         if self.position == self.fail_at && !self.failed {
             self.failed = true;
@@ -20,7 +20,7 @@ impl Read for Reader {
 }
 struct Writer { output: Vec<u8>, zero: bool, failed: bool, fail_at: u64, flush_error: bool }
 impl Write for Writer {
-    pub fn write(data: u8[]) -> Result<u64, IoError> {
+    fn write(data: u8[]) -> Result<u64, IoError> {
         if self.zero { return Result<u64, IoError>.Ok(val=0u64); }
         if self.output.len() == self.fail_at && !self.failed {
             self.failed = true;
@@ -30,7 +30,7 @@ impl Write for Writer {
         self.output.extend_from_slice(data[0u64..count]);
         Result<u64, IoError>.Ok(val=count)
     }
-    pub fn flush() -> Result<(), IoError> {
+    fn flush() -> Result<(), IoError> {
         if self.flush_error {
             self.flush_error = false;
             return Result<(), IoError>.Err(msg=IoError.other("flush failure"));

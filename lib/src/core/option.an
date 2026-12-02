@@ -77,7 +77,7 @@ impl<T> Option<T> {
 }
 
 impl<T> Clone for Option<T> {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         match self {
             None => Option<T>.None,
             Some(val) => Option<T>.Some((*val).clone()),

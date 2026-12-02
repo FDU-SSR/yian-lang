@@ -44,8 +44,8 @@ fn main() {
         let right_str: str = line[(idx + 1u64)..line.len()].trim()
 
         // Parse numeric text through the u64.from() conversion method.
-        let left_num: u64 = u64.from(&left_str);
-        let right_num: u64 = u64.from(&right_str);
+        let left_num: u64 = u64.from(left_str);
+        let right_num: u64 = u64.from(right_str);
 
         let result: u64;
         match operator {

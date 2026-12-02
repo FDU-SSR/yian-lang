@@ -61,7 +61,7 @@ impl NameInterner {
 }
 
 impl Drop for NameInterner {
-    pub fn drop() {
+    fn drop() {
         self.index.drop();
 
         for name in self.names {

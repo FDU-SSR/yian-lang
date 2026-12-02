@@ -213,4 +213,4 @@ impl Poller {
     }
 }
 
-impl Drop for Poller { pub fn drop() { self.registrations.drop(); } }
+impl Drop for Poller { fn drop() { self.registrations.drop(); } }

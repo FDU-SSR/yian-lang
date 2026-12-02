@@ -161,7 +161,7 @@ impl Writer {
         Result<String, WriteError>.Ok(text)
     }
 }
-impl Drop for Writer { pub fn drop() { self.output.drop(); self.frames.drop(); } }
+impl Drop for Writer { fn drop() { self.output.drop(); self.frames.drop(); } }
 
 pub fn stringify(value: Value&) -> Result<String, WriteError> {
     let writer = Writer.new(); defer writer.drop();

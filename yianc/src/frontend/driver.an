@@ -13,11 +13,11 @@ struct FrontendTrace {
 }
 
 impl PreparationObserver for FrontendTrace {
-    pub fn begin(pass_id: str) {
+    fn begin(pass_id: str) {
         self.trace.start_pass(pass_id, "preparation", pass_id, ProfileKind.Pass);
     }
 
-    pub fn finish(pass_id: str, success: bool) {
+    fn finish(pass_id: str, success: bool) {
         if success { self.trace.finish(pass_id); } else { self.trace.fail(pass_id); }
     }
 }
@@ -101,5 +101,5 @@ impl FrontendDriver {
 }
 
 impl Drop for FrontendDriver {
-    pub fn drop() { match &self.preparation { Some(value) => value.drop(), None => {}, } }
+    fn drop() { match &self.preparation { Some(value) => value.drop(), None => {}, } }
 }

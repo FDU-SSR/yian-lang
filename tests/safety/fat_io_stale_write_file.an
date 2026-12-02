@@ -1,6 +1,7 @@
 // write_string must retain the common open boundary for a stale path.
 
 from std.core.fs import write_string;
+from std.core.path import Path;
 
 fn main() {
     let bytes: u8* = dyn[4] 0u8;
@@ -10,5 +11,5 @@ fn main() {
     bytes[3] = 112u8;
     let path: str = str.from(bytes[0u64..4]);
     del bytes;
-    write_string(path, "ignored");
+    write_string(Path.new(path), "ignored");
 }

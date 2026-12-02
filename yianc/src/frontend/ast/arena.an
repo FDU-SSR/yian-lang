@@ -211,7 +211,7 @@ impl AstArena {
 }
 
 impl Drop for AstArena {
-    pub fn drop() {
+    fn drop() {
         // Release the payloads of every node category before freeing all node storage chunks.
         drop_payloads(&self.bool_literal);
         drop_payloads(&self.program);
@@ -278,5 +278,5 @@ impl Drop for AstArena {
 
 pub struct AstTree { pub arena: AstArena, pub root: Program& }
 impl Drop for AstTree {
-    pub fn drop() { self.arena.drop(); }
+    fn drop() { self.arena.drop(); }
 }

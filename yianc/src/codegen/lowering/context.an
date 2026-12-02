@@ -18,7 +18,7 @@ pub struct CleanupScope {
 }
 
 impl Drop for CleanupScope {
-    pub fn drop() { self.actions.drop(); }
+    fn drop() { self.actions.drop(); }
 }
 
 pub struct LoopTarget {
@@ -30,7 +30,7 @@ pub struct LoopTarget {
 }
 
 impl Drop for LoopTarget {
-    pub fn drop() { self.incoming.drop(); }
+    fn drop() { self.incoming.drop(); }
 }
 
 // Lowering borrows the HIR and symbol tables and owns per-function lowering state.
@@ -176,7 +176,7 @@ impl Lowering {
 }
 
 impl Drop for Lowering {
-    pub fn drop() {
+    fn drop() {
         for scope in self.scopes { scope.drop(); }
         for target in self.loops { target.drop(); }
         self.scopes.drop();

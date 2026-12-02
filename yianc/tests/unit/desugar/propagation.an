@@ -10,7 +10,7 @@ from std.core.ops import Index;
 
 struct Check { tries: u64, branches: u64, conversions: u64, sources: u64, bindings: Vec<str> }
 impl AstVisitor for Check {
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         match &node.data {
             TryExpr(_) => { self.tries += 1; },
             Call(callee, _) => match &callee.data {
@@ -47,7 +47,7 @@ impl AstVisitor for Check {
         }
         true
     }
-    pub fn enter_pattern(node: Pattern&) -> bool {
+    fn enter_pattern(node: Pattern&) -> bool {
         match &node.data { NamePattern(name) => {
             let text = name.data.name.as_str();
             if text.starts_with("%try_") {

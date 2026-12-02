@@ -20,7 +20,7 @@ pub struct AnalyzedProcedure {
 }
 
 impl Drop for AnalyzedProcedure {
-    pub fn drop() {
+    fn drop() {
         self.parameters.drop();
         self.captures.drop();
     }
@@ -58,11 +58,11 @@ impl ProcedureTable {
 }
 
 impl Index<u64, AnalyzedProcedure&> for ProcedureTable {
-    pub fn index(i: u64&) -> AnalyzedProcedure& { &self.procedures[*i] }
+    fn index(i: u64&) -> AnalyzedProcedure& { &self.procedures[*i] }
 }
 
 impl Drop for ProcedureTable {
-    pub fn drop() {
+    fn drop() {
         drop_procedures(&self.procedures);
         self.hir.drop();
     }
@@ -75,11 +75,11 @@ pub struct AnalysisWarning {
 }
 
 impl UserDiagnostic for AnalysisWarning {
-    pub fn code() -> DiagnosticCode { self.code }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(self.message.as_str()) }
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
+    fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for AnalysisWarning {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }

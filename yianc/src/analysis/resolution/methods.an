@@ -50,6 +50,11 @@ pub fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, re
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "pub(ffi) requires an ffi method and excludes pub"));
     }
 
+    if trait_member && (has_attr(&syntax.data.attrs, AttrKind.Pub) || has_attr(&syntax.data.attrs, AttrKind.PubFfi)) {
+        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access,
+            "trait methods are always public and cannot declare 'pub'"));
+    }
+
     if body.is_none() && has_attr(&syntax.data.attrs, AttrKind.Ffi) {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "ffi method requires a body"));
     }

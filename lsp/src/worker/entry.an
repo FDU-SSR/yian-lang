@@ -1,5 +1,6 @@
 from std.core.io import IoError, Read, Stdin, Stdout, Write;
 from std.core.fs import append;
+from std.core.path import Path;
 from std.core.process import env_var;
 from std.core.time import Instant, monotonic_now;
 from json.value import Value, Number, Object;
@@ -211,7 +212,7 @@ fn write_trace(config: Config&, event: str, operation: str, method: Option<Strin
     let line = String.from(encoded.as_str());
     line.push('\n');
     encoded.drop();
-    match append(path, line.as_slice()) {
+    match append(Path.new(path), line.as_slice()) {
         Ok(_) => {},
         Err(problem) => {
             log(config, "ERROR", problem.msg());
@@ -465,7 +466,7 @@ pub fn run_worker(arguments: Vec<String>&) -> i32 {
     log(&config, "INFO", "analysis worker starting");
     if let Some(path) = &config.trace_file {
         let empty = String.new();
-        match append(path.as_str(), empty.as_slice()) {
+        match append(Path.new(path.as_str()), empty.as_slice()) {
             Ok(_) => {},
             Err(problem) => {
                 log(&config, "ERROR", problem.msg());

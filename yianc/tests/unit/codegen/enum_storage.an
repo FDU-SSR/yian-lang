@@ -13,7 +13,7 @@ from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import Config;
+from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
 from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
@@ -28,7 +28,7 @@ from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import SourceFile, Position, SourceTable, Span;
 from yianc.package.model import PackageMap;
 from yianc.package.source_info import SourceInfo;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 from yianc.package.provenance import SourceTrust;
 from llvm.object import Module;
 from std.collections.hash_map import HashMap;
@@ -51,8 +51,15 @@ fn trust() -> SourceTrust {
     }
 }
 
+// Analysis probes supply their own sources and never use compiler resources.
+fn analysis_config(raw: bool) -> Config {
+    Config(check=true, raw_mode=raw, compiler_root=PathBuf.new(),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
+}
+
 fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
-    let canonical = match resolve(path) {
+    let canonical = match resolve(Path.new(path)) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
@@ -74,7 +81,7 @@ fn field(names: NameInterner&, name_text: str, type_id: TypeId, index: u64, loca
 }
 
 struct IgnoreDiagnostics {}
-impl DiagnosticReporter for IgnoreDiagnostics { pub fn report(diagnostic: UserDiagnostic&) {} }
+impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
 
 // The malformed graph must stop at its invariant check rather than return a value.
 fn reject(result: Result<(), CodegenError>, label: str) {
@@ -363,7 +370,7 @@ fn run_negative(index: u64) {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = Config.analysis(false);
+    let config = analysis_config(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
@@ -436,7 +443,7 @@ fn main() {
     let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
-    let config = Config.analysis(false);
+    let config = analysis_config(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();

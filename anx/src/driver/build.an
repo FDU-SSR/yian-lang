@@ -47,7 +47,7 @@ fn package_map_path(project: Project&) -> Result<PathBuf, String> {
     let root = project.package(root_index).root();
     let build = Path.new(root).join("build");
     defer build.drop();
-    match create_dir_all(build.as_str()) {
+    match create_dir_all(build.as_path()) {
         Ok(_) => {},
         Err(problem) => {
             let message = String.from("Cannot create build directory: ");
@@ -59,7 +59,7 @@ fn package_map_path(project: Project&) -> Result<PathBuf, String> {
     let path = Path.new(build.as_str()).join("pkg.json");
     let expected = package_map_json(project);
     defer expected.drop();
-    let unchanged = match read_to_string(path.as_str()) {
+    let unchanged = match read_to_string(path.as_path()) {
         Ok(actual) => {
             defer actual.drop();
             actual.as_str() == expected.as_str()
@@ -78,7 +78,7 @@ fn package_map_path(project: Project&) -> Result<PathBuf, String> {
         },
     };
     if !unchanged {
-        match write_string(path.as_str(), expected.as_str()) {
+        match write_string(path.as_path(), expected.as_str()) {
             Ok(_) => {},
             Err(problem) => {
                 let message = String.from("Cannot write package map: ");
@@ -110,7 +110,7 @@ fn load_project_for_build(start: str, profile: Option<BuildProfile&>) -> Option<
     let root_path = match discovered {
         Some(value) => value,
         None => {
-            let resolved = match resolve(start) {
+            let resolved = match resolve(Path.new(start)) {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); PathBuf.from(start) },
             };

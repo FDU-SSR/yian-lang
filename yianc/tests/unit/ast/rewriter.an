@@ -8,7 +8,7 @@ from std.core.ops import Index;
 
 struct Rewriter { replacement: Expr&, visits: u64, recurse: bool, revisit: bool }
 impl AstRewriter for Rewriter {
-    pub fn rewrite_expr(node: Expr&) -> Expr& {
+    fn rewrite_expr(node: Expr&) -> Expr& {
         self.visits += 1;
         if self.recurse { rewrite_expr_children(node, self); }
         match &node.data { Identifier(name) if name.data.name.as_str() == "old" => {

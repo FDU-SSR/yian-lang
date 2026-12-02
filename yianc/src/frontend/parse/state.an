@@ -13,7 +13,7 @@ impl ParseError {
     pub fn span() -> Span { self.span }
 }
 impl Drop for ParseError {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }
 
 // Borrow a nonempty token stream ending in EOF and own nodes and diagnostic messages until they are transferred.
@@ -191,7 +191,7 @@ impl Parser {
 
 // finish transfers or releases the arena; an unfinished parser still owns allocated nodes and the diagnostic message.
 impl Drop for Parser {
-    pub fn drop() {
+    fn drop() {
         self.arena.drop();
         self.problem.drop();
     }

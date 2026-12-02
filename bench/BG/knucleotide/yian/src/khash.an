@@ -288,7 +288,7 @@ impl KhashU64U32 {
 }
 
 impl Drop for KhashU64U32 {
-    pub fn drop() {
+    fn drop() {
         self.flags.drop();
         self.keys.drop();
         self.vals.drop();

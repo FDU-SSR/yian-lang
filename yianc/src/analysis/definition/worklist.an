@@ -69,7 +69,7 @@ impl DefinitionWorklist {
 }
 
 impl Drop for DefinitionWorklist {
-    pub fn drop() {
+    fn drop() {
         self.states.drop();
         self.queue.drop();
     }

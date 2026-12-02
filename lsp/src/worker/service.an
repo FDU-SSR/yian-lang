@@ -36,7 +36,7 @@ struct OpenInput {
 }
 
 impl Drop for OpenInput {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         self.text.drop();
     }
@@ -48,7 +48,7 @@ struct StandaloneSnapshot {
 }
 
 impl Drop for StandaloneSnapshot {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         match self.snapshot.take() {
             Some(snapshot) => snapshot.drop(),
@@ -97,7 +97,7 @@ fn semantic_input_identity(unit_key: str, mode: str, raw_pointers: bool,
     writer.key("manifests");
     writer.begin_array();
     for path in *manifests {
-        let text = match read_to_string(path.as_str()) {
+        let text = match read_to_string(Path.new(path.as_str())) {
             Ok(value) => value,
             Err(problem) => {
                 problem.drop();
@@ -166,7 +166,7 @@ impl WorkerFailure {
 }
 
 impl Drop for WorkerFailure {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }
 
 fn protocol_position(position: Position) -> Value {
@@ -211,7 +211,7 @@ fn query_file(query: QuerySnapshot&, uri: str) -> Result<u64, WorkerFailure> {
             WorkerFailure.new(-32602i64, "text document URI is invalid")),
     };
     defer path.drop();
-    let target = match resolve(path.as_str()) {
+    let target = match resolve(Path.new(path.as_str())) {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();
@@ -613,7 +613,7 @@ fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
         Some(root) => {
             let candidate = Path.new(root.as_str()).join("lib/src");
             defer candidate.drop();
-            match canonicalize(candidate.as_str()) {
+            match canonicalize(candidate.as_path()) {
                 Ok(path) => Result<PathBuf, String>.Ok(path),
                 Err(problem) => {
                     let message = String.from("cannot locate standard library: ");
@@ -657,7 +657,7 @@ fn parse_open_inputs(value: Value&) -> Result<Vec<OpenInput>, String> {
             Err(_) => return Result<Vec<OpenInput>, String>.Err(failure("document URI must be a local file URI")),
         };
         defer path.drop();
-        let resolved = match resolve(path.as_str()) {
+        let resolved = match resolve(Path.new(path.as_str())) {
             Ok(value) => value,
             Err(problem) => { problem.drop(); return Result<Vec<OpenInput>, String>.Err(failure("could not resolve document path")); },
         };
@@ -712,7 +712,7 @@ fn overlay_index(inputs: Vec<OpenInput>&, path: str) -> Option<u64> {
 fn contains_path(paths: Vec<PathBuf>&, path: str) -> bool {
     let index = 0u64;
     while index < paths.len() {
-        let resolved = match resolve(paths[index].as_str()) {
+        let resolved = match resolve(paths[index].as_path()) {
             Ok(value) => value,
             Err(problem) => { problem.drop(); index += 1u64; continue; },
         };
@@ -828,7 +828,7 @@ fn make_documents(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) -> Result<Vec<Sou
     let transferred = false;
     defer { if !transferred { release_documents(&documents); } };
     for path in *paths {
-        let normalized = match resolve(path.as_str()) {
+        let normalized = match resolve(Path.new(path.as_str())) {
             Ok(value) => value,
             Err(problem) => {
                 let message = String.from(problem.msg());
@@ -846,7 +846,7 @@ fn make_documents(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) -> Result<Vec<Sou
         match overlay {
             Some(index) => documents.push(SourceDocument(path=String.from(normalized.as_str()),
                 text=String.from(open[index].text.as_str()))),
-            None => match read_to_string(normalized.as_str()) {
+            None => match read_to_string(normalized.as_path()) {
                 Ok(text) => {
                     documents.push(SourceDocument(path=String.from(normalized.as_str()), text=text));
                 },
@@ -1675,7 +1675,7 @@ impl WorkerState {
                             "could not classify standard-library sources"));
                     },
                 };
-                let entry = match resolve(input.path.as_str()) {
+                let entry = match resolve(Path.new(input.path.as_str())) {
                     Ok(value) => value,
                     Err(error) => {
                         error.drop();
@@ -1780,7 +1780,7 @@ impl WorkerState {
             Err(_) => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "text document URI is invalid")),
         };
         defer path.drop();
-        let normalized = match resolve(path.as_str()) {
+        let normalized = match resolve(Path.new(path.as_str())) {
             Ok(value) => value,
             Err(problem) => {
                 problem.drop();
@@ -1987,7 +1987,7 @@ impl WorkerState {
 }
 
 impl Drop for WorkerState {
-    pub fn drop() {
+    fn drop() {
         match self.primary_snapshot.take() { Some(value) => value.drop(), None => {}, }
         for item in self.standalone_snapshots { item.drop(); }
         self.standalone_snapshots.drop();

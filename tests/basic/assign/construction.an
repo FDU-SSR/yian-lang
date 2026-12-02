@@ -7,7 +7,7 @@ struct ConstructionBigInt {
 }
 
 impl Clone for ConstructionBigInt {
-    pub fn clone() -> Self { ConstructionBigInt(self.value) }
+    fn clone() -> Self { ConstructionBigInt(self.value) }
 }
 
 fn case_tuple_and_array_construction() {
@@ -32,7 +32,7 @@ struct CopiedConstructionBigInt {
 }
 
 impl Clone for CopiedConstructionBigInt {
-    pub fn clone() -> Self { CopiedConstructionBigInt(self.value) }
+    fn clone() -> Self { CopiedConstructionBigInt(self.value) }
 }
 
 fn case_aggregate_copy_construction() {

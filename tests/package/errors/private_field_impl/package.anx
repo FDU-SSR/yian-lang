@@ -1,0 +1,4 @@
+[package]
+name = "private_field_impl"
+kind = "bin"
+entry = "src/main.an"

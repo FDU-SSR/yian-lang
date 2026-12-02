@@ -28,7 +28,7 @@ pub enum IoErrorKind {
     DirectoryNotEmpty, WouldBlock, BrokenPipe, BufferTooSmall, Other,
 }
 pub struct IoError { kind: IoErrorKind, msg: String, code: Option<i32> }
-impl Drop for IoError { pub fn drop() { self.msg.drop(); } }
+impl Drop for IoError { fn drop() { self.msg.drop(); } }
 impl IoError {
     pub fn kind() -> IoErrorKind { self.kind }
     pub fn msg() -> str { self.msg.as_str() }
@@ -202,23 +202,23 @@ impl File {
     pub ffi fn sync_all() -> Result<(), IoError> { io_status(yian_io_sync(self.descriptor), "sync file") }
 }
 impl Read for File {
-    pub fn read(buffer: u8[]) -> Result<u64, IoError> {
+    fn read(buffer: u8[]) -> Result<u64, IoError> {
         if self.descriptor < 0 { return Result<u64, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "file is closed")); }
         read_fd(self.descriptor, buffer)
     }
 }
 impl Write for File {
-    pub fn write(data: u8[]) -> Result<u64, IoError> {
+    fn write(data: u8[]) -> Result<u64, IoError> {
         if self.descriptor < 0 { return Result<u64, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "file is closed")); }
         write_fd(self.descriptor, data)
     }
-    pub fn flush() -> Result<(), IoError> {
+    fn flush() -> Result<(), IoError> {
         if self.descriptor < 0 { return Result<(), IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "file is closed")); }
         Result<(), IoError>.Ok(val=())
     }
 }
 impl Seek for File {
-    pub ffi fn seek(position: SeekFrom) -> Result<u64, IoError> {
+    ffi fn seek(position: SeekFrom) -> Result<u64, IoError> {
         let offset: i64 = 0i64;
         let origin: i32 = 0;
         match position {
@@ -234,7 +234,7 @@ impl Seek for File {
         Result<u64, IoError>.Ok(val=u64(result))
     }
 }
-impl Drop for File { pub fn drop() { match self.close() { Ok(_) => {}, Err(error) => error.drop(), } } }
+impl Drop for File { fn drop() { match self.close() { Ok(_) => {}, Err(error) => error.drop(), } } }
 pub struct Stdin {}
 pub struct Stdout {}
 pub struct Stderr {}
@@ -246,9 +246,9 @@ impl Stderr { static pub fn new() -> Self { Self() } }
 impl Stdin { pub ffi fn nonblocking() -> Result<NonblockingGuard, IoError> { NonblockingGuard.begin(0i32) } }
 impl Stdout { pub ffi fn nonblocking() -> Result<NonblockingGuard, IoError> { NonblockingGuard.begin(1i32) } }
 impl Stderr { pub ffi fn nonblocking() -> Result<NonblockingGuard, IoError> { NonblockingGuard.begin(2i32) } }
-impl Drop for Stdin { pub fn drop() {} }
-impl Drop for Stdout { pub fn drop() {} }
-impl Drop for Stderr { pub fn drop() {} }
+impl Drop for Stdin { fn drop() {} }
+impl Drop for Stdout { fn drop() {} }
+impl Drop for Stderr { fn drop() {} }
 impl NonblockingGuard {
     static pub ffi fn begin(descriptor: i32) -> Result<Self, IoError> {
         let original_flags = 0i32;
@@ -268,18 +268,18 @@ impl NonblockingGuard {
     }
 }
 impl Drop for NonblockingGuard {
-    pub fn drop() {
+    fn drop() {
         match self.restore() { Ok(_) => {}, Err(error) => error.drop(), }
     }
 }
-impl Read for Stdin { pub fn read(buffer: u8[]) -> Result<u64, IoError> { read_fd(0, buffer) } }
+impl Read for Stdin { fn read(buffer: u8[]) -> Result<u64, IoError> { read_fd(0, buffer) } }
 impl Write for Stdout {
-    pub fn write(data: u8[]) -> Result<u64, IoError> { write_fd(1, data) }
-    pub fn flush() -> Result<(), IoError> { Result<(), IoError>.Ok(val=()) }
+    fn write(data: u8[]) -> Result<u64, IoError> { write_fd(1, data) }
+    fn flush() -> Result<(), IoError> { Result<(), IoError>.Ok(val=()) }
 }
 impl Write for Stderr {
-    pub fn write(data: u8[]) -> Result<u64, IoError> { write_fd(2, data) }
-    pub fn flush() -> Result<(), IoError> { Result<(), IoError>.Ok(val=()) }
+    fn write(data: u8[]) -> Result<u64, IoError> { write_fd(2, data) }
+    fn flush() -> Result<(), IoError> { Result<(), IoError>.Ok(val=()) }
 }
 pub trait BufRead {
     fn read_until(delimiter: u8) -> Result<Vec<u8>, IoError>;
@@ -318,7 +318,7 @@ impl<R> BufReader<R> if R: Read {
     }
 }
 impl<R> Read for BufReader<R> if R: Read {
-    pub fn read(destination: u8[]) -> Result<u64, IoError> {
+    fn read(destination: u8[]) -> Result<u64, IoError> {
         if destination.len() == 0u64 { return Result<u64, IoError>.Ok(val=0u64); }
         self.refill()?;
         let count = self.end - self.start;
@@ -330,7 +330,7 @@ impl<R> Read for BufReader<R> if R: Read {
     }
 }
 impl<R> BufRead for BufReader<R> if R: Read {
-    pub fn read_until(delimiter: u8) -> Result<Vec<u8>, IoError> {
+    fn read_until(delimiter: u8) -> Result<Vec<u8>, IoError> {
         let output = Vec<u8>.new();
         loop {
             match self.refill() { Ok(_) => {}, Err(error) => { output.drop(); return Result<Vec<u8>, IoError>.Err(msg=error); }, }
@@ -343,7 +343,7 @@ impl<R> BufRead for BufReader<R> if R: Read {
         Result<Vec<u8>, IoError>.Ok(val=output)
     }
 }
-impl<R> Drop for BufReader<R> { pub fn drop() { self.buffer.drop(); } }
+impl<R> Drop for BufReader<R> { fn drop() { self.buffer.drop(); } }
 // finish() reports output errors. drop() releases the buffer without writing.
 pub struct BufWriter<W> { inner: W&, buffer: Vec<u8>, capacity: u64, offset: u64 }
 impl<W> BufWriter<W> if W: Write {
@@ -365,7 +365,7 @@ impl<W> BufWriter<W> if W: Write {
     pub fn finish() -> Result<(), IoError> { self.flush() }
 }
 impl<W> Write for BufWriter<W> if W: Write {
-    pub fn write(data: u8[]) -> Result<u64, IoError> {
+    fn write(data: u8[]) -> Result<u64, IoError> {
         if data.len() == 0u64 { return Result<u64, IoError>.Ok(val=0u64); }
         if self.offset != 0u64 || self.buffer.len() == self.capacity { self.drain()?; }
         let count = self.capacity - self.buffer.len();
@@ -373,9 +373,9 @@ impl<W> Write for BufWriter<W> if W: Write {
         self.buffer.extend_from_slice(data[0u64..count]);
         Result<u64, IoError>.Ok(val=count)
     }
-    pub fn flush() -> Result<(), IoError> { self.drain()?; self.inner.flush() }
+    fn flush() -> Result<(), IoError> { self.drain()?; self.inner.flush() }
 }
-impl<W> Drop for BufWriter<W> { pub fn drop() { self.buffer.drop(); } }
+impl<W> Drop for BufWriter<W> { fn drop() { self.buffer.drop(); } }
 // Convenience printing buffers a fixed number of bytes and drains them before returning.
 // The buffer never owns the stream, and a failed drain remains observable to the caller.
 struct PrintTarget<W> { stream: W, buffer: Vec<u8> }
@@ -396,12 +396,12 @@ impl<W> PrintTarget<W> if W: Write {
     }
 
     // Printing owns its buffer, so the entry drains it explicitly instead of relying on drop.
-    fn finish() -> Result<(), IoError> {
+    pub fn finish() -> Result<(), IoError> {
         self.drain()
     }
 }
 impl<W> Write for PrintTarget<W> if W: Write {
-    pub fn write(data: u8[]) -> Result<u64, IoError> {
+    fn write(data: u8[]) -> Result<u64, IoError> {
         if data.len() == 0u64 { return Result<u64, IoError>.Ok(val=0u64); }
         if self.buffer.len() == 1024u64 { self.drain()?; }
         let count = 1024u64 - self.buffer.len();
@@ -410,11 +410,11 @@ impl<W> Write for PrintTarget<W> if W: Write {
         Result<u64, IoError>.Ok(val=count)
     }
 
-    pub fn flush() -> Result<(), IoError> {
+    fn flush() -> Result<(), IoError> {
         self.drain()
     }
 }
-impl<W> Drop for PrintTarget<W> { pub fn drop() { self.buffer.drop(); } }
+impl<W> Drop for PrintTarget<W> { fn drop() { self.buffer.drop(); } }
 fn stdout_printer() -> PrintTarget<Stdout> { PrintTarget<Stdout>.wrap(Stdout.new()) }
 fn stderr_printer() -> PrintTarget<Stderr> { PrintTarget<Stderr>.wrap(Stderr.new()) }
 

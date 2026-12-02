@@ -39,7 +39,7 @@ fn main() {
     defer transfer.drop();
     assert owned.as_str() == "" && transfer.as_str() == "a/b": "owned string extraction";
 
-    let resolved = resolve("/tmp/../tmp/yian-resolve-missing/child").unwrap();
+    let resolved = resolve(Path.new("/tmp/../tmp/yian-resolve-missing/child")).unwrap();
     defer resolved.drop();
     assert resolved.as_str() == "/tmp/yian-resolve-missing/child": "resolve normalizes a missing suffix";
 }

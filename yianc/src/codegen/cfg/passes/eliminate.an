@@ -29,7 +29,7 @@ enum WordKey {
 }
 
 impl PartialEq<WordKey> for WordKey {
-    pub fn eq(other: WordKey&) -> bool {
+    fn eq(other: WordKey&) -> bool {
         match (self, other) {
             (Frame(left), Frame(right)) => *left == *right,
             (Value(left), Value(right)) => *left == *right,
@@ -39,7 +39,7 @@ impl PartialEq<WordKey> for WordKey {
 }
 
 impl Hash<Murmur3Hasher> for WordKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         match self {
             Frame(scope) => { 1u64.hash(hasher); scope.index.hash(hasher); },
             Value(value) => { 2u64.hash(hasher); value.index.hash(hasher); },
@@ -752,7 +752,7 @@ struct BlockResult {
 }
 
 impl Drop for BlockResult {
-    pub fn drop() {
+    fn drop() {
         self.out_state.drop();
         for row in self.decisions { row.drop(); }
         self.decisions.drop();
@@ -962,7 +962,7 @@ struct VerifyResult {
 }
 
 impl Drop for VerifyResult {
-    pub fn drop() { self.out_state.drop(); }
+    fn drop() { self.out_state.drop(); }
 }
 
 // Independent verification derives facts only from checks that remain in the graph.

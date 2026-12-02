@@ -1,0 +1,4 @@
+[package]
+name = "trait_pub_impl"
+kind = "bin"
+entry = "src/main.an"

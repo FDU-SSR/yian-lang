@@ -24,7 +24,7 @@ impl LspDiagnostic {
 }
 
 impl Drop for LspDiagnostic {
-    pub fn drop() {
+    fn drop() {
         self.message.drop();
         match &self.path { Some(path) => path.drop(), None => {}, }
     }

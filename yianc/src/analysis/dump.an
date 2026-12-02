@@ -18,7 +18,7 @@ struct HirDump {
 }
 
 impl HirVisitor for HirDump {
-    pub fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         self.output.begin_object();
         self.output.key("id");
         self.output.write_u64(id.index);
@@ -55,13 +55,13 @@ impl HirVisitor for HirDump {
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
         self.output.end_array();
         self.output.end_object();
         Result<(), AnalysisError>.Ok(())
     }
 
-    pub fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         self.output.begin_object();
         self.output.key("pattern");
         self.output.write_u64(id.index);
@@ -77,7 +77,7 @@ impl HirVisitor for HirDump {
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
+    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
         self.output.end_array();
         self.output.end_object();
         Result<(), AnalysisError>.Ok(())

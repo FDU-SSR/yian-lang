@@ -10,7 +10,7 @@ pub struct ImplCondition {
 }
 
 impl Drop for ImplCondition {
-    pub fn drop() {
+    fn drop() {
         self.traits.drop();
     }
 }
@@ -26,7 +26,7 @@ pub struct ImplRecord {
 }
 
 impl Drop for ImplRecord {
-    pub fn drop() {
+    fn drop() {
         self.generics.drop();
 
         for condition in self.conditions {
@@ -82,7 +82,7 @@ impl ImplRegistry {
 }
 
 impl Drop for ImplRegistry {
-    pub fn drop() {
+    fn drop() {
         for ids in self.targets.values() {
             ids.drop();
         }

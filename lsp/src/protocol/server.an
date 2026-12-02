@@ -43,14 +43,14 @@ struct PublishedDiagnostic {
 }
 
 impl Drop for PublishedDiagnostic {
-    pub fn drop() {
+    fn drop() {
         self.uri.drop();
         self.unit_key.drop();
     }
 }
 
 impl Drop for DeferredRequest {
-    pub fn drop() {
+    fn drop() {
         self.id.drop();
         self.method.drop();
         self.unit_key.drop();
@@ -59,7 +59,7 @@ impl Drop for DeferredRequest {
 }
 
 impl Drop for PendingRequest {
-    pub fn drop() {
+    fn drop() {
         match &self.client_id { Some(value) => value.drop(), None => {}, }
         self.unit_key.drop();
     }
@@ -890,7 +890,7 @@ impl ServerState {
         let line = String.from(encoded.as_str());
         line.push('\n');
         encoded.drop();
-        match append(path, line.as_slice()) {
+        match append(Path.new(path), line.as_slice()) {
             Ok(_) => {},
             Err(problem) => { problem.drop(); },
         }
@@ -2190,7 +2190,7 @@ impl ServerState {
 }
 
 impl Drop for ServerState {
-    pub fn drop() {
+    fn drop() {
         self.client_decoder.drop();
         self.worker_decoder.drop();
         self.client_output.drop();

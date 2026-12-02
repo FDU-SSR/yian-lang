@@ -126,7 +126,7 @@ impl ControlLowerer {
 }
 
 impl AstRewriter for ControlLowerer {
-    pub fn rewrite_expr(node: Expr&) -> Expr& {
+    fn rewrite_expr(node: Expr&) -> Expr& {
         // Rewrite children first; generated control flow directly references their results.
         rewrite_expr_children(node, self);
 

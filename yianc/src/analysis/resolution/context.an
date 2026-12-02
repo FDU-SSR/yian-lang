@@ -151,7 +151,7 @@ impl ResolutionContext {
 }
 
 impl Drop for ResolutionContext {
-    pub fn drop() {
+    fn drop() {
         self.declarations.drop();
         self.callable_scopes.drop();
         self.constants.drop();

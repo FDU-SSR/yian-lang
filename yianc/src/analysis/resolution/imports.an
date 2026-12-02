@@ -6,7 +6,7 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind, AnalysisStage;
 from std.core.fs import canonicalize;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 
 fn find_unit(ctx: ResolutionContext&, path: str) -> Option<UnitId> {
     let index = 0u64;
@@ -70,7 +70,7 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
     let filename = String.from(path.as_str());
     defer filename.drop();
     filename.push_str(".an");
-    let canonical = match canonicalize(filename.as_str()) {
+    let canonical = match canonicalize(Path.new(filename.as_str())) {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();

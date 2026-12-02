@@ -393,20 +393,6 @@ impl ExprChecker {
             return Result<(), AnalysisError>.Ok(());
         }
 
-        let self_name = self.ctx.names.intern("Self");
-
-        match self.ctx.symbols.lookup(self.scope, self_name) {
-            Some(symbol) => match self.ctx.types.require(self.ctx.symbols.get(symbol).unwrap().type_id)? {
-                Nominal(id, _) => {
-                    if *id == definition {
-                        return Result<(), AnalysisError>.Ok(());
-                    }
-                },
-                _ => {},
-            },
-            None => {},
-        }
-
         let message = String.from("Field '");
         defer message.drop();
         message.push_str(self.ctx.names.text(field.name));
@@ -414,11 +400,7 @@ impl ExprChecker {
         let name = type_text(self.ctx, type_id);
         defer name.drop();
         message.push_str(name.as_str());
-        message.push_str("' is private and cannot be accessed from unit ");
-        let number = self.unit.index.to_string_radix(10);
-        defer number.drop();
-        message.push_str(number.as_str());
-        message.push_str(" unless inside an impl for that struct");
-        Result<(), AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Type, message.as_str()))
+        message.push_str("' is private to its defining module");
+        Result<(), AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Access, message.as_str()))
     }
 }

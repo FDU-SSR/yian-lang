@@ -61,7 +61,7 @@ impl SourceInfo {
 }
 
 impl Drop for SourceInfo {
-    pub fn drop() {
+    fn drop() {
         self.packages.drop();
         self.trust.drop();
     }

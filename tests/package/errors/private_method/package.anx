@@ -1,0 +1,4 @@
+[package]
+name = "private_method"
+kind = "bin"
+entry = "src/main.an"

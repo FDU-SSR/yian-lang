@@ -25,7 +25,7 @@ struct CliReporter {
 }
 
 impl DiagnosticReporter for CliReporter {
-    pub fn report(diagnostic: UserDiagnostic&) {
+    fn report(diagnostic: UserDiagnostic&) {
         report(diagnostic, self.sources);
     }
 }

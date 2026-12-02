@@ -1,6 +1,6 @@
 from std.core.env import args;
 from std.core.fs import resolve;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 from std.cli import ArgumentParser, Action, ArgMatches, Nargs, ParseOutcome, ValueType, CliError;
 from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic, release_diagnostics;
 from anx.driver.build import compile_project, CompileOptions, run_executable;
@@ -286,7 +286,7 @@ fn new_command(argv: Vec<String>&) -> i32 {
 }
 
 fn empty_report(start: str) -> LoadReport {
-    let resolved = match resolve(start) {
+    let resolved = match resolve(Path.new(start)) {
         Ok(value) => value,
         Err(problem) => { problem.drop(); PathBuf.from(start) },
     };

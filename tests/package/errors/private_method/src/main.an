@@ -1,0 +1,6 @@
+from private_method.a import Counter;
+
+fn main() {
+    let counter = Counter.make(1);
+    @print(f"{counter.hidden()}\n");
+}

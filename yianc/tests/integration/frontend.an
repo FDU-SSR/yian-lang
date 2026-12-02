@@ -34,7 +34,7 @@ fn unsigned(value: Value&, expected: u64) {
 }
 struct Check { for_nodes: u64, while_nodes: u64, try_nodes: u64, match_nodes: u64 }
 impl AstVisitor for Check {
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         match &node.data {
             For(_, _, _) => { self.for_nodes += 1; }, While(_, _) => { self.while_nodes += 1; },
             TryExpr(_) => { self.try_nodes += 1; }, Match(_, _) => { self.match_nodes += 1; }, _ => {},

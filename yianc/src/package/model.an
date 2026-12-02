@@ -16,7 +16,7 @@ pub struct NativeC {
 }
 
 impl Drop for NativeC {
-    pub fn drop() {
+    fn drop() {
         for source in self.sources { source.drop(); }
         for path in self.include_dirs { path.drop(); }
         for archive in self.archives { archive.drop(); }
@@ -27,7 +27,7 @@ impl Drop for NativeC {
 }
 
 impl Drop for NativeLLVM {
-    pub fn drop() {
+    fn drop() {
         for component in self.components {
             component.drop();
         }
@@ -53,7 +53,7 @@ pub struct PackageSpec {
 }
 
 impl Drop for PackageSpec {
-    pub fn drop() {
+    fn drop() {
         self.name.drop();
         self.source_root.drop();
         self.kind.drop();
@@ -82,14 +82,14 @@ impl Drop for PackageSpec {
 }
 
 pub struct PackageMap {
-    root: String,
-    packages: Vec<PackageSpec>,
-    native_roots: Vec<String>,
+    pub root: String,
+    pub packages: Vec<PackageSpec>,
+    pub native_roots: Vec<String>,
     is_standalone: bool,
 }
 
 impl PackageMap {
-    static fn new() -> Self {
+    static pub fn new() -> Self {
         Self(String.new(), Vec<PackageSpec>.new(), Vec<String>.new(), false)
     }
 
@@ -211,7 +211,7 @@ impl PackageMap {
 }
 
 impl Drop for PackageMap {
-    pub fn drop() {
+    fn drop() {
         for package in self.packages {
             package.drop();
         }

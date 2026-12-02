@@ -1,4 +1,5 @@
 from std.core.fs import append;
+from std.core.path import Path;
 from std.core.process import env_var;
 
 pub struct Config {
@@ -10,7 +11,7 @@ pub struct Config {
 }
 
 impl Drop for Config {
-    pub fn drop() {
+    fn drop() {
         match &self.compiler_root { Some(value) => value.drop(), None => {}, }
         self.log_level.drop();
         match &self.log_file { Some(value) => value.drop(), None => {}, }
@@ -40,7 +41,7 @@ pub fn log(config: Config&, level: str, message: str) {
     line.push('\n');
 
     match &config.log_file {
-        Some(path) => match append(path.as_str(), line.as_slice()) {
+        Some(path) => match append(Path.new(path.as_str()), line.as_slice()) {
             Ok(_) => {},
             Err(problem) => {
                 problem.drop();

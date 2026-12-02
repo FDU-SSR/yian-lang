@@ -14,7 +14,7 @@ pub struct UnitData {
 }
 
 impl Drop for UnitData {
-    pub fn drop() {
+    fn drop() {
         self.tree.drop();
         self.tokens.drop();
     }
@@ -48,14 +48,14 @@ impl UnitTable {
 }
 
 impl Index<UnitId, UnitData&> for UnitTable {
-    pub fn index(id: UnitId&) -> UnitData& {
+    fn index(id: UnitId&) -> UnitData& {
         if id.index >= self.units.len() { @panic("invalid source unit ID"); }
         return &self.units[id.index];
     }
 }
 
 impl Drop for UnitTable {
-    pub fn drop() {
+    fn drop() {
         for unit in *self.units { unit.drop(); }
         self.units.drop();
     }

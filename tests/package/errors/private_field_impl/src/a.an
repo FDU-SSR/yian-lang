@@ -1,0 +1,5 @@
+pub struct Foreign { value: i32 }
+
+impl Foreign {
+    static pub fn make(value: i32) -> Self { Self(value=value) }
+}

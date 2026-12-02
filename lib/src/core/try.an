@@ -22,7 +22,7 @@ pub struct ResultResidual<E> {
 pub struct OptionResidual {}
 
 impl<T, E> Try<T, ResultResidual<E>> for Result<T, E> {
-    pub static fn branch(value: Self) -> TryBranch<T, ResultResidual<E>> {
+    static fn branch(value: Self) -> TryBranch<T, ResultResidual<E>> {
         match value {
             Ok(val) => TryBranch<T, ResultResidual<E>>.Continue(val),
             Err(error) => TryBranch<T, ResultResidual<E>>.Break(ResultResidual<E>(error)),
@@ -31,7 +31,7 @@ impl<T, E> Try<T, ResultResidual<E>> for Result<T, E> {
 }
 
 impl<T, E> Try<T&, ResultResidual<E>> for Result<T, E>& {
-    pub static fn branch(value: Self) -> TryBranch<T&, ResultResidual<E>> {
+    static fn branch(value: Self) -> TryBranch<T&, ResultResidual<E>> {
         match value {
             Ok(val) => TryBranch<T&, ResultResidual<E>>.Continue(val),
             Err(error) => TryBranch<T&, ResultResidual<E>>.Break(ResultResidual<E>(*error)),
@@ -40,7 +40,7 @@ impl<T, E> Try<T&, ResultResidual<E>> for Result<T, E>& {
 }
 
 impl<T> Try<T, OptionResidual> for Option<T> {
-    pub static fn branch(value: Self) -> TryBranch<T, OptionResidual> {
+    static fn branch(value: Self) -> TryBranch<T, OptionResidual> {
         match value {
             Some(val) => TryBranch<T, OptionResidual>.Continue(val),
             None => TryBranch<T, OptionResidual>.Break(OptionResidual()),
@@ -49,7 +49,7 @@ impl<T> Try<T, OptionResidual> for Option<T> {
 }
 
 impl<T> Try<T&, OptionResidual> for Option<T>& {
-    pub static fn branch(value: Self) -> TryBranch<T&, OptionResidual> {
+    static fn branch(value: Self) -> TryBranch<T&, OptionResidual> {
         match value {
             Some(val) => TryBranch<T&, OptionResidual>.Continue(val),
             None => TryBranch<T&, OptionResidual>.Break(OptionResidual()),
@@ -58,13 +58,13 @@ impl<T> Try<T&, OptionResidual> for Option<T>& {
 }
 
 impl<U, E, F> FromResidual<ResultResidual<E>> for Result<U, F> if F: From<E> {
-    pub static fn from_residual(residual: ResultResidual<E>) -> Self {
+    static fn from_residual(residual: ResultResidual<E>) -> Self {
         Result<U, F>.Err(From<E>.from<F>(residual.error))
     }
 }
 
 impl<U> FromResidual<OptionResidual> for Option<U> {
-    pub static fn from_residual(residual: OptionResidual) -> Self {
+    static fn from_residual(residual: OptionResidual) -> Self {
         Option<U>.None
     }
 }

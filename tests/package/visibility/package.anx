@@ -1,0 +1,4 @@
+[package]
+name = "visibility"
+kind = "bin"
+entry = "src/main.an"

@@ -47,14 +47,14 @@ impl CompilerTrace {
     }
 }
 impl Drop for CompilerTrace {
-    pub fn drop() {
+    fn drop() {
         match &self.log { Some(value) => value.drop(), None => {}, }
         match &self.timing { Some(value) => value.drop(), None => {}, }
     }
 }
 
 impl OperationObserver for CompilerTrace {
-    pub fn begin(operation: OperationKind) {
+    fn begin(operation: OperationKind) {
         let pass_id = match operation {
             VerifyBeforeOptimization => "llvm.verify_before_optimization",
             Optimize => "llvm.optimize",
@@ -66,7 +66,7 @@ impl OperationObserver for CompilerTrace {
         self.start_pass(pass_id, "llvm", pass_id, ProfileKind.Pass);
     }
 
-    pub fn end(operation: OperationKind, success: bool) {
+    fn end(operation: OperationKind, success: bool) {
         let pass_id = match operation {
             VerifyBeforeOptimization => "llvm.verify_before_optimization",
             Optimize => "llvm.optimize",

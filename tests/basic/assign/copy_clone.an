@@ -7,7 +7,7 @@ struct ExplicitCloneBigInt {
 }
 
 impl Clone for ExplicitCloneBigInt {
-    pub fn clone() -> Self { ExplicitCloneBigInt(self.value) }
+    fn clone() -> Self { ExplicitCloneBigInt(self.value) }
 }
 
 fn case_clone_and_shallow_assignment() {
@@ -32,7 +32,7 @@ struct DirectAssignBigInt {
 }
 
 impl Clone for DirectAssignBigInt {
-    pub fn clone() -> Self { DirectAssignBigInt(self.value) }
+    fn clone() -> Self { DirectAssignBigInt(self.value) }
 }
 
 fn case_direct_assignment() {

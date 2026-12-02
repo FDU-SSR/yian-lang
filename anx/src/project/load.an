@@ -297,7 +297,7 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
 
 fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
     records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Option<String> {
-    let directory = match metadata(root.as_str()) {
+    let directory = match metadata(root.as_path()) {
         Ok(value) => value.is_dir(),
         Err(problem) => { problem.drop(); false },
     };
@@ -315,7 +315,7 @@ fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
     }
 
     let manifest_path = manifest_path_for(root.as_str());
-    let exists = match metadata(manifest_path.as_str()) {
+    let exists = match metadata(Path.new(manifest_path.as_str())) {
         Ok(value) => value.is_file(),
         Err(problem) => { problem.drop(); false },
     };
@@ -443,7 +443,7 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
     defer manifest_path.drop();
     let unresolved_source = Path.new(record.root.as_str()).join("src");
     defer unresolved_source.drop();
-    let source_is_dir = match metadata(unresolved_source.as_str()) {
+    let source_is_dir = match metadata(unresolved_source.as_path()) {
         Ok(info) => info.is_dir(),
         Err(problem) => { problem.drop(); false },
     };
@@ -459,7 +459,7 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
             Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
         return Option<PackageLayout>.None;
     }
-    let source_root = match canonicalize(unresolved_source.as_str()) {
+    let source_root = match canonicalize(unresolved_source.as_path()) {
         Ok(value) => value,
         Err(problem) => { problem.drop(); return Option<PackageLayout>.None; },
     };
@@ -482,7 +482,7 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
             None => {},
         }
         let default_entry = Path.new(source_root.as_str()).join("main.an");
-        let has_main = match metadata(default_entry.as_str()) {
+        let has_main = match metadata(default_entry.as_path()) {
             Ok(info) => info.is_file(),
             Err(problem) => { problem.drop(); false },
         };
@@ -502,12 +502,12 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
     } else {
         let raw_entry = match record.manifest.entry() { Some(value) => value, None => DEFAULT_ENTRY };
         let unresolved_entry = Path.new(record.root.as_str()).join(raw_entry);
-        let candidate = match resolve(unresolved_entry.as_str()) {
+        let candidate = match resolve(unresolved_entry.as_path()) {
             Ok(value) => value,
             Err(problem) => { problem.drop(); unresolved_entry.drop(); source_root.drop(); return Option<PackageLayout>.None; },
         };
         unresolved_entry.drop();
-        let candidate_is_file = match metadata(candidate.as_str()) {
+        let candidate_is_file = match metadata(candidate.as_path()) {
             Ok(info) => info.is_file(),
             Err(problem) => { problem.drop(); false },
         };
@@ -652,11 +652,11 @@ fn index_package_files(packages: Vec<Package>&, paths: Vec<IndexedPath>&) -> Vec
 }
 
 pub fn discover(start: str) -> Option<PathBuf> {
-    let resolved = match resolve(start) {
+    let resolved = match resolve(Path.new(start)) {
         Ok(value) => value,
         Err(problem) => { problem.drop(); return Option<PathBuf>.None; },
     };
-    let initial_is_file = match metadata(resolved.as_str()) {
+    let initial_is_file = match metadata(resolved.as_path()) {
         Ok(info) => info.is_file(),
         Err(problem) => { problem.drop(); false },
     };
@@ -671,7 +671,7 @@ pub fn discover(start: str) -> Option<PathBuf> {
     resolved.drop();
     loop {
         let manifest_path = manifest_path_for(current.as_str());
-        let found = match metadata(manifest_path.as_str()) {
+        let found = match metadata(Path.new(manifest_path.as_str())) {
             Ok(info) => { manifest_path.drop(); Result<bool, IoError>.Ok(val=info.is_file()) },
             Err(problem) => { manifest_path.drop(); problem.drop(); Result<bool, IoError>.Ok(val=false) },
         };
@@ -690,7 +690,7 @@ pub fn discover(start: str) -> Option<PathBuf> {
         current = PathBuf.from(parent.as_str());
         if current.as_str() == "/" {
             let root_manifest = manifest_path_for(current.as_str());
-            let root_found = match metadata(root_manifest.as_str()) {
+            let root_found = match metadata(Path.new(root_manifest.as_str())) {
                 Ok(info) => { root_manifest.drop(); Result<bool, IoError>.Ok(val=info.is_file()) },
                 Err(problem) => { root_manifest.drop(); problem.drop(); Result<bool, IoError>.Ok(val=false) },
             };
@@ -704,10 +704,10 @@ pub fn discover(start: str) -> Option<PathBuf> {
 
 pub fn load(root: str, std_root: str) -> LoadReport {
     let diagnostics = Vec<Diagnostic>.new();
-    let root_path = match canonicalize(root) {
+    let root_path = match canonicalize(Path.new(root)) {
         Ok(value) => value,
         Err(problem) => {
-            let resolved = match resolve(root) {
+            let resolved = match resolve(Path.new(root)) {
                 Ok(value) => value,
                 Err(error) => { error.drop(); PathBuf.from(root) },
             };
@@ -720,7 +720,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
             return LoadReport.new(Option<Project>.None, diagnostics);
         },
     };
-    let std_path = match canonicalize(std_root) {
+    let std_path = match canonicalize(Path.new(std_root)) {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();
@@ -734,7 +734,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     };
 
     let root_manifest_path = manifest_path_for(root_path.as_str());
-    let root_exists = match metadata(root_manifest_path.as_str()) {
+    let root_exists = match metadata(Path.new(root_manifest_path.as_str())) {
         Ok(info) => info.is_file(),
         Err(problem) => { problem.drop(); false },
     };

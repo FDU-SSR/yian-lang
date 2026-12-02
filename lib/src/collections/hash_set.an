@@ -84,13 +84,13 @@ impl<T> HashSet<T> {
 }
 
 impl<T> Drop for HashSet<T> {
-    pub fn drop() {
+    fn drop() {
         self.map.drop();
     }
 }
 
 impl<T> Clone for HashSet<T> {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         Self(map=self.map.clone())
     }
 }
@@ -98,7 +98,7 @@ impl<T> Clone for HashSet<T> {
 pub typedef HashSetIter<T> = HashMapKeyIter<T, void>;
 
 impl<T> IntoIterator<HashSetIter<T>> for HashSet<T> {
-    pub fn into_iter() -> HashSetIter<T> {
+    fn into_iter() -> HashSetIter<T> {
         self.map.into_iter()
     }
 }

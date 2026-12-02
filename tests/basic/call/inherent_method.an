@@ -35,9 +35,9 @@ fn case_inherent_method_calls() {
 }
 
 trait WalkableCall {
-    static pub fn walk_info() -> i32;
+    static fn walk_info() -> i32;
 
-    pub fn walk(distance: i32) -> i32;
+    fn walk(distance: i32) -> i32;
 }
 
 struct WalkableCallDog {
@@ -45,11 +45,11 @@ struct WalkableCallDog {
 }
 
 impl WalkableCall for WalkableCallDog {
-    static pub fn walk_info() -> i32 {
+    static fn walk_info() -> i32 {
         return 10;
     }
 
-    pub fn walk(distance: i32) -> i32 {
+    fn walk(distance: i32) -> i32 {
         return distance + self.age;
     }
 }

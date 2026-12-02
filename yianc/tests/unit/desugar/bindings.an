@@ -10,7 +10,7 @@ from std.core.ops import Index;
 
 struct Counter { make: u64, into_iter: u64, next: u64 }
 impl AstVisitor for Counter {
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         match &node.data {
             Call(callee, _) => match &callee.data { Identifier(name) => { if name.data.name.as_str() == "make" { self.make += 1; } }, _ => {} },
             MethodCall(_, name, _, _) => {

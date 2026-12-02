@@ -17,9 +17,9 @@ from std.core.path import Path;
 from std.core.process import temporary_directory;
 
 fn cleanup_directory(directory: str, object: str, output: str) {
-    match remove_file(object) { Ok(_) => {}, Err(error) => error.drop(), }
-    match remove_file(output) { Ok(_) => {}, Err(error) => error.drop(), }
-    match remove_dir(directory) { Ok(_) => {}, Err(error) => error.drop(), }
+    match remove_file(Path.new(object)) { Ok(_) => {}, Err(error) => error.drop(), }
+    match remove_file(Path.new(output)) { Ok(_) => {}, Err(error) => error.drop(), }
+    match remove_dir(Path.new(directory)) { Ok(_) => {}, Err(error) => error.drop(), }
 }
 
 // The backend driver owns the CFG and publishes the selected artifact.
@@ -96,7 +96,7 @@ impl BackendDriver {
         let path = &config.output.path;
         match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool), None => {}, };
         let parent = match path.as_path().parent() { Some(value) => if value.as_str() == "" { "." } else { value.as_str() }, None => ".", };
-        match create_dir_all(parent) {
+        match create_dir_all(Path.new(parent)) {
             Ok(_) => {},
             Err(problem) => {
                 let message = String.from("create output directory ");
@@ -124,7 +124,7 @@ impl BackendDriver {
         defer temporary.drop();
         defer cleanup_directory(directory.as_str(), object.as_str(), temporary.as_str());
         match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool), None => {}, };
-        match write(object.as_str(), bytes.as_slice()) {
+        match write(object.as_path(), bytes.as_slice()) {
             Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
             Err(problem) => {
                 match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
@@ -169,7 +169,7 @@ impl BackendDriver {
             }
             match trace { Some(observer) => observer.finish("native_pipeline"), None => {}, }
             match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "publish native artifact", ProfileKind.Tool), None => {}, };
-            match rename(temporary.as_str(), path.as_str()) {
+            match rename(temporary.as_path(), path.as_path()) {
                 Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
@@ -182,7 +182,7 @@ impl BackendDriver {
             }
         } else {
             match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "publish compiler artifact", ProfileKind.Tool), None => {}, };
-            match rename(object.as_str(), path.as_str()) {
+            match rename(object.as_path(), path.as_path()) {
                 Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
@@ -198,7 +198,7 @@ impl BackendDriver {
 }
 
 impl Drop for BackendDriver {
-    pub fn drop() {
+    fn drop() {
         match &self.cfg {
             Some(value) => value.drop(),
             None => {},

@@ -21,7 +21,7 @@ pub struct SemanticIndex {
 }
 
 impl Drop for SemanticIndex {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 fn unit_source(analysis: CompilerAnalysis&, unit: UnitId) -> Option<UnitId> {
@@ -647,12 +647,12 @@ impl SemanticCollector {
 }
 
 impl HirVisitor for SemanticCollector {
-    pub fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         self.expr(node);
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         self.pattern(node);
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }

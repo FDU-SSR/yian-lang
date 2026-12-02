@@ -46,7 +46,7 @@ impl FlowState {
 }
 
 impl Drop for FlowState {
-    pub fn drop() {
+    fn drop() {
         self.assigned.drop();
     }
 }
@@ -57,7 +57,7 @@ struct LoopFrame {
 }
 
 impl Drop for LoopFrame {
-    pub fn drop() {
+    fn drop() {
         for exit in self.exits {
             exit.drop();
         }
@@ -84,20 +84,20 @@ struct FieldKey {
 }
 
 impl PartialEq<FieldKey> for FieldKey {
-    pub fn eq(other: FieldKey&) -> bool {
+    fn eq(other: FieldKey&) -> bool {
         self.parent == other.parent && self.index == other.index
     }
 }
 
 impl Hash<Murmur3Hasher> for FieldKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.parent.hash(hasher);
         self.index.hash(hasher);
     }
 }
 
 impl Drop for AssignmentChecker {
-    pub fn drop() {
+    fn drop() {
         for frame in self.loops {
             frame.drop();
         }

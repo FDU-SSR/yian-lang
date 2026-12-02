@@ -20,7 +20,7 @@ impl Person {
 }
 
 impl Walkable for Person {
-    pub fn walk() {
+    fn walk() {
         self.age += 1
         self.height += 1.0
 

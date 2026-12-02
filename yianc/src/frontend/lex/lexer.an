@@ -20,7 +20,7 @@ impl LexError {
 }
 
 impl Drop for LexError {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }
 
 fn decimal_digit(code: u32) -> bool {
@@ -708,5 +708,5 @@ impl Lexer {
 
 
 impl Drop for Lexer {
-    pub fn drop() { self.tokens.drop(); }
+    fn drop() { self.tokens.drop(); }
 }

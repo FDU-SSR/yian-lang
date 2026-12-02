@@ -7,13 +7,13 @@ pub struct FunctionId {
 }
 
 impl PartialEq<FunctionId> for FunctionId {
-    pub fn eq(other: FunctionId&) -> bool {
+    fn eq(other: FunctionId&) -> bool {
         self.index == other.index
     }
 }
 
 impl Hash<Murmur3Hasher> for FunctionId {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.index.hash(hasher);
     }
 }
@@ -23,13 +23,13 @@ pub struct BlockId {
 }
 
 impl PartialEq<BlockId> for BlockId {
-    pub fn eq(other: BlockId&) -> bool {
+    fn eq(other: BlockId&) -> bool {
         self.index == other.index
     }
 }
 
 impl Hash<Murmur3Hasher> for BlockId {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.index.hash(hasher);
     }
 }
@@ -39,13 +39,13 @@ pub struct ValueId {
 }
 
 impl PartialEq<ValueId> for ValueId {
-    pub fn eq(other: ValueId&) -> bool {
+    fn eq(other: ValueId&) -> bool {
         self.index == other.index
     }
 }
 
 impl Hash<Murmur3Hasher> for ValueId {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.index.hash(hasher);
     }
 }
@@ -55,13 +55,13 @@ pub struct ScopeId {
 }
 
 impl PartialEq<ScopeId> for ScopeId {
-    pub fn eq(other: ScopeId&) -> bool {
+    fn eq(other: ScopeId&) -> bool {
         self.index == other.index
     }
 }
 
 impl Hash<Murmur3Hasher> for ScopeId {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.index.hash(hasher);
     }
 }
@@ -71,13 +71,13 @@ pub struct LocalId {
 }
 
 impl PartialEq<LocalId> for LocalId {
-    pub fn eq(other: LocalId&) -> bool {
+    fn eq(other: LocalId&) -> bool {
         self.index == other.index
     }
 }
 
 impl Hash<Murmur3Hasher> for LocalId {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.index.hash(hasher);
     }
 }

@@ -8,11 +8,11 @@ pub struct OutputError {
 }
 
 impl UserDiagnostic for OutputError {
-    pub fn message() -> String { String.from(self.message.as_str()) }
-    pub fn code() -> DiagnosticCode { self.code }
-    pub fn location() -> DiagnosticLocation { self.location.copy() }
+    fn message() -> String { String.from(self.message.as_str()) }
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { self.location.copy() }
 }
 
 impl Drop for OutputError {
-    pub fn drop() { self.message.drop(); self.location.drop(); }
+    fn drop() { self.message.drop(); self.location.drop(); }
 }

@@ -1501,312 +1501,312 @@ pub fn rewrite_pattern_arguments(node: PatternArguments&, rewriter: AstRewriter&
 // This adapter cannot fail; legacy visitors share the fallible traversal topology.
 struct VisitorAdapter { visitor: AstVisitor& }
 impl TryAstVisitor<()> for VisitorAdapter {
-    pub fn enter_identifier(node: Identifier&) -> Result<WalkControl, ()> {
+    fn enter_identifier(node: Identifier&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_identifier(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_identifier(node: Identifier&) -> Result<(), ()> {
+    fn leave_identifier(node: Identifier&) -> Result<(), ()> {
         self.visitor.leave_identifier(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_int_literal(node: IntLiteral&) -> Result<WalkControl, ()> {
+    fn enter_int_literal(node: IntLiteral&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_int_literal(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_int_literal(node: IntLiteral&) -> Result<(), ()> {
+    fn leave_int_literal(node: IntLiteral&) -> Result<(), ()> {
         self.visitor.leave_int_literal(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_float_literal(node: FloatLiteral&) -> Result<WalkControl, ()> {
+    fn enter_float_literal(node: FloatLiteral&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_float_literal(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_float_literal(node: FloatLiteral&) -> Result<(), ()> {
+    fn leave_float_literal(node: FloatLiteral&) -> Result<(), ()> {
         self.visitor.leave_float_literal(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_char_literal(node: CharLiteral&) -> Result<WalkControl, ()> {
+    fn enter_char_literal(node: CharLiteral&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_char_literal(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_char_literal(node: CharLiteral&) -> Result<(), ()> {
+    fn leave_char_literal(node: CharLiteral&) -> Result<(), ()> {
         self.visitor.leave_char_literal(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_str_literal(node: StrLiteral&) -> Result<WalkControl, ()> {
+    fn enter_str_literal(node: StrLiteral&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_str_literal(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_str_literal(node: StrLiteral&) -> Result<(), ()> {
+    fn leave_str_literal(node: StrLiteral&) -> Result<(), ()> {
         self.visitor.leave_str_literal(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_bool_literal(node: BoolLiteral&) -> Result<WalkControl, ()> {
+    fn enter_bool_literal(node: BoolLiteral&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_bool_literal(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_bool_literal(node: BoolLiteral&) -> Result<(), ()> {
+    fn leave_bool_literal(node: BoolLiteral&) -> Result<(), ()> {
         self.visitor.leave_bool_literal(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_program(node: Program&) -> Result<WalkControl, ()> {
+    fn enter_program(node: Program&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_program(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_program(node: Program&) -> Result<(), ()> {
+    fn leave_program(node: Program&) -> Result<(), ()> {
         self.visitor.leave_program(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_block(node: Block&) -> Result<WalkControl, ()> {
+    fn enter_block(node: Block&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_block(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_block(node: Block&) -> Result<(), ()> {
+    fn leave_block(node: Block&) -> Result<(), ()> {
         self.visitor.leave_block(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_argument(node: Argument&) -> Result<WalkControl, ()> {
+    fn enter_argument(node: Argument&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_argument(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_argument(node: Argument&) -> Result<(), ()> {
+    fn leave_argument(node: Argument&) -> Result<(), ()> {
         self.visitor.leave_argument(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_var_info(node: VarInfo&) -> Result<WalkControl, ()> {
+    fn enter_var_info(node: VarInfo&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_var_info(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_var_info(node: VarInfo&) -> Result<(), ()> {
+    fn leave_var_info(node: VarInfo&) -> Result<(), ()> {
         self.visitor.leave_var_info(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_pattern_param(node: PatternParam&) -> Result<WalkControl, ()> {
+    fn enter_pattern_param(node: PatternParam&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_pattern_param(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_pattern_param(node: PatternParam&) -> Result<(), ()> {
+    fn leave_pattern_param(node: PatternParam&) -> Result<(), ()> {
         self.visitor.leave_pattern_param(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_pattern_let(node: PatternLet&) -> Result<WalkControl, ()> {
+    fn enter_pattern_let(node: PatternLet&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_pattern_let(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_pattern_let(node: PatternLet&) -> Result<(), ()> {
+    fn leave_pattern_let(node: PatternLet&) -> Result<(), ()> {
         self.visitor.leave_pattern_let(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_let_condition(node: LetCondition&) -> Result<WalkControl, ()> {
+    fn enter_let_condition(node: LetCondition&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_let_condition(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_let_condition(node: LetCondition&) -> Result<(), ()> {
+    fn leave_let_condition(node: LetCondition&) -> Result<(), ()> {
         self.visitor.leave_let_condition(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_elif_branch(node: ElifBranch&) -> Result<WalkControl, ()> {
+    fn enter_elif_branch(node: ElifBranch&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_elif_branch(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_elif_branch(node: ElifBranch&) -> Result<(), ()> {
+    fn leave_elif_branch(node: ElifBranch&) -> Result<(), ()> {
         self.visitor.leave_elif_branch(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_match_arm(node: MatchArm&) -> Result<WalkControl, ()> {
+    fn enter_match_arm(node: MatchArm&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_match_arm(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_match_arm(node: MatchArm&) -> Result<(), ()> {
+    fn leave_match_arm(node: MatchArm&) -> Result<(), ()> {
         self.visitor.leave_match_arm(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_attr(node: Attr&) -> Result<WalkControl, ()> {
+    fn enter_attr(node: Attr&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_attr(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_attr(node: Attr&) -> Result<(), ()> {
+    fn leave_attr(node: Attr&) -> Result<(), ()> {
         self.visitor.leave_attr(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_type_generic_param(node: TypeGenericParam&) -> Result<WalkControl, ()> {
+    fn enter_type_generic_param(node: TypeGenericParam&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_type_generic_param(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_type_generic_param(node: TypeGenericParam&) -> Result<(), ()> {
+    fn leave_type_generic_param(node: TypeGenericParam&) -> Result<(), ()> {
         self.visitor.leave_type_generic_param(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_const_generic_param(node: ConstGenericParam&) -> Result<WalkControl, ()> {
+    fn enter_const_generic_param(node: ConstGenericParam&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_const_generic_param(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_const_generic_param(node: ConstGenericParam&) -> Result<(), ()> {
+    fn leave_const_generic_param(node: ConstGenericParam&) -> Result<(), ()> {
         self.visitor.leave_const_generic_param(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_field_info(node: FieldInfo&) -> Result<WalkControl, ()> {
+    fn enter_field_info(node: FieldInfo&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_field_info(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_field_info(node: FieldInfo&) -> Result<(), ()> {
+    fn leave_field_info(node: FieldInfo&) -> Result<(), ()> {
         self.visitor.leave_field_info(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_variant_info(node: VariantInfo&) -> Result<WalkControl, ()> {
+    fn enter_variant_info(node: VariantInfo&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_variant_info(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_variant_info(node: VariantInfo&) -> Result<(), ()> {
+    fn leave_variant_info(node: VariantInfo&) -> Result<(), ()> {
         self.visitor.leave_variant_info(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_method_decl(node: MethodDecl&) -> Result<WalkControl, ()> {
+    fn enter_method_decl(node: MethodDecl&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_method_decl(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_method_decl(node: MethodDecl&) -> Result<(), ()> {
+    fn leave_method_decl(node: MethodDecl&) -> Result<(), ()> {
         self.visitor.leave_method_decl(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_method_def(node: MethodDef&) -> Result<WalkControl, ()> {
+    fn enter_method_def(node: MethodDef&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_method_def(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_method_def(node: MethodDef&) -> Result<(), ()> {
+    fn leave_method_def(node: MethodDef&) -> Result<(), ()> {
         self.visitor.leave_method_def(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_extern_func_decl(node: ExternFuncDecl&) -> Result<WalkControl, ()> {
+    fn enter_extern_func_decl(node: ExternFuncDecl&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_extern_func_decl(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_extern_func_decl(node: ExternFuncDecl&) -> Result<(), ()> {
+    fn leave_extern_func_decl(node: ExternFuncDecl&) -> Result<(), ()> {
         self.visitor.leave_extern_func_decl(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_impl_condition(node: ImplCondition&) -> Result<WalkControl, ()> {
+    fn enter_impl_condition(node: ImplCondition&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_impl_condition(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_impl_condition(node: ImplCondition&) -> Result<(), ()> {
+    fn leave_impl_condition(node: ImplCondition&) -> Result<(), ()> {
         self.visitor.leave_impl_condition(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_capture_item(node: CaptureItem&) -> Result<WalkControl, ()> {
+    fn enter_capture_item(node: CaptureItem&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_capture_item(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_capture_item(node: CaptureItem&) -> Result<(), ()> {
+    fn leave_capture_item(node: CaptureItem&) -> Result<(), ()> {
         self.visitor.leave_capture_item(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_field_pattern(node: FieldPattern&) -> Result<WalkControl, ()> {
+    fn enter_field_pattern(node: FieldPattern&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_field_pattern(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_field_pattern(node: FieldPattern&) -> Result<(), ()> {
+    fn leave_field_pattern(node: FieldPattern&) -> Result<(), ()> {
         self.visitor.leave_field_pattern(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_expr(node: Expr&) -> Result<WalkControl, ()> {
+    fn enter_expr(node: Expr&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_expr(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_expr(node: Expr&) -> Result<(), ()> {
+    fn leave_expr(node: Expr&) -> Result<(), ()> {
         self.visitor.leave_expr(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_type_syntax(node: TypeSyntax&) -> Result<WalkControl, ()> {
+    fn enter_type_syntax(node: TypeSyntax&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_type_syntax(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_type_syntax(node: TypeSyntax&) -> Result<(), ()> {
+    fn leave_type_syntax(node: TypeSyntax&) -> Result<(), ()> {
         self.visitor.leave_type_syntax(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_const_expr(node: ConstExpr&) -> Result<WalkControl, ()> {
+    fn enter_const_expr(node: ConstExpr&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_const_expr(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_const_expr(node: ConstExpr&) -> Result<(), ()> {
+    fn leave_const_expr(node: ConstExpr&) -> Result<(), ()> {
         self.visitor.leave_const_expr(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_pattern(node: Pattern&) -> Result<WalkControl, ()> {
+    fn enter_pattern(node: Pattern&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_pattern(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_pattern(node: Pattern&) -> Result<(), ()> {
+    fn leave_pattern(node: Pattern&) -> Result<(), ()> {
         self.visitor.leave_pattern(node);
         Result<(), ()>.Ok(())
     }
 
-    pub fn enter_item(node: Item&) -> Result<WalkControl, ()> {
+    fn enter_item(node: Item&) -> Result<WalkControl, ()> {
         let control = if self.visitor.enter_item(node) { WalkControl.Continue } else { WalkControl.Skip };
         Result<WalkControl, ()>.Ok(control)
     }
 
-    pub fn leave_item(node: Item&) -> Result<(), ()> {
+    fn leave_item(node: Item&) -> Result<(), ()> {
         self.visitor.leave_item(node);
         Result<(), ()>.Ok(())
     }

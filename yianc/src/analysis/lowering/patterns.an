@@ -19,7 +19,7 @@ from std.collections.hash_map import HashMap;
 from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, VOID_TYPE_ID;
 
 impl ExprChecker {
-    fn bindings(id: PatternId, names: HashMap<NameId, SymbolId>&, replacements: Option<HashMap<SymbolId, SymbolId>&>) -> Result<(), AnalysisError> {
+    pub fn bindings(id: PatternId, names: HashMap<NameId, SymbolId>&, replacements: Option<HashMap<SymbolId, SymbolId>&>) -> Result<(), AnalysisError> {
         let node = self.ctx.hir.require_pattern(id)?;
 
         match &node.kind {
@@ -79,7 +79,7 @@ impl ExprChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn range_endpoint(span: Span, literal: Literal, type_id: TypeId) -> Result<u64, AnalysisError> {
+    pub fn range_endpoint(span: Span, literal: Literal, type_id: TypeId) -> Result<u64, AnalysisError> {
         let value = self.literal(span, &literal)?;
         let converted = self.coerce(value, type_id)?;
         let constant = self.ctx.evaluator.evaluate(converted)?;
@@ -143,7 +143,7 @@ impl ExprChecker {
             HirKind.PatternLet(PatternLet(value, pattern, otherwise, binding.data.is_parameter))))
     }
 
-    fn pattern_node(span: Span, type_id: TypeId, kind: PatternKind) -> PatternId {
+    pub fn pattern_node(span: Span, type_id: TypeId, kind: PatternKind) -> PatternId {
         self.ctx.hir.add_pattern(PatternNode(self.ctx.span(self.unit, span), type_id, kind))
     }
 
@@ -188,7 +188,7 @@ impl ExprChecker {
         self.pattern_inner(syntax, expected, borrowed, root_enum)
     }
 
-    fn pattern_inner(syntax: Pattern&, expected: TypeId, borrowed: bool, root_enum: bool) -> Result<PatternId, AnalysisError> {
+    pub fn pattern_inner(syntax: Pattern&, expected: TypeId, borrowed: bool, root_enum: bool) -> Result<PatternId, AnalysisError> {
         let structural = match &syntax.data {
             LiteralPattern(_) => true, RangePattern(_) => true, ConstructPattern(_, _, _, _) => true, TuplePattern(_) => true, SequencePattern(_, _, _) => true, _ => false
         };

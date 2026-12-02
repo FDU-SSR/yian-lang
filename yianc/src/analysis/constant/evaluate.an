@@ -19,7 +19,7 @@ pub struct TypedConstant {
 }
 
 impl Drop for TypedConstant {
-    pub fn drop() { self.value.drop(); }
+    fn drop() { self.value.drop(); }
 }
 
 // The evaluator borrows the stores and the target-specific size provider.

@@ -34,7 +34,7 @@ impl CodegenError {
 }
 
 impl From<AnalysisError> for CodegenError {
-    static pub fn from(value: AnalysisError) -> Self {
+    static fn from(value: AnalysisError) -> Self {
         let kind = match value.kind {
             Unsupported => CodegenErrorKind.Target,
             User => CodegenErrorKind.User,
@@ -45,13 +45,13 @@ impl From<AnalysisError> for CodegenError {
 }
 
 impl UserDiagnostic for CodegenError {
-    pub fn code() -> DiagnosticCode { self.code }
-    pub fn location() -> DiagnosticLocation { self.location.copy() }
-    pub fn message() -> String { String.from(self.message.as_str()) }
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { self.location.copy() }
+    fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for CodegenError {
-    pub fn drop() {
+    fn drop() {
         self.location.drop();
         self.message.drop();
     }

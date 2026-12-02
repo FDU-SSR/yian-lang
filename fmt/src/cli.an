@@ -20,7 +20,7 @@ struct Options {
 }
 
 impl Drop for Options {
-    pub fn drop() {
+    fn drop() {
         for path in self.paths { path.drop(); }
         self.paths.drop();
         match &self.stdin_path {
@@ -242,7 +242,7 @@ fn run_sources(options: Options&) -> i32 {
             }
         } elif write {
             if different {
-                match write_string(path.as_str(), formatted.as_str()) {
+                match write_string(path.as_path(), formatted.as_str()) {
                     Ok(_) => changed += 1u64,
                     Err(problem) => {
                         @eprint("yian-fmt: ");

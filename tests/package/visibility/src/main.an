@@ -1,0 +1,11 @@
+from visibility.a import Counter, Dog, same_module;
+
+fn main() {
+    let counter = Counter.make(3);
+    assert counter.shown() == 3: "public method";
+    assert counter.count == 3: "public field";
+    assert same_module() == 5: "same-module private method and field";
+    let dog = Dog.make(1);
+    assert dog.walk() == 7: "trait instance method";
+    assert Dog.kind() == 3: "trait static method";
+}

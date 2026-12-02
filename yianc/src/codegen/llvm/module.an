@@ -27,7 +27,7 @@ pub struct LlvmLowering {
     externs: HashMap<NameId, TypeId>,
     runtime: HashMap<str, Function>,
     globals: HashMap<str, Global>,
-    thunks: HashMap<ThunkKey, Function>,
+    pub thunks: HashMap<ThunkKey, Function>,
     entry: Option<TypeId>,
 }
 
@@ -164,7 +164,7 @@ impl LlvmLowering {
 }
 
 impl Drop for LlvmLowering {
-    pub fn drop() {
+    fn drop() {
         self.functions.drop();
         self.externs.drop();
         self.runtime.drop();
@@ -174,17 +174,17 @@ impl Drop for LlvmLowering {
 }
 
 pub struct FunctionLowering {
-    owner: LlvmLowering&,
-    cfg: CfgFunction&,
-    builder: Builder,
-    function: Function,
+    pub owner: LlvmLowering&,
+    pub cfg: CfgFunction&,
+    pub builder: Builder,
+    pub function: Function,
     blocks: Vec<IrBlock>,
     exits: Vec<IrBlock>,
     values: Vec<Option<IrValue>>,
     locals: Vec<IrValue>,
-    enum_slots: HashMap<ValueId, IrValue>,
-    array_slots: HashMap<ValueId, IrValue>,
-    frames: Vec<Option<IrValue>>,
+    pub enum_slots: HashMap<ValueId, IrValue>,
+    pub array_slots: HashMap<ValueId, IrValue>,
+    pub frames: Vec<Option<IrValue>>,
     guards: Vec<OperationGuard>,
     guard_position: u64,
 }
@@ -337,7 +337,7 @@ impl FunctionLowering {
         true
     }
 
-    fn require_guard(kind: GuardKind, site: GuardSite) -> Result<(), CodegenError> {
+    pub fn require_guard(kind: GuardKind, site: GuardSite) -> Result<(), CodegenError> {
         if self.take_guard(kind, site) { return Result<(), CodegenError>.Ok(()); }
         @panic("LLVM template is missing a CFG operation guard")
     }
@@ -350,7 +350,7 @@ impl FunctionLowering {
         Result<(), CodegenError>.Ok(())
     }
 
-    fn get(id: ValueId) -> Result<IrValue, CodegenError> {
+    pub fn get(id: ValueId) -> Result<IrValue, CodegenError> {
         match self.values[id.index] {
             Some(value) => Result<IrValue, CodegenError>.Ok(value),
             None => @panic("LLVM operand has no generated value"),
@@ -579,7 +579,7 @@ impl FunctionLowering {
 }
 
 impl Drop for FunctionLowering {
-    pub fn drop() {
+    fn drop() {
         self.blocks.drop();
         self.exits.drop();
         self.values.drop();

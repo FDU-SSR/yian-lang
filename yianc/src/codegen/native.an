@@ -44,9 +44,9 @@ impl DriverError {
 }
 
 impl UserDiagnostic for DriverError {
-    pub fn code() -> DiagnosticCode { DiagnosticCode.NativeTool }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
-    pub fn message() -> String {
+    fn code() -> DiagnosticCode { DiagnosticCode.NativeTool }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
+    fn message() -> String {
         let text = String.from("native tool ");
         text.push_str(self.tool.as_str());
         text.push_str(": ");
@@ -69,7 +69,7 @@ impl UserDiagnostic for DriverError {
 }
 
 impl Drop for DriverError {
-    pub fn drop() {
+    fn drop() {
         self.tool.drop();
         release_strings(&self.arguments);
         self.message.drop();
@@ -189,10 +189,10 @@ fn less(left: String&, right: String&) -> bool {
 
 fn clean_directory(paths: Vec<String>&, directory: str) {
     for path in *paths {
-        match remove_file(path.as_str()) { Ok(_) => {}, Err(problem) => problem.drop(), }
+        match remove_file(Path.new(path.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
     }
     release_strings(paths);
-    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
+    match remove_dir(Path.new(directory)) { Ok(_) => {}, Err(problem) => problem.drop(), }
 }
 
 struct NativeInputs {
@@ -208,7 +208,7 @@ struct NativeCSource {
 }
 
 impl Drop for NativeCSource {
-    pub fn drop() {
+    fn drop() {
         self.path.drop();
         release_strings(&self.include_dirs);
     }
@@ -220,14 +220,14 @@ struct NativeObjectSet {
 }
 
 impl Drop for NativeObjectSet {
-    pub fn drop() {
+    fn drop() {
         release_strings(&self.objects);
         release_strings(&self.archives);
     }
 }
 
 impl Drop for NativeInputs {
-    pub fn drop() {
+    fn drop() {
         release_strings(&self.sources);
         release_strings(&self.components);
         for source in self.c_sources { source.drop(); }
@@ -284,7 +284,7 @@ pub struct Artifact {
 }
 
 impl Drop for Artifact {
-    pub fn drop() { self.path.drop(); }
+    fn drop() { self.path.drop(); }
 }
 
 fn select_compiler() -> Result<String, DriverError> {
@@ -316,7 +316,7 @@ fn select_compiler() -> Result<String, DriverError> {
 
 impl NativeDriver {
     static pub fn new(checkout: str, source_info: SourceInfo&) -> Result<Self, DriverError> {
-        let root = match canonicalize(checkout) {
+        let root = match canonicalize(Path.new(checkout)) {
             Ok(value) => value,
             Err(problem) => return Result<Self, DriverError>.Err(io_error("runtime", problem)),
         };
@@ -388,7 +388,7 @@ impl NativeDriver {
                     for source in native.sources {
                         let joined = root.join(source.as_str());
                         defer joined.drop();
-                        let path = match canonicalize(joined.as_str()) {
+                        let path = match canonicalize(joined.as_path()) {
                             Ok(value) => value,
                             Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native source", problem)),
                         };
@@ -402,7 +402,7 @@ impl NativeDriver {
             match &package.native_c {
                 Some(native) => {
                     let root = package.source_root.as_path().parent().unwrap();
-                    let canonical_root = match canonicalize(root.as_str()) {
+                    let canonical_root = match canonicalize(*root) {
                         Ok(value) => value,
                         Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native package", problem)),
                     };
@@ -411,7 +411,7 @@ impl NativeDriver {
                     for source in native.sources {
                         let joined = root.join(source.as_str());
                         defer joined.drop();
-                        let path = match canonicalize(joined.as_str()) {
+                        let path = match canonicalize(joined.as_path()) {
                             Ok(value) => value,
                             Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native source", problem)),
                         };
@@ -420,7 +420,7 @@ impl NativeDriver {
                             return Result<NativeInputs, DriverError>.Err(
                                 DriverError.message("native source", "native source escapes package"));
                         }
-                        let source_info = match metadata(path.as_str()) {
+                        let source_info = match metadata(path.as_path()) {
                             Ok(value) => value,
                             Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native source", problem)),
                         };
@@ -435,7 +435,7 @@ impl NativeDriver {
                             for include in native.include_dirs {
                                 let include_joined = root.join(include.as_str());
                                 defer include_joined.drop();
-                                let include_path = match canonicalize(include_joined.as_str()) {
+                                let include_path = match canonicalize(include_joined.as_path()) {
                                     Ok(value) => value,
                                     Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native include directory", problem)),
                                 };
@@ -444,7 +444,7 @@ impl NativeDriver {
                                     return Result<NativeInputs, DriverError>.Err(
                                         DriverError.message("native include directory", "include directory escapes package"));
                                 }
-                                let include_info = match metadata(include_path.as_str()) {
+                                let include_info = match metadata(include_path.as_path()) {
                                     Ok(value) => value,
                                     Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native include directory", problem)),
                                 };
@@ -462,7 +462,7 @@ impl NativeDriver {
                     for archive in native.archives {
                         let joined = root.join(archive.as_str());
                         defer joined.drop();
-                        let path = match canonicalize(joined.as_str()) {
+                        let path = match canonicalize(joined.as_path()) {
                             Ok(value) => value,
                             Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native archive", problem)),
                         };
@@ -677,7 +677,7 @@ impl NativeDriver {
             Some(value) => if value.as_str() == "" { "." } else { value.as_str() },
             None => ".",
         };
-        match create_dir_all(parent) {
+        match create_dir_all(Path.new(parent)) {
             Ok(_) => {},
             Err(problem) => return Result<Artifact, DriverError>.Err(io_error("link", problem)),
         }
@@ -692,7 +692,7 @@ impl NativeDriver {
         defer release_strings(&sources);
         let source_root = self.root.as_path().join("runtime/src");
         defer source_root.drop();
-        let listing = match Directory.open(source_root.as_str()) {
+        let listing = match Directory.open(source_root.as_path()) {
             Ok(value) => value,
             Err(problem) => return Result<Artifact, DriverError>.Err(io_error("runtime", problem)),
         };
@@ -786,7 +786,7 @@ impl NativeDriver {
             Ok(_) => match &trace { Some(observer) => observer.finish("native.link"), None => {}, },
             Err(problem) => { match &trace { Some(observer) => observer.fail("native.link"), None => {}, }; return Result<Artifact, DriverError>.Err(problem); },
         }
-        match rename(destination.as_str(), output) {
+        match rename(destination.as_path(), Path.new(output)) {
             Ok(_) => Result<Artifact, DriverError>.Ok(Artifact(String.from(output))),
             Err(problem) => Result<Artifact, DriverError>.Err(io_error("link", problem)),
         }
@@ -794,7 +794,7 @@ impl NativeDriver {
 }
 
 impl Drop for NativeDriver {
-    pub fn drop() {
+    fn drop() {
         self.root.drop();
         self.compiler.drop();
     }

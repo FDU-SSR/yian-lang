@@ -1,6 +1,6 @@
 // Test for using private fields in a struct from another module
 //
-// Expected compilation error: Field 'priv_field' of struct 'ExportableStruct' is private and cannot be accessed from unit field.err.an unless inside an impl for that struct
+// Expected compilation error: Field 'priv_field' of struct 'ExportableStruct' is private to its defining module
 
 from pferr.private import ExportableStruct;
 

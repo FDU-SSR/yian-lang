@@ -1,0 +1,32 @@
+pub struct Counter {
+    pub count: i32,
+    hidden: i32,
+}
+
+impl Counter {
+    static fn hidden_new(count: i32) -> Self { Self(count=count, hidden=count + 1) }
+    fn hidden_value() -> i32 { self.hidden }
+    static pub fn make(count: i32) -> Self { Self(count=count, hidden=count + 1) }
+    pub fn shown() -> i32 { self.count }
+}
+
+pub fn same_module() -> i32 {
+    let counter = Counter.hidden_new(4);
+    counter.hidden_value()
+}
+
+pub trait Walk {
+    fn walk() -> i32;
+    static fn kind() -> i32;
+}
+
+pub struct Dog { age: i32 }
+
+impl Dog {
+    static pub fn make(age: i32) -> Self { Self(age=age) }
+}
+
+impl Walk for Dog {
+    fn walk() -> i32 { 7 }
+    static fn kind() -> i32 { 3 }
+}

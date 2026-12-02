@@ -236,7 +236,7 @@ impl Snapshot {
 }
 
 impl Drop for Snapshot {
-    pub fn drop() {
+    fn drop() {
         match &self.state {
             Ready(query) => query.drop(),
             Failed(owned, diagnostics) => {

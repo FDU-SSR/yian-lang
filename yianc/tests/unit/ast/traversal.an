@@ -7,12 +7,12 @@ from yianc.frontend.source import Span, Position;
 
 struct Recorder { trace: String, prune: bool }
 impl AstVisitor for Recorder {
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         self.trace.push('+');
         match &node.data { Binary(_, _, _) if self.prune => false, _ => true }
     }
-    pub fn leave_expr(node: Expr&) { self.trace.push('-'); }
-    pub fn enter_identifier(node: Identifier&) -> bool { self.trace.push_str(node.data.name.as_str()); true }
+    fn leave_expr(node: Expr&) { self.trace.push('-'); }
+    fn enter_identifier(node: Identifier&) -> bool { self.trace.push_str(node.data.name.as_str()); true }
 }
 fn main() {
     let names = NameInterner.new();

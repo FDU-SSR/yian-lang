@@ -294,7 +294,7 @@ impl ExprChecker {
     }
 
     // The literal keeps an exact carrier; the Cast records the checked conversion at the use boundary.
-    fn literal_cast(node: HirNode, integer: IntegerValue, expected: TypeId, bits: u32, signed: bool) -> Result<Option<HirId>, AnalysisError> {
+    pub fn literal_cast(node: HirNode, integer: IntegerValue, expected: TypeId, bits: u32, signed: bool) -> Result<Option<HirId>, AnalysisError> {
         let magnitude = integer.raw_bits();
         let negative = integer.is_negative();
         let carrier_bits = 32u32;
@@ -331,7 +331,7 @@ impl ExprChecker {
         Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(carrier, expected)))))
     }
 
-    fn convert_function_address(id: HirId, expected: TypeId, parameters: Vec<TypeId>&, result: TypeId) -> Result<Option<HirId>, AnalysisError> {
+    pub fn convert_function_address(id: HirId, expected: TypeId, parameters: Vec<TypeId>&, result: TypeId) -> Result<Option<HirId>, AnalysisError> {
         let node = self.ctx.hir.require(id)?;
         let operand = match &node.kind {
             Unary(value) => value.operand, _ => @panic("function address lacks an operand")

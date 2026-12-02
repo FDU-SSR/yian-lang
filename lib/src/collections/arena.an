@@ -59,7 +59,7 @@ pub struct ArenaIter<T> {
 }
 
 impl<T> Iterator<T&> for ArenaIter<T> {
-    pub fn next() -> Option<T&> {
+    fn next() -> Option<T&> {
         let raw = &self.arena.raw;
         while self.chunk < raw.chunks.len() {
             if self.index < raw.chunk_len(self.chunk) {
@@ -77,13 +77,13 @@ impl<T> Iterator<T&> for ArenaIter<T> {
 }
 
 impl<T> IntoIterator<ArenaIter<T>> for Arena<T> {
-    pub fn into_iter() -> ArenaIter<T> {
+    fn into_iter() -> ArenaIter<T> {
         ArenaIter<T>(self, 0, 0)
     }
 }
 
 impl<T> Drop for Arena<T> {
-    pub fn drop() {
+    fn drop() {
         self.clear();
     }
 }

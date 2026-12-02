@@ -99,7 +99,7 @@ fn case_qualified_trait_calls() {
     assert Factory<i32>.echo<QualifiedCallProduct, u64>(12) == 12;
     assert Factory<i32>.echo<QualifiedCallProduct>(true);
     let value: i32 = 23;
-    assert From<i32>.from<i32>(&value) == 23;
+    assert From<i32>.from<i32>(value) == 23;
 }
 
 fn main() {

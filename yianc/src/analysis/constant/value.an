@@ -27,7 +27,7 @@ pub enum ConstValue {
 }
 
 impl Clone for ConstValue {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         match self {
             Integer(value) => Self.Integer(*value),
             Float(value) => Self.Float(*value),
@@ -54,7 +54,7 @@ impl Clone for ConstValue {
 }
 
 impl Drop for ConstValue {
-    pub fn drop() {
+    fn drop() {
         match self {
             Array(elements) => {
                 for element in *elements {

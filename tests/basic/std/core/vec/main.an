@@ -167,7 +167,7 @@ fn case_vec_operators_and_traits() {
     // ---- From<T[]> for Vec<T> ----
 
     let arr: i32[3] = [40, 50, 60];
-    let v11: Vec<i32> = Vec<i32>.from(&arr[0u64..3]);
+    let v11: Vec<i32> = Vec<i32>.from(arr[0u64..3]);
     assert v11.len() == 3: "Vec.from(slice) should create Vec";
     assert v11[0] == 40 && v11[1] == 50 && v11[2] == 60: "Vec.from should copy elements";
 

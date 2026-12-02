@@ -1,5 +1,5 @@
 from yianc.common.names import NameInterner, InternedText;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
@@ -40,7 +40,7 @@ impl Span {
 }
 
 impl Add<Span, Span> for Span {
-    pub fn add(other: Span) -> Span {
+    fn add(other: Span) -> Span {
         let start = self.start;
         if other.start.row < start.row ||
         (other.start.row == start.row && other.start.column < start.column) {
@@ -58,7 +58,7 @@ impl Add<Span, Span> for Span {
 }
 
 impl AddAssign<Span, Span> for Span {
-    pub fn add_assign(other: Span) -> Span {
+    fn add_assign(other: Span) -> Span {
         let merged = *self + other;
         self.start = merged.start;
         self.end = merged.end;
@@ -80,7 +80,7 @@ pub struct SourceCollectionError {
 }
 
 impl Drop for SourceCollectionError {
-    pub fn drop() { self.path.drop(); self.error.drop(); }
+    fn drop() { self.path.drop(); self.error.drop(); }
 }
 
 fn collection_error(path: str, error: IoError) -> SourceCollectionError {
@@ -115,7 +115,7 @@ impl SourceTable {
         let accepted = false;
         defer { if !accepted { files.drop(); } };
         for path in *paths {
-            let canonical = match canonicalize(path.as_str()) {
+            let canonical = match canonicalize(path.as_path()) {
                 Ok(value) => value,
                 Err(error) => return Result<Self, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
             };
@@ -190,13 +190,13 @@ impl SourceTable {
 }
 
 impl Drop for SourceTable {
-    pub fn drop() { self.files.drop(); }
+    fn drop() { self.files.drop(); }
 }
 
 // Match text-mode source loading: CRLF and bare CR become one LF before lexing or formatting.
 // The returned buffer has one owner; unchanged UTF-8 input is transferred without copying.
 pub fn read_source(path: str) -> Result<String, IoError> {
-    let raw = read_to_string(path)?;
+    let raw = read_to_string(Path.new(path))?;
     if !raw.as_str().contains_char('\r') { return Result<String, IoError>.Ok(raw); }
     defer raw.drop();
 
@@ -267,7 +267,7 @@ fn path_less(left: PathBuf&, right: PathBuf&) -> bool {
 
 // Recurse into actual directories; collect symlinks only when they target source files, never recurse into linked directories.
 fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionError> {
-    let directory = match Directory.open(path) {
+    let directory = match Directory.open(Path.new(path)) {
         Ok(value) => value,
         Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(path, error)),
     };
@@ -324,7 +324,7 @@ pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<PathBuf>, Sou
     collect_dir(std_root, &paths)?;
     sort_paths(&paths, 0u64);
     for path in paths {
-        let canonical = match canonicalize(path.as_str()) {
+        let canonical = match canonicalize(path.as_path()) {
             Ok(value) => value,
             Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
         };
@@ -352,7 +352,7 @@ pub fn collect_sources(inputs: Vec<PathBuf>&) -> Result<Vec<PathBuf>, SourceColl
 
     while index < inputs.len() {
         let root = inputs[index].as_str();
-        let info = match metadata(root) {
+        let info = match metadata(Path.new(root)) {
             Ok(value) => value,
             Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(root, error)),
         };

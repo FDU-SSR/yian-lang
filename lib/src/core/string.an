@@ -139,7 +139,7 @@ impl String {
 // =============================================================================
 
 impl Clone for String {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         // One allocation and one @memcpy copy only the owned byte buffer.
         let bytes = self.as_slice();
         let out = Self.with_capacity(bytes.len());
@@ -153,13 +153,13 @@ impl Clone for String {
 // =============================================================================
 
 impl PartialEq<String> for String {
-    pub fn eq(other: String&) -> bool {
+    fn eq(other: String&) -> bool {
         self.as_str() == other.as_str()
     }
 }
 
 impl PartialEq<str> for String {
-    pub fn eq(other: str&) -> bool {
+    fn eq(other: str&) -> bool {
         self.as_str() == *other
     }
 }
@@ -169,7 +169,7 @@ impl PartialEq<str> for String {
 // =============================================================================
 
 impl Add<String, String> for String {
-    pub fn add(other: String) -> String {
+    fn add(other: String) -> String {
         let result = String.with_capacity(self.len() + other.len());
         result.push_str(self.as_str());
         result.push_str(other.as_str());
@@ -178,7 +178,7 @@ impl Add<String, String> for String {
 }
 
 impl Add<str, String> for String {
-    pub fn add(other: str) -> String {
+    fn add(other: str) -> String {
         let result = String.with_capacity(self.len() + other.as_slice().len());
         result.push_str(self.as_str());
         result.push_str(other);
@@ -187,7 +187,7 @@ impl Add<str, String> for String {
 }
 
 impl Add<char, String> for String {
-    pub fn add(other: char) -> String {
+    fn add(other: char) -> String {
         let result = String.with_capacity(self.len() + 4);
         result.push_str(self.as_str());
         result.push(other);
@@ -225,7 +225,7 @@ impl AddAssign<char, String> for String {
 // =============================================================================
 
 impl Deref<str> for String {
-    pub fn deref() -> str {
+    fn deref() -> str {
         self.as_str()
     }
 }
@@ -235,7 +235,7 @@ impl Deref<str> for String {
 // =============================================================================
 
 impl From<str> for String {
-    static pub fn from(value: str) -> Self {
+    static fn from(value: str) -> Self {
         // Use one allocation and one @memcpy rather than the per-element clone+push of `Vec::from(slice)`;
         // the semantics still copy only the buffer itself.
         let bytes = value.as_slice();
@@ -250,7 +250,7 @@ impl From<str> for String {
 // =============================================================================
 
 impl Index<Range<u64>, str> for String {
-    pub fn index(range: Range<u64>&) -> str {
+    fn index(range: Range<u64>&) -> str {
         self.as_str()[*range]
     }
 }
@@ -260,7 +260,7 @@ impl Index<Range<u64>, str> for String {
 // =============================================================================
 
 impl Drop for String {
-    pub fn drop() {
+    fn drop() {
         self.data.drop();
     }
 }

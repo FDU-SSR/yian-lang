@@ -74,7 +74,7 @@ impl LineData {
 }
 
 impl Drop for LineData {
-    pub fn drop() {
+    fn drop() {
         self.byte_offsets.drop();
         self.utf16_offsets.drop();
     }
@@ -158,7 +158,7 @@ impl LineIndex {
 }
 
 impl Drop for LineIndex {
-    pub fn drop() {
+    fn drop() {
         let row = 0u64;
         while row < self.lines.len() {
             self.lines[row].drop();

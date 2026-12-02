@@ -46,7 +46,7 @@ impl Scope {
 }
 
 impl Drop for Scope {
-    pub fn drop() {
+    fn drop() {
         self.names.drop();
     }
 }
@@ -209,7 +209,7 @@ impl SymbolSpace {
 }
 
 impl Drop for SymbolSpace {
-    pub fn drop() {
+    fn drop() {
         for scope in self.scopes {
             scope.drop();
         }

@@ -20,7 +20,7 @@ from std.core.convert import From;
 from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, VOID_TYPE_ID;
 
 impl ExprChecker {
-    fn condition(condition: Condition&) -> Result<HirId, AnalysisError> {
+    pub fn condition(condition: Condition&) -> Result<HirId, AnalysisError> {
         match condition {
             Expression(value) => {
                 let expression = self.expression(*value)?;
@@ -37,7 +37,7 @@ impl ExprChecker {
         }
     }
 
-    fn lower_expression(expr: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn lower_expression(expr: Expr&) -> Result<HirId, AnalysisError> {
         let span = expr.span;
 
         match &expr.data {

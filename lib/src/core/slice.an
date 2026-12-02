@@ -112,7 +112,7 @@ impl<T> Iterator<T&> for SliceIter<T> {
 }
 
 impl<T> Iterator<T&> for RevSliceIter<T> {
-    pub fn next() -> Option<T&> {
+    fn next() -> Option<T&> {
         if self.n == 0 {
             return Option<T&>.None
         }
@@ -122,7 +122,7 @@ impl<T> Iterator<T&> for RevSliceIter<T> {
 }
 
 impl<T> IntoIterator<SliceIter<T>> for T[] {
-    pub fn into_iter() -> SliceIter<T> {
+    fn into_iter() -> SliceIter<T> {
         let s = self.as_struct();
         SliceIter<T>(
             ptr=s.ptr,
@@ -132,7 +132,7 @@ impl<T> IntoIterator<SliceIter<T>> for T[] {
 }
 
 impl<T> PartialEq<T[]> for T[] {
-    pub fn eq(other: T[]&) -> bool {
+    fn eq(other: T[]&) -> bool {
         if self.len() != other.len() {
             return false;
         }

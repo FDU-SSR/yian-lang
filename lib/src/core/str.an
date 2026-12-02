@@ -354,7 +354,7 @@ impl IntoIterator<SplitIter> for SplitIter {
 }
 
 impl Iterator<str> for SplitIter {
-    pub fn next() -> Option<str> {
+    fn next() -> Option<str> {
         if self.done {
             return Option<str>.None;
         }
@@ -394,7 +394,7 @@ impl CharIter {
 }
 
 impl Iterator<char> for CharIter {
-    pub fn next() -> Option<char> {
+    fn next() -> Option<char> {
         // Decode directly from the pointer and remaining byte count, without constructing
         // and unwrapping `Option<u8*>` for each byte (as in Rust's `Chars::next` / `next_code_point`).
         let n = self.byte_iter.n;
@@ -478,7 +478,7 @@ impl RevCharIter {
 }
 
 impl Iterator<char> for RevCharIter {
-    pub fn next() -> Option<char> {
+    fn next() -> Option<char> {
         // Reverse decoding: `ptr` is the forward start; search backward from n-1 for the leading byte in [0, n).
         let n = self.byte_iter.n;
         if n == 0 {
@@ -548,7 +548,7 @@ impl IntoIterator<CharIndicesIter> for CharIndicesIter {
 }
 
 impl Iterator<(u64, char)> for CharIndicesIter {
-    pub fn next() -> Option<(u64, char)> {
+    fn next() -> Option<(u64, char)> {
         let pre_len: u64 = self.iter.byte_iter.len();
         match self.iter.next() {
             None => Option<(u64, char)>.None,
@@ -563,7 +563,7 @@ impl Iterator<(u64, char)> for CharIndicesIter {
 }
 
 impl From<u8[]> for str {
-    pub static fn from(value: u8[]) -> Self {
+    static fn from(value: u8[]) -> Self {
         match Self.from_slice(value) {
             Some(s) => s,
             None => @panic("invalid UTF-8 sequence"),
@@ -572,19 +572,19 @@ impl From<u8[]> for str {
 }
 
 impl Into<u8[]> for str {
-    pub fn into() -> u8[] {
+    fn into() -> u8[] {
         self.as_slice()
     }
 }
 
 impl PartialEq<str> for str {
-    pub fn eq(other: str&) -> bool {
+    fn eq(other: str&) -> bool {
         self.as_slice() == other.as_slice()
     }
 }
 
 impl Index<Range<u64>, str> for str {
-    pub fn index(range: Range<u64>&) -> str {
+    fn index(range: Range<u64>&) -> str {
         let bytes = self.as_slice();
         let len = bytes.len();
 

@@ -183,13 +183,13 @@ impl<T> Vec<T> {
 // Clone copies the element buffer the Vec itself manages; resources owned by the
 // elements are not cloned recursively (call clone() on them explicitly if needed).
 impl<T> Clone for Vec<T> {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         self.as_slice().to_vec()
     }
 }
 
 impl<T> Index<u64, T&> for Vec<T> {
-    pub fn index(index: u64&) -> T& {
+    fn index(index: u64&) -> T& {
         if *index >= self.raw_vec.len {
             @runtime_fail("S001");
         }
@@ -199,7 +199,7 @@ impl<T> Index<u64, T&> for Vec<T> {
 }
 
 impl<T> PartialEq<Vec<T>> for Vec<T> {
-    pub fn eq(rhs: Vec<T>&) -> bool {
+    fn eq(rhs: Vec<T>&) -> bool {
         self.as_slice() == rhs.as_slice()
     }
 }
@@ -207,7 +207,7 @@ impl<T> PartialEq<Vec<T>> for Vec<T> {
 // Implement From for Vec<T> to create a Vec from a slice
 // This will clone the elements from the slice into the Vec
 impl<T> From<T[]> for Vec<T> {
-    pub static fn from(value: T[]) -> Self {
+    static fn from(value: T[]) -> Self {
         value.to_vec()
     }
 }
@@ -215,21 +215,21 @@ impl<T> From<T[]> for Vec<T> {
 // Implement Into for Vec<T> to convert a Vec into a slice
 // This will return a slice reference to the elements in the Vec
 impl<T> Into<Vec<T>> for T[] {
-    pub fn into() -> Vec<T> {
+    fn into() -> Vec<T> {
         Vec<T>.from(self)
     }
 }
 
 // Implement Deref for Vec<T> to allow dereferencing to a slice
 impl<T> Deref<T[]> for Vec<T> {
-    pub fn deref() -> T[] {
+    fn deref() -> T[] {
         self.as_slice()
     }
 }
 
 // Concatenation builds a new Vec from bitwise copies of both inputs' elements.
 impl<T> Add<Vec<T>, Vec<T>> for Vec<T> {
-    pub fn add(rhs: Vec<T>) -> Vec<T> {
+    fn add(rhs: Vec<T>) -> Vec<T> {
         let res = Vec<T>.with_capacity(checked_length(self.len(), rhs.len()));
         res.extend(self);
         res.extend(&rhs);
@@ -240,7 +240,7 @@ impl<T> Add<Vec<T>, Vec<T>> for Vec<T> {
 // Implement Drop for Vec<T> to release the backing allocation. Elements are
 // not dropped by the container.
 impl<T> Drop for Vec<T> {
-    pub fn drop() {
+    fn drop() {
         self.raw_vec.reset(Self.empty_data());
     }
 }

@@ -92,7 +92,7 @@ impl ArgumentSpec {
     }
 }
 impl Drop for ArgumentSpec {
-    pub fn drop() {
+    fn drop() {
         self.name.drop();
         release_strings(&self.longs);
         self.shorts.drop();
@@ -619,7 +619,7 @@ impl ArgumentParser {
     }
 }
 impl Drop for ArgumentParser {
-    pub fn drop() {
+    fn drop() {
         self.program.drop();
         self.description.drop();
         let i = 0u64;

@@ -240,6 +240,7 @@ pub fn lookup_method_args(ctx: ResolutionContext&, target: TypeId, name: NameId,
 pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>, arguments: Option<Vec<TypeId>&>, explicit: Option<Vec<TypeId>&>, span: SourceSpan) -> Result<TypeId, AnalysisError> {
     let candidates = Vec<MethodCandidate>.new();
     defer candidates.drop();
+    let private_span = Option<SourceSpan>.None;
     let index = 0u64;
     let active = Vec<TraitQuery>.new();
     defer active.drop();
@@ -283,6 +284,10 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
             None => {},
         }
 
+        // Default to visible for compiler-internal entries without a callable body.
+        let method_public = true;
+        let method_span = Option<SourceSpan>.None;
+
         match ctx.types.require(method)? {
             Nominal(definition, method_arguments) => {
                 let header = *ctx.types.definition(*definition).unwrap();
@@ -290,6 +295,8 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
                     Method(value) => value,
                     _ => @panic("method registry contains a non-method"),
                 };
+                method_public = body.is_public;
+                method_span = Option<SourceSpan>.Some(header.header().span);
 
                 match explicit {
                     Some(values) => {
@@ -362,6 +369,12 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
             Some(value) => Option<TypeId>.Some(substitute(ctx.types, *value, &substitutions)?),
             None => Option<TypeId>.None,
         };
+        // Private methods are callable only from the unit that declares their impl.
+        if !method_public && record.span.unit != span.unit {
+            if private_span.is_none() { private_span = method_span; }
+            index += 1;
+            continue;
+        }
         candidates.push(MethodCandidate(candidate, trait_id, rank, exact, blanket));
         index += 1;
     }
@@ -387,6 +400,14 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
     match select_candidate(&candidates, Option<SourceSpan>.Some(span), description.as_str())? {
         Some(value) => Result<TypeId, AnalysisError>.Ok(value),
         None => {
+            if required.is_none() && private_span.is_some() {
+                let message = String.new();
+                defer message.drop();
+                message.push_str(description.as_str());
+                message.push_str(" is private to its defining module");
+                return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Access,
+                    Option<SourceSpan>.Some(span), message.as_str()));
+            }
             if required.is_some() {
                 let message = String.from("No matching implementation of ");
                 defer message.drop();

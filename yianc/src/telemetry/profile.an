@@ -25,7 +25,7 @@ struct PassTiming {
 }
 
 impl Drop for PassTiming {
-    pub fn drop() { self.pass_id.drop(); }
+    fn drop() { self.pass_id.drop(); }
 }
 
 struct ActiveSpan {
@@ -390,7 +390,7 @@ impl ProfileRecorder {
             Some(value) => if value.as_str() == "" { "." } else { value.as_str() },
             None => ".",
         };
-        match create_dir_all(parent) {
+        match create_dir_all(Path.new(parent)) {
             Ok(_) => {},
             Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); },
         }
@@ -399,7 +399,7 @@ impl ProfileRecorder {
         let summary = self.summary(ok, target, optimization, raw_pointers);
         defer summary.drop();
         let summary_error = Option<String>.None;
-        match write_atomic(text_path.as_str(), summary.as_slice()) {
+        match write_atomic(text_path.as_path(), summary.as_slice()) {
             Ok(_) => {},
             Err(problem) => {
                 self.error(problem.msg());
@@ -409,7 +409,7 @@ impl ProfileRecorder {
         }
         let json = self.json(ok, target, optimization, raw_pointers, work_finished_at_ns)?;
         defer json.drop();
-        match write_atomic(path, json.as_slice()) {
+        match write_atomic(Path.new(path), json.as_slice()) {
             Ok(_) => {},
             Err(problem) => {
                 let message = String.from(problem.msg());
@@ -426,7 +426,7 @@ impl ProfileRecorder {
 }
 
 impl Drop for ProfileRecorder {
-    pub fn drop() {
+    fn drop() {
         for timing in self.timings { timing.drop(); }
         release_strings(&self.telemetry_errors);
         for span in self.active { match &span.suppressed_id { Some(value) => value.drop(), None => {}, } }

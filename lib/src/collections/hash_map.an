@@ -209,7 +209,7 @@ impl<K, V> HashMap<K, V> {
 }
 
 impl<K, V> Drop for HashMap<K, V> {
-    pub fn drop() {
+    fn drop() {
         self.raw.drop_storage(@sizeof<Bucket<K, V>>);
     }
 }
@@ -217,13 +217,13 @@ impl<K, V> Drop for HashMap<K, V> {
 impl<K, V> Clone for HashMap<K, V> {
     // Copy only the two owned buffers (ctrls + buckets); do not recursively copy resources owned by K/V.
     // Container clone has these semantics; callers explicitly clone keys and values when a deep copy is required.
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         Self(self.raw.clone_storage(@sizeof<Bucket<K, V>>), self.hasher_builder)
     }
 }
 
 impl<K, V> Index<K, V&> for HashMap<K, V> {
-    pub fn index(key: K&) -> V& {
+    fn index(key: K&) -> V& {
         if self.raw.capacity == 0 {
             @panic("indexing into empty map");
         }
@@ -257,7 +257,7 @@ pub struct HashMapEntryIter<K, V> {
 }
 
 impl<K, V> Iterator<(K&, V&)> for HashMapEntryIter<K, V> {
-    pub fn next() -> Option<(K&, V&)> {
+    fn next() -> Option<(K&, V&)> {
         while self.index < self.capacity {
             let index = self.index;
             self.index += 1;
@@ -272,7 +272,7 @@ impl<K, V> Iterator<(K&, V&)> for HashMapEntryIter<K, V> {
 
 pub struct HashMapValueIter<K, V> { entries: HashMapEntryIter<K, V> }
 impl<K, V> Iterator<V&> for HashMapValueIter<K, V> {
-    pub fn next() -> Option<V&> {
+    fn next() -> Option<V&> {
         match self.entries.next() {
             Some(entry) => Option<V&>.Some(entry[1]),
             None => Option<V&>.None,
@@ -288,7 +288,7 @@ pub struct HashMapKeyIter<K, V> {
 }
 
 impl<K, V> Iterator<K&> for HashMapKeyIter<K, V> {
-    pub fn next() -> Option<K&> {
+    fn next() -> Option<K&> {
         while self.index < self.capacity {
             if is_occupied(self.ctrls[self.index]) {
                 let key: K* = &self.buckets[self.index].key;
@@ -302,7 +302,7 @@ impl<K, V> Iterator<K&> for HashMapKeyIter<K, V> {
 }
 
 impl<K, V> IntoIterator<HashMapKeyIter<K, V>> for HashMap<K, V> {
-    pub fn into_iter() -> HashMapKeyIter<K, V> {
+    fn into_iter() -> HashMapKeyIter<K, V> {
         HashMapKeyIter<K, V>(
             buckets=self.typed_buckets(),
             ctrls=self.raw.ctrls,

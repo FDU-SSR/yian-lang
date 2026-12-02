@@ -255,18 +255,18 @@ pub fn encode(message: Message&) -> Result<String, ProtocolError> {
 }
 
 impl Drop for RequestId {
-    pub fn drop() { if let String(value) = self { value.drop(); }; }
+    fn drop() { if let String(value) = self { value.drop(); }; }
 }
 
 impl Drop for RpcError {
-    pub fn drop() {
+    fn drop() {
         self.message.drop();
         if let Some(value) = self.data { value.drop(); }
     }
 }
 
 impl Drop for Message {
-    pub fn drop() {
+    fn drop() {
         match self {
             Request(id, method, params) => {
                 id.drop();

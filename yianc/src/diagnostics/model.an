@@ -184,7 +184,7 @@ impl DiagnosticLocation {
 }
 
 impl Drop for DiagnosticLocation {
-    pub fn drop() {
+    fn drop() {
         match self {
             File(path) => path.drop(),
             _ => {},
@@ -260,13 +260,13 @@ impl AnalysisError {
 }
 
 impl UserDiagnostic for AnalysisError {
-    pub fn message() -> String { String.from(self.message.as_str()) }
-    pub fn location() -> DiagnosticLocation { self.location.copy() }
-    pub fn code() -> DiagnosticCode { self.code }
+    fn message() -> String { String.from(self.message.as_str()) }
+    fn location() -> DiagnosticLocation { self.location.copy() }
+    fn code() -> DiagnosticCode { self.code }
 }
 
 impl Drop for AnalysisError {
-    pub fn drop() {
+    fn drop() {
         self.location.drop();
         self.message.drop();
     }
@@ -299,7 +299,7 @@ impl MessageBuilder {
 }
 
 impl Drop for MessageBuilder {
-    pub fn drop() {
+    fn drop() {
         self.text.drop();
     }
 }

@@ -16,7 +16,7 @@ fn validate_compiler(path: PathBuf) -> Result<String, String> {
     let canonical = String.from(path.as_str());
     defer canonical.drop();
 
-    let info = match metadata(canonical.as_str()) {
+    let info = match metadata(Path.new(canonical.as_str())) {
         Ok(value) => value,
         Err(problem) => {
             let message = invalid_compiler(canonical.as_str(), "cannot be inspected");
@@ -87,7 +87,7 @@ fn validate_compiler(path: PathBuf) -> Result<String, String> {
 }
 
 fn inspect_candidate(candidate: str) -> Result<Option<String>, String> {
-    match canonicalize(candidate) {
+    match canonicalize(Path.new(candidate)) {
         Ok(path) => {
             match validate_compiler(path) {
                 Ok(program) => Result<Option<String>, String>.Ok(val=Option<String>.Some(program)),

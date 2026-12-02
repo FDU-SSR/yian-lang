@@ -11,11 +11,11 @@ pub enum LogLevel { Off, Error, Warn, Info, Debug, Trace }
 
 pub struct LogConfigError { pub message: String }
 impl UserDiagnostic for LogConfigError {
-    pub fn message() -> String { String.from(self.message.as_str()) }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
-    pub fn code() -> DiagnosticCode { DiagnosticCode.LogConfiguration }
+    fn message() -> String { String.from(self.message.as_str()) }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
+    fn code() -> DiagnosticCode { DiagnosticCode.LogConfiguration }
 }
-impl Drop for LogConfigError { pub fn drop() { self.message.drop(); } }
+impl Drop for LogConfigError { fn drop() { self.message.drop(); } }
 
 impl LogLevel {
     static pub fn from_str(text: str) -> Result<Self, String> {
@@ -94,7 +94,7 @@ impl LogRule {
     }
 }
 
-impl Drop for LogRule { pub fn drop() { self.channel.drop(); self.filter.drop(); } }
+impl Drop for LogRule { fn drop() { self.channel.drop(); self.filter.drop(); } }
 
 pub struct CompilerLog { rules: Vec<LogRule>, files: Vec<File> }
 
@@ -125,7 +125,7 @@ impl CompilerLog {
     fn open(path: str) -> Result<(), String> {
         match Path.new(path).parent() {
             Some(parent) => if parent.as_str() != "" {
-                match create_dir_all(parent.as_str()) { Ok(_) => {}, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); }, }
+                match create_dir_all(parent) { Ok(_) => {}, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); }, }
             },
             None => {},
         }
@@ -164,7 +164,7 @@ impl CompilerLog {
 }
 
 impl Drop for CompilerLog {
-    pub fn drop() {
+    fn drop() {
         for rule in self.rules { rule.drop(); }
         for file in self.files { file.drop(); }
         self.rules.drop();

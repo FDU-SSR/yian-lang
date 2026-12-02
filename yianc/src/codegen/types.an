@@ -52,7 +52,7 @@ impl<T> QueryCache<T> {
 }
 
 impl<T> Drop for QueryCache<T> if T: Drop {
-    pub fn drop() {
+    fn drop() {
         for record in self.records { record.drop(); }
         self.index.drop();
         self.records.drop();
@@ -523,14 +523,14 @@ impl BackendTypes {
 }
 
 impl TypeSizeProvider for BackendTypes {
-    pub fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+    fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
         let ty = self.value_type(type_id)?;
         Result<u64, AnalysisError>.Ok(self.module.abi_size(ty))
     }
 }
 
 impl Drop for BackendTypes {
-    pub fn drop() {
+    fn drop() {
         self.active.drop();
         self.closure_calls.drop();
         self.zst_cache.drop();

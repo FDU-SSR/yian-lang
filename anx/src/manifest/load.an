@@ -194,13 +194,13 @@ fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manife
                             } else {
                                 let root_path = Path.new(package_root);
                                 let unresolved = root_path.join(source_path);
-                                let resolved = match resolve(unresolved.as_str()) {
+                                let resolved = match resolve(unresolved.as_path()) {
                                     Ok(path) => path,
                                     Err(problem) => { problem.drop(); valid = false; unresolved.drop(); item += 1u64; continue; },
                                 };
                                 unresolved.drop();
                                 let in_package = within_directory(package_root, resolved.as_str());
-                                let is_file = match metadata(resolved.as_str()) {
+                                let is_file = match metadata(resolved.as_path()) {
                                     Ok(info) => info.is_file(),
                                     Err(problem) => { problem.drop(); false },
                                 };
@@ -243,7 +243,7 @@ fn read_native_c_paths(document: Document&, native_c_id: NodeId, key: str, packa
     };
     if !is_array(document, array_id) { return false; }
 
-    let root = match resolve(package_root) {
+    let root = match resolve(Path.new(package_root)) {
         Ok(value) => value,
         Err(problem) => { problem.drop(); return false; },
     };
@@ -271,13 +271,13 @@ fn read_native_c_paths(document: Document&, native_c_id: NodeId, key: str, packa
         }
 
         let unresolved = Path.new(root.as_str()).join(relative);
-        let resolved = match resolve(unresolved.as_str()) {
+        let resolved = match resolve(unresolved.as_path()) {
             Ok(path) => path,
             Err(problem) => { problem.drop(); unresolved.drop(); value.drop(); valid = false; item += 1u64; continue; },
         };
         unresolved.drop();
         let in_package = within_directory(root.as_str(), resolved.as_str());
-        let correct_kind = match metadata(resolved.as_str()) {
+        let correct_kind = match metadata(resolved.as_path()) {
             Ok(info) => if directory { info.is_dir() } else { info.is_file() },
             Err(problem) => { problem.drop(); false },
         };
@@ -514,7 +514,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
             None => Path.new("."),
         };
         let unresolved = parent.join(dependency_path.as_str());
-        let resolved = match resolve(unresolved.as_str()) {
+        let resolved = match resolve(unresolved.as_path()) {
             Ok(value) => value,
             Err(problem) => {
                 problem.drop();
@@ -555,7 +555,7 @@ fn parse_failure(path: str, problem: ParseError) -> ManifestReport {
 }
 
 pub fn read_manifest(path: str) -> ManifestReport {
-    let text = match read_to_string(path) {
+    let text = match read_to_string(Path.new(path)) {
         Ok(value) => value,
         Err(problem) => return read_failure(path, problem),
     };

@@ -19,7 +19,7 @@ struct TypeSet {
 }
 
 impl Drop for TypeSet {
-    pub fn drop() { self.seen.drop(); }
+    fn drop() { self.seen.drop(); }
 }
 
 impl TypeSet {

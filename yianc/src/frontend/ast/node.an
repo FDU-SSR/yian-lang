@@ -7,7 +7,7 @@ from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
 // AST nodes contain syntax data and source spans; references do not own storage, and the arena owns all nodes.
 pub struct Node<D> { pub data: D, pub span: Span }
 impl<D> Drop for Node<D> if D: Drop {
-    pub fn drop() { self.data.drop(); }
+    fn drop() { self.data.drop(); }
 }
 
 pub typedef Identifier = Node<IdentifierData>;
@@ -31,15 +31,15 @@ pub typedef ConstGenericParam = Node<ConstGenericParamData>;
 pub typedef FieldInfo = Node<FieldInfoData>;
 pub typedef VariantInfo = Node<VariantInfoData>;
 pub struct MethodDecl { pub data: MethodDeclData, pub span: Span }
-impl Drop for MethodDecl { pub fn drop() { self.data.drop(); } }
+impl Drop for MethodDecl { fn drop() { self.data.drop(); } }
 pub typedef MethodDef = Node<MethodDefData>;
 pub struct ExternFuncDecl { pub data: ExternFuncDeclData, pub span: Span }
-impl Drop for ExternFuncDecl { pub fn drop() { self.data.drop(); } }
+impl Drop for ExternFuncDecl { fn drop() { self.data.drop(); } }
 pub typedef ImplCondition = Node<ImplConditionData>;
 pub typedef CaptureItem = Node<CaptureItemData>;
 pub typedef FieldPattern = Node<FieldPatternData>;
 pub struct Expr { pub data: ExprData, pub span: Span }
-impl Drop for Expr { pub fn drop() { self.data.drop(); } }
+impl Drop for Expr { fn drop() { self.data.drop(); } }
 pub typedef TypeSyntax = Node<TypeData>;
 pub typedef ConstExpr = Node<ConstExprData>;
 pub typedef Pattern = Node<PatternData>;
@@ -116,7 +116,7 @@ impl Literal {
     }
 }
 impl Drop for PatternArguments {
-    pub fn drop() {
+    fn drop() {
         match self {
             Positional(values) => values.drop(), Named(values) => values.drop(), None => {}
         }
@@ -135,17 +135,17 @@ pub struct StrLiteralData { pub value: InternedText, pub raw: InternedText }
 
 pub struct BoolLiteralData { pub value: bool }
 impl Drop for BoolLiteralData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct ProgramData { pub items: Vec<Item&> }
 impl Drop for ProgramData {
-    pub fn drop() { self.items.drop(); }
+    fn drop() { self.items.drop(); }
 }
 
 pub struct BlockData { pub stmts: Vec<Expr&>, pub end: Option<Position>, pub parameter_bindings: Vec<PatternLet&> }
 impl Drop for BlockData {
-    pub fn drop() {
+    fn drop() {
         self.stmts.drop();
         self.parameter_bindings.drop();
     }
@@ -153,67 +153,67 @@ impl Drop for BlockData {
 
 pub struct ArgumentData { pub name: Option<Identifier&>, pub value: Expr& }
 impl Drop for ArgumentData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct VarInfoData { pub name: Identifier&, pub var_type: TypeSyntax& }
 impl Drop for VarInfoData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct PatternParamData { pub pattern: Pattern&, pub var_type: TypeSyntax& }
 impl Drop for PatternParamData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct PatternLetData { pub pattern: Pattern&, pub var_type: TypeSyntax&, pub init_expr: Expr&, pub else_branch: Option<Block&>, pub is_parameter: bool }
 impl Drop for PatternLetData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct LetConditionData { pub pattern: Pattern&, pub value: Expr& }
 impl Drop for LetConditionData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct ElifBranchData { pub condition: Condition, pub body: Block& }
 impl Drop for ElifBranchData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct MatchArmData { pub pattern: Pattern&, pub guard: Option<Expr&>, pub body: Block&, pub origin: MatchArmOrigin }
 impl Drop for MatchArmData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct AttrData { pub kind: AttrKind }
 impl Drop for AttrData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct TypeGenericParamData { pub name: Identifier& }
 impl Drop for TypeGenericParamData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct ConstGenericParamData { pub name: Identifier&, pub const_type: TypeSyntax& }
 impl Drop for ConstGenericParamData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct FieldInfoData { pub attrs: Vec<Attr&>, pub name: Identifier&, pub field_type: TypeSyntax& }
 impl Drop for FieldInfoData {
-    pub fn drop() { self.attrs.drop(); }
+    fn drop() { self.attrs.drop(); }
 }
 
 pub struct VariantInfoData { pub name: Identifier&, pub fields: Vec<VarInfo&> }
 impl Drop for VariantInfoData {
-    pub fn drop() { self.fields.drop(); }
+    fn drop() { self.fields.drop(); }
 }
 
 pub struct MethodDeclData { pub attrs: Vec<Attr&>, pub name: Identifier&, pub generics: Vec<GenericParam>, pub params: Vec<Parameter>, pub ret_type: Option<TypeSyntax&> }
 impl Drop for MethodDeclData {
-    pub fn drop() {
+    fn drop() {
         self.attrs.drop();
         self.generics.drop();
         self.params.drop();
@@ -222,27 +222,27 @@ impl Drop for MethodDeclData {
 
 pub struct MethodDefData { pub decl: MethodDecl&, pub body: Block& }
 impl Drop for MethodDefData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct ExternFuncDeclData { pub name: Identifier&, pub params: Vec<VarInfo&>, pub ret_type: Option<TypeSyntax&> }
 impl Drop for ExternFuncDeclData {
-    pub fn drop() { self.params.drop(); }
+    fn drop() { self.params.drop(); }
 }
 
 pub struct ImplConditionData { pub name: Identifier&, pub traits: Vec<TypeSyntax&> }
 impl Drop for ImplConditionData {
-    pub fn drop() { self.traits.drop(); }
+    fn drop() { self.traits.drop(); }
 }
 
 pub struct CaptureItemData { pub name: Identifier&, pub expr: Expr& }
 impl Drop for CaptureItemData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 pub struct FieldPatternData { pub name: Identifier&, pub pattern: Pattern& }
 impl Drop for FieldPatternData {
-    pub fn drop() {}
+    fn drop() {}
 }
 
 // Type sources for qualified trait calls; semantic analysis resolves argument and return types.
@@ -321,7 +321,7 @@ pub enum ExprData {
 }
 
 impl Drop for ExprData {
-    pub fn drop() {
+    fn drop() {
         match self {
             Identifier(name) => {},
             Literal(literal) => {},
@@ -410,7 +410,7 @@ pub enum TypeData {
 }
 
 impl Drop for TypeData {
-    pub fn drop() {
+    fn drop() {
         match self {
             IntType(signed, width) => {},
             FloatType(width) => {},
@@ -449,7 +449,7 @@ pub enum ConstExprData {
 }
 
 impl Drop for ConstExprData {
-    pub fn drop() {
+    fn drop() {
         match self {
             LiteralConstExpr(literal) => {},
             GenericConstExpr(name) => {},
@@ -473,7 +473,7 @@ pub enum PatternData {
 }
 
 impl Drop for PatternData {
-    pub fn drop() {
+    fn drop() {
         match self {
             WildcardPattern => {},
             LiteralPattern(literal) => {},
@@ -512,7 +512,7 @@ pub enum ItemData {
 }
 
 impl Drop for ItemData {
-    pub fn drop() {
+    fn drop() {
         match self {
             Import(paths, target, alias, end) => {
                 paths.drop();

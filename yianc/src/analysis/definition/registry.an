@@ -53,7 +53,7 @@ impl DefinitionRegistry {
 }
 
 impl Drop for DefinitionRegistry {
-    pub fn drop() {
+    fn drop() {
         self.index.drop();
         self.records.drop();
     }

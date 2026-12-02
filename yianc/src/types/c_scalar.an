@@ -39,7 +39,7 @@ impl CScalarKind {
 }
 
 impl PartialEq<CScalarKind> for CScalarKind {
-    pub fn eq(other: CScalarKind&) -> bool {
+    fn eq(other: CScalarKind&) -> bool {
         match self {
             Char => match other {
                 Char => true,
@@ -62,7 +62,7 @@ impl PartialEq<CScalarKind> for CScalarKind {
 }
 
 impl Hash<Murmur3Hasher> for CScalarKind {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         match self {
             Char => 0u32.hash(hasher),
             Int => 1u32.hash(hasher),

@@ -30,7 +30,7 @@ impl AddressUseCollector {
 }
 
 impl Drop for AddressUseCollector {
-    pub fn drop() {
+    fn drop() {
         self.uses.drop();
         self.active.drop();
         self.active_patterns.drop();
@@ -38,14 +38,14 @@ impl Drop for AddressUseCollector {
 }
 
 impl HirVisitor for AddressUseCollector {
-    pub fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         if !self.active.insert(id) {
             invalid(node.span, "HIR address normalization found an expression cycle");
         }
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
         self.active.remove(&id);
         let uses_address = match &node.kind {
             Unary(value) => value.op == UnaryOperator.AddrOf,
@@ -58,14 +58,14 @@ impl HirVisitor for AddressUseCollector {
         Result<(), AnalysisError>.Ok(())
     }
 
-    pub fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         if !self.active_patterns.insert(id) {
             invalid(node.span, "HIR address normalization found a pattern cycle");
         }
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
+    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
         self.active_patterns.remove(&id);
         Result<(), AnalysisError>.Ok(())
     }

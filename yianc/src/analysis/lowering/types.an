@@ -23,7 +23,7 @@ impl ExprChecker {
         Result<TypeId, AnalysisError>.Ok(type_id)
     }
 
-    fn ffi_syntax(syntax: TypeSyntax&) -> Result<bool, AnalysisError> {
+    pub fn ffi_syntax(syntax: TypeSyntax&) -> Result<bool, AnalysisError> {
         match &syntax.data {
             CScalarType(_) | CPtrType(_) => Result<bool, AnalysisError>.Ok(true),
             PointerType(inner) | RefType(inner) | SliceType(inner) => self.ffi_syntax(*inner),

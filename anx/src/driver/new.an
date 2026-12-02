@@ -29,7 +29,7 @@ fn test_text() -> String {
 }
 
 fn write_file(path: str, text: str) -> bool {
-    match write_string(path, text) {
+    match write_string(Path.new(path), text) {
         Ok(_) => true,
         Err(problem) => {
             @eprint("error: ");
@@ -53,12 +53,12 @@ pub fn scaffold(name: str, kind: str) -> i32 {
     defer current.drop();
     let unresolved = Path.new(current.as_str()).join(name);
     defer unresolved.drop();
-    let package_dir = match resolve(unresolved.as_str()) {
+    let package_dir = match resolve(unresolved.as_path()) {
         Ok(value) => value,
         Err(problem) => { @eprint("error: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
     };
     defer package_dir.drop();
-    match try_exists(package_dir.as_str()) {
+    match try_exists(package_dir.as_path()) {
         Ok(true) => {
             @eprint("error: Directory already exists: ");
             @eprintln(f"{package_dir.as_str()}");
@@ -73,7 +73,7 @@ pub fn scaffold(name: str, kind: str) -> i32 {
     let tests_dir = Path.new(package_dir.as_str()).join("tests/output");
     defer tests_dir.drop();
     for directory in [package_dir.as_str(), source_dir.as_str(), tests_dir.as_str()] {
-        match create_dir_all(*directory) {
+        match create_dir_all(Path.new(*directory)) {
             Ok(_) => {},
             Err(problem) => { @eprint("error: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
         }

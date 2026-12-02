@@ -24,7 +24,7 @@ pub struct QueryDecl {
 }
 
 impl Drop for QueryDecl {
-    pub fn drop() {
+    fn drop() {
         self.name.drop();
         match &self.type_text { Some(value) => value.drop(), None => {}, }
         match &self.detail { Some(value) => value.drop(), None => {}, }
@@ -43,7 +43,7 @@ pub struct QueryOccurrence {
 }
 
 impl Drop for QueryOccurrence {
-    pub fn drop() {
+    fn drop() {
         match &self.type_text { Some(value) => value.drop(), None => {}, }
         match &self.signature { Some(value) => value.drop(), None => {}, }
     }
@@ -118,7 +118,7 @@ impl QueryFile {
 }
 
 impl Drop for QueryFile {
-    pub fn drop() {
+    fn drop() {
         self.lines.drop();
         self.path.drop();
         self.text.drop();
@@ -802,7 +802,7 @@ fn upper_bound_occurrences(file: QueryFile&, occurrences: Vec<QueryOccurrence>&,
 }
 
 impl Drop for QuerySnapshot {
-    pub fn drop() {
+    fn drop() {
         for file in self.files { file.drop(); }
         self.files.drop();
         release_file_map(&self.files_by_path);

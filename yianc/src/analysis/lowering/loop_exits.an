@@ -12,7 +12,7 @@ struct ExitCollector {
 }
 
 impl HirVisitor for ExitCollector {
-    pub fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
             // Nested loops own their exits. Closure bodies have separate procedure roots.
             Loop(_) => return Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip),
@@ -26,7 +26,7 @@ impl HirVisitor for ExitCollector {
 impl ExprChecker {
     // This runs during HIR construction, before any analysis result exposes the body.
     // Child links are finalized after the read-only walk has released its traversal state.
-    fn typed_loop(span: Span, body: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
+    pub fn typed_loop(span: Span, body: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
         let collector = ExitCollector(Vec<HirId>.new());
         defer collector.exits.drop();
         walk_expr(self.ctx.hir, body, &collector)?;

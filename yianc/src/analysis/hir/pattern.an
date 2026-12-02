@@ -13,7 +13,7 @@ pub struct EnumPattern {
 }
 
 impl Drop for EnumPattern {
-    pub fn drop() {
+    fn drop() {
         match &self.fields {
             Some(value) => value.drop(),
             None => {}
@@ -32,7 +32,7 @@ pub struct LiteralPattern {
 }
 
 impl Drop for LiteralPattern {
-    pub fn drop() { self.value.drop(); }
+    fn drop() { self.value.drop(); }
 }
 
 pub struct RangePattern {
@@ -50,7 +50,7 @@ pub struct OrPattern {
 }
 
 impl Drop for OrPattern {
-    pub fn drop() {
+    fn drop() {
         self.alternatives.drop();
     }
 }
@@ -61,7 +61,7 @@ pub struct StructPattern {
 }
 
 impl Drop for StructPattern {
-    pub fn drop() {
+    fn drop() {
         self.fields.drop();
         self.field_spans.drop();
     }
@@ -72,7 +72,7 @@ pub struct TuplePattern {
 }
 
 impl Drop for TuplePattern {
-    pub fn drop() {
+    fn drop() {
         self.elements.drop();
     }
 }
@@ -84,7 +84,7 @@ pub struct SequencePattern {
 }
 
 impl Drop for SequencePattern {
-    pub fn drop() {
+    fn drop() {
         self.prefix.drop();
         self.suffix.drop();
     }
@@ -139,7 +139,7 @@ pub struct PatternNode {
 }
 
 impl Drop for PatternNode {
-    pub fn drop() {
+    fn drop() {
         match &self.kind {
             EnumPattern(value) => value.drop(),
             LiteralPattern(value) => value.drop(),

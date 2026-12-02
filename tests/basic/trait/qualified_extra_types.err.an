@@ -2,5 +2,5 @@ from std.core.convert import From;
 
 fn main() {
     let value: i32 = 1;
-    From<i32>.from<i32, bool>(&value);
+    From<i32>.from<i32, bool>(value);
 }

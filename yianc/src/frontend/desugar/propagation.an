@@ -19,7 +19,7 @@ impl ContextValidator {
     }
 }
 impl AstVisitor for ContextValidator {
-    pub fn enter_item(node: Item&) -> bool {
+    fn enter_item(node: Item&) -> bool {
         if self.problem.is_some() {
             return false;
         }
@@ -32,14 +32,14 @@ impl AstVisitor for ContextValidator {
         }
     }
 
-    pub fn enter_method_def(node: MethodDef&) -> bool {
+    fn enter_method_def(node: MethodDef&) -> bool {
         if self.problem.is_none() {
             self.callable(node.data.body);
         }
         false
     }
 
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         if self.problem.is_some() {
             return false;
         }
@@ -182,7 +182,7 @@ impl TryLowerer {
     }
 }
 impl AstRewriter for TryLowerer {
-    pub fn rewrite_expr(node: Expr&) -> Expr& {
+    fn rewrite_expr(node: Expr&) -> Expr& {
         rewrite_expr_children(node, self);
         match &node.data { TryExpr(operand) => self.expand(node, *operand), _ => node }
     }

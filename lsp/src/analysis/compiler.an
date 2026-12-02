@@ -2,7 +2,7 @@ from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.names import NameInterner;
 from yianc.compilation import CompilationSession;
-from yianc.config import Config;
+from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -18,6 +18,7 @@ from lsp.analysis.diagnostic import LspDiagnostic;
 from std.core.convert import From;
 from std.core.fs import resolve;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.path import Path, PathBuf;
 
 // Output IDs refer to these owned tables. The output owns the HIR store; release
 // it before the symbol, unit and type tables.
@@ -51,7 +52,7 @@ fn release_diagnostics(values: Vec<LspDiagnostic>&) {
 }
 
 impl Drop for CompilerAnalysis {
-    pub fn drop() {
+    fn drop() {
         match self.warnings.take() { Some(values) => release_diagnostics(&values), None => {}, }
         self.output.drop();
         self.symbols.drop();
@@ -84,7 +85,7 @@ impl CompilerFailure {
 }
 
 impl Drop for CompilerFailure {
-    pub fn drop() {
+    fn drop() {
         match self.diagnostics.take() { Some(values) => release_diagnostics(&values), None => {}, }
     }
 }
@@ -95,9 +96,17 @@ struct LspReporter {
 }
 
 impl DiagnosticReporter for LspReporter {
-    pub fn report(diagnostic: UserDiagnostic&) {
+    fn report(diagnostic: UserDiagnostic&) {
         self.warnings.push(LspDiagnostic.from_diagnostic(diagnostic, self.sources));
     }
+}
+
+// Editor documents are supplied directly, so the analysis configuration has no
+// input paths, compiler resource root or artifact target.
+fn analysis_config(raw_mode: bool) -> Config {
+    Config(check=true, raw_mode=raw_mode, compiler_root=PathBuf.new(),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
 // Convert all diagnostics while the source table is still owned by the compiler.
@@ -112,7 +121,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     let files_transferred = false;
     defer { if !files_transferred { files.drop(); } };
     for document in *documents {
-        let canonical = match resolve(document.path.as_str()) {
+        let canonical = match resolve(Path.new(document.path.as_str())) {
             Ok(value) => value,
             Err(error) => {
                 defer error.drop();
@@ -140,7 +149,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     defer input_sources.drop();
     let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let config = Config.analysis(raw_pointers);
+    let config = analysis_config(raw_pointers);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();

@@ -37,7 +37,7 @@ struct TypeFinalizer {
 }
 
 impl HirVisitor for TypeFinalizer {
-    pub fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
         let integer_literal = match &node.kind {
             IntLiteral(_) => true,
             _ => false,
@@ -76,7 +76,7 @@ impl HirVisitor for TypeFinalizer {
         Result<(), AnalysisError>.Ok(())
     }
 
-    pub fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
+    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
         node.type_id = concrete(node.type_id);
         Result<(), AnalysisError>.Ok(())
     }

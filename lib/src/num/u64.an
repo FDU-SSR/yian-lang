@@ -139,7 +139,7 @@ impl Hash<Murmur3Hasher> for u64 {
 }
 
 impl From<str> for u64 {
-    pub static fn from(value: str) -> Self {
+    static fn from(value: str) -> Self {
         return match u64.parse(value) {
             Ok(parsed) => parsed,
             Err(_) => @panic("invalid u64 string"),

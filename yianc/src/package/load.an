@@ -43,7 +43,7 @@ fn object(value: Value&) -> Result<Object&, InputError> {
 }
 
 fn require_path_kind(path: str, directory: bool) -> Result<(), InputError> {
-    let info = match metadata(path) {
+    let info = match metadata(Path.new(path)) {
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
@@ -60,7 +60,7 @@ fn require_path_kind(path: str, directory: bool) -> Result<(), InputError> {
 
 impl PackageMap {
     static pub fn load(path: str) -> Result<Self, InputError> {
-        let content = match read_to_string(path) {
+        let content = match read_to_string(Path.new(path)) {
             Ok(value) => value,
             Err(error) => {
                 defer error.drop();

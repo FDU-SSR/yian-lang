@@ -154,7 +154,7 @@ fn normalize_newlines(text: str) -> String {
 }
 
 fn read_expected(path: str, is_error: bool) -> Result<(String, String, Option<i32>), String> {
-    let file_text = match read_to_string(path) {
+    let file_text = match read_to_string(Path.new(path)) {
         Ok(value) => value,
         Err(problem) => {
             if problem.kind() == IoErrorKind.NotFound {
@@ -225,7 +225,7 @@ fn parse_exit_code(text: str) -> i32 {
 }
 
 fn read_optional(path: str, description: str) -> Result<String, String> {
-    match read_to_string(path) {
+    match read_to_string(Path.new(path)) {
         Ok(value) => {
             let normalized = normalize_newlines(value.as_str());
             value.drop();
@@ -439,7 +439,7 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
     let map = test_package_map_json(project, test_root.as_str(), test.source.as_str());
     test_root.drop();
     defer map.drop();
-    match write_string(map_path, map.as_str()) {
+    match write_string(Path.new(map_path), map.as_str()) {
         Ok(_) => {},
         Err(problem) => {
             let detail = String.from("could not write test package map: ");
@@ -577,7 +577,7 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
     defer test_build_root.drop();
     let build_dir = Path.new(test_build_root.as_str()).join(mode_name);
     defer build_dir.drop();
-    match create_dir_all(build_dir.as_str()) {
+    match create_dir_all(build_dir.as_path()) {
         Ok(_) => {},
         Err(problem) => {
             @print("error: could not create test build directory: ");

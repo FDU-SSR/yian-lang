@@ -88,7 +88,7 @@ struct SpanKey {
 }
 
 impl PartialEq<SpanKey> for SpanKey {
-    pub fn eq(other: SpanKey&) -> bool {
+    fn eq(other: SpanKey&) -> bool {
         self.source == other.source && self.start_row == other.start_row &&
         self.start_column == other.start_column && self.end_row == other.end_row &&
         self.end_column == other.end_column
@@ -96,7 +96,7 @@ impl PartialEq<SpanKey> for SpanKey {
 }
 
 impl Hash<Murmur3Hasher> for SpanKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.source.hash(hasher);
         self.start_row.hash(hasher);
         self.start_column.hash(hasher);
@@ -111,11 +111,11 @@ struct DeclKey {
 }
 
 impl PartialEq<DeclKey> for DeclKey {
-    pub fn eq(other: DeclKey&) -> bool { self.span == other.span && self.kind == other.kind }
+    fn eq(other: DeclKey&) -> bool { self.span == other.span && self.kind == other.kind }
 }
 
 impl Hash<Murmur3Hasher> for DeclKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.span.hash(hasher);
         self.kind.hash(hasher);
     }
@@ -128,13 +128,13 @@ struct OccurrenceKey {
 }
 
 impl PartialEq<OccurrenceKey> for OccurrenceKey {
-    pub fn eq(other: OccurrenceKey&) -> bool {
+    fn eq(other: OccurrenceKey&) -> bool {
         self.span == other.span && self.target == other.target && self.context == other.context
     }
 }
 
 impl Hash<Murmur3Hasher> for OccurrenceKey {
-    pub fn hash(hasher: Murmur3Hasher&) {
+    fn hash(hasher: Murmur3Hasher&) {
         self.span.hash(hasher);
         self.target.hash(hasher);
         self.context.hash(hasher);
@@ -161,7 +161,7 @@ pub struct DeclInfo {
 }
 
 impl Drop for DeclInfo {
-    pub fn drop() {
+    fn drop() {
         self.name.drop();
         match &self.type_text { Some(value) => value.drop(), None => {}, }
         match &self.detail { Some(value) => value.drop(), None => {}, }
@@ -182,7 +182,7 @@ pub struct Occurrence {
 }
 
 impl Drop for Occurrence {
-    pub fn drop() {
+    fn drop() {
         match &self.type_text { Some(value) => value.drop(), None => {}, }
         match &self.signature { Some(value) => value.drop(), None => {}, }
     }
@@ -257,7 +257,7 @@ impl ScopeFrame {
 }
 
 impl Drop for ScopeFrame {
-    pub fn drop() {
+    fn drop() {
         self.types.drop();
         self.values.drop();
     }
@@ -407,7 +407,7 @@ impl Binder {
 }
 
 impl Drop for Binder {
-    pub fn drop() {
+    fn drop() {
         for frame in self.scopes { frame.drop(); }
         self.scopes.drop();
         self.skip.drop();
@@ -420,7 +420,7 @@ impl Drop for Binder {
 }
 
 impl TryAstVisitor<String> for Binder {
-    pub fn enter_identifier(node: Identifier&) -> Result<WalkControl, String> {
+    fn enter_identifier(node: Identifier&) -> Result<WalkControl, String> {
         let span = SourceSpan(self.source, node.span);
         if self.index.is_declaration_span(span) { return Result<WalkControl, String>.Ok(WalkControl.Continue); }
         if self.skip.contains(&span_key(self.source, span)) { return Result<WalkControl, String>.Ok(WalkControl.Continue); }
@@ -432,32 +432,32 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_type_syntax(node: TypeSyntax&) -> Result<WalkControl, String> {
+    fn enter_type_syntax(node: TypeSyntax&) -> Result<WalkControl, String> {
         self.type_depth += 1u64;
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_type_syntax(node: TypeSyntax&) -> Result<(), String> {
+    fn leave_type_syntax(node: TypeSyntax&) -> Result<(), String> {
         if self.type_depth != 0u64 { self.type_depth -= 1u64; }
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_const_expr(node: ConstExpr&) -> Result<WalkControl, String> {
+    fn enter_const_expr(node: ConstExpr&) -> Result<WalkControl, String> {
         self.const_depth += 1u64;
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_const_expr(node: ConstExpr&) -> Result<(), String> {
+    fn leave_const_expr(node: ConstExpr&) -> Result<(), String> {
         if self.const_depth != 0u64 { self.const_depth -= 1u64; }
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_type_generic_param(node: TypeGenericParam&) -> Result<WalkControl, String> {
+    fn enter_type_generic_param(node: TypeGenericParam&) -> Result<WalkControl, String> {
         self.bind_generic(node.data.name);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_const_generic_param(node: ConstGenericParam&) -> Result<WalkControl, String> {
+    fn enter_const_generic_param(node: ConstGenericParam&) -> Result<WalkControl, String> {
         let target = self.ensure_decl(node.data.name.span, DeclKind.TypeParameter, node.data.name.data.name.as_str());
         let interned = self.names.intern(node.data.name.data.name.as_str());
         self.bind_type(interned, target);
@@ -465,7 +465,7 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_var_info(node: VarInfo&) -> Result<WalkControl, String> {
+    fn enter_var_info(node: VarInfo&) -> Result<WalkControl, String> {
         if self.binding_params != 0u64 {
             let target = self.ensure_decl(node.data.name.span, DeclKind.Parameter, node.data.name.data.name.as_str());
             let interned = self.names.intern(node.data.name.data.name.as_str());
@@ -474,12 +474,12 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_impl_condition(node: ImplCondition&) -> Result<WalkControl, String> {
+    fn enter_impl_condition(node: ImplCondition&) -> Result<WalkControl, String> {
         self.bind_generic(node.data.name);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_capture_item(node: CaptureItem&) -> Result<WalkControl, String> {
+    fn enter_capture_item(node: CaptureItem&) -> Result<WalkControl, String> {
         let target = self.ensure_decl(node.data.name.span, DeclKind.Parameter, node.data.name.data.name.as_str());
         let interned = self.names.intern(node.data.name.data.name.as_str());
         self.bind_value(interned, target);
@@ -490,12 +490,12 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_field_pattern(node: FieldPattern&) -> Result<WalkControl, String> {
+    fn enter_field_pattern(node: FieldPattern&) -> Result<WalkControl, String> {
         self.skip_identifier(node.data.name.span);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_pattern(node: Pattern&) -> Result<WalkControl, String> {
+    fn enter_pattern(node: Pattern&) -> Result<WalkControl, String> {
         match &node.data {
             NamePattern(name) => {
                 let kind = if self.binding_params != 0u64 { DeclKind.Parameter } else { DeclKind.Variable };
@@ -515,13 +515,13 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn enter_pattern_let(node: PatternLet&) -> Result<WalkControl, String> {
+    fn enter_pattern_let(node: PatternLet&) -> Result<WalkControl, String> {
         let mode = if is_deduced_type(node.data.var_type) { 1u64 } else { 2u64 };
         self.pattern_modes.push(mode);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_pattern_let(node: PatternLet&) -> Result<(), String> {
+    fn leave_pattern_let(node: PatternLet&) -> Result<(), String> {
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
@@ -529,12 +529,12 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_pattern_param(node: PatternParam&) -> Result<WalkControl, String> {
+    fn enter_pattern_param(node: PatternParam&) -> Result<WalkControl, String> {
         self.pattern_modes.push(0u64);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_pattern_param(node: PatternParam&) -> Result<(), String> {
+    fn leave_pattern_param(node: PatternParam&) -> Result<(), String> {
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
@@ -542,12 +542,12 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_let_condition(node: LetCondition&) -> Result<WalkControl, String> {
+    fn enter_let_condition(node: LetCondition&) -> Result<WalkControl, String> {
         self.pattern_modes.push(1u64);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_let_condition(node: LetCondition&) -> Result<(), String> {
+    fn leave_let_condition(node: LetCondition&) -> Result<(), String> {
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
@@ -555,13 +555,13 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_match_arm(node: MatchArm&) -> Result<WalkControl, String> {
+    fn enter_match_arm(node: MatchArm&) -> Result<WalkControl, String> {
         self.push_scope();
         self.pattern_modes.push(1u64);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_match_arm(node: MatchArm&) -> Result<(), String> {
+    fn leave_match_arm(node: MatchArm&) -> Result<(), String> {
         self.pop_scope();
         match self.pattern_modes.pop() {
             Some(value) => {},
@@ -570,7 +570,7 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_item(node: Item&) -> Result<WalkControl, String> {
+    fn enter_item(node: Item&) -> Result<WalkControl, String> {
         match &node.data {
             Import(paths, target, alias, end) => {
                 for path in *paths { self.skip_identifier(path.span); }
@@ -592,7 +592,7 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_item(node: Item&) -> Result<(), String> {
+    fn leave_item(node: Item&) -> Result<(), String> {
         match self.item_scopes.pop() {
             Some(true) => {
                 self.pop_scope();
@@ -606,12 +606,12 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_method_def(node: MethodDef&) -> Result<WalkControl, String> {
+    fn enter_method_def(node: MethodDef&) -> Result<WalkControl, String> {
         self.method_def_pending += 1u64;
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_method_def(node: MethodDef&) -> Result<(), String> {
+    fn leave_method_def(node: MethodDef&) -> Result<(), String> {
         self.pop_scope();
         self.binding_params -= 1u64;
         if self.method_def_pending != 0u64 { self.method_def_pending -= 1u64; }
@@ -619,14 +619,14 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_method_decl(node: MethodDecl&) -> Result<WalkControl, String> {
+    fn enter_method_decl(node: MethodDecl&) -> Result<WalkControl, String> {
         self.push_scope();
         self.binding_params += 1u64;
         self.method_modes.push(self.method_def_pending != 0u64);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_method_decl(node: MethodDecl&) -> Result<(), String> {
+    fn leave_method_decl(node: MethodDecl&) -> Result<(), String> {
         let keep = if self.method_modes.len() != 0u64 {
             self.method_modes[self.method_modes.len() - 1u64]
         } else {
@@ -640,19 +640,19 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_extern_func_decl(node: ExternFuncDecl&) -> Result<WalkControl, String> {
+    fn enter_extern_func_decl(node: ExternFuncDecl&) -> Result<WalkControl, String> {
         self.push_scope();
         self.binding_params += 1u64;
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_extern_func_decl(node: ExternFuncDecl&) -> Result<(), String> {
+    fn leave_extern_func_decl(node: ExternFuncDecl&) -> Result<(), String> {
         self.pop_scope();
         self.binding_params -= 1u64;
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_expr(node: Expr&) -> Result<WalkControl, String> {
+    fn enter_expr(node: Expr&) -> Result<WalkControl, String> {
         match &node.data {
             Block(_) => self.push_scope(),
             VarDecl(name, var_type, _) => {
@@ -686,7 +686,7 @@ impl TryAstVisitor<String> for Binder {
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
-    pub fn leave_expr(node: Expr&) -> Result<(), String> {
+    fn leave_expr(node: Expr&) -> Result<(), String> {
         match &node.data {
             Block(_) => self.pop_scope(),
             VarDecl(name, _, _) => {
@@ -723,7 +723,7 @@ impl TryAstVisitor<String> for Binder {
         Result<(), String>.Ok(())
     }
 
-    pub fn enter_argument(node: Argument&) -> Result<WalkControl, String> {
+    fn enter_argument(node: Argument&) -> Result<WalkControl, String> {
         match &node.data.name { Some(name) => self.skip_identifier(name.span), None => {}, }
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
@@ -1006,7 +1006,7 @@ impl SourceIndex {
                     relative.push_str(".an");
                     let path = Path.new(self.std_root.as_str()).join(relative.as_str());
                     defer path.drop();
-                    match canonicalize(path.as_str()) {
+                    match canonicalize(path.as_path()) {
                         Ok(canonical) => {
                             let found = self.source_for_path(canonical.as_str());
                             canonical.drop();
@@ -1308,7 +1308,7 @@ impl SourceIndex {
             index += 1u64;
         }
         root.push_str(".an");
-        let result = match canonicalize(root.as_str()) {
+        let result = match canonicalize(Path.new(root.as_str())) {
             Ok(value) => {
                 let found = self.source_for_path(value.as_str());
                 value.drop();
@@ -1391,7 +1391,7 @@ impl SourceIndex {
 }
 
 impl Drop for SourceIndex {
-    pub fn drop() {
+    fn drop() {
         for occurrence in self.occurrences { occurrence.drop(); }
         self.occurrences.drop();
         for decl in self.decls { decl.drop(); }

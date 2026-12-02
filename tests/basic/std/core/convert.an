@@ -9,8 +9,8 @@ struct FakeI32 {
 }
 
 impl From<i32> for FakeI32 {
-    static fn from(value: i32&) -> Self {
-        return FakeI32(value=*value);
+    static fn from(value: i32) -> Self {
+        return FakeI32(value=value);
     }
 }
 
@@ -18,7 +18,7 @@ fn main() {
     let x: i32 = 42;
 
     // Test From trait
-    let fake_from = FakeI32.from(&x);
+    let fake_from = FakeI32.from(x);
     assert fake_from.value == 42;
 
 }

@@ -78,7 +78,7 @@ impl ExprChecker {
         self.call_nominal(span, type_id, args, Option<Span>.Some(callee.span))
     }
 
-    fn invoke(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
+    pub fn invoke(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
         if parameters.len() != args.len() {
             return Result<HirId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(self.ctx.span(self.unit, span)),
                 "callable", parameters.len(), args.len(), false));
@@ -107,7 +107,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Invoke(Invoke(target, values))))
     }
 
-    fn call_arity(span: Span, type_id: TypeId, expected: u64, actual: u64, receiver: bool) -> AnalysisError {
+    pub fn call_arity(span: Span, type_id: TypeId, expected: u64, actual: u64, receiver: bool) -> AnalysisError {
         let subject = String.new();
         defer subject.drop();
         let definition = match *self.ctx.types.get(type_id).unwrap() {
@@ -129,7 +129,7 @@ impl ExprChecker {
         self.call_with_receiver(span, type_id, args, Option<HirId>.None, name_span)
     }
 
-    fn call_with_receiver(span: Span, type_id: TypeId, args: Vec<Argument&>&, receiver: Option<HirId>,
+    pub fn call_with_receiver(span: Span, type_id: TypeId, args: Vec<Argument&>&, receiver: Option<HirId>,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
         let nominal = match self.ctx.types.require(type_id)? {
             Nominal(definition, _) => *definition,

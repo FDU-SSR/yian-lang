@@ -13,7 +13,7 @@ struct RestrictedVisitor {
 }
 
 impl TryAstVisitor<AnalysisError> for RestrictedVisitor {
-    pub fn enter_expr(node: Expr&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(node: Expr&) -> Result<WalkControl, AnalysisError> {
         match &node.data {
             Builtin(kind, _, _) => {
                 let restricted = match kind {

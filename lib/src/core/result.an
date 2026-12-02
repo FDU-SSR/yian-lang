@@ -69,7 +69,7 @@ impl<T, E> Result<T, E> {
 }
 
 impl<T, E> Clone for Result<T, E> {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         match self {
             Ok(val) => Result<T, E>.Ok((*val).clone()),
             Err(err) => Result<T, E>.Err((*err).clone()),

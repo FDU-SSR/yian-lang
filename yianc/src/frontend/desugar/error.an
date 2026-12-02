@@ -11,5 +11,5 @@ impl DesugarError {
     pub fn span() -> Span { self.span }
 }
 impl Drop for DesugarError {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }

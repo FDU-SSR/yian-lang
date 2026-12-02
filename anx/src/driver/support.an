@@ -1,5 +1,5 @@
 from std.core.fs import resolve;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic;
 from anx.project.load import discover, load;
 from anx.project.model import Project;
@@ -29,7 +29,7 @@ pub fn load_project(start: str) -> Option<Project> {
     let root_path = match root {
         Some(value) => value,
         None => {
-            let path = match resolve(start) {
+            let path = match resolve(Path.new(start)) {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); PathBuf.from(start) },
             };

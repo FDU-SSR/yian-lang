@@ -74,7 +74,7 @@ impl Preprocessor {
             },
             None => {
                 let path = config.input.paths[0].as_str();
-                let info = match metadata(path) {
+                let info = match metadata(Path.new(path)) {
                     Ok(value) => value,
                     Err(problem) => {
                         defer problem.drop();
@@ -95,7 +95,7 @@ impl Preprocessor {
                     Ok(value) => value,
                     Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
                 };
-                let root_info = match metadata(root.as_str()) {
+                let root_info = match metadata(root.as_path()) {
                     Ok(value) => value,
                     Err(problem) => {
                         defer problem.drop();
@@ -145,7 +145,7 @@ impl Preprocessor {
         };
         for harness in ["tests/basic/std", "tests/safety/std"] {
             let root = Path.new(harness_checkout.as_str()).join(*harness);
-            match try_exists(root.as_str()) {
+            match try_exists(root.as_path()) {
                 Ok(exists) => if exists {
                     match trust.add_test_root(root.as_str()) {
                         Ok(_) => {},

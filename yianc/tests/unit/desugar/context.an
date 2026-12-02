@@ -15,7 +15,7 @@ fn parsed(source: str, names: NameInterner&) -> AstTree {
 }
 struct Counter { tries: u64 }
 impl AstVisitor for Counter {
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         match &node.data { TryExpr(_) => { self.tries += 1; }, _ => {} }
         true
     }

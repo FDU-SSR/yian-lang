@@ -36,21 +36,21 @@ impl ParameterNormalizer {
     }
 }
 impl AstVisitor for ParameterNormalizer {
-    pub fn enter_item(node: Item&) -> bool {
+    fn enter_item(node: Item&) -> bool {
         match &node.data {
             FuncDef(_, _, _, params, _, body) => self.normalize(params, *body), _ => {}
         }
         true
     }
 
-    pub fn enter_expr(node: Expr&) -> bool {
+    fn enter_expr(node: Expr&) -> bool {
         match &node.data {
             ClosureExpr(_, params, _, body) => self.normalize(params, *body), _ => {}
         }
         true
     }
 
-    pub fn enter_method_def(node: MethodDef&) -> bool {
+    fn enter_method_def(node: MethodDef&) -> bool {
         self.normalize(&node.data.decl.data.params, node.data.body);
         true
     }

@@ -7,7 +7,7 @@ struct CallBigInt {
 }
 
 impl Clone for CallBigInt {
-    pub fn clone() -> Self { CallBigInt(self.value) }
+    fn clone() -> Self { CallBigInt(self.value) }
 }
 
 fn consume_call(v: CallBigInt) -> i64 { v.value }
@@ -33,7 +33,7 @@ struct FunctionParameterBigInt {
 }
 
 impl Clone for FunctionParameterBigInt {
-    pub fn clone() -> Self { FunctionParameterBigInt(self.value) }
+    fn clone() -> Self { FunctionParameterBigInt(self.value) }
 }
 
 fn consume_function_parameter(v: FunctionParameterBigInt) -> i64 { v.value }

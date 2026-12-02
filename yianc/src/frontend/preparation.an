@@ -77,7 +77,7 @@ impl FrontendPreparation {
 }
 
 impl Drop for FrontendPreparation {
-    pub fn drop() {
+    fn drop() {
         for unit in *self.units { unit.drop(); }
         self.units.drop();
     }

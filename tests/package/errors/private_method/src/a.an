@@ -1,0 +1,6 @@
+pub struct Counter { count: i32 }
+
+impl Counter {
+    static pub fn make(count: i32) -> Self { Self(count=count) }
+    fn hidden() -> i32 { self.count }
+}

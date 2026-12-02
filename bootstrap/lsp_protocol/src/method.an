@@ -82,5 +82,5 @@ impl Method {
 }
 
 impl Drop for Method {
-    pub fn drop() { if let Unknown(name) = self { name.drop(); }; }
+    fn drop() { if let Unknown(name) = self { name.drop(); }; }
 }

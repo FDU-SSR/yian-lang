@@ -65,9 +65,9 @@ ffi fn path_metadata(path: str, follow: i32) -> Result<Metadata, IoError> {
     path_status(yian_io_metadata(@ffi_ptr_cast<c_char>(data), follow, out), "metadata", path)?;
     Result<Metadata, IoError>.Ok(val=Metadata.from_fields(fields.as_slice()))
 }
-pub fn metadata(path: str) -> Result<Metadata, IoError> { path_metadata(path, 1) }
-pub fn symlink_metadata(path: str) -> Result<Metadata, IoError> { path_metadata(path, 0) }
-pub fn try_exists(path: str) -> Result<bool, IoError> {
+pub fn metadata(path: Path) -> Result<Metadata, IoError> { path_metadata(path.as_str(), 1) }
+pub fn symlink_metadata(path: Path) -> Result<Metadata, IoError> { path_metadata(path.as_str(), 0) }
+pub fn try_exists(path: Path) -> Result<bool, IoError> {
     match metadata(path) {
         Ok(_) => Result<bool, IoError>.Ok(val=true),
         Err(error) => {
@@ -76,14 +76,14 @@ pub fn try_exists(path: str) -> Result<bool, IoError> {
         },
     }
 }
-pub ffi fn create_dir(path: str) -> Result<(), IoError> {
-    let bytes = c_path(path)?;
+pub ffi fn create_dir(path: Path) -> Result<(), IoError> {
+    let bytes = c_path(path.as_str())?;
     defer bytes.drop();
     let (data, _) = @ffi_parts(bytes.as_slice());
-    path_status(yian_io_mkdir(@ffi_ptr_cast<c_char>(data)), "create directory", path)
+    path_status(yian_io_mkdir(@ffi_ptr_cast<c_char>(data)), "create directory", path.as_str())
 }
-pub fn create_dir_all(path: str) -> Result<(), IoError> {
-    if path.as_slice().len() == 0u64 { return Result<(), IoError>.Ok(val=()); }
+pub fn create_dir_all(path: Path) -> Result<(), IoError> {
+    if path.as_str().as_slice().len() == 0u64 { return Result<(), IoError>.Ok(val=()); }
     match create_dir(path) {
         Ok(_) => return Result<(), IoError>.Ok(val=()),
         Err(error) => {
@@ -99,7 +99,7 @@ pub fn create_dir_all(path: str) -> Result<(), IoError> {
             error.drop();
         },
     }
-    match Path.new(path).parent() { Some(parent) => { create_dir_all(parent.as_str())?; }, None => {}, }
+    match path.parent() { Some(parent) => { create_dir_all(parent)?; }, None => {}, }
     match create_dir(path) {
         Ok(_) => Result<(), IoError>.Ok(val=()),
         Err(error) => {
@@ -120,21 +120,21 @@ ffi fn remove(path: str, directory: i32) -> Result<(), IoError> {
     let (data, _) = @ffi_parts(bytes.as_slice());
     path_status(yian_io_remove(@ffi_ptr_cast<c_char>(data), directory), "remove", path)
 }
-pub fn remove_file(path: str) -> Result<(), IoError> { remove(path, 0) }
-pub fn remove_dir(path: str) -> Result<(), IoError> { remove(path, 1) }
-pub ffi fn rename(from: str, to: str) -> Result<(), IoError> {
-    let a = c_path(from)?;
+pub fn remove_file(path: Path) -> Result<(), IoError> { remove(path.as_str(), 0) }
+pub fn remove_dir(path: Path) -> Result<(), IoError> { remove(path.as_str(), 1) }
+pub ffi fn rename(from: Path, to: Path) -> Result<(), IoError> {
+    let a = c_path(from.as_str())?;
     defer a.drop();
-    let b = c_path(to)?;
+    let b = c_path(to.as_str())?;
     defer b.drop();
     let (left, _) = @ffi_parts(a.as_slice());
     let (right, _) = @ffi_parts(b.as_slice());
     let status = yian_io_rename(@ffi_ptr_cast<c_char>(left), @ffi_ptr_cast<c_char>(right));
     if status < 0 {
         let error = IoError.from_os_error(-status, "rename");
-        let first = error.with_path(from);
+        let first = error.with_path(from.as_str());
         error.drop();
-        let result = first.with_path(to);
+        let result = first.with_path(to.as_str());
         first.drop();
         return Result<(), IoError>.Err(msg=result);
     }
@@ -183,44 +183,44 @@ ffi fn resolved_path(path: str, mode: i32) -> Result<PathBuf, IoError> {
     }
 }
 pub fn current_dir() -> Result<PathBuf, IoError> { resolved_path("", 0i32) }
-pub fn canonicalize(path: str) -> Result<PathBuf, IoError> { resolved_path(path, 1i32) }
+pub fn canonicalize(path: Path) -> Result<PathBuf, IoError> { resolved_path(path.as_str(), 1i32) }
 // Resolve existing symlinks and normalize a missing suffix without requiring it to exist.
-pub fn resolve(path: str) -> Result<PathBuf, IoError> { resolved_path(path, 2i32) }
+pub fn resolve(path: Path) -> Result<PathBuf, IoError> { resolved_path(path.as_str(), 2i32) }
 
-pub fn read(path: str) -> Result<Vec<u8>, IoError> {
-    let file = File.open(path, OpenMode.Read)?;
+pub fn read(path: Path) -> Result<Vec<u8>, IoError> {
+    let file = File.open(path.as_str(), OpenMode.Read)?;
     defer file.drop();
     match file.read_to_bytes() {
         Ok(value) => Result<Vec<u8>, IoError>.Ok(val=value),
-        Err(error) => { let result = error.with_path(path); error.drop(); Result<Vec<u8>, IoError>.Err(msg=result) },
+        Err(error) => { let result = error.with_path(path.as_str()); error.drop(); Result<Vec<u8>, IoError>.Err(msg=result) },
     }
 }
-pub fn read_to_string(path: str) -> Result<String, IoError> {
-    let file = File.open(path, OpenMode.Read)?;
+pub fn read_to_string(path: Path) -> Result<String, IoError> {
+    let file = File.open(path.as_str(), OpenMode.Read)?;
     defer file.drop();
     match file.read_to_string() {
         Ok(value) => Result<String, IoError>.Ok(val=value),
-        Err(error) => { let result = error.with_path(path); error.drop(); Result<String, IoError>.Err(msg=result) },
+        Err(error) => { let result = error.with_path(path.as_str()); error.drop(); Result<String, IoError>.Err(msg=result) },
     }
 }
-fn write_mode(path: str, data: u8[], mode: OpenMode) -> Result<(), IoError> {
-    let file = File.open(path, mode)?;
+fn write_mode(path: Path, data: u8[], mode: OpenMode) -> Result<(), IoError> {
+    let file = File.open(path.as_str(), mode)?;
     defer file.drop();
     match file.write_all(data) {
         Ok(_) => {},
-        Err(error) => { let result = error.with_path(path); error.drop(); return Result<(), IoError>.Err(msg=result); },
+        Err(error) => { let result = error.with_path(path.as_str()); error.drop(); return Result<(), IoError>.Err(msg=result); },
     }
     match file.close() {
         Ok(_) => Result<(), IoError>.Ok(val=()),
-        Err(error) => { let result = error.with_path(path); error.drop(); Result<(), IoError>.Err(msg=result) },
+        Err(error) => { let result = error.with_path(path.as_str()); error.drop(); Result<(), IoError>.Err(msg=result) },
     }
 }
-pub fn write(path: str, data: u8[]) -> Result<(), IoError> { write_mode(path, data, OpenMode.Write) }
+pub fn write(path: Path, data: u8[]) -> Result<(), IoError> { write_mode(path, data, OpenMode.Write) }
 
 // A successful atomic write either leaves the old file intact or replaces it with all bytes.
 // The caller creates the parent directory; the temporary file is created in that directory so
 // rename cannot cross filesystems.
-pub fn write_atomic(path: str, data: u8[]) -> Result<(), IoError> {
+pub fn write_atomic(path: Path, data: u8[]) -> Result<(), IoError> {
     let attempt = 0u64;
     while attempt < 8u64 {
         let temporary = match atomic_temporary_path(path, attempt) {
@@ -229,10 +229,10 @@ pub fn write_atomic(path: str, data: u8[]) -> Result<(), IoError> {
         };
         match create_atomic_temporary(temporary.as_str(), data) {
             Ok(_) => {
-                match rename(temporary.as_str(), path) {
+                match rename(*temporary, path) {
                     Ok(_) => { temporary.drop(); return Result<(), IoError>.Ok(val=()); },
                     Err(error) => {
-                        match remove_file(temporary.as_str()) { Ok(_) => {}, Err(problem) => problem.drop(), }
+                        match remove_file(*temporary) { Ok(_) => {}, Err(problem) => problem.drop(), }
                         temporary.drop();
                         return Result<(), IoError>.Err(msg=error);
                     },
@@ -256,8 +256,8 @@ pub fn write_atomic(path: str, data: u8[]) -> Result<(), IoError> {
         "atomic write could not create a unique temporary file"))
 }
 
-fn atomic_temporary_path(path: str, attempt: u64) -> Result<PathBuf, IoError> {
-    let name = match Path.new(path).file_name() {
+fn atomic_temporary_path(path: Path, attempt: u64) -> Result<PathBuf, IoError> {
+    let name = match path.file_name() {
         Some(value) => value,
         None => return Result<PathBuf, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput,
             "atomic write target has no file name")),
@@ -266,7 +266,7 @@ fn atomic_temporary_path(path: str, attempt: u64) -> Result<PathBuf, IoError> {
         Ok(value) => value,
         Err(error) => return Result<PathBuf, IoError>.Err(msg=error),
     };
-    let parent = match Path.new(path).parent() {
+    let parent = match path.parent() {
         Some(value) => value,
         None => Path.new("."),
     };
@@ -297,7 +297,7 @@ fn create_atomic_temporary(path: str, data: u8[]) -> Result<(), IoError> {
     defer {
         if !complete {
             file.drop();
-            match remove_file(path) { Ok(_) => {}, Err(problem) => problem.drop(), }
+            match remove_file(Path.new(path)) { Ok(_) => {}, Err(problem) => problem.drop(), }
         }
     };
     match file.write_all(data) {
@@ -319,34 +319,34 @@ fn create_atomic_temporary(path: str, data: u8[]) -> Result<(), IoError> {
     complete = true;
     Result<(), IoError>.Ok(val=())
 }
-pub fn write_string(path: str, data: str) -> Result<(), IoError> { write(path, data.as_slice()) }
-pub fn append(path: str, data: u8[]) -> Result<(), IoError> { write_mode(path, data, OpenMode.Append) }
+pub fn write_string(path: Path, data: str) -> Result<(), IoError> { write(path, data.as_slice()) }
+pub fn append(path: Path, data: u8[]) -> Result<(), IoError> { write_mode(path, data, OpenMode.Append) }
 
 pub struct DirEntry { name: String, path: PathBuf, kind: DirEntryKind }
 impl DirEntry {
     pub fn name() -> str { self.name.as_str() }
     pub fn path() -> Path { self.path.as_path() }
     pub fn kind() -> DirEntryKind { self.kind }
-    pub fn metadata() -> Result<Metadata, IoError> { metadata(self.path.as_str()) }
-    pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(self.path.as_str()) }
+    pub fn metadata() -> Result<Metadata, IoError> { metadata(self.path.as_path()) }
+    pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(self.path.as_path()) }
 }
-impl Drop for DirEntry { pub fn drop() { self.name.drop(); self.path.drop(); } }
+impl Drop for DirEntry { fn drop() { self.name.drop(); self.path.drop(); } }
 // Directory owns its native handle and path. Callers borrow it by reference.
 pub struct Directory { handle: cptr<DirHandle>, path: PathBuf }
 impl Directory {
-    static pub ffi fn open(path: str) -> Result<Self, IoError> {
-        let bytes = c_path(path)?;
+    static pub ffi fn open(path: Path) -> Result<Self, IoError> {
+        let bytes = c_path(path.as_str())?;
         defer bytes.drop();
         let (data, _) = @ffi_parts(bytes.as_slice());
         let error = 0i32;
         let handle = yian_io_dir_open(@ffi_ptr_cast<c_char>(data), @ffi_addr(&error));
         if handle == @ffi_null<DirHandle>() {
             let problem = IoError.from_os_error(error, "open directory");
-            let result = problem.with_path(path);
+            let result = problem.with_path(path.as_str());
             problem.drop();
             return Result<Self, IoError>.Err(msg=result);
         }
-        Result<Self, IoError>.Ok(val=Self(handle=handle, path=PathBuf.from(path)))
+        Result<Self, IoError>.Ok(val=Self(handle=handle, path=PathBuf.from(path.as_str())))
     }
     pub ffi fn next() -> Result<Option<DirEntry>, IoError> {
         if self.handle == @ffi_null<DirHandle>() { return Result<Option<DirEntry>, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "directory is closed")); }
@@ -371,7 +371,7 @@ impl Directory {
             },
         };
         let path = self.path.as_path().join(text);
-        let info = match symlink_metadata(path.as_str()) {
+        let info = match symlink_metadata(path.as_path()) {
             Ok(value) => value,
             Err(error) => { path.drop(); return Result<Option<DirEntry>, IoError>.Err(msg=error); },
         };
@@ -385,7 +385,7 @@ impl Directory {
     }
 }
 impl Drop for Directory {
-    pub fn drop() {
+    fn drop() {
         match self.close() { Ok(_) => {}, Err(error) => error.drop(), }
         self.path.drop();
     }

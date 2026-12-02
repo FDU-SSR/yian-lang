@@ -33,13 +33,13 @@ pub struct LexDiagnostic {
 }
 
 impl UserDiagnostic for LexDiagnostic {
-    pub fn code() -> DiagnosticCode { self.code }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(self.message.as_str()) }
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
+    fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for LexDiagnostic {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }
 
 pub struct ParseDiagnostic {
@@ -49,13 +49,13 @@ pub struct ParseDiagnostic {
 }
 
 impl UserDiagnostic for ParseDiagnostic {
-    pub fn code() -> DiagnosticCode { self.code }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(self.message.as_str()) }
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
+    fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for ParseDiagnostic {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }
 
 pub struct DesugarDiagnostic {
@@ -65,13 +65,13 @@ pub struct DesugarDiagnostic {
 }
 
 impl UserDiagnostic for DesugarDiagnostic {
-    pub fn code() -> DiagnosticCode { self.code }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
-    pub fn message() -> String { String.from(self.message.as_str()) }
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Source(self.source) }
+    fn message() -> String { String.from(self.message.as_str()) }
 }
 
 impl Drop for DesugarDiagnostic {
-    pub fn drop() { self.message.drop(); }
+    fn drop() { self.message.drop(); }
 }
 
 pub enum FrontendStageError {
@@ -81,19 +81,19 @@ pub enum FrontendStageError {
 }
 
 impl UserDiagnostic for FrontendStageError {
-    pub fn code() -> DiagnosticCode {
+    fn code() -> DiagnosticCode {
         match self { Lex(error) => error.code(), Parse(error) => error.code(), Desugar(error) => error.code(), }
     }
-    pub fn location() -> DiagnosticLocation {
+    fn location() -> DiagnosticLocation {
         match self { Lex(error) => error.location(), Parse(error) => error.location(), Desugar(error) => error.location(), }
     }
-    pub fn message() -> String {
+    fn message() -> String {
         match self { Lex(error) => error.message(), Parse(error) => error.message(), Desugar(error) => error.message(), }
     }
 }
 
 impl Drop for FrontendStageError {
-    pub fn drop() {
+    fn drop() {
         match self { Lex(error) => error.drop(), Parse(error) => error.drop(), Desugar(error) => error.drop(), }
     }
 }
@@ -105,7 +105,7 @@ pub struct PreparedFile {
 }
 
 impl Drop for PreparedFile {
-    pub fn drop() {
+    fn drop() {
         match &self.tree {
             Some(tree) => tree.drop(),
             None => {}

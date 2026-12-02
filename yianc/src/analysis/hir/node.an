@@ -10,7 +10,7 @@ pub struct Block {
 }
 
 impl Drop for Block {
-    pub fn drop() {
+    fn drop() {
         self.stmts.drop();
     }
 }
@@ -40,7 +40,7 @@ pub struct Match {
 }
 
 impl Drop for Match {
-    pub fn drop() {
+    fn drop() {
         self.arms.drop();
     }
 }
@@ -64,7 +64,7 @@ pub struct Call {
 }
 
 impl Drop for Call {
-    pub fn drop() {
+    fn drop() {
         self.args.drop();
     }
 }
@@ -78,7 +78,7 @@ pub struct StructConstruct {
 }
 
 impl Drop for StructConstruct {
-    pub fn drop() {
+    fn drop() {
         self.field_values.drop();
         self.field_spans.drop();
     }
@@ -90,7 +90,7 @@ pub struct Invoke {
 }
 
 impl Drop for Invoke {
-    pub fn drop() {
+    fn drop() {
         self.args.drop();
     }
 }
@@ -113,7 +113,7 @@ pub struct TraitObjectCoerce {
 }
 
 impl Drop for TraitObjectCoerce {
-    pub fn drop() {
+    fn drop() {
         self.method_ids.drop();
     }
 }
@@ -126,7 +126,7 @@ pub struct MethodCall {
 }
 
 impl Drop for MethodCall {
-    pub fn drop() {
+    fn drop() {
         self.args.drop();
     }
 }
@@ -141,7 +141,7 @@ pub struct TraitObjectMethodCall {
 }
 
 impl Drop for TraitObjectMethodCall {
-    pub fn drop() {
+    fn drop() {
         self.args.drop();
     }
 }
@@ -155,7 +155,7 @@ pub struct VariantConstruct {
 }
 
 impl Drop for VariantConstruct {
-    pub fn drop() {
+    fn drop() {
         match &self.args {
             Some(value) => value.drop(),
             None => {}
@@ -201,7 +201,7 @@ pub struct Builtin {
 }
 
 impl Drop for Builtin {
-    pub fn drop() {
+    fn drop() {
         self.type_args.drop();
         self.args.drop();
     }
@@ -212,7 +212,7 @@ pub struct Tuple {
 }
 
 impl Drop for Tuple {
-    pub fn drop() {
+    fn drop() {
         self.field_values.drop();
     }
 }
@@ -223,7 +223,7 @@ pub struct Array {
 }
 
 impl Drop for Array {
-    pub fn drop() {
+    fn drop() {
         self.elements.drop();
     }
 }
@@ -238,7 +238,7 @@ pub struct Closure {
 }
 
 impl Drop for Closure {
-    pub fn drop() {
+    fn drop() {
         self.captures.drop();
     }
 }
@@ -430,7 +430,7 @@ pub struct HirNode {
 }
 
 impl Drop for HirNode {
-    pub fn drop() {
+    fn drop() {
         match &self.kind {
             Block(value) => value.drop(),
             Match(value) => value.drop(),

@@ -4,7 +4,7 @@ from std.core.fs import canonicalize;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 
 // Paths passed to classification queries must already be canonical.
 fn invalid(message: str) -> InputError {
@@ -12,7 +12,7 @@ fn invalid(message: str) -> InputError {
 }
 
 pub fn normalize_path(path: str) -> Result<PathBuf, InputError> {
-    match canonicalize(path) {
+    match canonicalize(Path.new(path)) {
         Ok(value) => Result<PathBuf, InputError>.Ok(value),
         Err(error) => {
             defer error.drop();
@@ -77,7 +77,7 @@ impl SourceTrust {
 }
 
 impl Drop for SourceTrust {
-    pub fn drop() {
+    fn drop() {
         self.root.drop();
 
         for root in self.test_roots {

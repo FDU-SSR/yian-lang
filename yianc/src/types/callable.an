@@ -17,7 +17,7 @@ pub struct CallableSignature {
 }
 
 impl Drop for CallableSignature {
-    pub fn drop() {
+    fn drop() {
         self.parameters.drop();
     }
 }

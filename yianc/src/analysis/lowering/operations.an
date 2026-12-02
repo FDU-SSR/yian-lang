@@ -21,7 +21,7 @@ fn assignment_operator(op: BinaryOperator) -> bool {
 }
 
 impl ExprChecker {
-    fn unary(span: Span, op: UnaryOperator, operand: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn unary(span: Span, op: UnaryOperator, operand: Expr&) -> Result<HirId, AnalysisError> {
         if op == UnaryOperator.Neg {
             match &operand.data {
                 Literal(literal) => match literal {
@@ -104,7 +104,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, result, op == UnaryOperator.Deref, HirKind.Unary(HirUnary(op, value))))
     }
 
-    fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
         let lhs = self.expression(left)?;
         let rhs = self.expression(right)?;
         let lhs_type = self.type_of(lhs);

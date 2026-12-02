@@ -4,7 +4,7 @@ from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import UserDiagnostic;
 from std.core.fs import create_dir_all, write_string, write, remove_file, remove_dir, resolve;
 from std.core.io import IoErrorKind;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 
 fn release_paths(values: Vec<PathBuf>&) {
     let index = 0u64;
@@ -15,11 +15,11 @@ fn main() {
     let names = NameInterner.new();
     defer names.drop();
     let root = "/tmp/yian-bootstrap-sources";
-    create_dir_all("/tmp/yian-bootstrap-sources/nested").unwrap();
-    write_string("/tmp/yian-bootstrap-sources/z.an", "fn z() {}").unwrap();
-    write_string("/tmp/yian-bootstrap-sources/a.an", "fn a() { let s = \"中😀\"; }").unwrap();
-    write_string("/tmp/yian-bootstrap-sources/ignored.txt", "ignored").unwrap();
-    write_string("/tmp/yian-bootstrap-sources/nested/b.an", "fn b() {}").unwrap();
+    create_dir_all(Path.new("/tmp/yian-bootstrap-sources/nested")).unwrap();
+    write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), "fn z() {}").unwrap();
+    write_string(Path.new("/tmp/yian-bootstrap-sources/a.an"), "fn a() { let s = \"中😀\"; }").unwrap();
+    write_string(Path.new("/tmp/yian-bootstrap-sources/ignored.txt"), "ignored").unwrap();
+    write_string(Path.new("/tmp/yian-bootstrap-sources/nested/b.an"), "fn b() {}").unwrap();
     let inputs = Vec<PathBuf>.new();
     defer release_paths(&inputs);
     inputs.push(PathBuf.from("/tmp/yian-bootstrap-sources/z.an"));
@@ -39,15 +39,15 @@ fn main() {
     assert sources.len() == 3u64: "duplicate canonical inputs share one unit";
     assert sources.file(UnitId(0u64)).text() == "fn z() {}": "first unique source";
     assert sources.file(UnitId(1u64)).text().contains("中😀"): "UTF-8 source";
-    write_string("/tmp/yian-bootstrap-sources/z.an", "changed").unwrap();
+    write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), "changed").unwrap();
     assert sources.file(UnitId(0u64)).text() == "fn z() {}":
     "the table retains the first read of a source";
 
-    let first_path = match resolve(paths[1].as_str()) {
+    let first_path = match resolve(paths[1].as_path()) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("could not resolve first fixture path"); },
     };
-    let second_path = match resolve(paths[1].as_str()) {
+    let second_path = match resolve(paths[1].as_path()) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("could not resolve second fixture path"); },
     };
@@ -62,7 +62,7 @@ fn main() {
         Ok(_) => @panic("conflicting in-memory inputs accepted"),
     }
     let bad: u8[1] = [255u8];
-    write("/tmp/yian-bootstrap-sources/bad.an", bad.as_slice()).unwrap();
+    write(Path.new("/tmp/yian-bootstrap-sources/bad.an"), bad.as_slice()).unwrap();
     match read_source("/tmp/yian-bootstrap-sources/bad.an") {
         Err(error) => {
             defer error.drop();
@@ -83,11 +83,11 @@ fn main() {
         },
         Ok(_) => @panic("missing root accepted"),
     }
-    remove_file("/tmp/yian-bootstrap-sources/bad.an").unwrap();
-    remove_file("/tmp/yian-bootstrap-sources/z.an").unwrap();
-    remove_file("/tmp/yian-bootstrap-sources/a.an").unwrap();
-    remove_file("/tmp/yian-bootstrap-sources/ignored.txt").unwrap();
-    remove_file("/tmp/yian-bootstrap-sources/nested/b.an").unwrap();
-    remove_dir("/tmp/yian-bootstrap-sources/nested").unwrap();
-    remove_dir(root).unwrap();
+    remove_file(Path.new("/tmp/yian-bootstrap-sources/bad.an")).unwrap();
+    remove_file(Path.new("/tmp/yian-bootstrap-sources/z.an")).unwrap();
+    remove_file(Path.new("/tmp/yian-bootstrap-sources/a.an")).unwrap();
+    remove_file(Path.new("/tmp/yian-bootstrap-sources/ignored.txt")).unwrap();
+    remove_file(Path.new("/tmp/yian-bootstrap-sources/nested/b.an")).unwrap();
+    remove_dir(Path.new("/tmp/yian-bootstrap-sources/nested")).unwrap();
+    remove_dir(Path.new(root)).unwrap();
 }

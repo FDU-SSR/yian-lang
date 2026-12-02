@@ -68,7 +68,7 @@ impl Object {
 
 pub struct ObjectIter { object: Object&, index: u64 }
 impl Iterator<(str, Value&)> for ObjectIter {
-    pub fn next() -> Option<(str, Value&)> {
+    fn next() -> Option<(str, Value&)> {
         if self.index >= self.object.members.len() { return Option<(str, Value&)>.None; }
         let member = &self.object.members[self.index];
         self.index += 1;
@@ -77,7 +77,7 @@ impl Iterator<(str, Value&)> for ObjectIter {
 }
 
 impl Drop for Object {
-    pub fn drop() {
+    fn drop() {
         let i: u64 = 0;
         while i < self.members.len() {
             self.members[i].key.drop();
@@ -89,7 +89,7 @@ impl Drop for Object {
 }
 
 impl Clone for Object {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         let result = Self.new();
         let i: u64 = 0;
         while i < self.members.len() {
@@ -119,7 +119,7 @@ impl Value {
 }
 
 impl Drop for Value {
-    pub fn drop() {
+    fn drop() {
         match self {
             String(value) => value.drop(),
             Array(values) => {
@@ -135,7 +135,7 @@ impl Drop for Value {
 }
 
 impl Clone for Value {
-    pub fn clone() -> Self {
+    fn clone() -> Self {
         match self {
             Null => Self.Null,
             Boolean(value) => Self.Boolean(*value),

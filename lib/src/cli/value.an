@@ -44,7 +44,7 @@ impl ArgValue {
     }
 }
 impl Drop for ArgValue {
-    pub fn drop() {
+    fn drop() {
         match self {
             Text(value) => value.drop(),
             List(values) => {
@@ -76,12 +76,12 @@ impl CliError {
         output
     }
 }
-impl Drop for CliError { pub fn drop() { self.argument.drop(); self.message.drop(); } }
+impl Drop for CliError { fn drop() { self.argument.drop(); self.message.drop(); } }
 pub enum QueryError { UnknownName, WrongType, WrongShape }
 
 pub struct MatchEntry { pub name: String, pub value: Option<ArgValue>, pub supplied: bool }
 impl Drop for MatchEntry {
-    pub fn drop() { self.name.drop(); match self.value.take() { Some(value) => value.drop(), None => {}, } }
+    fn drop() { self.name.drop(); match self.value.take() { Some(value) => value.drop(), None => {}, } }
 }
 // Returned references, string views, and slices borrow the arg_matches value and become invalid when it is dropped.
 pub struct ArgMatches { pub entries: Vec<MatchEntry> }
@@ -187,7 +187,7 @@ impl ArgMatches {
     }
 }
 impl Drop for ArgMatches {
-    pub fn drop() {
+    fn drop() {
         let i = 0u64;
         while i < self.entries.len() { self.entries[i].drop(); i += 1u64; }
         self.entries.drop();
@@ -195,4 +195,4 @@ impl Drop for ArgMatches {
 }
 // The result owns matched values or help text; callers explicitly call drop to release them.
 pub enum ParseOutcome { Parsed { arg_matches: ArgMatches }, Help { text: String } }
-impl Drop for ParseOutcome { pub fn drop() { match self { Parsed(value) => value.drop(), Help(text) => text.drop(), } } }
+impl Drop for ParseOutcome { fn drop() { match self { Parsed(value) => value.drop(), Help(text) => text.drop(), } } }

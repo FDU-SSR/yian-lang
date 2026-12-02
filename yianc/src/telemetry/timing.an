@@ -6,11 +6,11 @@ from std.core.path import PathBuf;
 
 pub struct ProfileWarning { pub message: String }
 impl UserDiagnostic for ProfileWarning {
-    pub fn message() -> String { String.from(self.message.as_str()) }
-    pub fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
-    pub fn code() -> DiagnosticCode { DiagnosticCode.ProfileOutput }
+    fn message() -> String { String.from(self.message.as_str()) }
+    fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
+    fn code() -> DiagnosticCode { DiagnosticCode.ProfileOutput }
 }
-impl Drop for ProfileWarning { pub fn drop() { self.message.drop(); } }
+impl Drop for ProfileWarning { fn drop() { self.message.drop(); } }
 pub struct CompilerTiming {
     recorder: ProfileRecorder,
     report_path: PathBuf,
@@ -55,7 +55,7 @@ impl CompilerTiming {
 
 }
 impl Drop for CompilerTiming {
-    pub fn drop() {
+    fn drop() {
         self.report_path.drop();
         self.recorder.drop();
         self.target.drop();

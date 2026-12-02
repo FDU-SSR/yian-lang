@@ -10,7 +10,7 @@ from yianc.codegen.llvm.scalar import binary;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
 
 impl FunctionLowering {
-    fn pointed_type(type_id: TypeId) -> Result<TypeId, CodegenError> {
+    pub fn pointed_type(type_id: TypeId) -> Result<TypeId, CodegenError> {
         match self.owner.types.semantic_store().require(type_id)? {
             Pointer(inner) | Reference(inner) | CPointer(inner) => Result<TypeId, CodegenError>.Ok(*inner),
             _ => @panic("memory operation has no pointee"),

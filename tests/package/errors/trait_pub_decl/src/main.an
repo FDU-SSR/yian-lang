@@ -1,0 +1,13 @@
+pub trait Walk {
+    pub fn walk() -> i32;
+}
+
+pub struct Dog {}
+
+impl Walk for Dog {
+    fn walk() -> i32 { 1 }
+}
+
+fn main() {
+    @print(f"{Dog.walk()}\n");
+}

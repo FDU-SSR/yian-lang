@@ -86,7 +86,7 @@ impl PathBuf {
 }
 
 impl Deref<Path> for PathBuf {
-    pub fn deref() -> Path { self.as_path() }
+    fn deref() -> Path { self.as_path() }
 }
 
-impl Drop for PathBuf { pub fn drop() { self.value.drop(); } }
+impl Drop for PathBuf { fn drop() { self.value.drop(); } }

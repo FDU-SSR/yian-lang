@@ -51,7 +51,7 @@ impl HirStore {
 }
 
 impl Drop for HirStore {
-    pub fn drop() {
+    fn drop() {
         for node in self.nodes {
             node.drop();
         }
