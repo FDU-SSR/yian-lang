@@ -4,19 +4,39 @@ from yianc.common.integer_value import IntegerValue, IntegerWidth;
 from yianc.common.integer import cast_integer, integer_fits;
 from yianc.analysis.constant.floating import round_float, integer_float;
 from yianc.types.model import TypeData;
-from yianc.types.substitution import infer, substitute;
+from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
 from yianc.analysis.ty.display import type_text;
 from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from yianc.analysis.ty.relations import compatible, default_type;
+from yianc.analysis.ty.coercion import contextual_coercion_matches;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import FLOAT_LITERAL_TYPE_ID, INT_LITERAL_TYPE_ID;
+from yianc.types.space import ERROR_TYPE_ID, FLOAT_LITERAL_TYPE_ID, INT_LITERAL_TYPE_ID, U64_TYPE_ID;
 
 impl ExprChecker {
     pub fn match_argument(expected: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
+        if actual == TypeId(ERROR_TYPE_ID) {
+            return false;
+        }
+        if !has_generic(self.ctx.types, expected) {
+            return self.infer_argument(expected, actual, substitutions);
+        }
+
+        let trial = substitutions.clone();
+        defer trial.drop();
+        if !self.infer_argument(expected, actual, &trial) {
+            return false;
+        }
+        for entry in trial.entries() {
+            substitutions.insert(*entry[0], *entry[1]);
+        }
+        true
+    }
+
+    fn infer_argument(expected: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
         match *self.ctx.types.get(expected).unwrap() {
             Reference(inner) => match *self.ctx.types.get(actual).unwrap() {
                 Pointer(value) => return compatible(self.ctx, *value, *inner) || infer(self.ctx.types, *inner, default_type(self.ctx, *value), substitutions),
@@ -89,12 +109,12 @@ impl ExprChecker {
                 }
             },
             Loop(body) => {
-                if compatible(self.ctx, node.type_id, expected) {
+                if node.type_id == TypeId(ERROR_TYPE_ID) || contextual_coercion_matches(self.ctx, id, expected)? {
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.typed_loop(node.span.span, *body, expected)?));
                 }
             },
             Block(block) => {
-                if block.stmts.len() != 0 && compatible(self.ctx, node.type_id, expected) {
+                if block.stmts.len() != 0 && (node.type_id == TypeId(ERROR_TYPE_ID) || contextual_coercion_matches(self.ctx, id, expected)?) {
                     let statements = block.stmts.clone();
                     let transferred = false;
                     defer {
@@ -109,14 +129,14 @@ impl ExprChecker {
                 }
             },
             If(branch) => {
-                if compatible(self.ctx, node.type_id, expected) && branch.else_branch.is_some() {
+                if branch.else_branch.is_some() && (node.type_id == TypeId(ERROR_TYPE_ID) || contextual_coercion_matches(self.ctx, id, expected)?) {
                     let yes = self.coerce(branch.then_branch, expected)?;
                     let no = self.coerce(*branch.else_branch.unwrap(), expected)?;
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.If(If(branch.cond, yes, Option<HirId>.Some(no))))));
                 }
             },
             Match(match_node) => {
-                if compatible(self.ctx, node.type_id, expected) {
+                if node.type_id == TypeId(ERROR_TYPE_ID) || contextual_coercion_matches(self.ctx, id, expected)? {
                     let arms = Vec<MatchArm>.new();
                     let transferred = false;
                     defer {
@@ -233,9 +253,7 @@ impl ExprChecker {
             },
             Array(array) => match target {
                 Array(element, length) => {
-                    let same_length = match actual {
-                        Array(_, count) => *count == *length, _ => false
-                    };
+                    let same_length = *length == self.ctx.types.literal(array.elements.len(), false, TypeId(U64_TYPE_ID));
 
                     if !same_length {
                         return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, "array length mismatch"));

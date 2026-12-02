@@ -135,6 +135,9 @@ impl Layout {
                 match previous.kind() { Punctuator(kind) => match kind { RParen | RBracket | RAngle | LParen | LBracket | Dot | Question => true, _ => false, }, _ => false, });
         }
         if hug_after(previous) { return false; }
+        if previous.is_punct(PunctuatorKind.AmpersandAmpersand) && prefix(previous, self.tokens, index - 1) {
+            return false;
+        }
         if previous.is_punct(PunctuatorKind.Exclamation) {
             return !(word(token) || token.is_punct(PunctuatorKind.LParen) || token.is_punct(PunctuatorKind.LBracket) || token.is_punct(PunctuatorKind.Star) || token.is_punct(PunctuatorKind.Ampersand));
         }

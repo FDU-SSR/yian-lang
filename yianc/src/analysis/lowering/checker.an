@@ -3,13 +3,15 @@ from yianc.analysis.resolution.types import resolve_type;
 from yianc.types.model import TypeData;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Cast;
+from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Cast, Unary;
+from yianc.analysis.ty.method_lookup import contextual_deref_path, DerefStep;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.common.ids import UnitId, ScopeId, HirId, SymbolId, TypeId, DefId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Block, Literal;
+from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
-from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
+from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind;
 from yianc.analysis.ty.relations import compatible;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
@@ -29,11 +31,12 @@ pub struct ExprChecker {
 pub struct LoopContext {
     breaks: Vec<HirId>,
     accepts_value: bool,
+    expected: Option<TypeId>,
 }
 
 impl LoopContext {
-    static pub fn new(accepts_value: bool) -> Self {
-        Self(Vec<HirId>.new(), accepts_value)
+    static pub fn new(accepts_value: bool, expected: Option<TypeId>) -> Self {
+        Self(Vec<HirId>.new(), accepts_value, expected)
     }
 
     pub fn exits() -> Vec<HirId>& {
@@ -42,6 +45,10 @@ impl LoopContext {
 
     pub fn accepts_value() -> bool {
         self.accepts_value
+    }
+
+    pub fn expected() -> Option<TypeId> {
+        self.expected
     }
 
     pub fn add_break(id: HirId) {
@@ -148,11 +155,31 @@ impl ExprChecker {
             return Result<HirId, AnalysisError>.Ok(id);
         }
 
-        match self.convert(id, expected)? {
-            Some(value) => return Result<HirId, AnalysisError>.Ok(value), None => {}
+        let conversion_error = Option<AnalysisError>.None;
+        match self.convert(id, expected) {
+            Ok(Some(value)) => return Result<HirId, AnalysisError>.Ok(value),
+            Ok(None) => {},
+            Err(problem) => {
+                if problem.kind != AnalysisErrorKind.User {
+                    return Result<HirId, AnalysisError>.Err(problem);
+                }
+                conversion_error = Option<AnalysisError>.Some(problem);
+            },
         }
+        defer if let Some(problem) = &conversion_error { problem.drop(); };
 
-        if !compatible(self.ctx, node.type_id, expected) {
+        if conversion_error.is_some() || !compatible(self.ctx, node.type_id, expected) {
+            let span = node.span.span;
+            if let Some(path) = contextual_deref_path(self.ctx, node.type_id, expected, node.span)? {
+                defer path.drop();
+                return self.apply_deref_path(span, id, path.as_slice());
+            }
+
+            if let Some(problem) = conversion_error {
+                conversion_error = Option<AnalysisError>.None;
+                return Result<HirId, AnalysisError>.Err(problem);
+            }
+
             let wanted = type_text(self.ctx, expected);
             defer wanted.drop();
             let actual = type_text(self.ctx, node.type_id);
@@ -168,6 +195,29 @@ impl ExprChecker {
 
         // Literal conversion is represented explicitly so constants and code generation agree.
         Result<HirId, AnalysisError>.Ok(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected))))
+    }
+
+    pub fn apply_deref_path(span: Span, value: HirId, path: DerefStep[]) -> Result<HirId, AnalysisError> {
+        let current = value;
+        for step in path {
+            match step {
+                Load(inner) => {
+                    current = self.node(span, *inner, true, HirKind.Unary(Unary(UnaryOperator.Deref, current)));
+                },
+                Call(method) => {
+                    current = self.call_deref(span, current, *method)?;
+                },
+            }
+        }
+        Result<HirId, AnalysisError>.Ok(current)
+    }
+
+    pub fn call_deref(span: Span, value: HirId, method: TypeId) -> Result<HirId, AnalysisError> {
+        let reference = self.ctx.types.reference(self.type_of(value));
+        let receiver = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, value)));
+        let arguments = Vec<HirId>.new();
+        defer arguments.drop();
+        self.call_values(span, method, &arguments, Option<HirId>.Some(receiver), Option<Span>.None)
     }
 
     pub fn bind(name: str, type_id: TypeId, span: Span, kind: SymbolKind) -> Result<SymbolId, AnalysisError> {
@@ -201,6 +251,10 @@ impl ExprChecker {
     }
 
     pub fn block(block: Block&) -> Result<HirId, AnalysisError> {
+        self.block_expected(block, Option<TypeId>.None)
+    }
+
+    pub fn block_expected(block: Block&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
         self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
         defer self.scope = previous;
@@ -219,8 +273,13 @@ impl ExprChecker {
         let result = TypeId(VOID_TYPE_ID);
         let terminated = false;
 
-        for statement in block.data.stmts {
-            let lowered = self.expression(*statement)?;
+        for index in 0u64..block.data.stmts.len() {
+            let statement = block.data.stmts[index];
+            let lowered = if !terminated && index + 1 == block.data.stmts.len() && expected.is_some() {
+                self.expression_expected(statement, *expected.unwrap())?
+            } else {
+                self.expression(statement)?
+            };
             statements.push(lowered);
 
             if !terminated {

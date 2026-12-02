@@ -48,6 +48,16 @@ fn expr_bp(parser: Parser&, min_bp: i32) -> Option<Expr&> {
 pub fn parse_expr(parser: Parser&) -> Option<Expr&> { expr_bp(parser, 1) }
 
 fn prefix(parser: Parser&) -> Option<Expr&> {
+    if parser.at_punct(PunctuatorKind.AmpersandAmpersand) {
+        let start = parser.peek().span.start;
+        let inner_start = Position(start.row, start.column + 1u64);
+        parser.advance();
+        let operand = expr_bp(parser, 14)?;
+        let inner = parser.arena.alloc_expr(ExprData.Unary(UnaryOperator.AddrOf, operand), Span(inner_start, operand.span.end));
+        let outer = parser.arena.alloc_expr(ExprData.Unary(UnaryOperator.AddrOf, inner), Span(start, operand.span.end));
+        return Option<Expr&>.Some(outer);
+    }
+
     let candidate = UnaryOperator.from_token(parser.peek());
     if candidate.is_some() {
         let op = *candidate.unwrap();

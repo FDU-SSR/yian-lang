@@ -10,6 +10,7 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import compatible, default_type, is_numeric, is_integer, has_literal;
 from yianc.analysis.ty.validation import contains_ffi;
+from yianc.analysis.ty.coercion import contextual_coercion_matches, coercion_argument_type;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID;
 
@@ -98,8 +99,7 @@ impl ExprChecker {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "callable value arguments cannot be named"));
             }
 
-            let value = self.expression(args[index].data.value)?;
-            values.push(self.coerce(value, parameters[index])?);
+            values.push(self.expression_expected(args[index].data.value, parameters[index])?);
             index += 1;
         }
 
@@ -148,6 +148,8 @@ impl ExprChecker {
 
         let values = Vec<HirId>.new();
         defer values.drop();
+        let substitutions = instance_substitutions(self.ctx, type_id)?;
+        defer substitutions.drop();
         let index = 0u64;
 
         while index < args.len() {
@@ -158,7 +160,12 @@ impl ExprChecker {
                 None => {},
             }
 
-            let value = self.expression(arg.data.value)?;
+            let expected = substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?;
+            let value = if has_generic(self.ctx.types, expected) {
+                self.expression_argument(arg.data.value)?
+            } else {
+                self.expression_expected(arg.data.value, expected)?
+            };
             values.push(value);
             index += 1;
         }
@@ -197,38 +204,36 @@ impl ExprChecker {
         };
         let substitutions = instance_substitutions(self.ctx, type_id)?;
         defer substitutions.drop();
-        let index = 0u64;
         // Concrete arguments constrain generics before unsuffixed literals choose defaults.
-
-        while index < values.len() {
-            if !has_literal(self.ctx, self.type_of(values[index])) {
-                let expected = substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?;
-
-                if !compatible(self.ctx, self.type_of(values[index]), expected) && !self.match_argument(expected, self.type_of(values[index]), &substitutions) {
-                    return Result<HirId, AnalysisError>.Err(self.inference_error(span, expected, self.type_of(values[index])));
+        for literals in 0u64..2u64 {
+            for value_index in 0u64..values.len() {
+                let actual = coercion_argument_type(self.ctx, values[value_index])?;
+                if (literals != 0) != has_literal(self.ctx, actual) {
+                    continue;
+                }
+                let expected = substitute(self.ctx.types, definition.parameters[value_index].type_id, &substitutions)?;
+                if has_generic(self.ctx.types, expected) && !compatible(self.ctx, actual, expected) {
+                    self.match_argument(expected, actual, &substitutions);
                 }
             }
-
-            index += 1;
         }
 
-        index = 0;
-
-        while index < values.len() {
-            let actual = self.type_of(values[index]);
+        for index in 0u64..values.len() {
+            let actual = coercion_argument_type(self.ctx, values[index])?;
             let expected = substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?;
 
-            if !compatible(self.ctx, self.type_of(values[index]), expected) && !self.match_argument(expected, actual, &substitutions) {
-                return Result<HirId, AnalysisError>.Err(self.inference_error(span, expected, actual));
+            if !compatible(self.ctx, actual, expected) &&
+                !self.match_argument(expected, actual, &substitutions) &&
+                !contextual_coercion_matches(self.ctx, values[index], expected)? {
+                let location = self.ctx.hir.require(values[index])?.span;
+                return Result<HirId, AnalysisError>.Err(self.inference_error(location.span, expected, actual));
             }
-
-            index += 1;
         }
 
         let actual_arguments = Vec<TypeId>.new();
         defer actual_arguments.drop();
         let header = *self.ctx.types.definition(nominal).unwrap();
-        index = 0;
+        let index = 0u64;
 
         while index < header.generic_count() {
             let generic = *header.generic(index).unwrap();

@@ -1,13 +1,13 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.resolution.types import resolve_type;
 from yianc.analysis.ty.callable import signature;
-from yianc.analysis.hir.node import HirKind, Unary, Block;
+from yianc.analysis.hir.node import HirKind, Unary;
 from yianc.common.ids import HirId, TypeId, NameId;
 from yianc.frontend.ast.node import Expr, TypeSyntax, Argument;
 from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
-from yianc.analysis.ty.method_lookup import lookup_method_with_generics;
+from yianc.analysis.ty.method_lookup import lookup_method_with_generics, deref_method, DerefStep;
 from std.core.iter import Iterator, IntoIterator;
 from std.collections.hash_set import HashSet;
 from yianc.analysis.ty.display import type_text;
@@ -33,20 +33,14 @@ impl ExprChecker {
         }
 
         let values = Vec<HirId>.new();
-        let types = Vec<TypeId>.new();
-        defer {
-            values.drop();
-            types.drop();
-        };
+        defer values.drop();
 
         for arg in *args {
             if arg.data.name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
             }
 
-            let value = self.expression(arg.data.value)?;
-            values.push(value);
-            types.push(self.type_of(value));
+            values.push(self.expression_argument(arg.data.value)?);
         }
 
         let required = Option<TypeId>.None;
@@ -97,20 +91,21 @@ impl ExprChecker {
         };
 
         let method_id = Option<TypeId>.None;
-        let prefix = Vec<HirId>.new();
-        let transferred = false;
-        defer {
-            if !transferred {
-                prefix.drop();
-            }
-        };
+        let steps = Vec<DerefStep>.new();
+        defer steps.drop();
+        let receiver_count = 0u64;
         let visited = HashSet<TypeId>.new();
         defer visited.drop();
+        let receivers = Vec<(TypeId, u64)>.new();
+        defer receivers.drop();
+        let missing = Option<AnalysisError>.None;
+        defer if let Some(problem) = &missing { problem.drop(); };
 
         // Receiver adaptation terminates on a repeated type rather than an arbitrary depth.
         while true {
             if !visited.insert(receiver_type) {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "automatic dereference cycle"));
+                missing = Option<AnalysisError>.Some(self.error(span, "automatic dereference cycle"));
+                break;
             }
 
             match self.ctx.types.require(receiver_type)? {
@@ -126,22 +121,17 @@ impl ExprChecker {
                         },
                         _ => @panic("trait object identity is not nominal"),
                     };
-                    let result = self.dynamic_method(span, name_span, receiver_id, *trait_id, name, &values)?;
-
-                    if prefix.len() == 0 {
-                        return Result<HirId, AnalysisError>.Ok(result);
-                    }
-
-                    prefix.push(result);
-                    transferred = true;
-                    return Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(result), false, HirKind.Block(Block(prefix))));
+                    let adapted = self.apply_deref_path(span, receiver_id, steps.as_slice())?;
+                    return self.dynamic_method(span, name_span, adapted, *trait_id, name, &values);
                 },
                 _ => {},
             }
 
-            match lookup_method_with_generics(self.ctx, receiver_type, name, required, Option<Vec<TypeId>&>.Some(&types), provided, self.ctx.span(self.unit, error_span)) {
+            match lookup_method_with_generics(self.ctx, receiver_type, name, required, &values, provided,
+                self.ctx.span(self.unit, error_span), static_call) {
                 Ok(value) => {
                     method_id = Option<TypeId>.Some(value);
+                    receiver_count = steps.len();
                     break;
                 },
                 Err(problem) => {
@@ -158,6 +148,7 @@ impl ExprChecker {
                     if static_call || problem.kind != AnalysisErrorKind.NoCandidate {
                         return Result<HirId, AnalysisError>.Err(problem);
                     }
+                    receivers.push((receiver_type, steps.len()));
 
                     let inner = match self.ctx.types.require(receiver_type)? {
                         Reference(value) => Option<TypeId>.Some(*value),
@@ -169,19 +160,56 @@ impl ExprChecker {
                         Some(value) => {
                             problem.drop();
                             receiver_type = value;
-                            receiver_id = self.node(span, value, true, HirKind.Unary(Unary(UnaryOperator.Deref, receiver_id)));
+                            steps.push(DerefStep.Load(value));
                         },
-                        None => match self.deref_value(span, receiver_id, &prefix)? {
-                            Some(value) => {
+                        None => match deref_method(self.ctx, receiver_type, self.ctx.span(self.unit, span)) {
+                            Ok(Some(method)) => {
                                 problem.drop();
-                                receiver_id = value;
-                                receiver_type = self.type_of(value);
+                                let deref_signature = signature(self.ctx, method)?;
+                                defer deref_signature.drop();
+                                receiver_type = deref_signature.result;
+                                steps.push(DerefStep.Call(method));
                             },
-                            None => return Result<HirId, AnalysisError>.Err(problem),
+                            Ok(None) => {
+                                missing = Option<AnalysisError>.Some(problem);
+                                break;
+                            },
+                            Err(deref_problem) => {
+                                problem.drop();
+                                missing = Option<AnalysisError>.Some(deref_problem);
+                                break;
+                            },
                         },
                     }
                 },
             }
+        }
+
+        if method_id.is_none() {
+            // Existing matches anywhere on the receiver chain take precedence.
+            for receiver in receivers {
+                match lookup_method_with_generics(self.ctx, receiver[0], name, required, &values, provided,
+                    self.ctx.span(self.unit, error_span), true) {
+                    Ok(method) => {
+                        receiver_type = receiver[0];
+                        receiver_count = receiver[1];
+                        method_id = Option<TypeId>.Some(method);
+                        break;
+                    },
+                    Err(problem) => {
+                        if problem.kind != AnalysisErrorKind.NoCandidate {
+                            return Result<HirId, AnalysisError>.Err(problem);
+                        }
+                        problem.drop();
+                    },
+                }
+            }
+        }
+
+        if method_id.is_none() {
+            let problem = *missing.unwrap();
+            missing = Option<AnalysisError>.None;
+            return Result<HirId, AnalysisError>.Err(problem);
         }
 
         let method_type = *method_id.unwrap();
@@ -205,16 +233,8 @@ impl ExprChecker {
         }
 
         let reference = self.ctx.types.reference(receiver_type);
-        let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, receiver_id)));
-        let call = self.call_values(span, method_type, &values, Option<HirId>.Some(borrowed), name_span)?;
-
-        if prefix.len() == 0 {
-            return Result<HirId, AnalysisError>.Ok(call);
-        }
-
-        // The resulting block owns adaptation temporaries and evaluates the receiver once.
-        prefix.push(call);
-        transferred = true;
-        Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(call), false, HirKind.Block(Block(prefix))))
+        let adapted = self.apply_deref_path(span, receiver_id, steps.as_slice()[0u64..receiver_count])?;
+        let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, adapted)));
+        self.call_values(span, method_type, &values, Option<HirId>.Some(borrowed), name_span)
     }
 }

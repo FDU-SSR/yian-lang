@@ -97,8 +97,12 @@ impl ExprChecker {
     }
 
     pub fn pattern_binding(binding: SyntaxPatternLet&) -> Result<HirId, AnalysisError> {
-        let value = self.expression(binding.data.init_expr)?;
         let annotation = self.local_type(binding.data.var_type)?;
+        let value = if annotation == TypeId(ERROR_TYPE_ID) {
+            self.expression(binding.data.init_expr)?
+        } else {
+            self.expression_expected(binding.data.init_expr, annotation)?
+        };
         let expected = if annotation == TypeId(ERROR_TYPE_ID) {
             self.type_of(value)
         } else {

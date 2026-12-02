@@ -41,13 +41,14 @@ impl ExprChecker {
             }
         }
 
-        let value = self.expression(operand)?;
+        let value = if op == UnaryOperator.LogicalNot {
+            self.expression_expected(operand, TypeId(BOOL_TYPE_ID))?
+        } else {
+            self.expression(operand)?
+        };
         let type_id = self.type_of(value);
         let result = match &op {
-            LogicalNot => {
-                self.coerce(value, TypeId(BOOL_TYPE_ID))?;
-                TypeId(BOOL_TYPE_ID)
-            },
+            LogicalNot => TypeId(BOOL_TYPE_ID),
             Neg => {
                 if !is_numeric(self.ctx, type_id) {
                     return self.overloaded_unary(span, op, value);
@@ -105,9 +106,19 @@ impl ExprChecker {
     }
 
     pub fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+        if op == BinaryOperator.LogicalAnd || op == BinaryOperator.LogicalOr {
+            let lhs = self.expression_expected(left, TypeId(BOOL_TYPE_ID))?;
+            let rhs = self.expression_expected(right, TypeId(BOOL_TYPE_ID))?;
+            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.Binary(HirBinary(op, lhs, rhs))));
+        }
+
         let lhs = self.expression(left)?;
-        let rhs = self.expression(right)?;
         let lhs_type = self.type_of(lhs);
+        let rhs = if op == BinaryOperator.Assign {
+            self.expression_expected(right, lhs_type)?
+        } else {
+            self.expression(right)?
+        };
         let rhs_type = self.type_of(rhs);
         let assignment = assignment_operator(op);
 
@@ -146,12 +157,6 @@ impl ExprChecker {
 
         if op == BinaryOperator.Index {
             return self.index(span, lhs, rhs);
-        }
-
-        if op == BinaryOperator.LogicalAnd || op == BinaryOperator.LogicalOr {
-            let lhs = self.coerce(lhs, TypeId(BOOL_TYPE_ID))?;
-            let rhs = self.coerce(rhs, TypeId(BOOL_TYPE_ID))?;
-            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.Binary(HirBinary(op, lhs, rhs))));
         }
 
         // Overloaded operands can have different types, such as String + str.

@@ -5,10 +5,10 @@ from yianc.analysis.hir.node import HirKind, If;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import compatible;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import NEVER_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, VOID_TYPE_ID;
 
 impl ExprChecker {
-    pub fn branch(span: Span, condition: HirId, yes: HirId, no: Option<HirId>) -> Result<HirId, AnalysisError> {
+    pub fn branch(span: Span, condition: HirId, yes: HirId, no: Option<HirId>, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         match no {
             Some(otherwise) => {
                 let left = self.type_of(yes);
@@ -17,11 +17,13 @@ impl ExprChecker {
                     right
                 } elif compatible(self.ctx, right, left) {
                     left
+                } elif expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
+                    TypeId(ERROR_TYPE_ID)
                 } else {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "branch types differ"));
                 };
-                let then_value = self.coerce(yes, common)?;
-                let else_value = self.coerce(otherwise, common)?;
+                let then_value = if common == TypeId(ERROR_TYPE_ID) { yes } else { self.coerce(yes, common)? };
+                let else_value = if common == TypeId(ERROR_TYPE_ID) { otherwise } else { self.coerce(otherwise, common)? };
                 Result<HirId, AnalysisError>.Ok(self.node(span, common, false, HirKind.If(If(condition, then_value, Option<HirId>.Some(else_value)))))
             },
             None => Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.If(If(condition, yes, no)))),
@@ -43,8 +45,16 @@ impl ExprChecker {
             if compatible(self.ctx, result, type_id) {
                 result = type_id;
             } elif !compatible(self.ctx, type_id, result) {
+                let expected = self.loops[frame].expected();
+                if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
+                    return Result<TypeId, AnalysisError>.Ok(TypeId(ERROR_TYPE_ID));
+                }
                 return Result<TypeId, AnalysisError>.Err(self.error(span, "loop exits have incompatible value types"));
             }
+        }
+
+        if result == TypeId(ERROR_TYPE_ID) {
+            return Result<TypeId, AnalysisError>.Ok(result);
         }
 
         for id in self.loops[frame].exits() {

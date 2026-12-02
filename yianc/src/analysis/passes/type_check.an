@@ -156,7 +156,7 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: TypeId, trace: Com
         parameters.push(checker.bind(ctx.names.text(parameter.name), parameter.type_id, span, SymbolKind.Parameter)?);
     }
 
-    let root = match checker.block(procedure.body) {
+    let root = match checker.block_expected(procedure.body, Option<TypeId>.Some(callable.result)) {
         Ok(value) => value,
         Err(error) => {
             return Result<AnalyzedProcedure, AnalysisError>.Err(error);

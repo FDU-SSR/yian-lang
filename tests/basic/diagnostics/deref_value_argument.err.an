@@ -1,0 +1,14 @@
+from std.core.ops import Deref;
+
+struct Number { value: i32 }
+
+impl Deref<i32> for Number {
+    fn deref() -> i32 { self.value }
+}
+
+fn number(value: i32) -> i32 { value }
+
+fn main() {
+    let n = Number(37);
+    number(n);
+}

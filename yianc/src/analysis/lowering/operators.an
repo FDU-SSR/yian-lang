@@ -1,11 +1,11 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.ty.method_lookup import lookup_method_args, lookup_method;
+from yianc.analysis.ty.method_lookup import lookup_method_args, lookup_method, deref_method;
 from yianc.analysis.ty.relations import default_type;
 from yianc.analysis.hir.node import HirKind, Unary, Block;
 from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
-from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
+from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
 
 fn operator_method(op: BinaryOperator) -> str {
@@ -32,16 +32,9 @@ fn operator_trait(op: BinaryOperator) -> str {
 
 impl ExprChecker {
     pub fn overloaded_unary(span: Span, op: UnaryOperator, value: HirId) -> Result<HirId, AnalysisError> {
-        let prefix = Vec<HirId>.new();
-        let transferred = false;
-        defer {
-            if !transferred {
-                prefix.drop();
-            }
-        };
         let result = if op == UnaryOperator.Deref {
-            match self.deref_value(span, value, &prefix)? {
-                Some(value) => value,
+            match deref_method(self.ctx, self.type_of(value), self.ctx.span(self.unit, span))? {
+                Some(method) => self.call_deref(span, value, method)?,
                 None => return Result<HirId, AnalysisError>.Err(self.error(span, "type has no dereference implementation")),
             }
         } else {
@@ -77,37 +70,7 @@ impl ExprChecker {
             }
         }
 
-        if prefix.len() == 0 {
-            return Result<HirId, AnalysisError>.Ok(result);
-        }
-
-        prefix.push(result);
-        transferred = true;
-        Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(result), self.ctx.hir.require(result)?.is_place, HirKind.Block(Block(prefix))))
-    }
-
-    pub fn deref_value(span: Span, value: HirId, prefix: Vec<HirId>&) -> Result<Option<HirId>, AnalysisError> {
-        let required = match self.ctx.intrinsic("Deref") {
-            Some(value) => value, None => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None)
-        };
-        let name = self.ctx.names.intern("deref");
-        let method = match lookup_method(self.ctx, self.type_of(value), name, Option<TypeId>.Some(required), self.ctx.span(self.unit, span)) {
-            Ok(value) => value,
-            Err(problem) => {
-                if problem.kind == AnalysisErrorKind.NoCandidate {
-                    problem.drop();
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None);
-                }
-
-                return Result<Option<HirId>, AnalysisError>.Err(problem);
-            },
-        };
-        let receiver = value;
-        let reference = self.ctx.types.reference(self.type_of(receiver));
-        let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, receiver)));
-        let arguments = Vec<HirId>.new();
-        defer arguments.drop();
-        Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.call_values(span, method, &arguments, Option<HirId>.Some(borrowed), Option<Span>.None)?))
+        Result<HirId, AnalysisError>.Ok(result)
     }
 
     pub fn overloaded_binary(span: Span, op: BinaryOperator, left: HirId, right: HirId) -> Result<HirId, AnalysisError> {

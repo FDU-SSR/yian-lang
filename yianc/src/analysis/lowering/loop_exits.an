@@ -1,41 +1,28 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.hir.node import HirNode, HirKind;
-from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
+from yianc.analysis.hir.node import HirKind;
+from yianc.analysis.ty.coercion import loop_exits;
 from yianc.common.ids import HirId, TypeId;
-from yianc.common.traversal import WalkControl;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
-
-struct ExitCollector {
-    exits: Vec<HirId>,
-}
-
-impl HirVisitor for ExitCollector {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
-        match &node.kind {
-            // Nested loops own their exits. Closure bodies have separate procedure roots.
-            Loop(_) => return Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip),
-            Break(_) => { self.exits.push(id); },
-            _ => {},
-        }
-        Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
-    }
-}
+from yianc.types.space import VOID_TYPE_ID;
 
 impl ExprChecker {
     // This runs during HIR construction, before any analysis result exposes the body.
     // Child links are finalized after the read-only walk has released its traversal state.
     pub fn typed_loop(span: Span, body: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
-        let collector = ExitCollector(Vec<HirId>.new());
-        defer collector.exits.drop();
-        walk_expr(self.ctx.hir, body, &collector)?;
+        let exits = loop_exits(self.ctx, body)?;
+        defer exits.drop();
 
-        for id in collector.exits {
+        for id in exits {
             match &self.ctx.hir.require(*id)?.kind {
                 Break(value) => match value {
                     Some(inner) => { *value = Option<HirId>.Some(self.coerce(*inner, expected)?); },
-                    None => {},
+                    None => {
+                        if expected != TypeId(VOID_TYPE_ID) {
+                            return Result<HirId, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
+                        }
+                    },
                 },
                 _ => @panic("collected loop exit is not a break"),
             }

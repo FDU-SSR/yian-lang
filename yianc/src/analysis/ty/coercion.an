@@ -1,0 +1,141 @@
+from yianc.analysis.hir.node import HirKind, HirNode;
+from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
+from yianc.analysis.resolution.context import ResolutionContext;
+from yianc.analysis.ty.method_lookup import contextual_deref_path;
+from yianc.analysis.ty.relations import compatible;
+from yianc.common.ids import HirId, TypeId;
+from yianc.common.traversal import WalkControl;
+from yianc.diagnostics.model import AnalysisError;
+from yianc.types.space import ERROR_TYPE_ID, U64_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.substitution import has_generic;
+from std.core.iter import Iterator, IntoIterator;
+
+struct ExitCollector {
+    exits: Vec<HirId>,
+}
+
+impl HirVisitor for ExitCollector {
+    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+        match &node.kind {
+            Loop(_) => return Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip),
+            Break(_) => self.exits.push(id),
+            _ => {},
+        }
+        Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
+    }
+}
+
+// The caller owns the list. Nested loops have their own exits.
+pub fn loop_exits(ctx: ResolutionContext&, body: HirId) -> Result<Vec<HirId>, AnalysisError> {
+    let collector = ExitCollector(Vec<HirId>.new());
+    match walk_expr(ctx.hir, body, &collector) {
+        Ok(_) => Result<Vec<HirId>, AnalysisError>.Ok(collector.exits),
+        Err(problem) => {
+            collector.exits.drop();
+            Result<Vec<HirId>, AnalysisError>.Err(problem)
+        },
+    }
+}
+
+// Check a provisional argument without committing its conversions or scheduling their methods.
+pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected: TypeId) -> Result<bool, AnalysisError> {
+    let node = ctx.hir.require(id)?;
+    if compatible(ctx, node.type_id, expected) {
+        return Result<bool, AnalysisError>.Ok(true);
+    }
+    if has_generic(ctx.types, expected) {
+        return Result<bool, AnalysisError>.Ok(false);
+    }
+    match &node.kind {
+        Block(block) => {
+            if let Some(last) = block.stmts.last() {
+                return contextual_coercion_matches(ctx, *last, expected);
+            }
+        },
+        If(branch) => {
+            if let Some(otherwise) = branch.else_branch {
+                return Result<bool, AnalysisError>.Ok(contextual_coercion_matches(ctx, branch.then_branch, expected)? &&
+                    contextual_coercion_matches(ctx, otherwise, expected)?);
+            }
+        },
+        Match(value) => {
+            for arm in value.arms {
+                if !contextual_coercion_matches(ctx, arm.body, expected)? {
+                    return Result<bool, AnalysisError>.Ok(false);
+                }
+            }
+            return Result<bool, AnalysisError>.Ok(true);
+        },
+        Loop(body) => {
+            let exits = loop_exits(ctx, *body)?;
+            defer exits.drop();
+            for exit in exits {
+                match &ctx.hir.require(*exit)?.kind {
+                    Break(Some(value)) => {
+                        if !contextual_coercion_matches(ctx, *value, expected)? {
+                            return Result<bool, AnalysisError>.Ok(false);
+                        }
+                    },
+                    Break(None) => {
+                        if expected != TypeId(VOID_TYPE_ID) {
+                            return Result<bool, AnalysisError>.Ok(false);
+                        }
+                    },
+                    _ => @panic("collected loop exit is not a break"),
+                }
+            }
+            return Result<bool, AnalysisError>.Ok(true);
+        },
+        Tuple(value) => {
+            if let Tuple(fields) = ctx.types.require(expected)? {
+                if fields.len() != value.field_values.len() {
+                    return Result<bool, AnalysisError>.Ok(false);
+                }
+                for index in 0u64..fields.len() {
+                    if !contextual_coercion_matches(ctx, value.field_values[index], (*fields)[index])? {
+                        return Result<bool, AnalysisError>.Ok(false);
+                    }
+                }
+                return Result<bool, AnalysisError>.Ok(true);
+            }
+        },
+        Array(value) => {
+            if let Array(element, length) = ctx.types.require(expected)? {
+                if *length != ctx.types.literal(value.elements.len(), false, TypeId(U64_TYPE_ID)) {
+                    return Result<bool, AnalysisError>.Ok(false);
+                }
+                for member in value.elements {
+                    if !contextual_coercion_matches(ctx, *member, *element)? {
+                        return Result<bool, AnalysisError>.Ok(false);
+                    }
+                }
+                return Result<bool, AnalysisError>.Ok(true);
+            }
+        },
+        ArrayRepeat(value) => {
+            if let Array(element, length) = ctx.types.require(expected)? {
+                if let Array(_, actual_length) = ctx.types.require(node.type_id)? {
+                    return Result<bool, AnalysisError>.Ok(*actual_length == *length &&
+                        contextual_coercion_matches(ctx, value.element, *element)?);
+                }
+            }
+        },
+        _ => {},
+    }
+    match contextual_deref_path(ctx, node.type_id, expected, node.span)? {
+        Some(path) => {
+            path.drop();
+            Result<bool, AnalysisError>.Ok(true)
+        },
+        None => Result<bool, AnalysisError>.Ok(false),
+    }
+}
+
+// A repeat literal retains its length in its HIR type while its element is pending.
+pub fn coercion_argument_type(ctx: ResolutionContext&, id: HirId) -> Result<TypeId, AnalysisError> {
+    let type_id = ctx.hir.require(id)?.type_id;
+    match ctx.types.require(type_id)? {
+        Array(element, _) if *element == TypeId(ERROR_TYPE_ID) => Result<TypeId, AnalysisError>.Ok(*element),
+        _ => Result<TypeId, AnalysisError>.Ok(type_id),
+    }
+}

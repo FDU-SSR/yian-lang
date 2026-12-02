@@ -9,14 +9,13 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import default_type, compatible;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import NEVER_TYPE_ID, U64_TYPE_ID;
+from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, U64_TYPE_ID;
 
 impl ExprChecker {
     pub fn dynamic_buffer(span: Span, size: Expr&, element: Expr&) -> Result<HirId, AnalysisError> {
         let value = self.expression(element)?;
         let element_type = default_type(self.ctx, self.type_of(value));
-        let count = self.expression(size)?;
-        count = self.coerce(count, TypeId(U64_TYPE_ID))?;
+        let count = self.expression_expected(size, TypeId(U64_TYPE_ID))?;
         let initializer = match &self.ctx.hir.require(value)?.kind {
             Ty => {
                 if !is_zst(self.ctx, element_type)? {
@@ -30,7 +29,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, self.ctx.types.pointer(element_type), false, HirKind.DynBuffer(DynBuffer(element_type, count, initializer))))
     }
 
-    pub fn tuple(span: Span, elements: Vec<Expr&>&) -> Result<HirId, AnalysisError> {
+    pub fn tuple(span: Span, elements: Vec<Expr&>&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let values = Vec<HirId>.new();
         let types = Vec<TypeId>.new();
         defer types.drop();
@@ -41,19 +40,42 @@ impl ExprChecker {
             }
         };
 
-        for element in *elements {
-            let value = self.expression(*element)?;
+        let targets = Option<Vec<TypeId>&>.None;
+        if let Some(target) = expected {
+            if let Tuple(fields) = self.ctx.types.require(target)? {
+                if fields.len() != elements.len() {
+                    return Result<HirId, AnalysisError>.Err(self.error(span, "tuple arity mismatch"));
+                }
+                targets = Option<Vec<TypeId>&>.Some(fields);
+            }
+        }
+        for index in 0u64..elements.len() {
+            let element = elements[index];
+            let value = match targets {
+                Some(fields) => self.expression_expected(element, (*fields)[index])?,
+                None => if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
+                    self.expression_argument(element)?
+                } else {
+                    self.expression(element)?
+                },
+            };
             let type_id = self.type_of(value);
             values.push(value);
             types.push(type_id);
         }
 
         let type_id = self.ctx.types.tuple(&types);
+        for field_type in types {
+            if *field_type == TypeId(ERROR_TYPE_ID) {
+                type_id = TypeId(ERROR_TYPE_ID);
+                break;
+            }
+        }
         accepted = true;
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Tuple(HirTuple(values))))
     }
 
-    pub fn array(span: Span, elements: Vec<Expr&>&) -> Result<HirId, AnalysisError> {
+    pub fn array(span: Span, elements: Vec<Expr&>&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         if elements.len() == 0 {
             return Result<HirId, AnalysisError>.Err(self.error(span, "empty array literal has no element type"));
         }
@@ -65,17 +87,26 @@ impl ExprChecker {
                 values.drop();
             }
         };
-        let element_type = TypeId(NEVER_TYPE_ID);
+        let target = self.array_element_context(expected)?;
+        let element_type = match target { Some(value) => value, None => TypeId(NEVER_TYPE_ID) };
+        let pending = expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID);
 
         for element in *elements {
-            let value = self.expression(*element)?;
+            let value = match target {
+                Some(type_id) => self.expression_expected(*element, type_id)?,
+                None => if pending { self.expression_argument(*element)? } else { self.expression(*element)? },
+            };
             let type_id = self.type_of(value);
 
-            if element_type == TypeId(NEVER_TYPE_ID) {
+            if pending && (element_type == TypeId(ERROR_TYPE_ID) || type_id == TypeId(ERROR_TYPE_ID)) {
+                element_type = TypeId(ERROR_TYPE_ID);
+            } elif element_type == TypeId(NEVER_TYPE_ID) {
                 element_type = type_id;
             } elif !compatible(self.ctx, type_id, element_type) {
                 if compatible(self.ctx, element_type, type_id) {
                     element_type = type_id;
+                } elif pending {
+                    element_type = TypeId(ERROR_TYPE_ID);
                 } else {
                     return Result<HirId, AnalysisError>.Err(self.error(element.span, "array elements have incompatible types"));
                 }
@@ -86,19 +117,26 @@ impl ExprChecker {
 
         let index = 0u64;
 
-        while index < values.len() {
+        while element_type != TypeId(ERROR_TYPE_ID) && index < values.len() {
             values[index] = self.coerce(values[index], element_type)?;
             index += 1;
         }
 
         let length = self.ctx.types.literal(values.len(), false, TypeId(U64_TYPE_ID));
-        let type_id = self.ctx.types.array(element_type, length);
+        let type_id = if element_type == TypeId(ERROR_TYPE_ID) { element_type } else { self.ctx.types.array(element_type, length) };
         accepted = true;
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Array(HirArray(element_type, values))))
     }
 
-    pub fn repeated_array(span: Span, element: Expr&, count: Expr&) -> Result<HirId, AnalysisError> {
-        let value = self.expression(element)?;
+    pub fn repeated_array(span: Span, element: Expr&, count: Expr&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+        let value = match self.array_element_context(expected)? {
+            Some(target) => self.expression_expected(element, target)?,
+            None => if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
+                self.expression_argument(element)?
+            } else {
+                self.expression(element)?
+            },
+        };
         let element_type = self.type_of(value);
         let count_id = self.expression(count)?;
         let constant = self.ctx.evaluator.evaluate(count_id)?;
@@ -116,5 +154,14 @@ impl ExprChecker {
         let length_type = self.ctx.types.literal(length, false, TypeId(U64_TYPE_ID));
         let type_id = self.ctx.types.array(element_type, length_type);
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.ArrayRepeat(HirArrayRepeat(element_type, value))))
+    }
+
+    fn array_element_context(expected: Option<TypeId>) -> Result<Option<TypeId>, AnalysisError> {
+        if let Some(type_id) = expected {
+            if let Array(element, _) = self.ctx.types.require(type_id)? {
+                return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*element));
+            }
+        }
+        Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
     }
 }

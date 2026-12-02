@@ -23,7 +23,7 @@ pub fn ends_operand(token: Token&) -> bool {
 
 pub fn prefix(token: Token&, tokens: Vec<Token>&, index: u64) -> bool {
     let operator = match token.kind() {
-        Punctuator(kind) => match kind { Star | Ampersand | Minus | Plus | Exclamation | Tilde => true, _ => false, },
+        Punctuator(kind) => match kind { Star | Ampersand | AmpersandAmpersand | Minus | Plus | Exclamation | Tilde => true, _ => false, },
         _ => false,
     };
     if !operator || index == 0 { return operator; }

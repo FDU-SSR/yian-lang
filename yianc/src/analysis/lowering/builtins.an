@@ -107,12 +107,24 @@ impl ExprChecker {
             types.push(type_id);
         }
 
-        for arg in *args {
+        for index in 0u64..args.len() {
+            let arg = args[index];
             if arg.data.name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "builtin arguments cannot be named"));
             }
 
-            values.push(self.expression(arg.data.value)?);
+            let contextual = match &kind {
+                Alloc | Realloc | Panic | StrFromParts | StrGetPtr | StrGetLen | ArgBytes => true,
+                MemCopy => index == 2,
+                SliceFromParts => index == 1,
+                _ => false,
+            };
+            let value = if contextual {
+                self.expression_argument(arg.data.value)?
+            } else {
+                self.expression(arg.data.value)?
+            };
+            values.push(value);
         }
 
         let byte = self.ctx.types.primitive(TypeData.Integer(8, false))?;

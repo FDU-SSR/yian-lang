@@ -7,7 +7,7 @@ from yianc.frontend.ast.node import Expr, TypeSource, Argument;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import default_type;
-from yianc.analysis.ty.method_lookup import lookup_method_args;
+from yianc.analysis.ty.method_lookup import lookup_method_with_generics;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
@@ -58,7 +58,7 @@ impl ExprChecker {
                 return Result<HirId, AnalysisError>.Err(self.error(arg.span, "qualified arguments cannot be named"));
             }
 
-            values.push(self.expression(arg.data.value)?);
+            values.push(self.expression_argument(arg.data.value)?);
         }
 
         let target = self.source_type(span, self_source, &values)?;
@@ -82,10 +82,8 @@ impl ExprChecker {
 
         let required = self.ctx.types.instance(definition, &arguments)?;
         let name = self.ctx.names.intern(method_name);
-        let types = Vec<TypeId>.new();
-        defer types.drop();
-        for value in values { types.push(self.type_of(*value)); }
-        let method = lookup_method_args(self.ctx, target, name, Option<TypeId>.Some(required), Option<Vec<TypeId>&>.Some(&types), self.ctx.span(self.unit, span))?;
+        let method = lookup_method_with_generics(self.ctx, target, name, Option<TypeId>.Some(required), &values,
+            Option<Vec<TypeId>&>.None, self.ctx.span(self.unit, span), true)?;
         let callable = signature(self.ctx, method)?;
         defer callable.drop();
 

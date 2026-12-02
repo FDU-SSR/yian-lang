@@ -14,6 +14,112 @@ impl<T> Deref<T*> for Ptr<T> {
     }
 }
 
+struct Number { value: i32 }
+
+impl Deref<i32> for Number {
+    fn deref() -> i32 { self.value }
+}
+
+struct Field { value: i32 }
+
+impl Field {
+    fn add(value: i32) -> i32 { self.value + value }
+
+    fn select(value: Number*) -> i32 { self.value + value.value + 10 }
+}
+
+impl Ptr<Field> {
+    fn select(value: i32) -> i32 { value + 100 }
+}
+
+trait AddToField {
+    fn add_value(value: i32) -> i32;
+}
+
+impl AddToField for Field {
+    fn add_value(value: i32) -> i32 { self.value + value }
+}
+
+enum Payload {
+    Value { inner: i32 },
+}
+
+fn number(value: i32) -> i32 { value }
+fn text(value: str) -> str { value }
+fn byte(values: u8[]) -> u8 {
+    assert values.len() == 1: "slice length";
+    values[0]
+}
+
+fn identity<T>(value: T) -> T { value }
+fn first<T>(value: T, sample: T) -> T { value }
+fn first_pair<T>(value: (T, i32), sample: T) -> T { value[0] }
+fn address(value: Number*) -> i32 { value.value }
+
+fn contextual_return(value: Number&) -> i32 {
+    return value;
+}
+
+fn contextual_tail(value: Number&, select: bool) -> i32 {
+    if select { value } else { 0 }
+}
+
+fn contextual() {
+    let s = String.from("hello");
+    defer s.drop();
+    assert text(&s) == "hello": "String converts to str";
+
+    let v = Vec<u8>.new();
+    defer v.drop();
+    v.push(25);
+    assert byte(&v) == 25: "Vec converts to its slice";
+
+    let n = Number(37);
+    let r: Number& = &n;
+    let p: Number* = &n;
+    assert number(&n) == 37: "address of a Deref value";
+    assert number(r) == 37 && number(&r) == 37 && number(&&r) == 37: "reference chain";
+    assert number(p) == 37 && number(&p) == 37 && number(&&p) == 37: "pointer chain";
+
+    let i: i32 = 37;
+    let ip: i32* = &i;
+    assert number(&i) == 37 && number(&&i) == 37 && number(ip) == 37: "builtin chain";
+
+    let f = Field(&n);
+    let x: i32 = if f.value == 37 { &n } else { 0 };
+    x = &x;
+    assert f.add(&n) == 74 && contextual_return(&n) == x: "constructor, branch, assignment, method, and return";
+    let wrapper = Ptr<Field>(&f);
+    assert wrapper.select(&n) == 84: "an existing receiver match takes precedence";
+    assert wrapper.select(&i) == 137: "receiver search falls back to contextual matching";
+
+    let select = x == 37;
+    assert f.add(if select { &n } else { 1 }) == 74: "method supplies the branch target";
+    assert first(if select { &n } else { 1 }, i) == 37: "later argument fixes a generic target";
+    assert first_pair((&i, &n), i) == 37: "a failed structural match leaves no generic binding";
+    assert identity<i32>(&n) == 37 && contextual_tail(r, select) == 37: "concrete generic and function tail";
+
+    let indirect: fn(i32) -> i32 = &number;
+    let object: AddToField& = &f;
+    assert indirect(&n) == 37 && object.add_value(if select { &n } else { 1 }) == 74: "indirect and dynamic calls";
+
+    let payload = Payload.Value(&n);
+    let extracted: i32 = match payload {
+        Value(value) => value,
+    };
+    let pair: (i32, i32[2]) = (&n, [if select { &n } else { 0 }, 1]);
+    let loop_value: i32 = loop {
+        if select { break &n; }
+        break 0;
+    };
+    assert extracted == loop_value && pair[0] == loop_value && pair[1][0] == loop_value: "compound contexts";
+    let disabled = false;
+    assert !&disabled && &&select: "boolean operands have a concrete target";
+
+    let inferred = &n;
+    assert address(inferred) == 37 && address(identity(&n)) == 37: "inference keeps the address";
+}
+
 fn main() {
     let value: i32 = 42;
     let p: Ptr<i32> = Ptr(&value);
@@ -24,4 +130,5 @@ fn main() {
     *p = 100;
     assert value == 100: "Assignment through dereference failed";
 
+    contextual();
 }
