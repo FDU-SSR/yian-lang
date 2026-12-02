@@ -6,7 +6,6 @@ from yianc.frontend.source import SourceTable;
 from yianc.frontend.text import is_alphanumeric;
 from yianc.host import associated_root;
 from yianc.input_error import InputError;
-from yianc.package.provenance import normalize_path;
 from yianc.telemetry.log import LogRule;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
@@ -262,11 +261,11 @@ pub struct Config {
 
 impl Config {
     pub fn standard_library_root() -> Result<PathBuf, InputError> {
-        let root = normalize_path(self.compiler_root.as_str())?;
+        let root = self.compiler_root.canonicalize()?;
         defer root.drop();
-        let path = root.as_path().join("lib/src");
+        let path = root.join("lib/src");
         defer path.drop();
-        normalize_path(path.as_str())
+        Result<PathBuf, InputError>.Ok(path.canonicalize()?)
     }
 
     fn select_compiler_root(arg_matches: ArgMatches&) -> Result<(), CliError> {

@@ -1,10 +1,18 @@
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
+from std.core.io import IoError;
 
 pub struct InputError {
     pub code: DiagnosticCode,
     pub location: DiagnosticLocation,
     pub message: String,
+}
+
+impl From<IoError> for InputError {
+    static fn from(error: IoError) -> Self {
+        defer error.drop();
+        Self(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(error.msg()))
+    }
 }
 
 impl UserDiagnostic for InputError {

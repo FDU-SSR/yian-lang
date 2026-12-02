@@ -1,27 +1,14 @@
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
 from std.core.fs import canonicalize;
-from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path, PathBuf;
 
-// Paths passed to classification queries must already be canonical.
-fn invalid(message: str) -> InputError {
-    InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from(message))
-}
-
 pub fn normalize_path(path: str) -> Result<PathBuf, InputError> {
-    match canonicalize(Path.new(path)) {
-        Ok(value) => Result<PathBuf, InputError>.Ok(value),
-        Err(error) => {
-            defer error.drop();
-            Result<PathBuf, InputError>.Err(invalid(error.msg()))
-        },
-    }
+    Result<PathBuf, InputError>.Ok(canonicalize(Path.new(path))?)
 }
 
-// Prefix matches always stop at a path-component boundary.
+// Paths must be canonical. Prefix matches stop at a path-component boundary.
 pub fn within(path: str, root: str) -> bool {
     if root == "/" {
         return path.starts_with("/");

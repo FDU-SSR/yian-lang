@@ -322,6 +322,27 @@ fn create_atomic_temporary(path: str, data: u8[]) -> Result<(), IoError> {
 pub fn write_string(path: Path, data: str) -> Result<(), IoError> { write(path, data.as_slice()) }
 pub fn append(path: Path, data: u8[]) -> Result<(), IoError> { write_mode(path, data, OpenMode.Append) }
 
+impl Path {
+    pub fn metadata() -> Result<Metadata, IoError> { metadata(*self) }
+    pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(*self) }
+    pub fn try_exists() -> Result<bool, IoError> { try_exists(*self) }
+    pub fn canonicalize() -> Result<PathBuf, IoError> { canonicalize(*self) }
+    pub fn resolve() -> Result<PathBuf, IoError> { resolve(*self) }
+
+    pub fn create_dir() -> Result<(), IoError> { create_dir(*self) }
+    pub fn create_dir_all() -> Result<(), IoError> { create_dir_all(*self) }
+    pub fn remove_file() -> Result<(), IoError> { remove_file(*self) }
+    pub fn remove_dir() -> Result<(), IoError> { remove_dir(*self) }
+    pub fn rename(to: Path) -> Result<(), IoError> { rename(*self, to) }
+
+    pub fn read() -> Result<Vec<u8>, IoError> { read(*self) }
+    pub fn read_to_string() -> Result<String, IoError> { read_to_string(*self) }
+    pub fn write(data: u8[]) -> Result<(), IoError> { write(*self, data) }
+    pub fn write_string(data: str) -> Result<(), IoError> { write_string(*self, data) }
+    pub fn write_atomic(data: u8[]) -> Result<(), IoError> { write_atomic(*self, data) }
+    pub fn append(data: u8[]) -> Result<(), IoError> { append(*self, data) }
+}
+
 pub struct DirEntry { name: String, path: PathBuf, kind: DirEntryKind }
 impl DirEntry {
     pub fn name() -> str { self.name.as_str() }
