@@ -3,7 +3,6 @@ from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths, collect_standalone_std_sources;
-from yianc.host import associated_root;
 from yianc.input_error import InputError;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust, normalize_path;
@@ -11,10 +10,9 @@ from yianc.package.source_info import SourceInfo;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
-from std.core.fs import try_exists, metadata;
-from std.core.path import PathBuf;
+from std.core.fs import metadata;
+from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.path import Path;
 
 const EXIT_FAILURE: i32 = 1;
 
@@ -58,6 +56,14 @@ impl Preprocessor {
         (SourceInfo.new(packages, trust), sources)
     }
 
+    fn standard_library_root() -> Result<PathBuf, InputError> {
+        let root = self.config.root.canonicalize()?;
+        defer root.drop();
+        let path = root.join("lib/src");
+        defer path.drop();
+        Result<PathBuf, InputError>.Ok(path.canonicalize()?)
+    }
+
     fn load_packages() -> PackageMap {
         let config = self.config;
         let trace = self.trace;
@@ -91,7 +97,7 @@ impl Preprocessor {
                     Err(problem) => exit_with_error(trace, problem),
                 };
                 start_profile(trace, "input.source_roots");
-                let root = match config.standard_library_root() {
+                let root = match self.standard_library_root() {
                     Ok(value) => value,
                     Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
                 };
@@ -122,7 +128,7 @@ impl Preprocessor {
         let trace = self.trace;
         if packages.standalone_entry().is_none() {
             start_profile(trace, "input.source_roots");
-            let expected = match self.config.standard_library_root() {
+            let expected = match self.standard_library_root() {
                 Ok(path) => path,
                 Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
             };
@@ -135,28 +141,10 @@ impl Preprocessor {
             }
             finish_profile(trace, "input.source_roots", true);
         }
-        let trust = match SourceTrust.new(packages.find("std").unwrap().source_root.as_str()) {
+        match SourceTrust.new(packages.find("std").unwrap().source_root.as_str()) {
             Ok(value) => value,
             Err(problem) => exit_with_error(trace, problem),
-        };
-        let harness_checkout = match associated_root() {
-            Ok(value) => value,
-            Err(problem) => exit_with_error(trace, problem),
-        };
-        for harness in ["tests/basic/std", "tests/safety/std"] {
-            let root = Path.new(harness_checkout.as_str()).join(*harness);
-            match try_exists(root.as_path()) {
-                Ok(exists) => if exists {
-                    match trust.add_test_root(root.as_str()) {
-                        Ok(_) => {},
-                        Err(problem) => exit_with_error(trace, problem),
-                    }
-                },
-                Err(problem) => exit_with_error(trace, InputError(DiagnosticCode.Source,
-                    DiagnosticLocation.File(String.from(root.as_str())), String.from(problem.msg()))),
-            }
         }
-        trust
     }
 
     fn collect_sources(packages: PackageMap&) -> SourceTable {

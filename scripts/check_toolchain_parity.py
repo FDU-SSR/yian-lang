@@ -361,7 +361,7 @@ def oracle_passes(case_id: str, observation: dict[str, Json]) -> bool:
         return (
             observation.get("status") == 1
             and isinstance(stderr, str)
-            and "error[E501]: restricted operation '@bitcast' is only allowed in the standard library" in stderr
+            and "error[E501]: restricted operation '@bitcast' requires package permission allow_restricted" in stderr
             and observation.get("stdout") == ""
         )
     if case_id == "compiler/native/array-access":

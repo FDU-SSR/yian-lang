@@ -40,7 +40,7 @@ class RestrictedOpsChecker(AstVisitor):
     def enter_expr(self, expr: AST.Expr) -> bool:
         if isinstance(expr, AST.Builtin) and expr.kind in RESTRICTED_BUILTINS:
             raise AnalysisError(
-                f"restricted operation '{expr.kind.spelling}' is only allowed in the standard library",
+                f"restricted operation '{expr.kind.spelling}' requires package permission allow_restricted",
                 expr.span,
             )
         return True

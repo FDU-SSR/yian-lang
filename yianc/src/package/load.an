@@ -180,7 +180,7 @@ fn parse_spec(name: str, value: Value&) -> Result<PackageSpec, InputError> {
 
     let source_root = normalize_path(root)?;
     let package = PackageSpec(String.from(name), source_root, String.new(), Option<PathBuf>.None,
-        Vec<String>.new(), false, Option<NativeLLVM>.None, Option<NativeC>.None);
+        Vec<String>.new(), false, false, Option<NativeLLVM>.None, Option<NativeC>.None);
     let transferred = false;
     defer { if !transferred { package.drop(); } };
 
@@ -189,6 +189,7 @@ fn parse_spec(name: str, value: Value&) -> Result<PackageSpec, InputError> {
     package.entry = parse_entry(data)?;
     package.dependencies = parse_dependencies(data)?;
     package.allows_ffi = parse_ffi(data)?;
+    package.allows_restricted = parse_allow_restricted(data)?;
     package.native_llvm = parse_native(data, &package)?;
     package.native_c = parse_native_c(data, &package)?;
 
@@ -229,6 +230,16 @@ fn parse_dependencies(data: Object&) -> Result<Vec<String>, InputError> {
     match data.get("dependencies") {
         None => Result<Vec<String>, InputError>.Ok(Vec<String>.new()),
         Some(value) => string_array(value),
+    }
+}
+
+fn parse_allow_restricted(data: Object&) -> Result<bool, InputError> {
+    match data.get("allowRestricted") {
+        None => Result<bool, InputError>.Ok(false),
+        Some(value) => match value {
+            Boolean(enabled) => Result<bool, InputError>.Ok(*enabled),
+            _ => Result<bool, InputError>.Err(invalid("allowRestricted must be boolean")),
+        },
     }
 }
 

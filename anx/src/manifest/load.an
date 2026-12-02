@@ -670,6 +670,17 @@ pub fn read_manifest(path: str) -> ManifestReport {
         None => false,
     };
 
+    let restricted_allowed = match table_child(&document, package_id, "allow_restricted") {
+        Some(id) => match boolean_value(&document, id) {
+            Some(value) => value,
+            None => {
+                diagnostic(&diagnostics, AX_BAD_MANIFEST, "[package].allow_restricted must be a boolean", path, Option<str>.None);
+                false
+            },
+        },
+        None => false,
+    };
+
     let package_root = match Path.new(path).parent() {
         Some(value) => value,
         None => Path.new("."),
@@ -692,7 +703,7 @@ pub fn read_manifest(path: str) -> ManifestReport {
     }
 
     let manifest = Manifest.new(name.as_str(), *kind.unwrap(), entry, version.as_str(),
-        dependencies, dev_dependencies, ffi_allowed, native_llvm, native_c);
+        dependencies, dev_dependencies, ffi_allowed, restricted_allowed, native_llvm, native_c);
     name.drop();
     kind_value.drop();
     version.drop();

@@ -29,12 +29,15 @@ impl CliError {
         Self.new(String.from(message), status, Option<String>.None)
     }
 
-    static fn source(message: String) -> Self {
-        Self(DiagnosticCode.Source, message, EXIT_FAILURE, Option<String>.None)
-    }
-
     static fn log_config(message: String) -> Self {
         Self(DiagnosticCode.LogConfiguration, message, EXIT_FAILURE, Option<String>.None)
+    }
+}
+
+impl From<InputError> for CliError {
+    static fn from(error: InputError) -> Self {
+        defer error.drop();
+        Self(error.code(), error.message(), EXIT_FAILURE, Option<String>.None)
     }
 }
 
@@ -252,7 +255,7 @@ pub struct Config {
     // True if the compiler should compile in raw-pointer mode
     pub raw_mode: bool,
     // The compiler resource root selected for a CLI invocation
-    pub compiler_root: PathBuf,
+    pub root: PathBuf,
     pub input: InputConfig,
     pub output: OutputConfig,
     pub debug: DebugConfig,
@@ -260,32 +263,12 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn standard_library_root() -> Result<PathBuf, InputError> {
-        let root = self.compiler_root.canonicalize()?;
-        defer root.drop();
-        let path = root.join("lib/src");
-        defer path.drop();
-        Result<PathBuf, InputError>.Ok(path.canonicalize()?)
-    }
-
-    fn select_compiler_root(arg_matches: ArgMatches&) -> Result<(), CliError> {
-        match arg_matches.get_string("compiler-root") {
-            Ok(Some(path)) => {
-                self.compiler_root = PathBuf.from(path);
-                return Result<(), CliError>.Ok(());
-            },
-            _ => {},
-        }
-
-        let root = match associated_root() {
-            Ok(path) => path,
-            Err(problem) => {
-                defer problem.drop();
-                return Result<(), CliError>.Err(CliError.source(problem.message()));
-            },
+    fn select_root(arg_matches: ArgMatches&) -> Result<(), CliError> {
+        self.root = if let Ok(Some(path)) = arg_matches.get_string("compiler-root") {
+            PathBuf.from(path)
+        } else {
+            associated_root()?
         };
-        defer root.drop();
-        self.compiler_root = PathBuf.from(root.as_str());
         Result<(), CliError>.Ok(())
     }
 
@@ -297,7 +280,7 @@ impl Config {
             Ok(value) => value,
             Err(_) => Option<str>.None,
         };
-        let config = Self(check=check, raw_mode=raw, compiler_root=PathBuf.new(), input=input,
+        let config = Self(check=check, raw_mode=raw, root=PathBuf.new(), input=input,
             output=OutputConfig.from_matches(arg_matches, requested_output),
             debug=DebugConfig.from_matches(arg_matches), opt=OptConfig.from_matches(arg_matches));
         let transferred = false;
@@ -343,7 +326,7 @@ impl Config {
             return Result<Self, CliError>.Err(CliError.command_line("--check does not accept native link options", EXIT_FAILURE));
         }
 
-        config.select_compiler_root(arg_matches)?;
+        config.select_root(arg_matches)?;
         if log_enabled {
             config.debug.enable_log(requested_log_spec, requested_log_file)?;
         }
@@ -354,7 +337,7 @@ impl Config {
 
 impl Drop for Config {
     fn drop() {
-        self.compiler_root.drop();
+        self.root.drop();
         self.input.drop();
         self.output.drop();
         self.debug.drop();

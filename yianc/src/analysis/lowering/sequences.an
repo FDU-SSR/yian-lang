@@ -19,7 +19,7 @@ impl ExprChecker {
         let initializer = match &self.ctx.hir.require(value)?.kind {
             Ty => {
                 if !is_zst(self.ctx, element_type)? {
-                    return Result<HirId, AnalysisError>.Err(self.error(span, "uninitialized heap allocation is written '@alloc<T>(n)' and is only allowed in the standard library; otherwise initialize every element with 'dyn[n] <value>' (or use Vec/standard containers)"));
+                    return Result<HirId, AnalysisError>.Err(self.error(span, "uninitialized heap allocation is written '@alloc<T>(n)' and requires package permission allow_restricted; otherwise initialize every element with 'dyn[n] <value>' (or use Vec/standard containers)"));
                 }
 
                 Option<HirId>.None

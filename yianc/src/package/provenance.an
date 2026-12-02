@@ -1,6 +1,5 @@
 from yianc.input_error import InputError;
 from std.core.fs import canonicalize;
-from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path, PathBuf;
 
@@ -27,7 +26,6 @@ pub fn within(path: str, root: str) -> bool {
 
 pub struct SourceTrust {
     root: PathBuf,
-    test_roots: Vec<PathBuf>
 }
 
 impl SourceTrust {
@@ -36,41 +34,15 @@ impl SourceTrust {
     }
 
     static pub fn new(stdlib_root: str) -> Result<Self, InputError> {
-        Result<Self, InputError>.Ok(Self(normalize_path(stdlib_root)?, Vec<PathBuf>.new()))
-    }
-
-    pub fn add_test_root(root: str) -> Result<(), InputError> {
-        self.test_roots.push(normalize_path(root)?);
-        Result<(), InputError>.Ok(())
+        Result<Self, InputError>.Ok(Self(normalize_path(stdlib_root)?))
     }
 
     pub fn is_stdlib(path: str) -> bool {
         within(path, self.root.as_str())
     }
 
-    pub fn allows_restricted(path: str) -> bool {
-        if within(path, self.root.as_str()) {
-            return true;
-        }
-
-        for root in self.test_roots {
-            if within(path, root.as_str()) {
-                return true;
-            }
-        }
-
-        false
-    }
 }
 
 impl Drop for SourceTrust {
-    fn drop() {
-        self.root.drop();
-
-        for root in self.test_roots {
-            root.drop();
-        }
-
-        self.test_roots.drop();
-    }
+    fn drop() { self.root.drop(); }
 }

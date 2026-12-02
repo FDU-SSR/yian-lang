@@ -223,7 +223,7 @@ fn main() {
         mapping.write_text(json.dumps({
             "root": "fixture", "packages": {
                 "fixture": {"sourceRoot": str(self.work), "kind": "bin", "entry": str(main)},
-                "std": {"sourceRoot": str(LIB), "kind": "lib", "ffi": True},
+                "std": {"sourceRoot": str(LIB), "kind": "lib", "ffi": True, "allowRestricted": True},
             },
         }), encoding="utf-8")
         completed = subprocess.run(

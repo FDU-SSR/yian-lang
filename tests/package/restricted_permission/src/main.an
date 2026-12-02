@@ -1,0 +1,5 @@
+fn main() {
+    let bytes: u8[2] = [1, 2];
+    let view = bytes[0u64..2];
+    assert @slice_get_len(view) == 2: "the package can use restricted slice operations";
+}

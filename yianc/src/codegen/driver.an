@@ -138,7 +138,7 @@ impl BackendDriver {
         if target == OutputKind.Exe {
             match trace { Some(value) => value.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage), None => {}, };
             match trace { Some(value) => value.start_pass("native.prepare", "native", "native configuration", ProfileKind.Pass), None => {}, };
-            let root = match normalize_path(config.compiler_root.as_str()) {
+            let root = match normalize_path(config.root.as_str()) {
                 Ok(value) => value,
                 Err(problem) => {
                     match trace { Some(observer) => observer.fail("native.prepare"), None => {}, }

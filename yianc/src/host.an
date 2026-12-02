@@ -1,28 +1,56 @@
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
 from std.core.convert import From;
+from std.core.fs import metadata;
+from std.core.path import Path, PathBuf;
+from std.core.process import env_var, executable_path;
 
 extern "C" {
-    fn yian_compiler_root(buffer: cptr<u8>, capacity: u64) -> i64;
     fn yian_compiler_monotonic_ns() -> u64;
 }
 
-pub ffi fn associated_root() -> Result<String, InputError> {
-    let bytes = Vec<u8>.new();
-    defer bytes.drop();
-    let index = 0u64;
-    while index < 4096u64 { bytes.push(0u8); index += 1; }
-    let data = @ffi_parts(bytes.as_slice())[0];
-    let length = yian_compiler_root(data, bytes.len());
-    if length < 0 {
-        return Result<String, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global, String.from("cannot locate compiler resources")));
+fn installed_root(executable: Path) -> Option<PathBuf> {
+    let bin = executable.parent()?;
+    let bin_name = bin.file_name()?;
+    if bin_name != "bin" {
+        return Option<PathBuf>.None;
     }
-    let text = match str.from_slice(bytes.as_slice()[0u64..u64(length)]) {
-        Some(value) => value,
-        None => return Result<String, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global,
-            String.from("compiler resource path is not UTF-8"))),
-    };
-    Result<String, InputError>.Ok(String.from(text))
+
+    let prefix = bin.parent()?;
+    let root = prefix.join("share/yian");
+    for subdirectory in ["lib/src", "runtime/src", "runtime/include"] {
+        let path = root.join(*subdirectory);
+        defer path.drop();
+        let directory = match metadata(path.as_path()) {
+            Ok(info) => info.is_dir(),
+            Err(problem) => {
+                problem.drop();
+                false
+            },
+        };
+        if !directory {
+            root.drop();
+            return Option<PathBuf>.None;
+        }
+    }
+    Option<PathBuf>.Some(root)
+}
+
+pub fn associated_root() -> Result<PathBuf, InputError> {
+    if let Some(root) = env_var("YIAN_ROOT")? {
+        defer root.drop();
+        if !root.is_empty() {
+            return Result<PathBuf, InputError>.Ok(PathBuf.from(root.as_str()));
+        }
+    }
+
+    let executable = executable_path()?;
+    defer executable.drop();
+    match installed_root(Path.new(executable.as_str())) {
+        Some(root) => Result<PathBuf, InputError>.Ok(root),
+        None => Result<PathBuf, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global,
+            String.from("cannot locate compiler resources"))),
+    }
 }
 
 pub ffi fn monotonic_ns() -> u64 { yian_compiler_monotonic_ns() }

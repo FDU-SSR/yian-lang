@@ -26,7 +26,7 @@ for an expected failure whose content is a diagnostic substring.
 Test inputs are discovered from ``tests/input/<suite>``:
   - <name>.args  → CLI arguments passed to the executable (whitespace-separated)
   - <name>.stdin → content piped to the executable's stdin
-  - <name>.compile.json → optional compiler variants and pointer-mode applicability.
+  - <name>.compile.json → optional compiler variants, pointer-mode applicability, and package permission.
     A top-level ``compiler_args`` array supplies arguments for every selected mode;
     a compile-error test whose arguments include ``-t``/``--target`` is compiled
     with that target instead of ``--check``.
@@ -51,7 +51,9 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
@@ -151,6 +153,9 @@ class TestCase:
 
     raw_inapplicable_reason: str | None = None
     """Reason raw mode is not selected for this test, when configured."""
+
+    allow_restricted: bool = False
+    """Compile this fixture as a package with explicit restricted-operation permission."""
 
     package_root: Path | None = None
     """For package-suite fixtures: the project directory driven through anx."""
@@ -313,16 +318,17 @@ def __find_compile_config(test_rel: str) -> Path | None:
 
 def __parse_compile_config(
     file_path: Path,
-) -> tuple[list[CompileVariant], tuple[str, ...] | None, str | None]:
-    """Parse compile variants and optional pointer-mode applicability metadata."""
+) -> tuple[list[CompileVariant], tuple[str, ...] | None, str | None, bool]:
+    """Parse compile variants, applicable pointer modes and package permission."""
     raw: object = json.loads(file_path.read_text())
     pointer_modes: tuple[str, ...] | None = None
     raw_reason: str | None = None
+    allow_restricted = False
     if isinstance(raw, list):
         entries = cast(list[object], raw)
     elif isinstance(raw, dict):
         config = cast(dict[str, object], raw)
-        allowed_config = {"variants", "pointer_modes", "compiler_args", "raw_inapplicable_reason"}
+        allowed_config = {"variants", "pointer_modes", "compiler_args", "raw_inapplicable_reason", "allow_restricted"}
         unknown_config = set(config) - allowed_config
         if unknown_config:
             names_text = ", ".join(sorted(str(name) for name in unknown_config))
@@ -331,6 +337,10 @@ def __parse_compile_config(
         if not isinstance(variants_value, list):
             raise ValueError(f"{file_path}: variants must be an array")
         entries = cast(list[object], variants_value)
+        permission = config.get("allow_restricted", False)
+        if not isinstance(permission, bool):
+            raise ValueError(f"{file_path}: allow_restricted must be a boolean")
+        allow_restricted = permission
 
         modes_value = config.get("pointer_modes")
         if "pointer_modes" in config:
@@ -429,7 +439,7 @@ def __parse_compile_config(
                 expected_exit_code=expected_exit_code,
             )
         )
-    return variants, pointer_modes, raw_reason
+    return variants, pointer_modes, raw_reason, allow_restricted
 
 
 def __base_compiler_args(file_path: Path) -> list[str]:
@@ -498,10 +508,10 @@ def discover_tests() -> list[TestCase]:
         cli_args, stdin = __find_input(name)
         config_path = __find_compile_config(name)
         if config_path is not None:
-            compile_variants, pointer_modes, raw_reason = __parse_compile_config(config_path)
+            compile_variants, pointer_modes, raw_reason, allow_restricted = __parse_compile_config(config_path)
             base_compiler_args = __base_compiler_args(config_path)
         else:
-            compile_variants, pointer_modes, raw_reason = [], None, None
+            compile_variants, pointer_modes, raw_reason, allow_restricted = [], None, None, False
             base_compiler_args = []
 
         tests.append(TestCase(
@@ -517,6 +527,7 @@ def discover_tests() -> list[TestCase]:
             compiler_args=base_compiler_args,
             pointer_modes=pointer_modes,
             raw_inapplicable_reason=raw_reason,
+            allow_restricted=allow_restricted,
         ))
 
     # Report orphaned .ans files (no matching source).
@@ -695,15 +706,38 @@ def run_test(
         cmd += ["--dump", str(BUILD_DIR / "dump")]
 
     start = time.monotonic()
-    proc = subprocess.run(
-        cmd,
-        cwd=ROOT_DIR,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        env=toolchain.environment,
-    )
+    with ExitStack() as stack:
+        if test.allow_restricted:
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="yian-test-package-")))
+            (entry,) = test.source_files
+            package_map = directory / "packages.json"
+            std_root = ROOT_DIR / "lib" / "src"
+            package_map.write_text(json.dumps({
+                "root": "fixture",
+                "packages": {
+                    "fixture": {
+                        "sourceRoot": str(entry.parent),
+                        "entry": str(entry),
+                        "allowRestricted": True,
+                    },
+                    "std": {
+                        "sourceRoot": str(std_root),
+                        "kind": "lib",
+                        "ffi": True,
+                        "allowRestricted": True,
+                    },
+                },
+            }), encoding="utf-8")
+            cmd.extend(["--packages", str(package_map), str(std_root)])
+        proc = subprocess.run(
+            cmd,
+            cwd=ROOT_DIR,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=toolchain.environment,
+        )
     compile_elapsed = (time.monotonic() - start) * 1000.0
 
     compiler_output = proc.stdout + proc.stderr
@@ -881,6 +915,7 @@ def __mode_test(test: TestCase, mode: str) -> TestCase:
         cli_args=test.cli_args,
         stdin=test.stdin,
         compiler_args=compiler_args,
+        allow_restricted=test.allow_restricted,
     )
 
 

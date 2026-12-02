@@ -1,28 +1,26 @@
 from yianc.package.provenance import SourceTrust, normalize_path;
+from yianc.package.model import PackageMap;
+from yianc.package.source_info import SourceInfo;
+from std.core.path import PathBuf;
 
 fn main() {
-    let trust = SourceTrust.new("../../../../lib/src").unwrap(); defer trust.drop();
-    trust.add_test_root("../../../../tests/basic/std").unwrap();
-    trust.add_test_root("../../../../tests/safety/std").unwrap();
-
+    let trust = SourceTrust.new("../../../../lib/src").unwrap();
     let std_root = normalize_path("../../../../lib/src").unwrap(); defer std_root.drop();
     let std_source = normalize_path("../../../../lib/src/core/slice.an").unwrap(); defer std_source.drop();
-    let basic_source = normalize_path("../../../../tests/basic/std/core/slice_prim.an").unwrap(); defer basic_source.drop();
-    let safety_source = normalize_path("../../../../tests/safety/std/del_slice_offset.an").unwrap(); defer safety_source.drop();
-    let unconfigured_test_source = normalize_path("../../../../tests/basic/array/access.an").unwrap(); defer unconfigured_test_source.drop();
+    let entry = normalize_path("../../../../tests/basic/std/core/slice_prim.an").unwrap();
+    let fixture_path = PathBuf.from(entry.as_str()); defer fixture_path.drop();
+    let packages = PackageMap.standalone(entry, PathBuf.from(std_root.as_str()));
+    let sources = SourceInfo.new(packages, trust); defer sources.drop();
 
-    assert trust.stdlib_root() == std_root.as_str(): "standard-library trust stores the canonical source root";
-    assert trust.is_stdlib(std_source.as_str()): "standard-library descendants retain standard-library identity";
-    assert trust.allows_restricted(std_source.as_str()): "standard-library operations are trusted";
-    assert trust.allows_restricted(basic_source.as_str()): "the basic harness root is trusted";
-    assert trust.allows_restricted(safety_source.as_str()): "the safety harness root is trusted";
-    assert !trust.allows_restricted(unconfigured_test_source.as_str()):
-        "test sources outside the two configured harness roots are not trusted";
+    assert sources.stdlib_root() == std_root.as_str(): "standard-library trust stores the canonical source root";
+    assert sources.is_stdlib(std_source.as_str()): "standard-library descendants retain standard-library identity";
+    assert sources.allows_restricted(std_source.as_str()): "the synthesized std package has permission";
+    assert !sources.allows_restricted(fixture_path.as_str()): "fixture paths do not grant package permission";
 
-    let outside = String.from(trust.stdlib_root());
+    let outside = String.from(sources.stdlib_root()); defer outside.drop();
     outside.push_str("-backup/core/slice.an");
-    assert !trust.is_stdlib(outside.as_str()): "standard-library prefix lookalikes are not standard library";
-    assert !trust.allows_restricted(outside.as_str()): "prefix matching stops at a path-component boundary";
-    assert !trust.allows_restricted("/tmp/lib/src/restricted.an"):
+    assert !sources.is_stdlib(outside.as_str()): "standard-library prefix lookalikes are not standard library";
+    assert !sources.allows_restricted(outside.as_str()): "prefix matching stops at a path-component boundary";
+    assert !sources.allows_restricted("/tmp/lib/src/restricted.an"):
         "a similarly named source directory does not inherit restricted-operation permission";
 }

@@ -2,8 +2,8 @@
 
 Source paths are input data and must not acquire standard-library privileges
 merely because a user chose a directory name such as ``lib``.  This module
-keeps the root selection and path classification shared by the prelude,
-global resolver, and restricted-operation checks.
+keeps the root selection and path classification shared by the prelude
+and global resolver.
 """
 
 from __future__ import annotations
@@ -19,19 +19,12 @@ ENV_ROOT = "YIAN_ROOT"
 
 @dataclass(frozen=True)
 class SourceTrust:
-    """Canonical roots used to classify compiler input files."""
+    """Canonical standard-library root used to classify input files."""
 
     stdlib_root: Path
-    test_roots: tuple[Path, ...]
 
     def is_stdlib(self, path: Path) -> bool:
         return _is_within(path, self.stdlib_root)
-
-    def is_test_harness(self, path: Path) -> bool:
-        return any(_is_within(path, root) for root in self.test_roots)
-
-    def allows_restricted_ops(self, path: Path) -> bool:
-        return self.is_stdlib(path) or self.is_test_harness(path)
 
 
 def default_stdlib_root() -> Path:
@@ -58,19 +51,9 @@ def resolve_stdlib_root(compiler_root: Path | None = None) -> Path:
 
 
 def build_source_trust(stdlib_root: Path | None = None) -> SourceTrust:
-    """Build source-root policy for a compiler invocation.
-
-    The test roots are deliberately exact checkout paths.  They preserve the
-    existing low-level test harness privilege without trusting arbitrary user
-    directories whose names happen to contain ``tests`` or ``std``.
-    """
-    repo_root = Path(__file__).resolve().parents[3]
+    """Build standard-library source identity for a compiler invocation."""
     root = (stdlib_root or default_stdlib_root()).resolve()
-    test_roots = (
-        (repo_root / "tests" / "basic" / "std").resolve(),
-        (repo_root / "tests" / "safety" / "std").resolve(),
-    )
-    return SourceTrust(stdlib_root=root, test_roots=test_roots)
+    return SourceTrust(stdlib_root=root)
 
 
 def _is_within(path: Path, root: Path) -> bool:

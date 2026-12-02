@@ -196,7 +196,7 @@ class NativeProbe(unittest.TestCase):
                 "probe": {"sourceRoot": str(self.work), "kind": "bin", "entry": str(source.resolve()),
                           "dependencies": [], "ffi": True},
                 "std": {"sourceRoot": str((ROOT / "lib" / "src").resolve()), "kind": "lib",
-                        "dependencies": [], "ffi": True},
+                        "dependencies": [], "ffi": True, "allowRestricted": True},
             },
         }), encoding="utf-8")
         return mapping

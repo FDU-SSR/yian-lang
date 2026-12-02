@@ -291,6 +291,7 @@ def run_fingerprint(yianc: Path, timeout: float) -> dict[str, str]:
                     "kind": "lib",
                     "dependencies": [],
                     "ffi": True,
+                    "allowRestricted": True,
                 },
             },
         }, separators=(",", ":")), encoding="utf-8")

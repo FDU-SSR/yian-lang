@@ -101,16 +101,17 @@ pub struct Manifest {
     dependencies: Vec<DependencySpec>,
     dev_dependencies: Vec<DependencySpec>,
     ffi_allowed: bool,
+    restricted_allowed: bool,
     native_llvm: Option<NativeLLVM>,
     native_c: Option<NativeC>,
 }
 
 impl Manifest {
     static pub fn new(name: str, kind: PackageKind, entry: Option<String>, version: str,
-        dependencies: Vec<DependencySpec>, dev_dependencies: Vec<DependencySpec>, ffi_allowed: bool,
+        dependencies: Vec<DependencySpec>, dev_dependencies: Vec<DependencySpec>, ffi_allowed: bool, restricted_allowed: bool,
         native_llvm: Option<NativeLLVM>, native_c: Option<NativeC>) -> Self {
         Self(name=String.from(name), kind=kind, entry=entry, version=String.from(version),
-            dependencies=dependencies, dev_dependencies=dev_dependencies, ffi_allowed=ffi_allowed,
+            dependencies=dependencies, dev_dependencies=dev_dependencies, ffi_allowed=ffi_allowed, restricted_allowed=restricted_allowed,
             native_llvm=native_llvm, native_c=native_c)
     }
     pub fn name() -> str { self.name.as_str() }
@@ -124,6 +125,7 @@ impl Manifest {
     pub fn dev_dependency_count() -> u64 { self.dev_dependencies.len() }
     pub fn dev_dependency(index: u64) -> DependencySpec& { &self.dev_dependencies[index] }
     pub fn allows_ffi() -> bool { self.ffi_allowed }
+    pub fn allows_restricted() -> bool { self.restricted_allowed }
     pub fn native_llvm() -> Option<NativeLLVM&> {
         match &self.native_llvm { Some(value) => Option<NativeLLVM&>.Some(value), None => Option<NativeLLVM&>.None }
     }

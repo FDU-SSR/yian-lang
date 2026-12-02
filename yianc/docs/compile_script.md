@@ -139,7 +139,8 @@ yianc --packages pkg.json <source.an|dir>...
       "sourceRoot": "/path/to/yian/lib/src",
       "kind": "lib",
       "dependencies": [],
-      "ffi": true
+      "ffi": true,
+      "allowRestricted": true
     }
   }
 }
@@ -151,10 +152,11 @@ yianc --packages pkg.json <source.an|dir>...
 - 每个包的 `ffi` 是布尔值，只对该包源码生效；未写时按 `false` 处理。有 `[native.llvm]` 的包带 `nativeLLVM`，包含 LLVM 主版本 `22`、组件数组和相对包根的 C shim 路径数组。`nativeC` 可与 `nativeLLVM` 独立出现，其 `sources`、`includeDirs`、`archives` 分别列出包内 `.c` 源、头文件目录和普通 `.a` 归档；声明时必须至少有一个源或归档。两种 native 字段都要求该包 `ffi = true`。编译器会重新校验这些字段。
 - 顶层不再有 `format` 字段；出现该字段会报 `E399` 并提示重新生成当前包图，校验发生在读取源码和准备链接之前。
 - 包 `P` 的可见集合 = `{P} ∪ packages[P].dependencies ∪ {"std"}`；导入第一段不在集合内报「未声明依赖」，完全不在 `packages` 中报「未知包」。
+- 每个包的 `allowRestricted` 都是布尔值，缺省为 `false`。源码按所属包取得受限内建权限。anx 为标准库的包记录写入 `allowRestricted: true`。
 - 导入方所属的包由「文件落在哪个 `sourceRoot` 之下」确定，命中多个时取最长前缀。
 - 导入路径必须解析到一个存在的 `.an` 文件（`from pkg import x` 中的 `pkg` 是目录，会报错），且任何包的 `entry` 都不可被导入。
 
-不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_ROOT` 或安装关联资源定位，包模式下校验 `packages.std.sourceRoot` 与该根一致；它不从输入路径推断，因此不会因为路径里出现 `lib` 就获得标准库权限。受限内建只在标准库根与仓库自身的低层测试夹具根（`tests/basic/std`、`tests/safety/std`）中可用。
+不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_ROOT` 或安装关联资源定位，包模式下校验 `packages.std.sourceRoot` 与该根一致。Standalone 中合成的 `std` 包拥有受限内建权限，输入文件的虚拟包权限为 `false`。
 
 通常不直接使用，由 `anx build` / `anx check` 自动生成并传入。
 
@@ -174,8 +176,8 @@ yianc --dump build tests/basic/array/assign.an
 yianc --check --compiler-root /path/to/yian main.an
 ```
 
-Standalone 的标准库取 `<PATH>/lib/src`。查找顺序是 `--compiler-root` → 非空 `YIAN_ROOT`（检出根）→ 可执行文件关联的安装资源 `share/yian/lib/src`。安装后的工具按最后一项自动定位共享资源；
-显式包模式要求 `packages.std.sourceRoot` 与该标准库根一致。标准库根不从输入路径推断。
+Standalone 的标准库取资源根下的 `lib/src`。资源根按 `--compiler-root` → 非空 `YIAN_ROOT` → 运行中的可执行文件所在安装前缀下的 `share/yian` 的顺序选取。
+显式包模式要求 `packages.std.sourceRoot` 与该标准库根一致。运行检出目录内的构建产物时，通过 `--compiler-root` 或 `YIAN_ROOT` 指定资源根。
 
 原生运行时使用 `--compiler-root`、非空 `YIAN_ROOT` 或可执行文件关联的资源根，按此顺序选取。CLI 在构造编译配置时选定该根目录。
 

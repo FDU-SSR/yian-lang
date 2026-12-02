@@ -608,7 +608,7 @@ fn package_from_record(record: PackageRecord&, layout: PackageLayout&, records: 
     let package = Package.new(record.manifest.name(), record.manifest.kind(), record.manifest.version(),
         PathBuf.from(record.root.as_str()), manifest_path,
         PathBuf.from(layout.source_root.as_str()), entry, dependencies, dev_dependencies,
-        record.manifest.allows_ffi(), native, native_c);
+        record.manifest.allows_ffi(), record.manifest.allows_restricted(), native, native_c);
     package
 }
 
@@ -836,7 +836,7 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     let std_manifest_path = manifest_path_for(std_package_root.as_str());
     packages.push(Package.new(STD_PACKAGE, PackageKind.Lib, "", std_package_root,
         PathBuf.from(std_manifest_path.as_str()), PathBuf.from(std_path.as_str()),
-        Option<PathBuf>.None, Vec<String>.new(), Vec<String>.new(), true,
+        Option<PathBuf>.None, Vec<String>.new(), Vec<String>.new(), true, true,
         Option<NativeLLVM>.None, Option<NativeC>.None));
     std_manifest_path.drop();
 

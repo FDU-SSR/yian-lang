@@ -17,7 +17,12 @@ impl SourceInfo {
 
     pub fn is_stdlib(path: str) -> bool { self.trust.is_stdlib(path) }
 
-    pub fn allows_restricted(path: str) -> bool { self.trust.allows_restricted(path) }
+    pub fn allows_restricted(path: str) -> bool {
+        match self.packages.package_of(path) {
+            Some(package) => package.allows_restricted,
+            None => false,
+        }
+    }
 
     // A source starts with the standard-library FFI flag; its owning package overrides it.
     pub fn allows_ffi(path: str) -> bool {

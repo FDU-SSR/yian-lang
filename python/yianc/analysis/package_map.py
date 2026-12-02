@@ -35,6 +35,7 @@ class PackageSpec:
     entry: Path | None  # None for "lib"
     dependencies: tuple[str, ...]  # direct dependencies, by canonical name
     ffi: bool = False
+    allow_restricted: bool = False
     native_llvm: NativeLLVM | None = None
 
 
@@ -168,6 +169,9 @@ def _parse_spec(name: str, spec: dict[str, object]) -> PackageSpec:
     ffi = spec.get("ffi", False)
     if not isinstance(ffi, bool):
         raise CompilerError(f"--packages entry '{name}' has a non-boolean 'ffi'")
+    allow_restricted = spec.get("allowRestricted", False)
+    if not isinstance(allow_restricted, bool):
+        raise CompilerError(f"--packages entry '{name}' has a non-boolean 'allowRestricted'")
 
     native_llvm: NativeLLVM | None = None
     native_value = spec.get("nativeLLVM")
@@ -214,6 +218,7 @@ def _parse_spec(name: str, spec: dict[str, object]) -> PackageSpec:
         entry=entry,
         dependencies=tuple(dependencies),
         ffi=ffi,
+        allow_restricted=allow_restricted,
         native_llvm=native_llvm,
     )
 

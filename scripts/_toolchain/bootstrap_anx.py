@@ -21,6 +21,7 @@ class PackageRecipe:
     kind: str
     dependencies: tuple[str, ...] = ()
     ffi: bool = False
+    allow_restricted: bool = False
     entry: str | None = None
     llvm_major: int | None = None
     llvm_components: tuple[str, ...] = ()
@@ -54,7 +55,7 @@ PACKAGES = {
     ),
     "ffi": PackageRecipe("ffi", "bootstrap/ffi", "lib", ffi=True),
     "toml": PackageRecipe("toml", "bootstrap/toml", "lib"),
-    "std": PackageRecipe("std", "lib", "lib", ffi=True),
+    "std": PackageRecipe("std", "lib", "lib", ffi=True, allow_restricted=True),
 }
 
 
@@ -119,6 +120,9 @@ def _manifest(root: Path, recipe: PackageRecipe) -> dict[str, object]:
     actual_ffi = package.get("ffi", False)
     if type(actual_ffi) is not bool or actual_ffi is not recipe.ffi:
         _fail(f"fixed FFI permission changed in {manifest_path}")
+    allow_restricted = package.get("allow_restricted", False)
+    if type(allow_restricted) is not bool or allow_restricted is not recipe.allow_restricted:
+        _fail(f"fixed restricted-operation permission changed in {manifest_path}")
 
     if recipe.entry is None:
         if package.get("entry") is not None:
@@ -151,6 +155,7 @@ def _manifest(root: Path, recipe: PackageRecipe) -> dict[str, object]:
         "kind": recipe.kind,
         "dependencies": sorted(recipe.dependencies),
         "ffi": recipe.ffi,
+        "allowRestricted": recipe.allow_restricted,
     }
     if entry_path is not None:
         result["entry"] = str(entry_path.resolve())

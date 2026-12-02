@@ -289,13 +289,14 @@ class AnalysisSession:
         source_trust = build_source_trust(self.__std_root)
         for unit in units.values():
             unit.is_stdlib = source_trust.is_stdlib(unit.path)
-            unit.allows_restricted_ops = source_trust.allows_restricted_ops(unit.path)
-            package_name = self.__packages.package_of(unit.path) if self.__packages is not None else None
-            unit.allows_ffi = (
-                self.__packages.packages[package_name].ffi
-                if package_name is not None and self.__packages is not None
-                else unit.is_stdlib
-            )
+            if self.__packages is None:
+                unit.allows_restricted_ops = unit.is_stdlib
+                unit.allows_ffi = unit.is_stdlib
+            else:
+                package_name = self.__packages.package_of(unit.path)
+                package = self.__packages.packages.get(package_name) if package_name is not None else None
+                unit.allows_restricted_ops = package is not None and package.allow_restricted
+                unit.allows_ffi = package.ffi if package is not None else unit.is_stdlib
             unit.symbol_ctx.allows_ffi = unit.allows_ffi
 
         try:

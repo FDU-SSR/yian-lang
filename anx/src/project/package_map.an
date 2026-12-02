@@ -110,6 +110,8 @@ fn write_package(writer: Writer&, package: Package&) {
     write_names(writer, package);
     writer.key("ffi");
     writer.write_bool(package.allows_ffi());
+    writer.key("allowRestricted");
+    writer.write_bool(package.allows_restricted());
     match package.entry() {
         Some(entry) => { writer.key("entry"); writer.write_string(entry); },
         None => {},
@@ -174,6 +176,8 @@ pub fn test_package_map_json(project: Project&, test_root: str, test_entry: str)
     writer.write_string(test_entry);
     writer.key("ffi");
     writer.write_bool(root.allows_ffi());
+    writer.key("allowRestricted");
+    writer.write_bool(root.allows_restricted());
     writer.key("dependencies");
     writer.begin_array();
     if root.kind() != PackageKind.Bin { writer.write_string(root.name()); }

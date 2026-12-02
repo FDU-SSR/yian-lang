@@ -111,7 +111,7 @@ def __cases() -> list[Case]:
         Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump", "build"), observability="dump"),
         Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", ""),)),
         Case("checkout-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", str(__ROOT)),)),
-        Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' is only allowed in the standard library", expected_error_code="E501", expected_error_count=1),
+        Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' requires package permission allow_restricted", expected_error_code="E501", expected_error_count=1),
         Case("no-input", "cli", (), ("--check",)),
         Case("invalid-option", "cli", (), ("--unknown-option",)),
         Case("invalid-optimization", "cli", (), ("-O4",)),
@@ -252,6 +252,7 @@ def __package_map(source_root: Path, entry: Path, std_root: Path) -> dict[str, J
                 "kind": "lib",
                 "dependencies": [],
                 "ffi": True,
+                "allowRestricted": True,
             },
         },
     }
@@ -268,6 +269,7 @@ def __project_package(package_root: Path) -> tuple[str, dict[str, Json], list[Pa
         "kind": cast(str, header.get("kind", "bin")),
         "dependencies": sorted(dependencies),
         "ffi": bool(header.get("ffi", False)),
+        "allowRestricted": bool(header.get("allow_restricted", False)),
     }
     native = cast(dict[str, dict[str, Any]], document.get("native", {}))
     llvm = native.get("llvm")
@@ -317,6 +319,7 @@ def __project_package_map(
         "kind": "lib",
         "dependencies": [],
         "ffi": True,
+        "allowRestricted": True,
     }
     sources.append(str(std_root.resolve()))
     return {"root": name, "packages": packages}, sources

@@ -53,7 +53,7 @@ fn trust() -> SourceTrust {
 
 // Analysis probes supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
-    Config(check=true, raw_mode=raw, compiler_root=PathBuf.new(),
+    Config(check=true, raw_mode=raw, root=PathBuf.new(),
         input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
