@@ -32,7 +32,15 @@ impl DiagnosticReporter for CliReporter {
 
 fn main() {
     // Parse command line arguments
-    let config = parse_args();
+    let config = match parse_args() {
+        Ok(config) => config,
+        Err(error) => {
+            if let Some(usage) = &error.usage { @eprint(*usage); }
+            let sources = SourceTable.new();
+            report(&error, &sources);
+            exit(EXIT_FAILURE);
+        },
+    };
 
     // Initialize the compiler trace for telemetry and profiling
     let trace = CompilerTrace.new(&config);

@@ -8,6 +8,7 @@ pub struct Path { value: str }
 impl Path {
     static pub fn new(value: str) -> Self { Self(value=value) }
     pub fn as_str() -> str { self.value }
+    pub fn is_empty() -> bool { self.value.is_empty() }
     pub fn is_absolute() -> bool { self.value.starts_with("/") }
     fn end() -> u64 {
         let bytes = self.value.as_slice();

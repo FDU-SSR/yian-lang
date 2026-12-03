@@ -110,6 +110,16 @@ impl ArgMatches {
             Some(value) => match value { Text(text) => Result<Option<str>, QueryError>.Ok(Option<str>.Some(text.as_str())), List(_) => Result<Option<str>, QueryError>.Err(QueryError.WrongShape), _ => Result<Option<str>, QueryError>.Err(QueryError.WrongType) },
         }
     }
+
+    // Return an independently owned path from a single text argument.
+    pub fn get_path(name: str) -> Result<Option<PathBuf>, QueryError> {
+        let path = match self.get_string(name)? {
+            Some(text) => Option<PathBuf>.Some(PathBuf.from(text)),
+            None => Option<PathBuf>.None,
+        };
+        Result<Option<PathBuf>, QueryError>.Ok(path)
+    }
+
     pub fn get_bool(name: str) -> Result<Option<bool>, QueryError> {
         if self.entry(name).is_none() { return Result<Option<bool>, QueryError>.Err(QueryError.UnknownName); }
         match self.get(name) {

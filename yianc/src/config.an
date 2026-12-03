@@ -1,8 +1,6 @@
 from std.cli import ArgumentParser, Nargs, ArgMatches, Action;
 from std.core.path import Path, PathBuf;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
-from yianc.diagnostics.report import report;
-from yianc.frontend.source import SourceTable;
 from yianc.frontend.text import is_alphanumeric;
 from yianc.host import associated_root;
 from yianc.input_error import InputError;
@@ -10,34 +8,30 @@ from yianc.telemetry.log import LogRule;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
 
-const EXIT_FAILURE: i32 = 1;
-const EXIT_USAGE_ERROR: i32 = 2;
-
-struct CliError {
+pub struct CliError {
     code: DiagnosticCode,
     message: String,
-    status: i32,
-    usage: Option<String>,
+    pub usage: Option<String>,
 }
 
 impl CliError {
-    static fn new(message: String, status: i32, usage: Option<String>) -> Self {
-        Self(DiagnosticCode.CommandLine, message, status, usage)
+    static fn new(message: String, usage: Option<String>) -> Self {
+        Self(DiagnosticCode.CommandLine, message, usage)
     }
 
-    static fn command_line(message: str, status: i32) -> Self {
-        Self.new(String.from(message), status, Option<String>.None)
+    static fn command_line(message: str) -> Self {
+        Self.new(String.from(message), Option<String>.None)
     }
 
     static fn log_config(message: String) -> Self {
-        Self(DiagnosticCode.LogConfiguration, message, EXIT_FAILURE, Option<String>.None)
+        Self(DiagnosticCode.LogConfiguration, message, Option<String>.None)
     }
 }
 
 impl From<InputError> for CliError {
     static fn from(error: InputError) -> Self {
         defer error.drop();
-        Self(error.code(), error.message(), EXIT_FAILURE, Option<String>.None)
+        Self(error.code(), error.message(), Option<String>.None)
     }
 }
 
@@ -63,18 +57,9 @@ impl OutputKind {
         match self { Exe => "", Ll => "ll", Bc => "bc", }
     }
 
-    fn output_path(requested: Option<str>) -> PathBuf {
-        if let Some(path) = requested {
-            return match self {
-                Exe => PathBuf.from(path),
-                _ => Path.new(path).with_extension(self.extension()),
-            };
-        }
-        match self {
-            Exe => PathBuf.from("build/a.out"),
-            Ll => PathBuf.from("build/a.ll"),
-            Bc => PathBuf.from("build/a.bc"),
-        }
+    fn default_path() -> PathBuf {
+        let extension = match self { Exe => "out", _ => self.extension(), };
+        Path.new("build/a").with_extension(extension)
     }
 }
 
@@ -99,19 +84,17 @@ impl OptConfig {
         Self(OptimizationLevel.O0, true, true)
     }
 
-    static fn from_matches(arg_matches: ArgMatches&) -> Self {
-        let level = match arg_matches.get_string("optimization") {
-            Ok(Some(text)) => match text {
-                "1" => OptimizationLevel.O1,
-                "2" => OptimizationLevel.O2,
-                "3" => OptimizationLevel.O3,
-                _ => OptimizationLevel.O0,
-            },
-            _ => OptimizationLevel.O0,
+    static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
+        let level = match *arg_matches.get_string("optimization").unwrap().unwrap() {
+            "0" => OptimizationLevel.O0,
+            "1" => OptimizationLevel.O1,
+            "2" => OptimizationLevel.O2,
+            "3" => OptimizationLevel.O3,
+            _ => return Result<Self, CliError>.Err(CliError.command_line("invalid -O value, expected 0, 1, 2, or 3")),
         };
         let cfg_inline_disabled = *arg_matches.get_bool("no-cfg-inline").unwrap().unwrap();
         let eliminate_disabled = *arg_matches.get_bool("no-fat-check-elimination").unwrap().unwrap();
-        Self(level, !cfg_inline_disabled, !eliminate_disabled)
+        Result<Self, CliError>.Ok(Self(level, !cfg_inline_disabled, !eliminate_disabled))
     }
 }
 
@@ -125,23 +108,22 @@ pub struct InputConfig {
 impl InputConfig {
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let paths = *arg_matches.get_paths("inputs").unwrap().unwrap();
-        if paths.is_empty() {
-            paths.drop();
-            return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH", EXIT_USAGE_ERROR));
-        }
-
-        let requested_packages = *arg_matches.get_string("packages").unwrap();
-        if requested_packages.is_none() && paths.len() != 1 {
+        rollback {
             for path in paths { path.drop(); }
             paths.drop();
-            let message = "standalone compilation requires one .an file; use anx or --packages for multiple files";
-            return Result<Self, CliError>.Err(CliError.command_line(message, EXIT_USAGE_ERROR));
+        };
+
+        if paths.is_empty() {
+            return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH"));
         }
 
-        let packages = match requested_packages {
-            Some(path) => Option<PathBuf>.Some(PathBuf.from(path)),
-            None => Option<PathBuf>.None,
-        };
+        let packages = *arg_matches.get_path("packages").unwrap();
+        if packages.is_none() && paths.len() != 1 {
+            let message = "standalone compilation requires one .an file; use anx or --packages for multiple files";
+            return Result<Self, CliError>.Err(CliError.command_line(message));
+        }
+
+        commit;
         Result<Self, CliError>.Ok(Self(paths, packages))
     }
 }
@@ -167,21 +149,43 @@ pub struct OutputConfig {
 
 impl OutputConfig {
     static pub fn new() -> Self {
-        Self(OutputKind.Exe, OutputKind.Exe.output_path(Option<str>.None), Vec<String>.new(), Vec<PathBuf>.new())
+        Self(OutputKind.Exe, OutputKind.Exe.default_path(), Vec<String>.new(), Vec<PathBuf>.new())
     }
 
-    static fn from_matches(arg_matches: ArgMatches&, requested_path: Option<str>) -> Self {
-        let kind = match arg_matches.get_string("target") {
-            Ok(Some(text)) => match text {
-                "ll" => OutputKind.Ll,
-                "bc" => OutputKind.Bc,
-                _ => OutputKind.Exe,
-            },
-            _ => OutputKind.Exe,
+    static fn from_matches(arg_matches: ArgMatches&, check: bool) -> Result<Self, CliError> {
+        let kind = match *arg_matches.get_string("target").unwrap().unwrap() {
+            "exe" => OutputKind.Exe,
+            "ll" => OutputKind.Ll,
+            "bc" => OutputKind.Bc,
+            _ => return Result<Self, CliError>.Err(CliError.command_line("invalid --target value, expected exe, ll, or bc")),
         };
+        if check {
+            let path = kind.default_path();
+            return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
+        }
+
         let libraries = *arg_matches.get_strings("link-lib").unwrap().unwrap();
+        rollback {
+            for library in libraries { library.drop(); }
+            libraries.drop();
+        };
+        for library in libraries {
+            let valid = !library.is_empty() && !library.starts_with("-");
+            for current in library.chars() {
+                if !is_alphanumeric(current) && !"_+.-".contains_char(current) { valid = false; }
+            }
+            if !valid {
+                return Result<Self, CliError>.Err(CliError.command_line("invalid --link-lib name"));
+            }
+        }
+
+        let path = match *arg_matches.get_path("output").unwrap() {
+            Some(path) => path,
+            None => kind.default_path(),
+        };
         let searches = *arg_matches.get_paths("link-search").unwrap().unwrap();
-        Self(kind, kind.output_path(requested_path), libraries, searches)
+        commit;
+        Result<Self, CliError>.Ok(Self(kind, path, libraries, searches))
     }
 }
 
@@ -211,9 +215,65 @@ impl DebugConfig {
         Self(Option<PathBuf>.None, Option<PathBuf>.None, Option<PathBuf>.None, Vec<LogRule>.new())
     }
 
+    static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
+        let log_enabled = *arg_matches.get_bool("log").unwrap().unwrap();
+        let requested_log_spec = *arg_matches.get_string("log-spec").unwrap();
+        if !log_enabled && requested_log_spec.is_some() {
+            return Result<Self, CliError>.Err(CliError.command_line("--log-spec requires --log"));
+        }
+        let log_rules = match requested_log_spec {
+            Some(spec) => Self.parse_log_rules(spec)?,
+            None => Vec<LogRule>.new(),
+        };
+        rollback {
+            for rule in log_rules { rule.drop(); }
+            log_rules.drop();
+        };
+
+        let log_file = if log_enabled {
+            match *arg_matches.get_path("log-file").unwrap() {
+                Some(path) => Option<PathBuf>.Some(path),
+                None => Option<PathBuf>.Some(PathBuf.from("build/compile.log")),
+            }
+        } else {
+            if *arg_matches.was_provided("log-file").unwrap() {
+                return Result<Self, CliError>.Err(CliError.command_line("--log-file requires --log"));
+            }
+            Option<PathBuf>.None
+        };
+        rollback { if let Some(path) = &log_file { path.drop(); } };
+
+        let profile_output = match *arg_matches.get_path("profile-output").unwrap() {
+            Some(path) => {
+                if path.is_empty() {
+                    path.drop();
+                    return Result<Self, CliError>.Err(CliError.command_line("--profile-output DIR cannot be empty"));
+                }
+                Option<PathBuf>.Some(path)
+            },
+            None => if *arg_matches.get_bool("profile").unwrap().unwrap() {
+                Option<PathBuf>.Some(PathBuf.from("build/profile"))
+            } else {
+                Option<PathBuf>.None
+            },
+        };
+        rollback { if let Some(path) = &profile_output { path.drop(); } };
+
+        let dump = *arg_matches.get_path("dump").unwrap();
+        rollback { if let Some(path) = &dump { path.drop(); } };
+        if let Some(path) = &dump {
+            if path.is_empty() {
+                return Result<Self, CliError>.Err(CliError.command_line("--dump DIR cannot be empty"));
+            }
+        }
+
+        commit;
+        Result<Self, CliError>.Ok(Self(dump, profile_output, log_file, log_rules))
+    }
+
     static fn parse_log_rules(spec: str) -> Result<Vec<LogRule>, CliError> {
         let rules = Vec<LogRule>.new();
-        defer {
+        rollback {
             for rule in rules { rule.drop(); }
             rules.drop();
         };
@@ -226,7 +286,8 @@ impl DebugConfig {
                 Err(message) => return Result<Vec<LogRule>, CliError>.Err(CliError.log_config(message)),
             }
         }
-        Result<Vec<LogRule>, CliError>.Ok(rules.take())
+        commit;
+        Result<Vec<LogRule>, CliError>.Ok(rules)
     }
 }
 
@@ -256,88 +317,23 @@ pub struct Config {
 impl Config {
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let check = *arg_matches.get_bool("check").unwrap().unwrap();
-        let input = InputConfig.from_matches(arg_matches)?;
         let raw = *arg_matches.get_bool("raw-pointers").unwrap().unwrap();
-        let requested_output = *arg_matches.get_string("output").unwrap();
-        let output = OutputConfig.from_matches(arg_matches, requested_output);
-        let transferred = false;
-        defer {
-            if !transferred {
-                input.drop();
-                output.drop();
-            }
-        };
-
-        for library in output.link_libraries {
-            let valid = !library.is_empty() && !library.as_str().starts_with("-");
-            for current in library.as_str().chars() {
-                if !is_alphanumeric(current) && !"_+.-".contains_char(current) { valid = false; }
-            }
-            if !valid {
-                return Result<Self, CliError>.Err(CliError.command_line("invalid --link-lib name", EXIT_FAILURE));
-            }
-        }
-        let log_enabled = *arg_matches.get_bool("log").unwrap().unwrap();
-        let requested_log_spec = *arg_matches.get_string("log-spec").unwrap();
-        let requested_log_file = *arg_matches.get_string("log-file").unwrap();
-        if !log_enabled && requested_log_spec.is_some() {
-            return Result<Self, CliError>.Err(CliError.command_line("--log-spec requires --log", EXIT_FAILURE));
-        }
-        if !log_enabled && requested_log_file.is_some() {
-            return Result<Self, CliError>.Err(CliError.command_line("--log-file requires --log", EXIT_FAILURE));
-        }
-        let requested_profile_output = *arg_matches.get_string("profile-output").unwrap();
-        if let Some(path) = requested_profile_output {
-            if path.is_empty() {
-                return Result<Self, CliError>.Err(CliError.command_line("--profile-output DIR cannot be empty", EXIT_FAILURE));
-            }
-        }
-        let requested_dump = *arg_matches.get_string("dump").unwrap();
-        if let Some(path) = requested_dump {
-            if path.is_empty() {
-                return Result<Self, CliError>.Err(CliError.command_line("--dump DIR cannot be empty", EXIT_FAILURE));
-            }
-        }
-        if check && requested_output.is_some() {
-            return Result<Self, CliError>.Err(CliError.command_line("--check does not accept --output", EXIT_FAILURE));
-        }
-        if check && (!output.link_libraries.is_empty() || !output.link_searches.is_empty()) {
-            return Result<Self, CliError>.Err(CliError.command_line("--check does not accept native link options", EXIT_FAILURE));
-        }
-
         let root = if let Ok(Some(path)) = arg_matches.get_string("compiler-root") {
             PathBuf.from(path)
         } else {
             associated_root()?
         };
-        defer { if !transferred { root.drop(); } };
-        let log_rules = match requested_log_spec {
-            Some(spec) => DebugConfig.parse_log_rules(spec)?,
-            None => Vec<LogRule>.new(),
-        };
+        rollback root.drop();
+        let input = InputConfig.from_matches(arg_matches)?;
+        rollback input.drop();
+        let output = OutputConfig.from_matches(arg_matches, check)?;
+        rollback output.drop();
+        let debug = DebugConfig.from_matches(arg_matches)?;
+        rollback debug.drop();
+        let opt = OptConfig.from_matches(arg_matches)?;
 
-        let dump = match requested_dump {
-            Some(path) => Option<PathBuf>.Some(PathBuf.from(path)),
-            None => Option<PathBuf>.None,
-        };
-        let profile_output = if let Some(path) = requested_profile_output {
-            Option<PathBuf>.Some(PathBuf.from(path))
-        } elif *arg_matches.get_bool("profile").unwrap().unwrap() {
-            Option<PathBuf>.Some(PathBuf.from("build/profile"))
-        } else {
-            Option<PathBuf>.None
-        };
-        let log_file = if log_enabled {
-            let path = match requested_log_file { Some(value) => value, None => "build/compile.log", };
-            Option<PathBuf>.Some(PathBuf.from(path))
-        } else {
-            Option<PathBuf>.None
-        };
-        let debug = DebugConfig(dump=dump, profile_output=profile_output, log_file=log_file, log_rules=log_rules);
-        let config = Self(check=check, raw_mode=raw, root=root, input=input,
-            output=output, debug=debug, opt=OptConfig.from_matches(arg_matches));
-        transferred = true;
-        Result<Self, CliError>.Ok(config)
+        commit;
+        Result<Self, CliError>.Ok(Self(check, raw, root, input, output, debug, opt))
     }
 }
 
@@ -350,17 +346,9 @@ impl Drop for Config {
     }
 }
 
-// Argument failures are terminal: the caller receives no error value.
-fn exit_with_error(error: CliError) -> ! {
-    match &error.usage { Some(value) => @eprint(value.as_str()), None => {}, }
-    let sources = SourceTable.new();
-    report(&error, &sources);
-    exit(error.status);
-}
-
-// Configuration, help text and error text own their storage independently of the parser and command-line strings.
-// Help requests write stdout and exit 0; argument failures report to stderr and exit.
-pub fn parse_args() -> Config {
+// Returned configuration and errors own their storage independently of the parser.
+// Help requests write to stdout and exit 0.
+pub fn parse_args() -> Result<Config, CliError> {
     let parser = ArgumentParser.new("compiler");
     defer parser.drop();
 
@@ -446,21 +434,22 @@ pub fn parse_args() -> Config {
             },
             Parsed(arg_matches) => {
                 defer arg_matches.drop();
-                match Config.from_matches(&arg_matches) {
-                    Ok(config) => config,
-                    Err(error) => exit_with_error(error),
-                }
+                Config.from_matches(&arg_matches)
             },
         },
         Err(error) => {
+            defer error.drop();
             let usage = match parser.format_usage() {
                 Ok(text) => Option<String>.Some(text),
-                Err(_) => Option<String>.None,
+                Err(problem) => {
+                    problem.drop();
+                    Option<String>.None
+                },
             };
             let message = String.new();
             if error.argument() != "" { message.push_str(error.argument()); message.push_str(": "); }
             message.push_str(error.message());
-            exit_with_error(CliError.new(message, EXIT_USAGE_ERROR, usage))
+            Result<Config, CliError>.Err(CliError.new(message, usage))
         },
     }
 }

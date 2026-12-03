@@ -12,6 +12,7 @@ yianc [options] <source.an>
 - 编译器按配置的资源根自动加入标准库源码，不需要把 `lib/src` 放进参数。
 - 多文件项目使用 `anx build`，或通过 `--packages` 传入显式包图。
 - 编译和检查均要求有效程序入口，并使用相同的入口选择和验证规则。
+- 成功和 `--help` 的退出状态为 `0`。`yianc` 报错并显式退出时，状态统一为 `1`。
 
 ```bash
 # Compile one test file; the standard library is added implicitly.
@@ -46,7 +47,7 @@ export YIAN_CC=/usr/lib/llvm-22/bin/clang
 yianc [options] <source.an>
 ```
 
-唯一位置参数必须是以 `.an` 结尾的普通文件。不传 `--packages` 时，位置参数数量不是 1 会报 `E601` 并以状态 2 退出；目录、普通非 `.an` 文件或不存在的路径报 `E399` 并以状态 1 退出。显式 `--packages` 模式接受多个源码文件或目录，并按命令行顺序收集。
+唯一位置参数必须是以 `.an` 结尾的普通文件。不传 `--packages` 时，位置参数数量错误报 `E601`，传入目录、普通非 `.an` 文件或不存在的路径时报 `E399`。这两类错误均以状态 `1` 退出。显式 `--packages` 模式接受多个源码文件或目录，并按命令行顺序收集。
 
 ### 2.2 `-t` / `--target` — 输出目标类型
 
@@ -70,7 +71,7 @@ yianc -t ll tests/basic/array/assign.an
 yianc -o my_prog tests/basic/array/assign.an
 ```
 
-默认路径为 `build/a.out`（exe）、`build/a.ll`（ll）和 `build/a.bc`（bc）。指定 `-o` 时，可执行文件使用给定路径，LLVM IR 和 bitcode 文件分别使用 `.ll` 和 `.bc` 后缀。
+默认路径为 `build/a.out`（exe）、`build/a.ll`（ll）和 `build/a.bc`（bc）。显式指定 `-o` 时，产物使用给定路径，文件名和后缀原样保留。`-t` 决定文件内容的格式。例如，`-t ll -o report.txt` 将 LLVM IR 写入 `report.txt`。
 
 ### 2.4 `-O` — 优化等级
 
@@ -78,7 +79,7 @@ yianc -o my_prog tests/basic/array/assign.an
 yianc -O2 tests/basic/array/assign.an
 ```
 
-可选值：`0`, `1`, `2`, `3`。默认 0。`-O` 同时作用于三个位置：
+`-O` 接受 `0`、`1`、`2`、`3`，省略时取 `0`。非法值报 `E601` 并以状态 `1` 退出。优化等级用于以下三个位置：
 
 1. **LLVM IR 级优化 pass**：对非 `-t ll` 目标（exe/bc），发射前按该等级运行 LLVM 优化 pipeline（`-O0` 不运行 IR pass）；
 2. **后端 target machine**：`create_target_machine(opt=N)`，`-O0` → 0；
@@ -199,14 +200,13 @@ yianc --check main.an
 运行前端与中端：词法、语法、desugar、名称与类型解析、类型检查、编译期分支选择、模式覆盖与
 definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊断以文本写到 stderr；退出码
 `0` 表示成功，`1` 表示有错误；只有警告时仍返回 `0`。第一个错误立即终止分析并由 `main`
-写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程，
-区别仅是不构造后端、不生成产物。
+写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
 位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；包模式使用根包声明的入口文件。入口缺失、`main` 泛型或返回类型不是 `void` 都会报错；Standalone 缺少 `main` 报 `E599`。
 全部输入文件（含标准库）都参与解析、受限操作预检、签名解析、常量求值及声明校验。函数体的类型、模式覆盖与确定赋值检查只处理从入口可达的具体过程；standalone 也按使用检查标准库函数体。
 
 `--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump DIR`、
-`--profile`、`--profile-output` 和日志选项。显式 `-o`、`--link-lib`、`--link-search` 会报配置错误。
+`--profile`、`--profile-output` 和日志选项。`-o`（`--output`）、`--link-lib` 和 `--link-search` 在检查模式下静默忽略，仍须按命令行语法提供参数值。
 `--dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
 
 ### 2.11 `--no-cfg-inline` 与 `--no-fat-check-elimination` — 关闭 CFG 优化
@@ -244,7 +244,7 @@ yian-fmt --stdin --stdin-filepath label.an < main.an
 yianc --link-lib m --link-search /path/to/libs main.an
 ```
 
-FFI 权限由包清单的 `ffi` 字段授予；Standalone 的虚拟单文件包 `ffi` 为 `false`，因此独立编译不能声明或调用 C 接口。`--link-lib NAME` 和 `--link-search DIR` 可重复，分别向生成可执行文件时的链接命令加入 `-lNAME` 和 `-LDIR`。它们只在 `-t exe` 的最终链接步骤使用；`-t ll` 与 `-t bc` 保留外部符号。编译器会拒绝非法库名。
+FFI 权限由包清单的 `ffi` 字段授予；Standalone 的虚拟单文件包 `ffi` 为 `false`，因此独立编译不能声明或调用 C 接口。`--link-lib NAME` 和 `--link-search DIR` 可重复，分别向生成可执行文件时的链接命令加入 `-lNAME` 和 `-LDIR`。编译模式校验库名，在 `-t exe` 的最终链接步骤使用这些选项；`-t ll` 与 `-t bc` 保留外部符号。检查模式静默忽略这两个选项。
 
 声明 `[native.llvm]` 的包使用 LLVM 22 的 `llvm-config` 确定组件及系统库参数，要求 Linux x86-64 LP64 环境和 x86-64 Linux C 链接器。`[native.c]` 的 shim 使用 `-O2 -fPIC -std=c11` 和所属包的 include dirs；所有程序、运行时和 shim 对象先链接，之后按可达包顺序将显式归档放入一个 linker group。没有 LLVM 声明时不查询 `llvm-config`。`-t exe` 编译并链接包内 native 输入、YIAN 运行时及所需系统库。语言层的 C ABI 限制与封送操作见 [FFI 参考](../../docs/grammar/17.ffi.md)。
 

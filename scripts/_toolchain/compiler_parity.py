@@ -853,9 +853,9 @@ def oracle_passes(case: Case, record: dict[str, Json]) -> bool:
         expected_artifact = {
             "output-exe": "result",
             "default-output-exe": "build/a.out",
-            "output-ll": "result.ll",
+            "output-ll": "result",
             "default-output-ll": "build/a.ll",
-            "output-bc": "result.bc",
+            "output-bc": "result",
             "default-output-bc": "build/a.bc",
             "output-obj": "result.o",
             "default-output-obj": "build/access.o",

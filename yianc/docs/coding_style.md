@@ -47,7 +47,7 @@ host、telemetry、diagnostics 与 package 可被需要它的阶段使用
 
 - 错误联合类型按变体转发 `code`、`location`、`message` 和 `drop`，不要复制下层诊断逻辑。
 - 用户可见诊断码由 `DiagnosticCode` 统一定义；不要在消息文本里临时发明新的 `E`/`W` 编号。
-- warning 通过同步的 `DiagnosticReporter` 立即报告；阶段用户错误沿 `Result` 返回 `main`，命令行参数及日志规则错误由 `parse_args` 直接输出，日志文件配置错误由 `CompilerTrace.new` 直接输出。这两处均以进程状态退出。
+- warning 通过同步的 `DiagnosticReporter` 立即报告。阶段用户错误沿 `Result` 返回 `main`。`parse_args` 将命令行参数及日志规则错误作为 `CliError` 返回，`main` 渲染诊断并退出。日志文件配置错误由 `CompilerTrace.new` 报告并退出。
 - 不要根据诊断消息文本判断错误类别；需要分类时增加枚举变体或诊断码。
 
 诊断消息使用英文。诊断码和消息属于用户可见契约。无效编译内 ID 等内部不变量在发现处触发 `@panic`。
