@@ -41,6 +41,8 @@ class KeywordKind(Enum):
     Continue = "continue"
     Return = "return"
     Defer = "defer"
+    Rollback = "rollback"
+    Commit = "commit"
     Assert = "assert"
     In = "in"
     Typeof = "typeof"

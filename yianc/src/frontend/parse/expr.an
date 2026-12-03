@@ -486,6 +486,17 @@ fn block_statement(parser: Parser&) -> Option<Expr&> {
         parser.take_punct(PunctuatorKind.Semicolon);
         parser.ready()?;
         parser.arena.alloc_expr(ExprData.Defer(action=action), span)
+    } elif parser.at_keyword(KeywordKind.Rollback) {
+        let span = parser.take_keyword(KeywordKind.Rollback);
+        let action = parse_expr(parser)?;
+        parser.take_punct(PunctuatorKind.Semicolon);
+        parser.ready()?;
+        parser.arena.alloc_expr(ExprData.Rollback(action=action), span)
+    } elif parser.at_keyword(KeywordKind.Commit) {
+        let span = parser.take_keyword(KeywordKind.Commit);
+        parser.take_punct(PunctuatorKind.Semicolon);
+        parser.ready()?;
+        parser.arena.alloc_expr(ExprData.Commit, span)
     } else {
         let expr = parse_expr(parser)?;
         if parser.at_punct(PunctuatorKind.Semicolon) {

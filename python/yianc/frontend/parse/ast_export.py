@@ -271,6 +271,14 @@ class AstTreeFormatter(TreeFormatter):
         res += self.__export_expr_child("Action", stmt.action, guides, is_last, True)
         return res
 
+    def __export_rollback(self, stmt: AST.Rollback, guides: list[bool], is_last: bool) -> str:
+        res = self.render_line(guides, is_last, "Rollback")
+        res += self.__export_expr_child("Action", stmt.action, guides, is_last, True)
+        return res
+
+    def __export_commit(self, _: AST.Commit, guides: list[bool], is_last: bool) -> str:
+        return self.render_line(guides, is_last, "Commit")
+
     def __export_assert(self, stmt: AST.Assert, guides: list[bool], is_last: bool) -> str:
         res = self.render_line(guides, is_last, "Assert")
         res += self.__export_expr_child("Condition", stmt.condition, guides, is_last, stmt.message is None)
@@ -345,6 +353,10 @@ class AstTreeFormatter(TreeFormatter):
                 return self.__export_continue(expr, guides, is_last)
             case AST.Defer():
                 return self.__export_defer(expr, guides, is_last)
+            case AST.Rollback():
+                return self.__export_rollback(expr, guides, is_last)
+            case AST.Commit():
+                return self.__export_commit(expr, guides, is_last)
             case AST.Semi():
                 return self.__export_stmt_expr(expr.expr, guides, is_last)
             case AST.ArrayRepeat():

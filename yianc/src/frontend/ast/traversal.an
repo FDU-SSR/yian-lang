@@ -897,6 +897,11 @@ pub fn rewrite_expr_children(node: Expr&, rewriter: AstRewriter&) {
         Defer(action) => {
             *action = rewriter.rewrite_expr(*action);
         },
+        Rollback(action) => {
+            *action = rewriter.rewrite_expr(*action);
+        },
+        Commit => {
+        },
         Assert(condition, message) => {
             *condition = rewriter.rewrite_expr(*condition);
             match &(*message) {

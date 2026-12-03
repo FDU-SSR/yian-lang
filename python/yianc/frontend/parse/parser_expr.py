@@ -217,6 +217,10 @@ class ExprParser:
                 return self.__parse_continue()
             case Tok.Keyword(kind=Tok.KeywordKind.Defer):
                 raise ParseError("'defer' is only allowed as a statement", token.span)
+            case Tok.Keyword(kind=Tok.KeywordKind.Rollback):
+                raise ParseError("'rollback' is only allowed as a statement", token.span)
+            case Tok.Keyword(kind=Tok.KeywordKind.Commit):
+                raise ParseError("'commit' is only allowed as a statement", token.span)
             case Tok.Keyword(kind=Tok.KeywordKind.Assert):
                 return self.__parse_assert()
             case Tok.Keyword(kind=Tok.KeywordKind.Del):
@@ -683,6 +687,10 @@ class ExprParser:
         token = self.__stream.peek()
         if isinstance(token, Tok.Keyword) and token.kind == Tok.KeywordKind.Defer:
             return self.__parse_defer()
+        if isinstance(token, Tok.Keyword) and token.kind == Tok.KeywordKind.Rollback:
+            return self.__parse_rollback()
+        if isinstance(token, Tok.Keyword) and token.kind == Tok.KeywordKind.Commit:
+            return self.__parse_commit()
 
         item = self.parse_expr()
         next_tok = self.__stream.peek()
@@ -697,6 +705,19 @@ class ExprParser:
         action = self.parse_expr()
         self.__stream.consume_punctuator(Tok.PunctuatorKind.Semicolon)
         return AST.Defer(span=span, action=action)
+
+    def __parse_rollback(self) -> AST.Rollback:
+        """Parse a block-scoped rollback registration with its required terminator."""
+        span = self.__stream.consume_keyword(Tok.KeywordKind.Rollback).span
+        action = self.parse_expr()
+        self.__stream.consume_punctuator(Tok.PunctuatorKind.Semicolon)
+        return AST.Rollback(span=span, action=action)
+
+    def __parse_commit(self) -> AST.Commit:
+        """Parse a block commit statement with its required terminator."""
+        span = self.__stream.consume_keyword(Tok.KeywordKind.Commit).span
+        self.__stream.consume_punctuator(Tok.PunctuatorKind.Semicolon)
+        return AST.Commit(span=span)
 
     def parse_block(self) -> AST.Block:
         """Parses a block expression ``{ ... }``.

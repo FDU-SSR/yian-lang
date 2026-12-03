@@ -105,6 +105,10 @@ class AstVisitor:
                 self.visit_pattern(expr.pattern)
             case AST.Defer():
                 self.visit_expr(expr.action)
+            case AST.Rollback():
+                self.visit_expr(expr.action)
+            case AST.Commit():
+                pass
             case AST.Assert():
                 self.visit_expr(expr.condition)
                 if expr.message is not None:
@@ -300,8 +304,10 @@ class AstRewriter:
             case AST.DynBuffer():
                 stmt.size = self.rewrite_expr(stmt.size)
                 stmt.element = self.rewrite_expr(stmt.element)
-            case AST.Defer():
+            case AST.Defer() | AST.Rollback():
                 stmt.action = self.rewrite_expr(stmt.action)
+            case AST.Commit():
+                pass
             case _:
                 pass
 
@@ -357,8 +363,10 @@ class AstRewriter:
             case AST.Matches():
                 expr.value = self.rewrite_expr(expr.value)
                 expr.pattern = self.rewrite_pattern(expr.pattern)
-            case AST.Defer():
+            case AST.Defer() | AST.Rollback():
                 expr.action = self.rewrite_expr(expr.action)
+            case AST.Commit():
+                pass
             case AST.Assert():
                 expr.condition = self.rewrite_expr(expr.condition)
                 if expr.message is not None:

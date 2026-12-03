@@ -438,6 +438,8 @@ impl ExprChecker {
             For(_, _, _) => @panic("for must be desugared before lowering"),
             Matches(_, _) => @panic("matches operator must be desugared before lowering"),
             TryExpr(_) => @panic("propagation must be desugared before lowering"),
+            Rollback(_) => @panic("rollback must be desugared before lowering"),
+            Commit => @panic("commit must be desugared before lowering"),
         }
     }
 }

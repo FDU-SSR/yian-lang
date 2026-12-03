@@ -986,6 +986,19 @@ impl AstFormatter {
 
                 self.node_end();
             },
+            Rollback(action) => {
+                self.node_start("Rollback", node.span);
+
+                self.field("action");
+                self.append_expr(*action);
+
+                self.node_end();
+            },
+            Commit => {
+                self.node_start("Commit", node.span);
+
+                self.node_end();
+            },
             Assert(condition, message) => {
                 self.node_start("Assert", node.span);
 

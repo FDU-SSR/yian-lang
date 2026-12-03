@@ -39,6 +39,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 - 参数和字段用 `T&` 表达借用，用 `Option<T&>` 表达可选借用。用 `&value` 取引用，解引用取值仍遵循浅复制语义。字段保存引用或函数返回引用时，在声明上方说明所有者和有效期。普通代码优先用引用、数组和切片，原始指针留给 C ABI、运行时存储和底层容器。
 - 浅复制 `String` 或容器会共享底层资源。`str` 借用文本，需要在来源释放后保留文本时用 `String.from(...)` 创建拥有缓冲区的值。需要独立副本时核对具体类型的 `clone()` 深度。`ptr.clone()` 会解引用并克隆指向的值。
 - `Drop` 先释放拥有的载荷和嵌套记录，再释放容器存储。成功时转交、出错时清理的局部容器可配合 `defer values.drop();` 和 `values.take()` 使用；没有适用的 `take()` 时，用标记记录是否已转交。直接 `exit` 或 `@panic` 终止进程时不会执行延迟清理，无需为回收进程内存手动调用 `drop()`。
+- 多步资源获取需要按阶段回退时，用 `rollback` 在每步成功后登记撤销操作，并在全部成功后用 `commit` 提交当前块；失败路径与普通 `defer` 一起逆序清理已登记的操作。`commit` 只作用于当前词法块，内层块的提交不会取消外层登记，普通 `defer` 始终执行。见[控制流](../../../docs/grammar/06.control_flow.md)。
 - `Vec`、`HashMap`、`HashSet` 和 `Arena` 的清理只释放容器存储，元素持有的资源由调用方负责。`Vec`、`HashMap` 和 `HashSet` 的 `clone()` 复制存储，元素依然是浅复制。`Vec` 扩容和哈希表结构修改可能使引用或迭代器失效。需要跨追加保留稳定引用时用 `Arena`，ID、队列和临时缓冲区可用 `Vec`。迭代哈希表时，将结构修改留到迭代结束后。
 - 处理 `insert_or_replace` 和 `remove_entry` 返回的旧资源，以及 `get_or_insert_with` 命中时退回的输入键。普通 `insert` 和 `remove` 丢弃的资源也由调用方负责。实现哈希时，`Hash<T>.hash` 通过 `T&` 更新同一个累加器。相等的值应有相同哈希，复合类型用同一组字段判断相等和计算哈希，浮点哈希将正负零归一。
 - 需要提交缓冲输出并得到写入错误时，显式调用 `flush()`。`BufWriter.drop()` 只释放缓冲区。

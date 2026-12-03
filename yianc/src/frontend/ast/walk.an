@@ -889,6 +889,10 @@ pub fn try_walk_expr<E>(node: Expr&, visitor: TryAstVisitor<E>&) -> Result<(), E
         Defer(action) => {
             try_walk_expr(*action, visitor)?;
         },
+        Rollback(action) => {
+            try_walk_expr(*action, visitor)?;
+        },
+        Commit => {},
         Assert(condition, message) => {
             try_walk_expr(*condition, visitor)?;
 

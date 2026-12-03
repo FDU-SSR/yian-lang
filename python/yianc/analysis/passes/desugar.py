@@ -182,6 +182,58 @@ class _TryRewriter(AstRewriter):
         )])
 
 
+class _RollbackRewriter(AstRewriter):
+    """Give each block that directly uses rollback or commit one hidden flag."""
+
+    def rewrite_expr(self, expr: AST.Expr) -> AST.Expr:
+        if isinstance(expr, AST.Block):
+            return self.rewrite_block(expr)
+        return super().rewrite_expr(expr)
+
+    def rewrite_block(self, block: AST.Block) -> AST.Block:
+        self.rewrite_children(block)
+        uses_scope = any(isinstance(stmt, (AST.Rollback, AST.Commit)) for stmt in block.stmts)
+        if not uses_scope:
+            return block
+        anchor = next(stmt.span for stmt in block.stmts if isinstance(stmt, (AST.Rollback, AST.Commit)))
+        flag = AST.Identifier(span=anchor, name="%committed", synthetic=True)
+        statements: list[AST.Expr] = []
+        for statement in block.stmts:
+            if isinstance(statement, AST.Rollback):
+                statements.append(self.__guarded_cleanup(anchor, flag, statement))
+            elif isinstance(statement, AST.Commit):
+                statements.append(self.__commit(statement.span, flag))
+            else:
+                statements.append(statement)
+        block.stmts = [AST.VarDecl(
+            span=anchor,
+            name=flag,
+            var_type=ASTTy.DeducedType(span=anchor),
+            init_expr=AST.Literal(span=anchor, literal=Tok.BoolLiteral(raw="false", span=anchor, value=False)),
+        ), *statements]
+        return block
+
+    def __guarded_cleanup(self, anchor: SrcSpan, flag: AST.Identifier, statement: AST.Rollback) -> AST.Defer:
+        reference = AST.Identifier(span=anchor, name=flag.name, synthetic=True)
+        condition = AST.Unary(span=statement.span, op=UnaryOperator.LogicalNot, operand=reference)
+        action = AST.Semi(span=statement.span, expr=statement.action)
+        body = AST.Block(span=statement.span, stmts=[action])
+        guarded = AST.If(
+            span=statement.span,
+            condition=condition,
+            then_branch=body,
+            elif_branches=[],
+            else_branch=None,
+        )
+        return AST.Defer(span=statement.span, action=guarded)
+
+    def __commit(self, span: SrcSpan, flag: AST.Identifier) -> AST.Semi:
+        target = AST.Identifier(span=span, name=flag.name, synthetic=True)
+        value = AST.Literal(span=span, literal=Tok.BoolLiteral(raw="true", span=span, value=True))
+        assignment = AST.Binary(span=span, op=BinaryOperator.Assign, left=target, right=value)
+        return AST.Semi(span=span, expr=assignment)
+
+
 class Desugar:
     def __init__(self, program: AST.Program):
         self.__program = program
@@ -213,6 +265,7 @@ class Desugar:
     def __desugar_body(self, body: AST.Block) -> None:
         _ClosureParamNormalizer(self.__normalize_params).visit_expr(body)
         _ControlFlowRewriter(self.__transform_control_flow).rewrite_block(body)
+        _RollbackRewriter().rewrite_block(body)
         _ExprDesugarRewriter().rewrite_block(body)
         self.__try_rewriter.rewrite_callable(body)
         _PrintArgumentRewriter().rewrite_block(body)

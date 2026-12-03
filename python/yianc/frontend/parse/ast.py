@@ -517,6 +517,23 @@ class Defer(ExpressionSyntax):
 
 
 @dataclass
+class Rollback(ExpressionSyntax):
+    span: SrcSpan
+    action: Expr
+
+    def __repr__(self) -> str:
+        return f"rollback {self.action};"
+
+
+@dataclass
+class Commit(ExpressionSyntax):
+    span: SrcSpan
+
+    def __repr__(self) -> str:
+        return "commit;"
+
+
+@dataclass
 class Assert(ExpressionSyntax):
     span: SrcSpan
     condition: Expr
@@ -973,7 +990,7 @@ Expr: TypeAlias = (
     | Block
     | VarDecl | PatternLet
     | If | ComptimeIf | For | While | Loop | Match | Matches
-    | Return | Break | Continue | Defer | Assert
+    | Return | Break | Continue | Defer | Rollback | Commit | Assert
     | Delete
     | Semi
     | ClosureExpr | CompileConfig | FormatTemplate | Recovery

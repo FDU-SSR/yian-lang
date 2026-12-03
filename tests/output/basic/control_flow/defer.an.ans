@@ -30,3 +30,17 @@ break-value
 item
 after
 older
+D
+A
+B
+D
+A
+D
+late=2
+return-B
+return-A
+propagate-B
+propagate-A
+nested-outer
+nested-inner
+loop

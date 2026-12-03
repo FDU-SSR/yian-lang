@@ -1,8 +1,9 @@
 from yianc.common.names import NameInterner;
 from yianc.frontend.ast.arena import AstArena, AstTree;
-from yianc.frontend.ast.node import Expr, ExprData, Block, Pattern, PatternData, TypeSyntax, TypeData, Condition, MatchArm, PatternArguments, Argument, StrLiteralData, BoolLiteralData, Literal, ElifBranch;
+from yianc.frontend.ast.node import Expr, ExprData, Block, Pattern, PatternData, TypeSyntax, TypeData, Condition, MatchArm, PatternArguments, Argument, StrLiteralData, BoolLiteralData, Literal, ElifBranch, Identifier;
 from yianc.frontend.ast.atoms import BuiltinKind, MatchArmOrigin;
-from yianc.frontend.ast.traversal import AstRewriter, rewrite_expr_children;
+from yianc.frontend.ast.operator import BinaryOperator;
+from yianc.frontend.ast.traversal import AstRewriter, rewrite_expr_children, rewrite_block_children;
 from yianc.frontend.source import Span;
 from yianc.frontend.desugar.build import identifier, name_expr, block, block_expr, one_block, break_block, unary_not, arm, match_expr, conditional, method_call, argument;
 
@@ -105,6 +106,85 @@ impl ControlLowerer {
         match_expr(self.arena, span, value, arms)
     }
 
+    fn committed_flag(span: Span) -> Identifier& {
+        identifier(self.arena, self.names, span, "%committed", true)
+    }
+
+    fn committed_reference(span: Span) -> Expr& {
+        name_expr(self.arena, self.committed_flag(span))
+    }
+
+    // Commit writes the enclosing source block's flag; the flag's value is read when cleanup runs.
+    fn commit_assignment(span: Span) -> Expr& {
+        let value = self.boolean_expr(span, true);
+        let target = self.committed_reference(span);
+        let assignment = self.arena.alloc_expr(ExprData.Binary(op=BinaryOperator.Assign, left=target, right=value), span);
+        self.arena.alloc_expr(ExprData.Semi(expr=assignment), span)
+    }
+
+    // A rollback action is discarded inside an uncommitted cleanup; Semi keeps non-void results from changing the block.
+    fn guarded_rollback(span: Span, action: Expr&) -> Expr& {
+        let discarded = self.arena.alloc_expr(ExprData.Semi(expr=action), span);
+        let body = one_block(self.arena, span, discarded);
+        let condition = Condition.Expression(value=unary_not(self.arena, self.committed_reference(span)));
+        let guarded = conditional(self.arena, span, condition, body, Option<Block&>.None);
+        self.arena.alloc_expr(ExprData.Defer(action=guarded), span)
+    }
+
+    // Child blocks are rewritten first so only direct statements of this source block decide its flag.
+    fn lower_rollback_scope(node: Block&) -> Block& {
+        rewrite_block_children(node, self);
+        let uses_scope = false;
+        let anchor = node.span;
+        let index: u64 = 0;
+
+        while index < node.data.stmts.len() {
+            match &((node.data.stmts)[index].data) {
+                Rollback(_) => {
+                    if !uses_scope {
+                        anchor = (node.data.stmts)[index].span;
+                    }
+                    uses_scope = true;
+                },
+                Commit => {
+                    if !uses_scope {
+                        anchor = (node.data.stmts)[index].span;
+                    }
+                    uses_scope = true;
+                },
+                _ => {},
+            }
+            index += 1;
+        }
+
+        if !uses_scope {
+            return node;
+        }
+
+        let flag = self.committed_flag(anchor);
+        index = 0;
+
+        while index < node.data.stmts.len() {
+            let statement = (node.data.stmts)[index];
+            match &(statement.data) {
+                Rollback(action) => {
+                    (node.data.stmts)[index] = self.guarded_rollback(statement.span, *action);
+                },
+                Commit => {
+                    (node.data.stmts)[index] = self.commit_assignment(statement.span);
+                },
+                _ => {},
+            }
+            index += 1;
+        }
+
+        let flag_type = self.arena.alloc_type_syntax(TypeData.DeducedType, anchor);
+        let initial = self.boolean_expr(anchor, false);
+        let declaration = self.arena.alloc_expr(ExprData.VarDecl(name=flag, var_type=flag_type, init_expr=Option<Expr&>.Some(val=initial)), anchor);
+        node.data.stmts.insert(0, declaration);
+        node
+    }
+
     fn lower_assert(span: Span, cond: Expr&, message: Option<Expr&>) -> Expr& {
         let value = if message.is_some() { *message.unwrap() } else {
             let text = assertion_message(self.path, span);
@@ -126,6 +206,10 @@ impl ControlLowerer {
 }
 
 impl AstRewriter for ControlLowerer {
+    fn rewrite_block(node: Block&) -> Block& {
+        self.lower_rollback_scope(node)
+    }
+
     fn rewrite_expr(node: Expr&) -> Expr& {
         // Rewrite children first; generated control flow directly references their results.
         rewrite_expr_children(node, self);

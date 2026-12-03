@@ -146,6 +146,16 @@ impl Parser {
             return Option<Identifier&>.None;
         }
 
+        if token.is_keyword(KeywordKind.Rollback) {
+            self.error("'rollback' is a reserved keyword", token.span);
+            return Option<Identifier&>.None;
+        }
+
+        if token.is_keyword(KeywordKind.Commit) {
+            self.error("'commit' is a reserved keyword", token.span);
+            return Option<Identifier&>.None;
+        }
+
         if token.is_keyword(KeywordKind.Matches) {
             self.error("'matches' is a reserved keyword", token.span);
             return Option<Identifier&>.None;

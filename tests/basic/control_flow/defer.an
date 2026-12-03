@@ -143,8 +143,102 @@ fn case_deferred_action_loops() {
     }
 }
 
+fn bump(counter: i32&) -> i32 {
+    *counter += 1;
+    *counter
+}
+
+fn rollback_stage(stage: i32) {
+    if stage == 0 {
+        return;
+    }
+    rollback @print("A\n");
+    defer @print("D\n");
+    if stage == 1 {
+        return;
+    }
+    rollback @print("B\n");
+    if stage == 2 {
+        return;
+    }
+    rollback @print("C\n");
+    commit;
+    commit;
+    rollback @print("late\n");
+}
+
+fn case_late_value() {
+    let value: i32 = 1;
+    rollback @print(f"late={value}\n");
+    value = 2;
+}
+
+fn case_return_cleanup() -> i32 {
+    rollback @print("return-A\n");
+    rollback @print("return-B\n");
+    let value: i32 = 5;
+    return value;
+}
+
+fn failure() -> Result<i32, i32> {
+    Result<i32, i32>.Err(3)
+}
+
+fn case_propagation_cleanup() -> Result<i32, i32> {
+    rollback @print("propagate-A\n");
+    rollback @print("propagate-B\n");
+    let value = failure()?;
+    Result<i32, i32>.Ok(value)
+}
+
+fn case_nested_inner_commit() {
+    rollback @print("nested-outer\n");
+    {
+        rollback @print("nested-inner\n");
+        commit;
+    }
+}
+
+fn case_nested_outer_commit() {
+    rollback @print("nested-outer\n");
+    {
+        rollback @print("nested-inner\n");
+    }
+    commit;
+}
+
+fn case_loop_body_commit() {
+    let round: i32 = 0;
+    loop {
+        round += 1;
+        rollback @print("loop\n");
+        if round != 1 {
+            break;
+        }
+        commit;
+        continue;
+    }
+}
+
+fn case_nonvoid_rollback(counter: i32&) {
+    rollback bump(counter);
+}
+
 fn main() {
     case_function_scope_defer_order();
     case_loop_scope_defer_order();
     case_deferred_action_loops();
+    rollback_stage(0);
+    rollback_stage(1);
+    rollback_stage(2);
+    rollback_stage(3);
+    case_late_value();
+    assert case_return_cleanup() == 5: "return value must be saved before rollback cleanup";
+    assert *case_propagation_cleanup().unwrap_err() == 3: "propagation must run rollback cleanup";
+    case_nested_inner_commit();
+    case_nested_outer_commit();
+    case_loop_body_commit();
+    let counter: i32 = 0;
+    case_nonvoid_rollback(&counter);
+    assert counter == 1: "a non-void rollback action is evaluated and discarded";
 }
