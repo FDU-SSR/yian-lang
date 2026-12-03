@@ -643,12 +643,14 @@ class ExprChecker:
                             f"cannot coerce literal-typed block/if/loop/match to '{self.__ctx.type_ctx.get_name(expected)}'",
                             expr.span)
                     expr.type_id = expected
+                elif isinstance(expr_ty, (Type.IntType, Type.FloatType)) \
+                        and isinstance(expected_ty, (Type.IntType, Type.FloatType)):
+                    # Defaulted literals inside a tail block/if/match still need
+                    # the declared result type. Recurse into the value-producing
+                    # branches; non-literal leaves reject through coerce().
+                    return self.__coerce_control_flow(expr, expected)
                 elif expr.type_id != expected:
-                    raise AnalysisError(
-                        f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' "
-                        f"but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-                        expr.span,
-                    )
+                    raise self.__control_flow_type_error(expr, expected)
                 return expr
             case _:
                 if expr.type_id != expected:
@@ -658,6 +660,42 @@ class ExprChecker:
                         expr.span,
                     )
                 return expr
+
+    def __coerce_control_flow(self, expr: HIR.Expr, expected: int) -> HIR.Expr:
+        """Coerce defaulted literals in the value-producing branches of control flow."""
+        if isinstance(expr, HIR.Block):
+            if not expr.stmts:
+                raise self.__control_flow_type_error(expr, expected)
+            last = expr.stmts[-1]
+            if last.type_id == TypeCtx.never_id:
+                return expr
+            if last.type_id == TypeCtx.void_id:
+                raise self.__control_flow_type_error(expr, expected)
+            expr.stmts[-1] = self.__coerce_control_flow(last, expected)
+            expr.type_id = expected
+            return expr
+        if isinstance(expr, HIR.If):
+            if expr.else_branch is None:
+                raise self.__control_flow_type_error(expr, expected)
+            expr.then_branch = self.__coerce_control_flow(expr.then_branch, expected)
+            expr.else_branch = self.__coerce_control_flow(expr.else_branch, expected)
+            expr.type_id = expected
+            return expr
+        if isinstance(expr, HIR.Match):
+            for arm in expr.arms:
+                arm.body = self.__coerce_control_flow(arm.body, expected)
+            expr.type_id = expected
+            return expr
+        if isinstance(expr, HIR.Loop):
+            raise self.__control_flow_type_error(expr, expected)
+        return self.coerce(expr, expected)
+
+    def __control_flow_type_error(self, expr: HIR.Expr, expected: int) -> AnalysisError:
+        return AnalysisError(
+            f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' "
+            f"but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
+            expr.span,
+        )
 
     def call_method(self, receiver: HIR.Expr, method_name: str, generic_args: list[int] | None, args: list[HIR.Expr]) -> HIR.Expr:
         return self.__call_dispatcher.dispatch_method_call(receiver.span, receiver, method_name, generic_args, args, "method call")

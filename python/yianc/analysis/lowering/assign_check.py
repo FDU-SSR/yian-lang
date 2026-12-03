@@ -36,4 +36,4 @@ def build_assign(type_ctx: TypeCtx, coerce: Callable[[HIR.Expr, int], HIR.Expr],
     if value.type_id != type_ctx.never_id:
         value = coerce(value, target.type_id)
 
-    return HIR.Binary(span=span, op=BinaryOperator.Assign, left=target, right=value, type_id=target.type_id, is_place=False)
+    return HIR.Binary(span=span, op=BinaryOperator.Assign, left=target, right=value, type_id=type_ctx.void_id, is_place=False)

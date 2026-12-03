@@ -261,6 +261,10 @@ class LLTypeCtx:
     def __handle_struct(self, type_id: int, _type_def: Type.StructType) -> ir.Type:
         identified = cast(ir.Type, self.__module.context.get_identified_type(self.__mangle_type(type_id)))  # type: ignore
         self.__storage[type_id] = identified
+        # Distinct type ids can name the same already-materialized struct;
+        # set_body must run only once for an identified type.
+        if not identified.is_opaque:
+            return identified
         self.__fill_struct_body(type_id, identified)
         return identified  # type: ignore
 
@@ -274,6 +278,8 @@ class LLTypeCtx:
             return result
         identified = cast(ir.Type, self.__module.context.get_identified_type(self.__mangle_type(type_id)))  # type: ignore
         self.__storage[type_id] = identified
+        if not identified.is_opaque:
+            return identified
         self.__fill_enum_body(type_id, identified)
         return identified  # type: ignore
 
