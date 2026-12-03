@@ -1,13 +1,13 @@
 from lsp.analysis.compiler import CompilerAnalysis;
 from lsp.analysis.inputs import SourceDocument;
 from lsp.analysis.source_index import DeclKind, SourceIndex;
+from lsp.line_index import LineIndex;
 from yianc.common.ids import UnitId;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
 from yianc.frontend.source import Span;
 from std.collections.hash_map import HashMap;
 from std.core.path import Path;
-from std.core.text import LineIndex;
 
 // Query records are owned copies of one successful analysis. Every identifier in
 // this module is a local table index; compiler source, definition and type IDs
@@ -168,11 +168,11 @@ fn release_file_map(map: HashMap<String, u64>&) {
     map.drop();
 }
 
-fn module_name_for_path(analysis: CompilerAnalysis&, path: str) -> Option<String> {
+fn module_name_for_path(analysis: CompilerAnalysis&, file_path: Path) -> Option<String> {
     let package_name = Option<String>.None;
     let package_root = Option<String>.None;
     if analysis.source_info.standalone_entry().is_none() {
-        match analysis.source_info.owner(path) {
+        match analysis.source_info.owner(file_path.as_str()) {
             Some(package) => {
                 package_name = Option<String>.Some(String.from(package.name.as_str()));
                 package_root = Option<String>.Some(String.from(package.source_root.as_str()));
@@ -181,7 +181,6 @@ fn module_name_for_path(analysis: CompilerAnalysis&, path: str) -> Option<String
         }
     }
 
-    let file_path = Path.new(path);
     let file_name = match file_path.file_name() {
         Some(value) => value,
         None => {
@@ -544,9 +543,9 @@ impl QuerySnapshot {
         let document_cursor = 0u64;
         while document_cursor < analysis.units.len() {
             let document = analysis.units.file(UnitId(document_cursor));
-            let path = String.from(document.path());
-            let module = module_name_for_path(analysis, document.path());
-            let file = QueryFile.new(path, String.from(document.text()),
+            let path = document.path();
+            let module = module_name_for_path(analysis, path);
+            let file = QueryFile.new(String.from(path.as_str()), String.from(document.text()),
                 index.is_stdlib_source(UnitId(document_cursor)), module);
             files.push(file);
             document_cursor += 1u64;

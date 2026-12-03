@@ -1,10 +1,10 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena, AstTree;
 from yianc.frontend.ast.node import Expr, Block, Pattern, PatternLetData, Parameter, VarInfoData, Item, MethodDef;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
 from yianc.frontend.desugar.build import identifier, name_expr;
 
-struct ParameterNormalizer { arena: AstArena&, names: NameInterner& }
+struct ParameterNormalizer { arena: AstArena&, names: TextPool& }
 impl ParameterNormalizer {
     // Pattern parameters receive arguments through hidden names; original patterns are stored as body parameter bindings.
     fn normalize(params: Vec<Parameter>&, body: Block&) {
@@ -57,7 +57,7 @@ impl AstVisitor for ParameterNormalizer {
 }
 
 // Normalize pattern parameters of functions, methods, and closures in place; parameter bindings precede body statements in traversal.
-pub fn normalize_parameters(tree: AstTree&, names: NameInterner&) {
+pub fn normalize_parameters(tree: AstTree&, names: TextPool&) {
     let pass = ParameterNormalizer(arena=&tree.arena, names=names);
     walk_program(tree.root, &pass);
 }

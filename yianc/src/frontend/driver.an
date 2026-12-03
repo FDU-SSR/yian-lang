@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
 from yianc.compilation import CompilationSession;
 from yianc.frontend.prepare import FrontendStageError;
@@ -23,7 +23,7 @@ impl PreparationObserver for FrontendTrace {
 }
 
 // Each stage processes the entire frozen input set before the next stage starts.
-fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObserver&, names: NameInterner&) -> Result<(), FrontendStageError> {
+fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObserver&, names: TextPool&) -> Result<(), FrontendStageError> {
     let index: u64 = 0;
     while index < preparation.source_count() {
         let unit = UnitId(index);
@@ -58,7 +58,7 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
         let staged = preparation.unit(unit).unwrap();
         let file = preparation.source(unit);
         observer.begin("frontend.desugar");
-        let result = staged.desugar(unit, file.path(), names);
+        let result = staged.desugar(unit, file.path().as_str(), names);
         observer.finish("frontend.desugar", match &result { Ok(_) => true, Err(_) => false });
         match preparation.finish_preparation(result, unit) {
             Ok(_) => {},

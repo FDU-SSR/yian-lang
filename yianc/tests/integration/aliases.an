@@ -2,7 +2,7 @@ from std.core.fs import resolve;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.compilation import CompilationSession;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
@@ -30,13 +30,14 @@ from yianc.package.source_info import SourceInfo;
 struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
 
-fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
+fn load_source(path: str, text: str, names: TextPool&) -> SourceTable {
     let canonical = match resolve(Path.new(path)) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
+    defer canonical.drop();
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical, String.from(text), names));
+    files.push(SourceFile.new(canonical.as_path(), text, names));
     match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
@@ -58,7 +59,7 @@ fn analysis_config(raw: bool) -> Config {
 }
 
 struct AliasSymbols {
-    names: NameInterner,
+    names: TextPool,
     symbols: SymbolSpace,
 }
 
@@ -82,7 +83,7 @@ fn parse_units(source: str, path: str, compilation: CompilationSession&) -> Unit
 }
 
 fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
@@ -108,7 +109,7 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
 }
 
 fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
@@ -172,7 +173,7 @@ fn alias_binders_resolve_in_declaration_order() {
 }
 
 fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64 {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
@@ -192,7 +193,7 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     let permissions = Vec<SourcePermissions>.new();
     defer permissions.drop();
     let unit = UnitId(0u64);
-    let canonical = units.file(unit).path();
+    let canonical = units.file(unit).path().as_str();
     let stdlib = source_info.is_stdlib(canonical);
     let restricted = source_info.allows_restricted(canonical);
     permissions.push(SourcePermissions(stdlib, restricted, stdlib));

@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.items import parse_program;
@@ -10,7 +10,7 @@ fn inner(node: Expr&) -> Expr& {
     match &node.data { Semi(value) => *value, _ => @panic("statement") }
 }
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f() { x?; x??; -x?; (&x)?; f()?(); x?.field; x?[i]; }", &names).run().unwrap();
     defer tokens.drop();

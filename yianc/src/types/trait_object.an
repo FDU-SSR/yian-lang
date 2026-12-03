@@ -1,6 +1,6 @@
 from yianc.types.callable import store_substitutions, store_signature;
 from yianc.types.space import TypeSpace;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.types.substitution import substitute;
 from yianc.common.ids import TypeId, NameId;
 from yianc.common.location import SourceSpan;
@@ -56,7 +56,7 @@ fn mentions(store: TypeSpace&, type_id: TypeId, self_type: TypeId) -> Result<boo
 
 // Declaration IDs give dynamic slots a deterministic order independent of hash buckets.
 // Static methods have no dynamic slot. Instance signatures cannot depend on concrete Self.
-pub fn store_object_methods(store: TypeSpace&, names: NameInterner&, trait_id: TypeId) -> Result<Vec<TypeId>, AnalysisError> {
+pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeId) -> Result<Vec<TypeId>, AnalysisError> {
     let definition = match store.require(trait_id)? {
         Nominal(id, _) => *id, _ => @panic("trait object has invalid trait identity")
     };
@@ -122,7 +122,7 @@ pub fn store_object_methods(store: TypeSpace&, names: NameInterner&, trait_id: T
     Result<Vec<TypeId>, AnalysisError>.Ok(result)
 }
 
-fn object_error(names: NameInterner&, trait_name: NameId, method_name: NameId, detail: str, span: SourceSpan) -> AnalysisError {
+fn object_error(names: TextPool&, trait_name: NameId, method_name: NameId, detail: str, span: SourceSpan) -> AnalysisError {
     let message = String.from("trait '");
     defer message.drop();
     message.push_str(names.text(trait_name));

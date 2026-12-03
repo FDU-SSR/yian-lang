@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
@@ -40,11 +40,11 @@ fn release_paths(paths: Vec<PathBuf>&) {
 pub struct Preprocessor {
     config: Config&,
     trace: CompilerTrace&,
-    names: NameInterner&,
+    names: TextPool&,
 }
 
 impl Preprocessor {
-    static pub fn new(config: Config&, trace: CompilerTrace&, names: NameInterner&) -> Self {
+    static pub fn new(config: Config&, trace: CompilerTrace&, names: TextPool&) -> Self {
         Self(config, trace, names)
     }
 

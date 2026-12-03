@@ -1,9 +1,9 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
 from std.core.ops import Index;
 
 fn reject(text: str, message: str) {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     match Lexer.new(text, &names).run() {
         Err(error) => {
@@ -15,7 +15,7 @@ fn reject(text: str, message: str) {
     }
 }
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     reject("\"unterminated", "Unterminated");
     reject("'unterminated", "Unterminated");

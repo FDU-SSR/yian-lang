@@ -2,7 +2,7 @@ from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.compilation import CompilationSession;
 from yianc.common.ids import TypeId;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.cfg.model import CfgModule;
@@ -97,7 +97,7 @@ fn llvm_observer(trace: Option<CompilerTrace&>) -> Option<OperationObserver&> {
     match trace { Some(value) => Option<OperationObserver&>.Some(value), None => Option<OperationObserver&>.None }
 }
 
-fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, names: NameInterner&,
+fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, names: TextPool&,
     table: ProcedureTable&, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
     start_profile(trace, "cfg.lower", ProfileKind.Pass);
     let success = false;
@@ -167,7 +167,7 @@ fn finish_analysis_observed(types: BackendTypes&, trace: Option<CompilerTrace&>)
     end_profile(trace, "backend.finish_analysis", true);
 }
 
-fn lower_llvm(names: NameInterner&, types: BackendTypes&, module: Module&,
+fn lower_llvm(names: TextPool&, types: BackendTypes&, module: Module&,
     cfg: CfgModule&,
     trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
     start_profile(trace, "llvm.lower", ProfileKind.Pass);
@@ -214,7 +214,7 @@ impl CodegenSession {
         Self(module, types)
     }
 
-    pub fn prepare_cfg(table: ProcedureTable&, symbols: SymbolSpace&, names: NameInterner&,
+    pub fn prepare_cfg(table: ProcedureTable&, symbols: SymbolSpace&, names: TextPool&,
         options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
         let types = &self.types;
         finish_analysis_observed(types, trace);
@@ -236,7 +236,7 @@ impl CodegenSession {
         Result<CfgModule, CodegenError>.Ok(cfg)
     }
 
-    pub fn generate_llvm(names: NameInterner&, cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
+    pub fn generate_llvm(names: TextPool&, cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
         verify_cfg_observed(cfg, &self.types, trace)?;
         lower_llvm(names, &self.types, &*self.module, cfg, trace)
     }

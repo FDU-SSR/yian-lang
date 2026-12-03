@@ -1,11 +1,11 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena, AstTree;
 from yianc.frontend.ast.node import Expr, ExprData, Argument;
 from yianc.frontend.ast.operator import BinaryOperator;
 from yianc.frontend.ast.traversal import AstRewriter, rewrite_expr_children;
 from yianc.frontend.desugar.build import identifier, name_expr, method_call, argument;
 
-struct ExpressionLowerer { arena: AstArena&, names: NameInterner& }
+struct ExpressionLowerer { arena: AstArena&, names: TextPool& }
 impl AstRewriter for ExpressionLowerer {
     fn rewrite_expr(node: Expr&) -> Expr& {
         rewrite_expr_children(node, self);
@@ -33,7 +33,7 @@ impl AstRewriter for ExpressionLowerer {
 }
 
 // Range expressions construct Range; membership expressions use the right operand as the contains receiver.
-pub fn lower_expressions(tree: AstTree&, names: NameInterner&) {
+pub fn lower_expressions(tree: AstTree&, names: TextPool&) {
     let pass = ExpressionLowerer(arena=&tree.arena, names=names);
     tree.root = pass.rewrite_program(tree.root);
 }

@@ -1,4 +1,4 @@
-from yianc.common.names import InternedText;
+from yianc.common.text_pool import CText;
 from yianc.frontend.source import Position, Span;
 from yianc.frontend.lex.token import IntSuffix, FloatSuffix;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
@@ -123,15 +123,15 @@ impl Drop for PatternArguments {
     }
 }
 
-pub struct IdentifierData { pub name: InternedText, pub synthetic: bool }
+pub struct IdentifierData { pub name: CText, pub synthetic: bool }
 
-pub struct IntLiteralData { pub value: u64, pub negative: bool, pub suffix: IntSuffix, pub raw: InternedText }
+pub struct IntLiteralData { pub value: u64, pub negative: bool, pub suffix: IntSuffix, pub raw: CText }
 
-pub struct FloatLiteralData { pub value: f64, pub suffix: FloatSuffix, pub raw: InternedText }
+pub struct FloatLiteralData { pub value: f64, pub suffix: FloatSuffix, pub raw: CText }
 
-pub struct CharLiteralData { pub value: InternedText, pub raw: InternedText }
+pub struct CharLiteralData { pub value: CText, pub raw: CText }
 
-pub struct StrLiteralData { pub value: InternedText, pub raw: InternedText }
+pub struct StrLiteralData { pub value: CText, pub raw: CText }
 
 pub struct BoolLiteralData { pub value: bool }
 impl Drop for BoolLiteralData {
@@ -276,7 +276,7 @@ pub struct FormatSpec {
 
 // Formatted template parts keep decoded literal text and borrow interpolation expressions from the arena.
 pub enum FormatPart {
-    Literal { text: InternedText, span: Span },
+    Literal { text: CText, span: Span },
     Value { expr: Expr&, span: Span, spec: Option<FormatSpec> },
 }
 
@@ -318,7 +318,7 @@ pub enum ExprData {
     Delete { target: Expr& },
     Semi { expr: Expr& },
     ClosureExpr { captures: Vec<CaptureItem&>, params: Vec<Parameter>, return_type: Option<TypeSyntax&>, body: Block& },
-    CompileConfig { name: InternedText },
+    CompileConfig { name: CText },
     FormatTemplate { parts: Vec<FormatPart> },
 }
 
@@ -401,7 +401,7 @@ pub enum TypeData {
     VoidType,
     NeverType,
     DeducedType,
-    CScalarType { name: InternedText },
+    CScalarType { name: CText },
     CPtrType { pointee_type: TypeSyntax& },
     NamedType { name: Identifier& },
     ArrayType { element_type: TypeSyntax&, size: ConstExpr& },
@@ -508,7 +508,7 @@ pub enum ItemData {
     FuncDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, params: Vec<Parameter>, ret_type: Option<TypeSyntax&>, body: Block& },
     ConstDef { attrs: Vec<Attr&>, name: Identifier&, const_type: TypeSyntax&, value: Expr& },
     OpaqueTypeDef { attrs: Vec<Attr&>, name: Identifier& },
-    ExternBlock { attrs: Vec<Attr&>, abi: InternedText, functions: Vec<ExternFuncDecl&> },
+    ExternBlock { attrs: Vec<Attr&>, abi: CText, functions: Vec<ExternFuncDecl&> },
     StructDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, fields: Vec<FieldInfo&> },
     EnumDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, variants: Vec<VariantInfo&> },
     TraitDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, items: Vec<TraitMember> },

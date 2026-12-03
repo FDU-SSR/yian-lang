@@ -5,6 +5,7 @@ from fmt.rules import word, prefix, closer, ends_operand, closes_type, hug_befor
 from fmt.trivia import gap, Gap;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
+from std.core.text import line_break_width;
 
 struct Flags { inline_: bool, postfix: bool, tight: bool, closure_open: bool, closure_close: bool }
 
@@ -234,12 +235,21 @@ impl Drop for Layout {
 
 fn clean_comment(text: str) -> String {
     let output = String.new();
-    let first = true;
-    for line in text.split("\n") {
-        if !first { output.push('\n'); }
-        output.push_str(trim_end(line));
-        first = false;
+    let bytes = text.as_slice();
+    let start = 0u64;
+    let index = 0u64;
+    while index < bytes.len() {
+        let width = line_break_width(bytes, index);
+        if width == 0 {
+            index += 1;
+            continue;
+        }
+        output.push_str(trim_end(str.from_slice_unchecked(bytes[start..index])));
+        output.push('\n');
+        index += width;
+        start = index;
     }
+    output.push_str(trim_end(str.from_slice_unchecked(bytes[start..bytes.len()])));
     output
 }
 

@@ -1,6 +1,6 @@
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.compilation import CompilationSession;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.codegen.session import CodegenSession;
@@ -25,7 +25,7 @@ from std.core.path import Path, PathBuf;
 pub struct CompilerAnalysis {
     pub units: UnitTable,
     pub source_info: SourceInfo,
-    pub names: NameInterner,
+    pub names: TextPool,
     pub symbols: SymbolSpace,
     pub stdlib: Vec<bool>,
     pub output: ProcedureTable,
@@ -115,7 +115,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
     let source_info_transferred = false;
     defer { if !source_info_transferred { source_info.drop(); } };
     let analysis_transferred = false;
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer { if !analysis_transferred { names.drop(); } };
     let files = Vec<SourceFile>.new();
     let files_transferred = false;
@@ -133,7 +133,8 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
                 return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&diagnosis, &empty));
             },
         };
-        files.push(SourceFile.new(canonical, String.from(document.text.as_str()), &names));
+        defer canonical.drop();
+        files.push(SourceFile.new(canonical.as_path(), document.text.as_str(), &names));
     }
     let built = SourceTable.from_files(files);
     files_transferred = true;

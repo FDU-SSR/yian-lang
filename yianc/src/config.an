@@ -429,7 +429,7 @@ pub fn parse_args() -> Result<Config, CliError> {
     match parser.parse_env() {
         Ok(outcome) => match outcome {
             Help(text) => {
-                @print(text.as_str());
+                @print(text);
                 exit(0);
             },
             Parsed(arg_matches) => {
@@ -446,9 +446,9 @@ pub fn parse_args() -> Result<Config, CliError> {
                     Option<String>.None
                 },
             };
-            let message = String.new();
-            if error.argument() != "" { message.push_str(error.argument()); message.push_str(": "); }
-            message.push_str(error.message());
+            let argument = error.argument();
+            let detail = error.message();
+            let message = if argument.is_empty() { String.from(detail) } else { f"{argument}: {detail}" };
             Result<Config, CliError>.Err(CliError.new(message, usage))
         },
     }

@@ -1,9 +1,9 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
 from std.core.ops import Index;
 
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("\"中😀\\n\\t\\\"\\\\\" '\\n' '\\u{4e2d}' f\"before {name} after\"", &names).run().unwrap();
     defer tokens.drop();

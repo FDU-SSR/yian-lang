@@ -43,7 +43,7 @@ impl Metadata {
 fn c_path(path: str) -> Result<Vec<u8>, IoError> {
     match c_string_bytes(path) {
         Ok(bytes) => Result<Vec<u8>, IoError>.Ok(val=bytes),
-        Err(_) => Result<Vec<u8>, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "path contains NUL")),
+        Err(_) => Result<Vec<u8>, IoError>.Err(msg=IoError.for_path(IoErrorKind.InvalidInput, "path contains NUL", path)),
     }
 }
 fn path_status(status: i32, operation: str, path: str) -> Result<(), IoError> {

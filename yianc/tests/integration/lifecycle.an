@@ -13,7 +13,7 @@ from json.write import Writer;
 from json.parse import parse;
 from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.compilation import CompilationSession;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
@@ -40,7 +40,7 @@ impl AstVisitor for Counter {
     }
 }
 fn success() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let source = String.from("fn owned() { let text = \"中😀\"; for x in values() { consume(x); } }");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
@@ -69,7 +69,7 @@ fn success() {
     json.drop();
 }
 fn lex_failure() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let source = String.from("let name = \"owned\"; \"unterminated");
     let result = Lexer.new(source.as_str(), &names).run();
@@ -80,7 +80,7 @@ fn lex_failure() {
     }
 }
 fn parse_failure() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let source = String.from("struct Owned { field: str } fn broken() { let text = \"owned\"; call(");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
@@ -95,7 +95,7 @@ fn parse_failure() {
     }
 }
 fn desugar_failure() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let source = String.from("const VALUE: i32 = source()?;");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
@@ -116,7 +116,7 @@ fn desugar_failure() {
     }
 }
 fn unfinished_parser() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("name", &names).run().unwrap();
     defer tokens.drop();
@@ -126,13 +126,14 @@ fn unfinished_parser() {
     parser.error("owned error", tokens[0].span);
 }
 
-fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
+fn load_source(path: str, text: str, names: TextPool&) -> SourceTable {
     let canonical = match resolve(Path.new(path)) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
+    defer canonical.drop();
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical, String.from(text), names));
+    files.push(SourceFile.new(canonical.as_path(), text, names));
     match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
@@ -167,7 +168,7 @@ fn strict_lifecycle_units(compilation: CompilationSession&) -> UnitTable {
 }
 
 fn check_strict_lifecycle(raw: bool) {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let reporter = DiagnosticCounter(0);
     let source_trust = trust();
@@ -205,7 +206,7 @@ fn strict_analysis_lifecycle() {
 }
 
 fn strict_analysis_reports_first_error() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let reporter = DiagnosticCounter(0);
     let source_trust = trust();
@@ -247,7 +248,7 @@ fn strict_analysis_reports_first_error() {
 
 // The frontend hands over one completed unit per source, indexed by UnitId.
 fn unit_table_contract() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let first_path = match resolve(Path.new("/tmp/yian-native-unit-table-first.an")) {
         Ok(value) => value,
@@ -258,9 +259,10 @@ fn unit_table_contract() {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
+    defer second_path.drop();
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(PathBuf.from(first_path.as_str()), String.from("fn first() {}\n"), &names));
-    files.push(SourceFile.new(second_path, String.from("fn second() {}\n"), &names));
+    files.push(SourceFile.new(first_path.as_path(), "fn first() {}\n", &names));
+    files.push(SourceFile.new(second_path.as_path(), "fn second() {}\n", &names));
     let sources = match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },

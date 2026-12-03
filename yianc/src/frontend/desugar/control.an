@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena, AstTree;
 from yianc.frontend.ast.node import Expr, ExprData, Block, Pattern, PatternData, TypeSyntax, TypeData, Condition, MatchArm, PatternArguments, Argument, StrLiteralData, BoolLiteralData, Literal, ElifBranch, Identifier;
 from yianc.frontend.ast.atoms import BuiltinKind, MatchArmOrigin;
@@ -27,7 +27,7 @@ fn assertion_message(path: str, span: Span) -> String {
     text.push(')');
     text
 }
-struct ControlLowerer { arena: AstArena&, names: NameInterner&, path: str }
+struct ControlLowerer { arena: AstArena&, names: TextPool&, path: str }
 impl ControlLowerer {
     // Build fallback branches from the end to preserve source-order evaluation of elif conditions.
     fn lower_if(span: Span, cond: Condition, yes: Block&, branches: Vec<ElifBranch&>&, no: Option<Block&>) -> Expr& {
@@ -226,7 +226,7 @@ impl AstRewriter for ControlLowerer {
 }
 
 // Expand conditions, loops, and assertions in child-first order; path supplies default assertion messages.
-pub fn lower_control(tree: AstTree&, names: NameInterner&, path: str) {
+pub fn lower_control(tree: AstTree&, names: TextPool&, path: str) {
     let pass = ControlLowerer(arena=&tree.arena, names=names, path=path);
     tree.root = pass.rewrite_program(tree.root);
 }

@@ -7,7 +7,7 @@ from yianc.codegen.cfg.type_contract import assert_cfg_type;
 from yianc.codegen.error import CodegenError;
 from yianc.common.ids import HirId, TypeId, SymbolId;
 from yianc.common.location import SourceSpan;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.types.model import NominalKind;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
@@ -187,7 +187,7 @@ impl Drop for Lowering {
 }
 
 pub fn lower_module(table: ProcedureTable&, symbols: SymbolSpace&, types: BackendTypes&,
-    names: NameInterner&) -> Result<CfgModule, CodegenError> {
+    names: TextPool&) -> Result<CfgModule, CodegenError> {
     let module = CfgModule.new(types.semantic_store(), Option<TypeId>.None);
     let accepted = false;
     defer { if !accepted { module.drop(); } };

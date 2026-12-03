@@ -73,7 +73,7 @@ impl MiddleEndDriver {
         let index = 0u64;
         while index < count {
             let unit = UnitId(index);
-            let canonical = self.units.file(unit).path();
+            let canonical = self.units.file(unit).path().as_str();
             let stdlib = self.compilation.source_info.is_stdlib(canonical);
             let restricted = self.compilation.source_info.allows_restricted(canonical);
             let ffi = self.compilation.source_info.allows_ffi(canonical);

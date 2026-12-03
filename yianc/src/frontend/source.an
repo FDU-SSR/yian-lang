@@ -1,20 +1,40 @@
-from yianc.common.names import NameInterner, InternedText;
+from yianc.common.text_pool import TextPool, CText;
 from std.core.path import Path, PathBuf;
 from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
 from yianc.input_error import InputError;
 from yianc.package.provenance import within;
+from std.collections.hash_set import HashSet;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
-from std.core.fs import Directory, DirEntryKind, metadata, read_to_string, canonicalize, resolve;
+from std.core.fs import Directory, DirEntryKind, metadata, canonicalize, resolve;
 from std.core.io import IoError, IoErrorKind;
-from std.core.ops import Add, AddAssign, Index;
+from std.core.ops import Add, AddAssign, Index, PartialEq, PartialOrd, min, max;
 from std.core.iter import Iterator, IntoIterator;
 from json.write import Writer;
 
 pub struct Position {
     pub row: u64,
     pub column: u64,
+}
+
+impl PartialEq<Position> for Position {
+    fn eq(other: Position&) -> bool {
+        self.row == other.row && self.column == other.column
+    }
+}
+
+impl PartialOrd<Position> for Position {
+    fn partial_cmp(other: Position&) -> Ordering {
+        let (left, right) = if self.row == other.row {
+            (self.column, other.column)
+        } else {
+            (self.row, other.row)
+        };
+        if left < right { return Ordering.Less; }
+        if left > right { return Ordering.Greater; }
+        Ordering.Equal
+    }
 }
 
 pub struct Span {
@@ -41,37 +61,22 @@ impl Span {
 
 impl Add<Span, Span> for Span {
     fn add(other: Span) -> Span {
-        let start = self.start;
-        if other.start.row < start.row ||
-        (other.start.row == start.row && other.start.column < start.column) {
-            start = other.start;
-        }
-
-        let end = self.end;
-        if other.end.row > end.row ||
-        (other.end.row == end.row && other.end.column > end.column) {
-            end = other.end;
-        }
-
-        return Span(start=start, end=end);
+        Span(start=min(self.start, other.start), end=max(self.end, other.end))
     }
 }
 
 impl AddAssign<Span, Span> for Span {
     fn add_assign(other: Span) -> Span {
-        let merged = *self + other;
-        self.start = merged.start;
-        self.end = merged.end;
-        return *self;
+        *self = *self + other;
+        *self
     }
 }
 
-// The compilation interner owns both text fields for the lifetime of the file record.
 pub struct SourceFile {
-    // Disk input is newline-normalized; in-memory input keeps the caller's text.
-    text: InternedText,
-    // Canonical source path, used as identity and by diagnostics, dumps and output naming.
-    path: InternedText,
+    // Interned source text, used for lexing and parsing.
+    text: CText,
+    // Interned canonical path, used for diagnostics and provenance.
+    path: CText,
 }
 
 pub struct SourceCollectionError {
@@ -79,28 +84,38 @@ pub struct SourceCollectionError {
     pub error: IoError,
 }
 
+impl SourceCollectionError {
+    static fn new(path: str, error: IoError) -> Self {
+        Self(String.from(path), error)
+    }
+}
+
+impl From<IoError> for SourceCollectionError {
+    static fn from(error: IoError) -> Self {
+        let path = match error.path() {
+            Some(path) => path,
+            None => "",
+        };
+        Self.new(path, error)
+    }
+}
+
 impl Drop for SourceCollectionError {
     fn drop() { self.path.drop(); self.error.drop(); }
 }
 
-fn collection_error(path: str, error: IoError) -> SourceCollectionError {
-    SourceCollectionError(String.from(path), error)
-}
-
 impl SourceFile {
-    static pub fn new(path: PathBuf, text: String, names: NameInterner&) -> Self {
-        defer path.drop();
-        defer text.drop();
-        Self(names.intern_text(text.as_str()), names.intern_text(path.as_str()))
+    static pub fn new(path: Path, text: str, names: TextPool&) -> Self {
+        Self(names.intern_text(text), names.intern_text(path.as_str()))
     }
 
-    pub fn path() -> str { self.path.as_str() }
+    pub fn path() -> Path { Path.new(self.path.as_str()) }
 
-    pub fn text() -> str { return self.text.as_str(); }
+    pub fn text() -> str { &self.text }
 }
 
 pub struct SourceTable {
-    // UnitId is the storage key; duplicate paths are resolved by scanning file metadata.
+    // UnitId is the storage key.
     files: Vec<SourceFile>,
 }
 
@@ -110,38 +125,25 @@ impl SourceTable {
     }
 
     // Load every yianc input once; duplicate canonical paths are skipped before reading.
-    static pub fn from_paths(paths: Vec<PathBuf>&, names: NameInterner&) -> Result<Self, SourceCollectionError> {
+    static pub fn from_paths(paths: PathBuf[], names: TextPool&) -> Result<Self, SourceCollectionError> {
         let files = Vec<SourceFile>.new();
-        let accepted = false;
-        defer { if !accepted { files.drop(); } };
-        for path in *paths {
-            let canonical = match canonicalize(path.as_path()) {
-                Ok(value) => value,
-                Err(error) => return Result<Self, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
-            };
-            let duplicate = false;
-            let current = 0u64;
-            while current < files.len() {
-                if files[current].path() == canonical.as_str() {
-                    duplicate = true;
-                    break;
-                }
-                current += 1u64;
-            }
-            if duplicate {
-                canonical.drop();
-                continue;
-            }
-            let text = match read_source(path.as_str()) {
-                Ok(value) => value,
-                Err(error) => {
-                    canonical.drop();
-                    return Result<Self, SourceCollectionError>.Err(collection_error(path.as_str(), error));
-                },
-            };
-            files.push(SourceFile.new(canonical, text, names));
+        rollback files.drop();
+        let seen = HashSet<str>.new();
+        defer seen.drop();
+
+        for path in paths {
+            let canonical = path.canonicalize()?;
+            defer canonical.drop();
+
+            if seen.contains(&canonical.as_str()) { continue; }
+
+            let text = canonical.read_to_string()?;
+            defer text.drop();
+            let source = SourceFile.new(canonical.as_path(), text.as_str(), names);
+            seen.insert(source.path().as_str());
+            files.push(source);
         }
-        accepted = true;
+        commit;
         Result<Self, SourceCollectionError>.Ok(Self(files))
     }
 
@@ -151,8 +153,8 @@ impl SourceTable {
         while index < files.len() {
             let next = index + 1u64;
             while next < files.len() {
-                if files[index].path() == files[next].path() && files[index].text() != files[next].text() {
-                    let path = String.from(files[index].path());
+                if files[index].path().as_str() == files[next].path().as_str() && files[index].text() != files[next].text() {
+                    let path = String.from(files[index].path().as_str());
                     files.drop();
                     return Result<Self, InputError>.Err(InputError(DiagnosticCode.Source,
                         DiagnosticLocation.File(path), String.from("conflicting source text for path")));
@@ -168,7 +170,7 @@ impl SourceTable {
             let duplicate = false;
             let current = 0u64;
             while current < accepted.len() {
-                if accepted[current].path() == source.path() {
+                if accepted[current].path().as_str() == source.path().as_str() {
                     duplicate = true;
                     break;
                 }
@@ -191,29 +193,6 @@ impl SourceTable {
 
 impl Drop for SourceTable {
     fn drop() { self.files.drop(); }
-}
-
-// Match text-mode source loading: CRLF and bare CR become one LF before lexing or formatting.
-// The returned buffer has one owner; unchanged UTF-8 input is transferred without copying.
-pub fn read_source(path: str) -> Result<String, IoError> {
-    let raw = read_to_string(Path.new(path))?;
-    if !raw.as_str().contains_char('\r') { return Result<String, IoError>.Ok(raw); }
-    defer raw.drop();
-
-    let result = String.new();
-    let bytes = raw.as_slice();
-    let begin = 0u64;
-    let index = 0u64;
-    while index < bytes.len() {
-        if bytes[index] != b'\r' { index += 1; continue; }
-        result.push_str(str.from_slice_unchecked(bytes[begin..index]));
-        result.push('\n');
-        index += 1;
-        if index < bytes.len() && bytes[index] == b'\n' { index += 1; }
-        begin = index;
-    }
-    result.push_str(str.from_slice_unchecked(bytes[begin..bytes.len()]));
-    Result<String, IoError>.Ok(result)
 }
 
 fn less(left: str, right: str) -> bool {
@@ -269,14 +248,14 @@ fn path_less(left: PathBuf&, right: PathBuf&) -> bool {
 fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionError> {
     let directory = match Directory.open(Path.new(path)) {
         Ok(value) => value,
-        Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(path, error)),
+        Err(error) => return Result<(), SourceCollectionError>.Err(SourceCollectionError.new(path, error)),
     };
     defer directory.drop();
 
     loop {
         let next = match directory.next() {
             Ok(value) => value,
-            Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(path, error)),
+            Err(error) => return Result<(), SourceCollectionError>.Err(SourceCollectionError.new(path, error)),
         };
         let entry = match next {
             Some(value) => value,
@@ -296,7 +275,7 @@ fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionEr
         } elif kind == DirEntryKind.Link {
             let info = match entry.metadata() {
                 Ok(value) => value,
-                Err(error) => return Result<(), SourceCollectionError>.Err(collection_error(child, error)),
+                Err(error) => return Result<(), SourceCollectionError>.Err(SourceCollectionError.new(child, error)),
             };
             if info.is_file() && entry.name().ends_with(".an") {
                 paths.push(PathBuf.from(child));
@@ -326,12 +305,12 @@ pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<PathBuf>, Sou
     for path in paths {
         let canonical = match canonicalize(path.as_path()) {
             Ok(value) => value,
-            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(path.as_str(), error)),
+            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path.as_str(), error)),
         };
         defer canonical.drop();
         if !within(canonical.as_str(), std_root) {
             let error = IoError.new(IoErrorKind.InvalidInput, "standard library source escapes its root");
-            return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(path.as_str(), error));
+            return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path.as_str(), error));
         }
     }
     transferred = true;
@@ -354,7 +333,7 @@ pub fn collect_sources(inputs: Vec<PathBuf>&) -> Result<Vec<PathBuf>, SourceColl
         let root = inputs[index].as_str();
         let info = match metadata(Path.new(root)) {
             Ok(value) => value,
-            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(root, error)),
+            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(root, error)),
         };
         if info.is_dir() {
             let start = paths.len();
@@ -368,7 +347,7 @@ pub fn collect_sources(inputs: Vec<PathBuf>&) -> Result<Vec<PathBuf>, SourceColl
             let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");
             let contextual = error.with_path(root);
             error.drop();
-            return Result<Vec<PathBuf>, SourceCollectionError>.Err(collection_error(root, contextual));
+            return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(root, contextual));
         }
         index += 1u64;
     }

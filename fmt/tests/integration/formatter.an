@@ -1,9 +1,9 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from fmt.api import format_text;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.lex.token import Token, TokenPayload;
-from std.core.fs import read_to_string;
 from std.core.ops import Index;
+from std.core.path import Path;
 
 fn same_tokens(left: Vec<Token>&, right: Vec<Token>&) -> bool {
     if left.len() != right.len() { return false; }
@@ -64,10 +64,12 @@ fn layout_is_clean(text: str) -> bool {
 }
 
 fn check_fixture(input_path: str, expected_path: str) -> String {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
-    let input = read_to_string(input_path).unwrap(); defer input.drop();
-    let expected = read_to_string(expected_path).unwrap(); defer expected.drop();
+    let input = Path.new(input_path).read_to_string().unwrap();
+    defer input.drop();
+    let expected = Path.new(expected_path).read_to_string().unwrap();
+    defer expected.drop();
     let formatted = *format_text(input.as_str(), input_path).unwrap().unwrap();
 
     assert formatted.as_str() == expected.as_str(): "native formatter matches the fixed fixture expectation";
@@ -103,4 +105,10 @@ fn main() {
     let fields = check_fixture("../../../tests/format/fixtures/fields/construction.an",
         "../../../tests/format/fixtures/fields/construction.expected.an");
     fields.drop();
+
+    let mixed = "/* first \r\nsecond \rthird */\rfn main(){\r// before x\r\nlet x=\"one\r\ntwo\rthree\";\rlet y=f\"one\r\ntwo{1}\rthree\";\r}\n";
+    let normalized = format_text(mixed, "mixed.an").unwrap().unwrap();
+    defer normalized.drop();
+    assert normalized.as_str() == "/* first\nsecond\nthird */\nfn main() {\n    // before x\n    let x = \"one\r\ntwo\rthree\";\n    let y = f\"one\r\ntwo{1}\rthree\";\n}\n":
+    "mixed line endings are formatted while original literal bytes are retained";
 }

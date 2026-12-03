@@ -2,6 +2,7 @@ from yianc.diagnostics.model import UserDiagnostic, DiagnosticLocation;
 from yianc.frontend.source import SourceTable, Span;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.text import line_break_width;
 
 // The caller owns the returned text; locations are resolved while the map is live.
 pub fn render(diagnostic: UserDiagnostic&, sources: SourceTable&) -> String {
@@ -22,7 +23,7 @@ pub fn render(diagnostic: UserDiagnostic&, sources: SourceTable&) -> String {
         },
         Source(value) => {
             let file = sources.file(value.unit);
-            append_location_block(&text, file.path(), file.text(), value.span);
+            append_location_block(&text, file.path().as_str(), file.text(), value.span);
         },
     }
     text
@@ -41,12 +42,11 @@ fn append_location_block(text: String&, path: str, source: str, span: Span) {
     text.push_str(column.as_str());
     match source_line(source, span.start.row) {
         Some(line) => {
-            defer line.drop();
             text.push_str("\n    ");
-            text.push_str(line.as_str());
+            text.push_str(line);
             text.push_str("\n    ");
             append_indent(text, span.start.column);
-            append_carets(text, marker_width(line.as_str(), span));
+            append_carets(text, marker_width(line, span));
         },
         None => {},
     }
@@ -77,28 +77,28 @@ fn scalar_count(value: str) -> u64 {
 }
 
 // The caret line is omitted when the requested source row is absent.
-fn source_line(text: str, row: u64) -> Option<String> {
-    let result = String.new();
+fn source_line(text: str, row: u64) -> Option<str> {
+    let bytes = text.as_slice();
     let current = 0u64;
-    let started = false;
-    for ch in text.chars() {
-        if current == row {
-            if !started {
-                started = true;
-            }
-            if ch == '\n' || ch == '\r' {
-                break;
-            }
-            result.push(ch);
-        } elif ch == '\n' {
-            current += 1;
+    let start = 0u64;
+    let index = 0u64;
+    while index < bytes.len() {
+        let width = line_break_width(bytes, index);
+        if width == 0 {
+            index += 1;
+            continue;
         }
+        if current == row {
+            return Option<str>.Some(str.from_slice_unchecked(bytes[start..index]));
+        }
+        index += width;
+        start = index;
+        current += 1;
     }
-    if !started {
-        result.drop();
-        return Option<String>.None;
+    if current == row && start < bytes.len() {
+        return Option<str>.Some(str.from_slice_unchecked(bytes[start..bytes.len()]));
     }
-    Option<String>.Some(result)
+    Option<str>.None
 }
 
 fn marker_width(line: str, span: Span) -> u64 {

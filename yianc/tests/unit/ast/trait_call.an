@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena;
 from yianc.frontend.ast.node import Expr, ExprData, TypeData, TypeSource, TypeSyntax, Identifier, IdentifierData, Argument, ArgumentData, BlockData, PatternLet, Item, ItemData, Attr, GenericParam, Parameter, ProgramData;
 from yianc.frontend.ast.traversal import AstVisitor, AstRewriter, walk_expr;
@@ -16,7 +16,7 @@ impl AstRewriter for Rewriter {
     fn rewrite_type_syntax(node: TypeSyntax&) -> TypeSyntax& { self.types += 1; self.replacement }
 }
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let arena = AstArena.new(); defer arena.drop();
     let span = Span(Position(0u64, 0u64), Position(0u64, 1u64));

@@ -9,7 +9,7 @@ from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.type import parse_generic_arg, parse_type;
 from yianc.frontend.source import Position, Span;
 from std.core.convert import From;
-from std.core.ops import Index;
+from std.core.ops import Index, PartialEq;
 
 // Consume only operators whose left binding power meets min_bp; right binding power sets the recursive boundary.
 fn expr_bp(parser: Parser&, min_bp: i32) -> Option<Expr&> {
@@ -710,10 +710,6 @@ fn method(parser: Parser&, receiver: Expr&, name: str) -> Expr& {
 const MAX_FORMAT_WIDTH: u64 = 65535;
 const MAX_FORMAT_PRECISION: u64 = 1024;
 
-fn same_position(left: Position, right: Position) -> bool {
-    return left.row == right.row && left.column == right.column;
-}
-
 // A specification is scanned in source order across the interpolation tokens:
 // [ alignment ] [ "0" ] [ count ] [ "." count ] [ "f" ]. Static spelling stays authoritative,
 // so leading zeros and undecodable numeric spellings keep their meaning.
@@ -756,7 +752,7 @@ impl SpecCursor {
     // Consume one spelling character; a gap between specification tokens is an invalid specification.
     fn take_char() -> Option<char> {
         if self.offset == 0u64 {
-            if !same_position(self.parser.peek().span.start, self.expected) {
+            if self.parser.peek().span.start != self.expected {
                 self.parser.error("invalid format specification", self.parser.peek().span);
                 return Option<char>.None;
             }
@@ -804,7 +800,7 @@ fn parse_format_count(cursor: SpecCursor&, limit: u64, label: str) -> Option<For
 
     if cursor.offset == 0u64 && cursor.parser.at_punct(PunctuatorKind.LBrace) {
         let open = cursor.current_span();
-        if !same_position(open.start, cursor.expected) {
+        if open.start != cursor.expected {
             cursor.parser.error("invalid format specification", open);
             return Option<FormatCount>.None;
         }
@@ -849,7 +845,7 @@ fn parse_format_count(cursor: SpecCursor&, limit: u64, label: str) -> Option<For
 fn parse_format_spec(parser: Parser&, colon: Span) -> Option<FormatSpec> {
     let cursor = SpecCursor.after(parser, colon);
     if cursor.at_end() {
-        if same_position(parser.peek().span.start, colon.end) {
+        if parser.peek().span.start == colon.end {
             return Option<FormatSpec>.None;
         }
         parser.error("invalid format specification", parser.peek().span);
@@ -857,7 +853,7 @@ fn parse_format_spec(parser: Parser&, colon: Span) -> Option<FormatSpec> {
     }
 
     let first = cursor.current_span();
-    if !same_position(first.start, colon.end) {
+    if first.start != colon.end {
         parser.error("invalid format specification", first);
         return Option<FormatSpec>.None;
     }
@@ -894,7 +890,7 @@ fn parse_format_spec(parser: Parser&, colon: Span) -> Option<FormatSpec> {
         parser.error("invalid format specification", cursor.current_span());
         return Option<FormatSpec>.None;
     }
-    if !same_position(parser.peek().span.start, cursor.expected) {
+    if parser.peek().span.start != cursor.expected {
         parser.error("invalid format specification", parser.peek().span);
         return Option<FormatSpec>.None;
     }

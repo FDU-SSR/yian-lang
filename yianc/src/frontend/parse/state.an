@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena, AstTree;
 from yianc.frontend.ast.node import Identifier, IdentifierData, Program, Expr;
 from yianc.frontend.lex.token import Token, KeywordKind, PunctuatorKind;
@@ -21,13 +21,13 @@ pub struct Parser {
     tokens: Vec<Token>&,
     index: u64,
     pub arena: AstArena,
-    pub names: NameInterner&,
+    pub names: TextPool&,
     failed: bool,
     problem: ParseError,
 }
 
 impl Parser {
-    static pub fn new(tokens: Vec<Token>&, names: NameInterner&) -> Self {
+    static pub fn new(tokens: Vec<Token>&, names: TextPool&) -> Self {
         let zero = Position(row=0, column=0);
         Self(tokens=tokens, names=names, index=0, arena=AstArena.new(), failed=false,
             problem=ParseError(message=String.new(), span=Span(start=zero, end=zero)))

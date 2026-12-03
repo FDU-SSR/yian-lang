@@ -1,6 +1,6 @@
 from yianc.common.ids import UnitId, TypeId, ScopeId, SymbolId, DefId, HirId;
 from yianc.common.location import SourceSpan;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.analysis.permissions import SourcePermissions;
 from yianc.analysis.definition.registry import DefinitionRegistry;
 from yianc.analysis.definition.worklist import DefinitionWorklist;
@@ -43,7 +43,7 @@ pub struct Declaration {
 pub struct ResolutionContext {
     pub units: UnitTable&,
     pub source_info: SourceInfo&,
-    pub names: NameInterner&,
+    pub names: TextPool&,
     pub types: TypeSpace&,
     pub symbols: SymbolSpace&,
     pub hir: HirStore&,
@@ -65,7 +65,7 @@ pub struct ResolutionContext {
 }
 
 impl ResolutionContext {
-    static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
+    static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: TextPool&,
         types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&,
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,

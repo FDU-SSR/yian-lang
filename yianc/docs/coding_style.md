@@ -13,8 +13,8 @@
 | `analysis/`    | 权限分类、解析、类型登记与关系、符号、HIR、常量求值、lowering、检查与转储 |
 | `codegen/`     | CFG、LLVM lowering、指针安全检查、原生链接与转储      |
 | `telemetry/`   | 日志、计时与 profile 记录                             |
-| `compilation.an` | 编译驱动共用的 trace、名称驻留与诊断报告             |
-| `common/`      | 编译内 ID、源码位置、名字驻留与共享整数值等不依赖分析或 codegen 的基础类型 |
+| `compilation.an` | 编译驱动共用的 trace、文本驻留与诊断报告             |
+| `common/`      | 编译内 ID、源码位置、文本驻留与共享整数值等不依赖分析或 codegen 的基础类型 |
 | `diagnostics/` | 诊断模型、渲染和 stderr 输出                          |
 | `package/`     | 包图校验、来源信任与 `SourceInfo` 输入聚合，不依赖 AST 或 HIR |
 | `config.an` | 命令行解析、编译器配置与资源根选择 |

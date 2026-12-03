@@ -1,11 +1,11 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.items import parse_program;
 from std.core.ops import Index;
 
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f() { match value { name @ Some((a, b)) => a, [first, .., last] => last, Pair(left=x, ..) => x, 1..5 | 8 => 0, _ => 1 } if let Some(x) = next() { x; } while let Some(y) = next() { y; } }", &names).run().unwrap();
     defer tokens.drop();

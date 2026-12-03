@@ -1,11 +1,11 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena;
 from yianc.frontend.ast.node import IdentifierData, ExprData;
 from yianc.frontend.ast.operator import BinaryOperator;
 from yianc.frontend.source import Span, Position;
 
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let arena = AstArena.new(); defer arena.drop();
     let span = Span(Position(0, 0), Position(0, 4));

@@ -43,7 +43,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 | `src/codegen/` | CFG、LLVM lowering、指针安全检查、原生链接和阶段转储 |
 | `src/telemetry/` | 日志、计时与 profile 记录 |
 | `src/host.an` | 主机资源定位与单调时钟 |
-| `src/common/` | 会话内 ID、源码位置、名字驻留、共享整数值和共享遍历控制 |
+| `src/common/` | 会话内 ID、源码位置、文本驻留、共享整数值和共享遍历控制 |
 | `src/diagnostics/` | 诊断模型、渲染和 stderr 输出 |
 | `src/package/` | 包图校验、源码来源信任与 `SourceInfo` 输入聚合 |
 | `native/` | LLVM C shim 与 Unicode 字符表 |

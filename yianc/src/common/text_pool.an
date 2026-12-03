@@ -2,22 +2,26 @@ from yianc.common.ids import NameId;
 from std.collections.hash_map import HashMap;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.ops import Index;
+from std.core.ops import Deref, Index;
 
-// A read-only view into text owned by a NameInterner.
-pub struct InternedText { value: str }
+// A read-only view into text owned by a TextPool.
+pub struct CText { value: str }
 
-impl InternedText {
+impl CText {
     pub fn as_str() -> str { self.value }
 }
 
+impl Deref<str> for CText {
+    fn deref() -> str { self.value }
+}
+
 // Strings own their buffers; index keys borrow those buffers across vector growth.
-pub struct NameInterner {
-    names: Vec<String>,
+pub struct TextPool {
+    texts: Vec<String>,
     index: HashMap<str, NameId>
 }
 
-impl NameInterner {
+impl TextPool {
     static pub fn new() -> Self {
         Self(Vec<String>.new(), HashMap<str, NameId>.new())
     }
@@ -29,23 +33,23 @@ impl NameInterner {
         }
 
         let owned = String.from(text);
-        let id = NameId(self.names.len());
+        let id = NameId(self.texts.len());
         self.index.insert(owned.as_str(), id);
-        self.names.push(owned);
+        self.texts.push(owned);
         id
     }
 
-    pub fn intern_text(text: str) -> InternedText {
+    pub fn intern_text(text: str) -> CText {
         let id = self.intern(text);
-        InternedText(self.text(id))
+        CText(self.text(id))
     }
 
     pub fn get(id: NameId) -> Option<str> {
-        if id.index >= self.names.len() {
+        if id.index >= self.texts.len() {
             return Option<str>.None;
         }
 
-        Option<str>.Some(self.names[id.index].as_str())
+        Option<str>.Some(self.texts[id.index].as_str())
     }
 
     pub fn text(id: NameId) -> str {
@@ -56,18 +60,18 @@ impl NameInterner {
     }
 
     pub fn len() -> u64 {
-        self.names.len()
+        self.texts.len()
     }
 }
 
-impl Drop for NameInterner {
+impl Drop for TextPool {
     fn drop() {
         self.index.drop();
 
-        for name in self.names {
-            name.drop();
+        for text in self.texts {
+            text.drop();
         }
 
-        self.names.drop();
+        self.texts.drop();
     }
 }

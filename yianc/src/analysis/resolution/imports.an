@@ -15,7 +15,7 @@ fn find_unit(ctx: ResolutionContext&, path: str) -> Option<UnitId> {
         let id = UnitId(index);
         let source = id;
 
-        if ctx.units.file(source).path() == path {
+        if ctx.units.file(source).path().as_str() == path {
             return Option<UnitId>.Some(id);
         }
 
@@ -50,7 +50,7 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
             None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
         };
 
-        if !info.imports_allowed(source.path(), first) {
+        if !info.imports_allowed(source.path().as_str(), first) {
             return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
         }
 

@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstArena, AstTree;
 from yianc.frontend.ast.node import Program, Item, ItemData, MethodDef, Block, Expr, ExprData, TypeSource, PatternData, PatternArguments, Argument, Identifier, MatchArm, Pattern, TypeSyntax;
 from yianc.frontend.ast.atoms import MatchArmOrigin;
@@ -80,7 +80,7 @@ pub fn validate_propagation(program: Program&) -> Result<void, DesugarError> {
     }
 }
 
-struct TryLowerer { arena: AstArena&, names: NameInterner&, next_binding: u64, imports: Vec<Item&> }
+struct TryLowerer { arena: AstArena&, names: TextPool&, next_binding: u64, imports: Vec<Item&> }
 impl TryLowerer {
     fn hidden(span: Span, prefix: str, index: u64) -> Identifier& {
         let name = f"{prefix}{index}";
@@ -189,7 +189,7 @@ impl AstRewriter for TryLowerer {
 }
 
 // Rewrite propagation and prepend required trait imports in order of first use.
-pub fn lower_propagation(tree: AstTree&, names: NameInterner&) {
+pub fn lower_propagation(tree: AstTree&, names: TextPool&) {
     let pass = TryLowerer(arena=&tree.arena, names=names, next_binding=0u64, imports=Vec<Item&>.new());
     defer pass.imports.drop();
     tree.root = pass.rewrite_program(tree.root);

@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
@@ -117,7 +117,7 @@ impl Drop for PreparedFile {
 
 impl PreparedFile {
     // Parsing borrows tokens and transfers the completed tree into this owner only on success.
-    pub fn parse(unit: UnitId, names: NameInterner&) -> Result<(), FrontendStageError> {
+    pub fn parse(unit: UnitId, names: TextPool&) -> Result<(), FrontendStageError> {
         let parser = Parser.new(&self.tokens, names);
         defer parser.drop();
         let tree = match parse_program(&parser) {
@@ -132,7 +132,7 @@ impl PreparedFile {
         Result<(), FrontendStageError>.Ok(())
     }
 
-    pub fn desugar(unit: UnitId, path: str, names: NameInterner&) -> Result<(), FrontendStageError> {
+    pub fn desugar(unit: UnitId, path: str, names: TextPool&) -> Result<(), FrontendStageError> {
         // Mutate the owned tree; an arena shallow copy would retain stale allocation metadata.
         match desugar(self.tree.unwrap(), path, names) {
             Ok(_) => Result<(), FrontendStageError>.Ok(()),
@@ -145,7 +145,7 @@ impl PreparedFile {
     }
 }
 
-pub fn prepare_file(id: UnitId, path: str, source: str, phase: FrontendPhase, names: NameInterner&) -> Result<PreparedFile, FrontendStageError> {
+pub fn prepare_file(id: UnitId, path: str, source: str, phase: FrontendPhase, names: TextPool&) -> Result<PreparedFile, FrontendStageError> {
     let tokens = match Lexer.new(source, names).run() {
         Ok(value) => value,
         Err(error) => {

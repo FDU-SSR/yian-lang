@@ -16,7 +16,7 @@ pub fn dump_tokens(units: UnitTable&, directory: str) -> Result<(), OutputError>
     let index = 0u64;
     while index < units.len() {
         let unit = units.get(UnitId(index)).unwrap();
-        append_token_file(&tokens, unit.source.path(), &unit.tokens);
+        append_token_file(&tokens, unit.source.path().as_str(), &unit.tokens);
         index += 1u64;
     }
     tokens.end_array();
@@ -34,7 +34,7 @@ pub fn dump_ast(units: UnitTable&, directory: str) -> Result<(), OutputError> {
         let unit = units.get(UnitId(index)).unwrap();
         ast.begin_object();
         ast.key("path");
-        ast.write_string(unit.source.path());
+        ast.write_string(unit.source.path().as_str());
         ast.key("ast");
         AstFormatter.new(&ast).append_program(unit.tree.root);
         ast.end_object();

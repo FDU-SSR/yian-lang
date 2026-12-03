@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
 from yianc.frontend.prepare import FrontendPhase, PreparedFile, FrontendStageError, prepare_file;
 from yianc.frontend.source import SourceFile, SourceTable;
@@ -23,9 +23,9 @@ impl FrontendPreparation {
         Self(sources, Vec<PreparedFile>.new())
     }
 
-    pub fn prepare_source(unit: UnitId, names: NameInterner&) -> Result<PreparedFile, FrontendStageError> {
+    pub fn prepare_source(unit: UnitId, names: TextPool&) -> Result<PreparedFile, FrontendStageError> {
         let file = self.sources.file(unit);
-        prepare_file(unit, file.path(), file.text(), FrontendPhase.Tokens, names)
+        prepare_file(unit, file.path().as_str(), file.text(), FrontendPhase.Tokens, names)
     }
 
     // A lexed file transfers here in the same order as the frozen source table.

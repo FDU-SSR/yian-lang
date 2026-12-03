@@ -1,4 +1,4 @@
-from yianc.common.names import InternedText;
+from yianc.common.text_pool import CText;
 from yianc.frontend.source import Span;
 
 pub enum KeywordKind {
@@ -500,19 +500,19 @@ impl FloatSuffix {
 // Text tokens own string storage; numeric tokens store decoded values and suffixes.
 pub enum TokenPayload {
     Keyword { value: KeywordKind },
-    Identifier { value: InternedText },
+    Identifier { value: CText },
     Punctuator { value: PunctuatorKind },
     Integer { value: u64, suffix: IntSuffix },
     Float { value: f64, suffix: FloatSuffix },
-    Character { value: InternedText },
-    StringLiteral { value: InternedText },
+    Character { value: CText },
+    StringLiteral { value: CText },
     FStrStart,
-    FStrLiteral { value: InternedText },
+    FStrLiteral { value: CText },
     FStrExprBegin,
     FStrExprEnd,
     FStrEnd,
     // Interpolation-context spelling that has no ordinary numeric decoding; the parser decides its meaning.
-    FStrFormatText { value: InternedText },
+    FStrFormatText { value: CText },
     EndOfFile,
 }
 

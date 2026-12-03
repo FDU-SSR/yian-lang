@@ -11,7 +11,7 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.compilation import CompilationSession;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
@@ -58,25 +58,26 @@ fn analysis_config(raw: bool) -> Config {
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
-fn load_source(path: str, text: str, names: NameInterner&) -> SourceTable {
+fn load_source(path: str, text: str, names: TextPool&) -> SourceTable {
     let canonical = match resolve(Path.new(path)) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
     };
+    defer canonical.drop();
     let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical, String.from(text), names));
+    files.push(SourceFile.new(canonical.as_path(), text, names));
     match SourceTable.from_files(files) {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture source load failed"); },
     }
 }
 
-fn definition(types: TypeSpace&, names: NameInterner&, name_text: str, kind: NominalKind, location: SourceSpan, generics: Vec<TypeId>) -> DefId {
+fn definition(types: TypeSpace&, names: TextPool&, name_text: str, kind: NominalKind, location: SourceSpan, generics: Vec<TypeId>) -> DefId {
     let name = names.intern(name_text);
     types.register(DefinitionHeader(kind, name, location, UnitId(0u64)), generics)
 }
 
-fn field(names: NameInterner&, name_text: str, type_id: TypeId, index: u64, location: SourceSpan) -> StructField {
+fn field(names: TextPool&, name_text: str, type_id: TypeId, index: u64, location: SourceSpan) -> StructField {
     StructField(names.intern(name_text), type_id, AccessMode.Private, index, Option<SourceSpan>.Some(location))
 }
 
@@ -92,7 +93,7 @@ fn reject(result: Result<(), CodegenError>, label: str) {
 }
 
 // Builds a tagged enum with one unit variant and one two-field payload variant.
-fn build_types(types: TypeSpace&, names: NameInterner&, location: SourceSpan) -> Fixture {
+fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fixture {
     let nothing = *types.primitive(TypeData.Void).unwrap();
     let integer = *types.primitive(TypeData.Integer(32u32, true)).unwrap();
     let long = *types.primitive(TypeData.Integer(64u32, true)).unwrap();
@@ -361,7 +362,7 @@ fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, co
 fn run_negative(index: u64) {
     let types = TypeSpace.new();
     defer types.drop();
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
@@ -434,7 +435,7 @@ fn main() {
 
     let types = TypeSpace.new();
     defer types.drop();
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();

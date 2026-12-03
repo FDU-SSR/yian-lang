@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.token import Token, TokenPayload, KeywordKind, PunctuatorKind, IntSuffix, FloatSuffix;
 from yianc.frontend.source import Position, Span;
 from yianc.frontend.text import SourceText;
@@ -6,6 +6,7 @@ from std.core.convert import From;
 from std.core.iter import Iterator, IteratorExt, Peekable;
 from std.core.ops import Index;
 from std.core.str import CharIter;
+from std.core.text import is_line_break;
 from std.num.parse_error import ParseNumberError;
 
 pub struct LexError {
@@ -168,7 +169,7 @@ fn simple_escape(code: char) -> Option<char> {
 
 pub struct Lexer {
     source: str,
-    names: NameInterner&,
+    names: TextPool&,
     cursor: Peekable<CharIter, char>,
     row: u64,
     column: u64,
@@ -176,7 +177,7 @@ pub struct Lexer {
 }
 
 impl Lexer {
-    static pub fn new(source: str, names: NameInterner&) -> Self {
+    static pub fn new(source: str, names: TextPool&) -> Self {
         return Self(source=source, names=names, cursor=source.chars().peekable(),
             row=0u64, column=0u64, tokens=Vec<Token>.new());
     }
@@ -208,13 +209,14 @@ impl Lexer {
     fn advance() -> u32 {
         let current = self.cursor.next();
         let code = u32(*current.unwrap());
-        if code == u32('\n') {
+        if is_line_break(code) {
+            if code == u32('\r') && self.peek() == u32('\n') { self.cursor.next(); }
             self.row += 1u64;
             self.column = 0u64;
-        } else {
-            self.column += 1u64;
+            return u32('\n');
         }
 
+        self.column += 1u64;
         return code;
     }
 
@@ -254,7 +256,7 @@ impl Lexer {
                 self.advance();
                 self.advance();
 
-                while !self.at_end() && self.peek() != u32('\n') {
+                while !self.at_end() && !is_line_break(self.peek()) {
                     self.advance();
                 }
 

@@ -15,7 +15,7 @@ from yianc.telemetry.log import LogLevel;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.types.space import TypeSpace;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.analysis.symbol.scope import SymbolSpace;
 
 const EXIT_FAILURE: i32 = 1;
@@ -48,7 +48,7 @@ fn main() {
     if !config.check { trace.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None); }
 
     // Name interner is used to manage all immutable strings in the compiler
-    let names = NameInterner.new();
+    let names = TextPool.new();
 
     // Run the preprocessor
     trace.start_pass("preprocessing", "main", "preprocessing", ProfileKind.Stage);

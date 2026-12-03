@@ -4,7 +4,7 @@ from yianc.codegen.error import CodegenError;
 from yianc.codegen.types import BackendTypes;
 from yianc.codegen.llvm.scalar import binary, unary, cast;
 from yianc.codegen.abi.runtime import LITERAL_WORD;
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.types.model import NominalKind;
 from yianc.codegen.llvm.dynamic import ThunkKey;
 from yianc.common.ids import TypeId, NameId;
@@ -20,7 +20,7 @@ from std.core.ops import Index;
 
 // All handles are non-owning. The driver closes the module after this view is released.
 pub struct LlvmLowering {
-    pub names: NameInterner&,
+    pub names: TextPool&,
     pub types: BackendTypes&,
     pub module: Module&,
     functions: HashMap<TypeId, Function>,
@@ -32,7 +32,7 @@ pub struct LlvmLowering {
 }
 
 impl LlvmLowering {
-    static pub fn new(names: NameInterner&, types: BackendTypes&, module: Module&, entry: Option<TypeId>) -> Self {
+    static pub fn new(names: TextPool&, types: BackendTypes&, module: Module&, entry: Option<TypeId>) -> Self {
         Self(names, types, module, HashMap<TypeId, Function>.new(),
             HashMap<NameId, TypeId>.new(), HashMap<str, Function>.new(), HashMap<str, Global>.new(),
             HashMap<ThunkKey, Function>.new(), entry)

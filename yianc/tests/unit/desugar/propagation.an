@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.items import parse_program;
@@ -64,7 +64,7 @@ impl AstVisitor for Check {
     }
 }
 fn main() {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f((x,y): (i32,i32)) { source()?; source()??; (&source())?; let run = |captured = source()?| () { source()? }; false && source()? == 1; source()?.field; source()?[0]; source()?(); defer cleanup(); }", &names).run().unwrap();
     defer tokens.drop();

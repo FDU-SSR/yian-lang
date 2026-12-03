@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.common.ids import NameId, TypeId, UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
@@ -266,7 +266,7 @@ impl Drop for ScopeFrame {
 // Raw syntax binding owns only declaration identities; semantic targets come from HIR.
 struct Binder {
     index: SourceIndex&,
-    names: NameInterner&,
+    names: TextPool&,
     source: UnitId,
     scopes: Vec<ScopeFrame>,
     skip: HashMap<SpanKey, bool>,
@@ -730,7 +730,7 @@ impl TryAstVisitor<String> for Binder {
 }
 
 impl SourceIndex {
-    static pub fn build(units: UnitTable&, source_info: SourceInfo&, names: NameInterner&,
+    static pub fn build(units: UnitTable&, source_info: SourceInfo&, names: TextPool&,
         stdlib: Vec<bool>&, std_root: str)
     -> Result<Self, String> {
         let index = Self(
@@ -767,7 +767,7 @@ impl SourceIndex {
         while source_index < units.len() {
             let source = UnitId(source_index);
             let file = units.file(source);
-            let path = String.from(file.path());
+            let path = String.from(file.path().as_str());
             let is_stdlib = stdlib[source_index];
             let scanned = match Lexer.new(file.text(), names).run() {
                 Ok(value) => value,
@@ -831,7 +831,7 @@ impl SourceIndex {
         stem.drop();
     }
 
-    fn collect_source(source: UnitId, names: NameInterner&) {
+    fn collect_source(source: UnitId, names: TextPool&) {
         match &self.asts[source.index] {
             Some(tree) => {
                 for item in tree.root.data.items {
@@ -863,7 +863,7 @@ impl SourceIndex {
         self.collect_generics(source, &decl.data.generics);
     }
 
-    fn collect_item(source: UnitId, item: Item&, names: NameInterner&) {
+    fn collect_item(source: UnitId, item: Item&, names: TextPool&) {
         match &item.data {
             Alias(_, name, generics, _) => {
                 let id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Alias,
@@ -943,7 +943,7 @@ impl SourceIndex {
         }
     }
 
-    fn resolve_imports(names: NameInterner&) {
+    fn resolve_imports(names: TextPool&) {
         let rounds = self.paths.len() + 2u64;
         let round = 0u64;
         while round < rounds {
@@ -989,7 +989,7 @@ impl SourceIndex {
         }
     }
 
-    fn bind_prelude(names: NameInterner&) {
+    fn bind_prelude(names: TextPool&) {
         let entries = [("core/option", "Option"), ("core/result", "Result"), ("core/vec", "Vec"),
             ("core/string", "String"), ("core/range", "Range"), ("core/ops", "Ordering"),
             ("core/clone", "Clone"), ("core/builtin_types", "Ptr"), ("core/builtin_types", "Slice"),
@@ -1064,7 +1064,7 @@ impl SourceIndex {
         }
     }
 
-    fn add_import_occurrences(names: NameInterner&) {
+    fn add_import_occurrences(names: TextPool&) {
         let source = 0u64;
         while source < self.paths.len() {
             match &self.asts[source] {
@@ -1106,7 +1106,7 @@ impl SourceIndex {
         }
     }
 
-    fn walk_source(source: UnitId, names: NameInterner&) -> Result<(), String> {
+    fn walk_source(source: UnitId, names: TextPool&) -> Result<(), String> {
         let root = match &self.asts[source.index] {
             Some(tree) => tree.root,
             None => return Result<(), String>.Ok(()),

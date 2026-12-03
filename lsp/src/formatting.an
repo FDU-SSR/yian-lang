@@ -1,5 +1,5 @@
 
-from std.core.text import LineIndex;
+from lsp.line_index import LineIndex;
 from json.value import Value, Number, Object;
 from anx.driver.formatter import format_stdin;
 

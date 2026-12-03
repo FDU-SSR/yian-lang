@@ -1,4 +1,4 @@
-from yianc.common.names import NameInterner;
+from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
 from yianc.frontend.prepare import FrontendPhase;
 from yianc.diagnostics.model import AnalysisError;
@@ -9,7 +9,7 @@ from yianc.frontend.prepare import prepare_file;
 // A syntax failure is deliberately represented as None so callers can preserve
 // the established CLI behavior of skipping files that cannot be formatted.
 pub fn format_text(text: str, path: str) -> Result<Option<String>, AnalysisError> {
-    let names = NameInterner.new();
+    let names = TextPool.new();
     defer names.drop();
     let prepared = match prepare_file(UnitId(0), path, text, FrontendPhase.Ast, &names) {
         Ok(value) => value,

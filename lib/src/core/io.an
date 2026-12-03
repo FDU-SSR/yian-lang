@@ -27,14 +27,33 @@ pub enum IoErrorKind {
     UnexpectedEof, WriteZero, Interrupted, NotADirectory, IsADirectory,
     DirectoryNotEmpty, WouldBlock, BrokenPipe, BufferTooSmall, Other,
 }
-pub struct IoError { kind: IoErrorKind, msg: String, code: Option<i32> }
-impl Drop for IoError { fn drop() { self.msg.drop(); } }
+pub struct IoError {
+    kind: IoErrorKind,
+    msg: String,
+    code: Option<i32>,
+    path: Option<String>,
+}
+impl Drop for IoError {
+    fn drop() {
+        self.msg.drop();
+        if let Some(path) = &self.path { path.drop(); }
+    }
+}
 impl IoError {
     pub fn kind() -> IoErrorKind { self.kind }
     pub fn msg() -> str { self.msg.as_str() }
     pub fn raw_os_error() -> Option<i32> { self.code }
+    pub fn path() -> Option<str> {
+        match &self.path {
+            Some(path) => Option<str>.Some(path.as_str()),
+            None => Option<str>.None,
+        }
+    }
     static pub fn new(kind: IoErrorKind, msg: str) -> Self {
-        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None)
+        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None, path=Option<String>.None)
+    }
+    static pub fn for_path(kind: IoErrorKind, msg: str, path: str) -> Self {
+        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None, path=Option<String>.Some(String.from(path)))
     }
     static pub ffi fn from_os_error(code: i32, operation: str) -> Self {
         let kind = match yian_io_error_kind(code) {
@@ -57,7 +76,7 @@ impl IoError {
                 None => {},
             }
         }
-        Self(kind=kind, msg=message, code=Option<i32>.Some(code))
+        Self(kind=kind, msg=message, code=Option<i32>.Some(code), path=Option<String>.None)
     }
     static pub fn not_found(msg: str) -> Self { Self.new(IoErrorKind.NotFound, msg) }
     static pub fn permission_denied(msg: str) -> Self { Self.new(IoErrorKind.PermissionDenied, msg) }
@@ -67,7 +86,7 @@ impl IoError {
         let text = String.from(self.msg.as_str());
         text.push_str(": ");
         text.push_str(path);
-        Self(kind=self.kind, msg=text, code=self.code)
+        Self(kind=self.kind, msg=text, code=self.code, path=Option<String>.Some(String.from(path)))
     }
 }
 pub fn io_status(status: i32, operation: str) -> Result<(), IoError> {
@@ -158,7 +177,7 @@ impl OpenOptions {
     pub ffi fn open(path: str) -> Result<File, IoError> {
         let bytes = match c_string_bytes(path) {
             Ok(value) => value,
-            Err(_) => return Result<File, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "file path contains NUL")),
+            Err(_) => return Result<File, IoError>.Err(msg=IoError.for_path(IoErrorKind.InvalidInput, "file path contains NUL", path)),
         };
         defer bytes.drop();
         let (data, _) = @ffi_parts(bytes.as_slice());

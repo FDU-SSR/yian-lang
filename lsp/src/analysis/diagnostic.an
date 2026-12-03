@@ -17,7 +17,7 @@ impl LspDiagnostic {
         let (path, span) = match &location {
             Global => (Option<String>.None, Option<Span>.None),
             File(value) => (Option<String>.Some(String.from(value.as_str())), Option<Span>.None),
-            Source(value) => (Option<String>.Some(String.from(sources.file(value.unit).path())), Option<Span>.Some(value.span)),
+            Source(value) => (Option<String>.Some(String.from(sources.file(value.unit).path().as_str())), Option<Span>.Some(value.span)),
         };
         Self(diagnostic.code(), diagnostic.message(), path, span)
     }
