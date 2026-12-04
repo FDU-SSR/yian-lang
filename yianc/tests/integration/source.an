@@ -19,35 +19,36 @@ fn main() {
     defer names.drop();
     let root = "/tmp/yian-bootstrap-sources";
     create_dir_all(Path.new("/tmp/yian-bootstrap-sources/a")).unwrap();
-    let first_source = "// first\r\n// second\rfn z() {}\n";
-    write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), first_source).unwrap();
+    let z_source = "// first\r\n// second\rfn z() {}\n";
+    write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), z_source).unwrap();
     write_string(Path.new("/tmp/yian-bootstrap-sources/a.an"), "fn a() { let s = \"中😀\"; }").unwrap();
     write_string(Path.new("/tmp/yian-bootstrap-sources/ignored.txt"), "ignored").unwrap();
     write_string(Path.new("/tmp/yian-bootstrap-sources/a/b.an"), "fn b() {}").unwrap();
-    let inputs = Vec<PathBuf>.new();
-    defer release_paths(&inputs);
-    inputs.push(PathBuf.from("/tmp/yian-bootstrap-sources/z.an"));
-    inputs.push(PathBuf.from(root));
-    let paths = *collect_sources(&inputs).unwrap();
+    let input_file = PathBuf.from("/tmp/yian-bootstrap-sources/z.an");
+    let input_root = PathBuf.from(root);
+    defer { input_file.drop(); input_root.drop(); };
+    let inputs = [input_file, input_root];
+    let paths = *collect_sources(inputs.as_slice()).unwrap();
     defer release_paths(&paths);
-    assert paths.len() == 4u64: "root order preserves explicit file plus recursive sources";
-    assert paths[0].as_str() == "/tmp/yian-bootstrap-sources/z.an": "explicit root first";
-    assert paths[1].as_str() == "/tmp/yian-bootstrap-sources/a.an": "the dot sorts before the path separator";
-    assert paths[2].as_str() == "/tmp/yian-bootstrap-sources/a/b.an": "the nested file follows a.an";
-    assert paths[3].as_str() == "/tmp/yian-bootstrap-sources/z.an": "directory sorted last";
+    assert paths.len() == 4u64: "collection includes the explicit file and recursive sources";
+    assert paths[0].as_str() == "/tmp/yian-bootstrap-sources/a.an": "the dot sorts before the path separator";
+    assert paths[1].as_str() == "/tmp/yian-bootstrap-sources/a/b.an": "the nested file follows a.an";
+    assert paths[2].as_str() == "/tmp/yian-bootstrap-sources/z.an": "the explicit file sorts with the recursive sources";
+    assert paths[3].as_str() == paths[2].as_str(): "duplicate paths remain adjacent until loading";
     let sources = match SourceTable.from_paths(&paths, &names) {
         Ok(value) => value,
         Err(error) => { defer error.drop(); @panic("disk source load failed"); },
     };
     defer sources.drop();
     assert sources.len() == 3u64: "duplicate canonical inputs share one unit";
-    assert sources.file(UnitId(0u64)).text() == first_source: "source table preserves file bytes";
-    assert sources.file(UnitId(1u64)).text().contains("中😀"): "UTF-8 source";
+    let z_unit = UnitId(2u64);
+    assert sources.file(z_unit).text() == z_source: "source table preserves file bytes";
+    assert sources.file(UnitId(0u64)).text().contains("中😀"): "UTF-8 source";
     write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), "changed").unwrap();
-    assert sources.file(UnitId(0u64)).text() == first_source:
+    assert sources.file(z_unit).text() == z_source:
     "the table retains the first read of a source";
 
-    let location = SourceSpan(UnitId(0), Span(Position(2, 3), Position(2, 4)));
+    let location = SourceSpan(z_unit, Span(Position(2, 3), Position(2, 4)));
     let diagnostic = InputError(DiagnosticCode.Source, DiagnosticLocation.Source(location), String.from("source error"));
     defer diagnostic.drop();
     let message = render(&diagnostic, &sources);
@@ -67,10 +68,10 @@ fn main() {
         },
         Ok(_) => @panic("invalid source accepted"),
     }
-    let absent = Vec<PathBuf>.new();
-    defer release_paths(&absent);
-    absent.push(PathBuf.from("/tmp/yian-bootstrap-sources/absent"));
-    match collect_sources(&absent) {
+    let missing = PathBuf.from("/tmp/yian-bootstrap-sources/absent");
+    defer missing.drop();
+    let absent = [missing];
+    match collect_sources(absent.as_slice()) {
         Err(error) => {
             defer error.drop();
             assert error.error.kind() == IoErrorKind.NotFound: "missing root";

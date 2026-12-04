@@ -244,10 +244,8 @@ fn read_optional(path: str, description: str) -> Result<String, String> {
 fn discover_tests(root: str) -> Vec<ProjectTest> {
     let tests_root = Path.new(root).join("tests");
     defer tests_root.drop();
-    let input = Vec<PathBuf>.new();
-    defer release_paths(&input);
-    input.push(PathBuf.from(tests_root.as_str()));
-    let sources = match collect_sources(&input) {
+    let input = [tests_root];
+    let sources = match collect_sources(input.as_slice()) {
         Ok(value) => value,
         Err(problem) => {
             if problem.error.kind() == IoErrorKind.NotFound {

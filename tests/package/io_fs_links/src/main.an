@@ -51,6 +51,17 @@ fn main() {
     assert symlink_metadata(Path.new("/tmp/yian-io-links/file.an")).unwrap().is_symlink(): "symlink metadata";
     assert metadata(Path.new("/tmp/yian-io-links/file.an")).unwrap().is_file(): "file link target";
     assert metadata(Path.new("/tmp/yian-io-links/directory.an")).unwrap().is_dir(): "directory link target";
+    let file_link = Path.new("/tmp/yian-io-links/file.an");
+    let dir_link = Path.new("/tmp/yian-io-links/directory.an");
+    let dangling_link = Path.new("/tmp/yian-io-links/dangling.an");
+    assert *file_link.is_file().unwrap(): "path file query follows links";
+    assert !*file_link.is_dir().unwrap(): "a file link does not target a directory";
+    assert *dir_link.is_dir().unwrap(): "path directory query follows links";
+    assert *dangling_link.is_symlink().unwrap(): "a dangling link is still a symlink";
+    match dangling_link.is_file() {
+        Err(error) => { defer error.drop(); assert error.kind() == IoErrorKind.NotFound: "path file query preserves lookup errors"; },
+        Ok(_) => @panic("path file query accepted a missing target"),
+    }
     let text = *read_to_string(Path.new("/tmp/yian-io-links/file.an")).unwrap(); defer text.drop();
     assert text.as_str() == "中😀": "read linked UTF-8 source";
     let canonical = *canonicalize(Path.new("/tmp/yian-io-links/file.an")).unwrap(); defer canonical.drop();

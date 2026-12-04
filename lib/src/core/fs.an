@@ -327,6 +327,9 @@ impl Path {
     pub fn metadata() -> Result<Metadata, IoError> { metadata(*self) }
     pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(*self) }
     pub fn try_exists() -> Result<bool, IoError> { try_exists(*self) }
+    pub fn is_file() -> Result<bool, IoError> { Result<bool, IoError>.Ok(self.metadata()?.is_file()) }
+    pub fn is_dir() -> Result<bool, IoError> { Result<bool, IoError>.Ok(self.metadata()?.is_dir()) }
+    pub fn is_symlink() -> Result<bool, IoError> { Result<bool, IoError>.Ok(self.symlink_metadata()?.is_symlink()) }
     pub fn canonicalize() -> Result<PathBuf, IoError> { canonicalize(*self) }
     pub fn resolve() -> Result<PathBuf, IoError> { resolve(*self) }
 

@@ -1,10 +1,9 @@
 from yianc.common.text_pool import TextPool, CText;
 from std.core.path import Path, PathBuf;
 from yianc.common.ids import UnitId;
-from yianc.package.provenance import within;
 from std.collections.hash_set import HashSet;
 from std.core.convert import From;
-from std.core.fs import Directory, DirectoryWalk, metadata, canonicalize, resolve;
+from std.core.fs import Directory, DirectoryWalk;
 from std.core.io import IoError, IoErrorKind;
 from std.core.ops import Add, AddAssign, Index, PartialEq, PartialOrd, min, max;
 from std.core.iter import Iterator, IntoIterator;
@@ -156,8 +155,8 @@ impl Drop for SourceTable {
 }
 
 // Collect all .an files in a directory tree, appending them to the given vector.
-fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionError> {
-    let walk = DirectoryWalk.new(Directory.open(Path.new(path))?);
+fn collect_dir(path: Path, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionError> {
+    let walk = DirectoryWalk.new(Directory.open(path)?);
     defer walk.drop();
 
     for item in walk {
@@ -172,76 +171,31 @@ fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionEr
     Result<(), SourceCollectionError>.Ok(())
 }
 
-fn release_paths(paths: Vec<PathBuf>&) {
-    let index = 0u64;
-
-    while index < paths.len() {
-        paths[index].drop();
-        index += 1u64;
-    }
-    paths.drop();
-}
-
-pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<PathBuf>, SourceCollectionError> {
+// Collect .an file paths recursively and sort the combined result by full path.
+// Invalid inputs and filesystem errors stop collection.
+pub fn collect_sources(inputs: PathBuf[]) -> Result<Vec<PathBuf>, SourceCollectionError> {
     let paths = Vec<PathBuf>.new();
-    let transferred = false;
-    defer { if !transferred { release_paths(&paths); } };
-    collect_dir(std_root, &paths)?;
-    paths.as_slice().sort_unstable_by(|| (left: PathBuf&, right: PathBuf&) -> bool {
-        left.as_str() < right.as_str()
-    });
-    for path in paths {
-        let canonical = match canonicalize(path.as_path()) {
-            Ok(value) => value,
-            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path.as_str(), error)),
-        };
-        defer canonical.drop();
-        if !within(canonical.as_str(), std_root) {
-            let error = IoError.new(IoErrorKind.InvalidInput, "standard library source escapes its root");
-            return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path.as_str(), error));
-        }
-    }
-    transferred = true;
-    Result<Vec<PathBuf>, SourceCollectionError>.Ok(paths)
-}
-
-// Preserve command-line root order and sort files within each directory; release collected paths on failure.
-pub fn collect_sources(inputs: Vec<PathBuf>&) -> Result<Vec<PathBuf>, SourceCollectionError> {
-    let paths = Vec<PathBuf>.new();
-    let transferred = false;
-    defer {
-        if !transferred {
-            release_paths(&paths);
-        }
+    rollback {
+        for path in paths { path.drop(); }
+        paths.drop();
     };
 
-    let index = 0u64;
-
-    while index < inputs.len() {
-        let root = inputs[index].as_str();
-        let info = match metadata(Path.new(root)) {
-            Ok(value) => value,
-            Err(error) => return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(root, error)),
+    for input in inputs {
+        let path = input.as_str();
+        match input.metadata()?.file_type() {
+            File => {
+                if path.ends_with(".an") { paths.push(PathBuf.from(path)); }
+            },
+            Directory => { collect_dir(&input, &paths)?; },
+            _ => {
+                let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");
+                defer error.drop();
+                return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path, error.with_path(path)));
+            },
         };
-        if info.is_dir() {
-            let start = paths.len();
-            collect_dir(root, &paths)?;
-            paths.as_slice()[start..paths.len()].sort_unstable_by(|| (left: PathBuf&, right: PathBuf&) -> bool {
-                left.as_str() < right.as_str()
-            });
-        } elif info.is_file() {
-            if root.ends_with(".an") {
-                paths.push(PathBuf.from(root));
-            }
-        } else {
-            let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");
-            let contextual = error.with_path(root);
-            error.drop();
-            return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(root, contextual));
-        }
-        index += 1u64;
     }
 
-    transferred = true;
-    Result<Vec<PathBuf>, SourceCollectionError>.Ok(val=paths)
+    paths.sort_unstable_by(|| (left: PathBuf&, right: PathBuf&) -> bool { left.as_str() < right.as_str() });
+    commit;
+    Result<Vec<PathBuf>, SourceCollectionError>.Ok(paths)
 }

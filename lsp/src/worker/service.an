@@ -25,7 +25,7 @@ from yianc.diagnostics.model import Severity;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.ids import UnitId;
 from yianc.common.text_pool import TextPool;
-from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources, collect_standalone_std_sources;
+from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust;
 from yianc.package.source_info import SourceInfo;
@@ -664,20 +664,21 @@ fn release_string_paths(paths: Vec<String>&) {
 }
 
 fn collect_standalone_paths(std_root: str, source_path: str) -> Result<Vec<PathBuf>, String> {
-    let collected = match collect_standalone_std_sources(std_root) {
-        Ok(value) => value,
+    let root = PathBuf.from(std_root);
+    defer root.drop();
+    let roots = [root];
+    match collect_sources(roots.as_slice()) {
+        Ok(paths) => {
+            paths.push(PathBuf.from(source_path));
+            Result<Vec<PathBuf>, String>.Ok(paths)
+        },
         Err(problem) => {
             let message = String.from("could not collect standard-library sources: ");
             message.push_str(problem.error.msg());
             problem.drop();
-            return Result<Vec<PathBuf>, String>.Err(message);
+            Result<Vec<PathBuf>, String>.Err(message)
         },
-    };
-    let result = Vec<PathBuf>.with_capacity(collected.len() + 1u64);
-    for path in collected { result.push(PathBuf.from(path.as_str())); path.drop(); }
-    collected.drop();
-    result.push(PathBuf.from(source_path));
-    Result<Vec<PathBuf>, String>.Ok(result)
+    }
 }
 
 fn string_contains(values: Vec<String>&, value: str) -> bool {

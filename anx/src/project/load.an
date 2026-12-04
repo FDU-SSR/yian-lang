@@ -844,9 +844,10 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     let file_paths = Vec<IndexedPath>.new();
     let package_index = 0u64;
     while package_index < packages.len() {
-        let input = Vec<PathBuf>.new();
-        input.push(PathBuf.from(packages[package_index].source_root()));
-        let collected = match collect_sources(&input) {
+        let root = PathBuf.from(packages[package_index].source_root());
+        defer root.drop();
+        let input = [root];
+        let collected = match collect_sources(input.as_slice()) {
             Ok(value) => value,
             Err(problem) => {
                 let message = String.from("Could not index sources: ");
@@ -866,7 +867,6 @@ pub fn load(root: str, std_root: str) -> LoadReport {
             path_index += 1u64;
         }
         release_paths(&collected);
-        release_paths(&input);
         package_index += 1u64;
     }
     let files = index_package_files(&packages, &file_paths);
