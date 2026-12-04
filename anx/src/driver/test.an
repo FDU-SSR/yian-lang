@@ -448,9 +448,9 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
         },
     }
 
-    let command = Command.new(program);
+    let command = Command.new(Path.new(program));
     defer command.drop();
-    command.current_dir(project.package(root_index).root());
+    command.current_dir(Path.new(project.package(root_index).root()));
     command.interruptible(true);
     let output_path = if test.expect_error { Option<PathBuf>.None } else { Option<PathBuf>.Some(PathBuf.from(executable.as_str())) };
     compiler_args(&command, project, test, map_path, output_path, raw_pointers, optimization, release);
@@ -499,14 +499,14 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
         return Option<String>.Some(detail);
     }
 
-    let runtime = Command.new(executable.as_str());
+    let runtime = Command.new(executable.as_path());
     executable.drop();
     defer runtime.drop();
     let parent = match test.source.as_path().parent() {
         Some(value) => value,
         None => return Option<String>.Some(String.from("test source has no parent directory")),
     };
-    runtime.current_dir(parent.as_str());
+    runtime.current_dir(parent);
     for argument in test.arguments { runtime.arg(argument.as_str()); }
     if test.stdin.is_empty() { runtime.inherit_stdin(); } else { runtime.stdin_bytes(test.stdin.as_slice()); }
     runtime.interruptible(true);

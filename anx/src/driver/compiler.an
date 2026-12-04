@@ -34,7 +34,7 @@ fn validate_compiler(path: PathBuf) -> Result<String, String> {
         return Result<String, String>.Err(msg=invalid_compiler(canonical.as_str(), "is not a regular file"));
     }
 
-    let permission = Command.new("/usr/bin/test");
+    let permission = Command.new(Path.new("/usr/bin/test"));
     defer permission.drop();
     permission.arg("-x");
     permission.arg(canonical.as_str());
@@ -54,7 +54,7 @@ fn validate_compiler(path: PathBuf) -> Result<String, String> {
         return Result<String, String>.Err(msg=invalid_compiler(canonical.as_str(), "is not executable"));
     }
 
-    let file = match File.open(canonical.as_str(), OpenMode.Read) {
+    let file = match File.open(Path.new(canonical.as_str()), OpenMode.Read) {
         Ok(value) => value,
         Err(problem) => {
             let message = invalid_compiler(canonical.as_str(), "cannot be read");

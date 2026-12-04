@@ -88,10 +88,10 @@ impl SourceCollectionError {
 impl From<IoError> for SourceCollectionError {
     static fn from(error: IoError) -> Self {
         let path = match error.path() {
-            Some(path) => path,
-            None => "",
+            Some(value) => String.from(value.as_str()),
+            None => String.new(),
         };
-        Self.new(path, error)
+        Self(path, error)
     }
 }
 
@@ -189,7 +189,7 @@ pub fn collect_sources(inputs: PathBuf[]) -> Result<Vec<PathBuf>, SourceCollecti
             _ => {
                 let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");
                 defer error.drop();
-                return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path, error.with_path(path)));
+                return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path, error.with_path(input.as_path())));
             },
         };
     }

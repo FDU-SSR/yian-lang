@@ -35,11 +35,10 @@ fn check_object_serialization() {
 }
 
 fn check_file_output() {
-    let directory = *temporary_directory("/tmp").unwrap();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    let root = Path.new(directory.as_str());
-    defer root.remove_dir().unwrap();
-    let path = root.join("output.json");
+    defer directory.remove_dir().unwrap();
+    let path = directory.join("output.json");
     defer path.drop();
 
     let incomplete = JsonWriter.new();
@@ -63,7 +62,7 @@ fn check_file_output() {
     let blocked = JsonWriter.new();
     defer blocked.drop();
     blocked.write_null();
-    match blocked.finish_to_file(root) {
+    match blocked.finish_to_file(directory.as_path()) {
         Err(Io(error)) => {
             defer error.drop();
             assert error.kind() == IoErrorKind.IsADirectory: "filesystem error kind preserved";

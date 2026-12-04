@@ -184,7 +184,7 @@ fn worker_command(config: Config&) -> Result<Child, IoError> {
     };
     defer path.drop();
 
-    let command = Command.new(path.as_str());
+    let command = Command.new(path.as_path());
     defer command.drop();
     command.arg("--worker");
     match &config.compiler_root {

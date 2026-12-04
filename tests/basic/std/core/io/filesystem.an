@@ -39,7 +39,7 @@ fn main() {
     create_dir_all(Path.new(root)).unwrap();
     let path = "/tmp/yian-io-infrastructure/data";
     write_string(Path.new(path), "abcdef").unwrap();
-    let file = *File.open(path, OpenMode.ReadWrite).unwrap(); defer file.drop();
+    let file = *File.open(Path.new(path), OpenMode.ReadWrite).unwrap(); defer file.drop();
     assert file.metadata().unwrap().len() == 6u64: "file metadata";
     assert *file.seek(SeekFrom.Start(offset=2u64)).unwrap() == 2u64: "seek start";
     assert *file.seek(SeekFrom.Current(offset=1i64)).unwrap() == 3u64: "seek current";
@@ -53,12 +53,12 @@ fn main() {
     error_kind(file.flush(), IoErrorKind.InvalidInput);
     let options = OpenOptions.new();
     options.write(true); options.create_new(true);
-    error_kind(options.open(path), IoErrorKind.AlreadyExists);
-    let invalid = OpenOptions.new(); error_kind(invalid.open(path), IoErrorKind.InvalidInput);
+    error_kind(options.open(Path.new(path)), IoErrorKind.AlreadyExists);
+    let invalid = OpenOptions.new(); error_kind(invalid.open(Path.new(path)), IoErrorKind.InvalidInput);
     invalid.read(true); invalid.create(true);
-    error_kind(invalid.open(path), IoErrorKind.InvalidInput);
+    error_kind(invalid.open(Path.new(path)), IoErrorKind.InvalidInput);
     let contradictory = OpenOptions.new(); contradictory.append(true); contradictory.truncate(true);
-    error_kind(contradictory.open(path), IoErrorKind.InvalidInput);
+    error_kind(contradictory.open(Path.new(path)), IoErrorKind.InvalidInput);
     append(Path.new(path), "de".as_slice()).unwrap();
     let text = *read_to_string(Path.new(path)).unwrap(); defer text.drop();
     assert text.as_str() == "abcde": "truncate then append";
@@ -67,14 +67,24 @@ fn main() {
     let bytes = *read(Path.new(path)).unwrap(); defer bytes.drop();
     assert bytes.as_slice() == binary.as_slice(): "binary round trip";
     error_kind(read_to_string(Path.new(path)), IoErrorKind.InvalidData);
-    error_kind(File.open("bad\0path", OpenMode.Read), IoErrorKind.InvalidInput);
+    error_kind(File.open(Path.new("bad\0path"), OpenMode.Read), IoErrorKind.InvalidInput);
     error_kind(metadata(Path.new("bad\0path")), IoErrorKind.InvalidInput);
     error_kind(metadata(Path.new("/tmp/yian-io-infrastructure/data/child")), IoErrorKind.NotADirectory);
     error_kind(create_dir_all(Path.new(path)), IoErrorKind.AlreadyExists);
     error_kind(remove_dir(Path.new(root)), IoErrorKind.DirectoryNotEmpty);
     let missing = "/tmp/yian-io-infrastructure/missing";
     assert !*try_exists(Path.new(missing)).unwrap(): "missing path";
-    error_kind(metadata(Path.new(missing)), IoErrorKind.NotFound);
+    match metadata(Path.new(missing)) {
+        Ok(_) => @panic("missing path unexpectedly resolved"),
+        Err(error) => {
+            defer error.drop();
+            assert error.kind() == IoErrorKind.NotFound: "missing path reports NotFound";
+            match error.path() {
+                Some(path) => assert path.as_str() == missing: "error retains the requested path",
+                None => @panic("missing path error has no path"),
+            };
+        },
+    }
     let a = "/tmp/yian-io-infrastructure/a";
     let b = "/tmp/yian-io-infrastructure/b";
     write_string(Path.new(a), "a").unwrap(); write_string(Path.new(b), "b").unwrap();

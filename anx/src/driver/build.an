@@ -153,14 +153,14 @@ pub struct CompileOptions { pub level: Option<u8>, pub release: bool, pub raw_po
 fn compiler_command(program: str, project: Project&, target: str, options: CompileOptions&,
     map_path: str, executable: Option<PathBuf>,
     profile: Option<BuildProfile&>) -> bool {
-    let command = Command.new(program);
+    let command = Command.new(Path.new(program));
     defer command.drop();
     command.interruptible(true);
     let root_index = match project.package_index(project.root_package()) {
         Some(value) => value,
         None => { @eprintln("error: project root package is missing"); return false; },
     };
-    command.current_dir(project.package(root_index).root());
+    command.current_dir(Path.new(project.package(root_index).root()));
     command.arg("--packages");
     command.arg(map_path);
     if target == "check" {
@@ -301,7 +301,7 @@ fn compile_loaded(project: Project&, target: str, options: CompileOptions&,
 }
 
 pub fn run_executable(executable: PathBuf, arguments: Vec<String>&) -> i32 {
-    let command = Command.new(executable.as_str());
+    let command = Command.new(executable.as_path());
     defer command.drop();
     command.inherit_stdin();
     command.interruptible(true);

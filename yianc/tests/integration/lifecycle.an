@@ -128,10 +128,10 @@ fn unfinished_parser() {
 }
 
 fn load_source(text: str, names: TextPool&) -> SourceTable {
-    let directory = *temporary_directory("/tmp").unwrap();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(Path.new(directory.as_str())).unwrap();
-    let path = Path.new(directory.as_str()).join("lifecycle.an");
+    defer remove_dir(directory.as_path()).unwrap();
+    let path = directory.join("lifecycle.an");
     defer path.drop();
     write_string(path.as_path(), text).unwrap();
     defer remove_file(path.as_path()).unwrap();
@@ -244,14 +244,14 @@ fn strict_analysis_reports_first_error() {
 fn unit_table_contract() {
     let names = TextPool.new();
     defer names.drop();
-    let directory = *temporary_directory("/tmp").unwrap();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(Path.new(directory.as_str())).unwrap();
-    let first_path = Path.new(directory.as_str()).join("first.an");
+    defer remove_dir(directory.as_path()).unwrap();
+    let first_path = directory.join("first.an");
     defer first_path.drop();
     write_string(first_path.as_path(), "fn first() {}\n").unwrap();
     defer remove_file(first_path.as_path()).unwrap();
-    let second_path = Path.new(directory.as_str()).join("second.an");
+    let second_path = directory.join("second.an");
     defer second_path.drop();
     write_string(second_path.as_path(), "fn second() {}\n").unwrap();
     defer remove_file(second_path.as_path()).unwrap();

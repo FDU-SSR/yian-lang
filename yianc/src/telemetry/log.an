@@ -129,7 +129,7 @@ impl CompilerLog {
             },
             None => {},
         }
-        let file = match File.open(path, OpenMode.Write) {
+        let file = match File.open(Path.new(path), OpenMode.Write) {
             Ok(value) => value, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); },
         };
         self.files.push(file);

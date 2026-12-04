@@ -32,10 +32,10 @@ struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
 
 fn load_source(text: str, names: TextPool&) -> SourceTable {
-    let directory = *temporary_directory("/tmp").unwrap();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(Path.new(directory.as_str())).unwrap();
-    let path = Path.new(directory.as_str()).join("aliases.an");
+    defer remove_dir(directory.as_path()).unwrap();
+    let path = directory.join("aliases.an");
     defer path.drop();
     write_string(path.as_path(), text).unwrap();
     defer remove_file(path.as_path()).unwrap();

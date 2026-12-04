@@ -4,6 +4,7 @@
 
 from std.core.env import args;
 from std.core.io import Stdout, Write;
+from std.core.path import Path;
 from std.core.process import Command;
 from std.time import Duration, Instant, monotonic_nanos;
 
@@ -86,7 +87,7 @@ fn case_cross_process_readings() {
     let before = *monotonic_nanos().unwrap();
 
     let arguments = args();
-    let command = Command.new(arguments[0].as_str());
+    let command = Command.new(Path.new(arguments[0].as_str()));
     command.arg("--emit-monotonic-nanos");
     let output = command.output().unwrap();
     assert output.status.success(): "the child reports one monotonic reading and exits successfully";

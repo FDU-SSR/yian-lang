@@ -33,7 +33,7 @@ fn validate_formatter(path: PathBuf) -> Result<String, String> {
         return Result<String, String>.Err(msg=invalid_formatter(canonical.as_str(), "is not a regular file"));
     }
 
-    let permission = Command.new("/usr/bin/test");
+    let permission = Command.new(Path.new("/usr/bin/test"));
     defer permission.drop();
     permission.arg("-x");
     permission.arg(canonical.as_str());
@@ -53,7 +53,7 @@ fn validate_formatter(path: PathBuf) -> Result<String, String> {
         return Result<String, String>.Err(msg=invalid_formatter(canonical.as_str(), "is not executable"));
     }
 
-    let file = match File.open(canonical.as_str(), OpenMode.Read) {
+    let file = match File.open(Path.new(canonical.as_str()), OpenMode.Read) {
         Ok(value) => value,
         Err(problem) => {
             let message = invalid_formatter(canonical.as_str(), "cannot be read");
@@ -219,7 +219,7 @@ pub fn formatter_program() -> Result<String, String> {
         },
     };
     defer executable.drop();
-    let sibling = match Path.new(executable.as_str()).parent() {
+    let sibling = match executable.parent() {
         Some(directory) => directory.join("yian-fmt"),
         None => Path.new("/").join("yian-fmt"),
     };
@@ -272,7 +272,7 @@ fn child_failure(status: ExitStatus&, stderr: Vec<u8>&) -> String {
 pub fn format_stdin(text: str, path: str) -> Result<Option<String>, String> {
     let program = formatter_program()?;
     defer program.drop();
-    let command = Command.new(program.as_str());
+    let command = Command.new(Path.new(program.as_str()));
     defer command.drop();
     command.arg("--stdin");
     command.arg("--stdin-filepath");

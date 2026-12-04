@@ -1,5 +1,6 @@
 from std.core.env import args;
 from std.core.io import IoErrorKind, Read, Stderr, Stdout, Write;
+from std.core.path import Path;
 from std.core.process import Command, ExitStatus, SpawnOptions, StdioMode;
 from std.core.poller import PollInterests, Poller, PollSource;
 from std.time import Duration, Instant;
@@ -37,7 +38,7 @@ fn main() {
         exit(0i32);
     }
 
-    let large_streams = Command.new(arguments[0].as_str());
+    let large_streams = Command.new(Path.new(arguments[0].as_str()));
     large_streams.arg("--emit-large-streams");
     let output = large_streams.output().unwrap();
     assert output.status.success(): "child writing both streams exits successfully";
@@ -48,7 +49,7 @@ fn main() {
     output.drop();
     large_streams.drop();
 
-    let spaced_argument = Command.new(arguments[0].as_str());
+    let spaced_argument = Command.new(Path.new(arguments[0].as_str()));
     spaced_argument.arg("--echo-argument");
     spaced_argument.arg("one argument with spaces");
     let spaced_output = spaced_argument.output().unwrap();
@@ -57,7 +58,7 @@ fn main() {
     spaced_output.drop();
     spaced_argument.drop();
 
-    let nonzero = Command.new("/bin/sh");
+    let nonzero = Command.new(Path.new("/bin/sh"));
     nonzero.arg("-c");
     nonzero.arg("exit 7");
     match nonzero.status().unwrap() {
@@ -66,7 +67,7 @@ fn main() {
     };
     nonzero.drop();
 
-    let missing = Command.new("/yian-test-command-that-does-not-exist");
+    let missing = Command.new(Path.new("/yian-test-command-that-does-not-exist"));
     match missing.output() {
         Ok(output) => { output.drop(); @panic("missing command unexpectedly started"); },
         Err(problem) => {
@@ -80,7 +81,7 @@ fn main() {
     spawn_failure_options.stdin(StdioMode.Piped);
     spawn_failure_options.stdout(StdioMode.Piped);
     spawn_failure_options.stderr(StdioMode.Piped);
-    let missing_spawn = Command.new("/yian-test-command-that-does-not-exist");
+    let missing_spawn = Command.new(Path.new("/yian-test-command-that-does-not-exist"));
     match missing_spawn.spawn(spawn_failure_options) {
         Ok(child) => { child.drop(); @panic("missing spawn command unexpectedly started"); },
         Err(problem) => {
@@ -92,8 +93,8 @@ fn main() {
 
     let cwd_failure_options = SpawnOptions.new();
     cwd_failure_options.stdout(StdioMode.Piped);
-    let invalid_cwd = Command.new("/bin/true");
-    invalid_cwd.current_dir("/yian-test-directory-that-does-not-exist");
+    let invalid_cwd = Command.new(Path.new("/bin/true"));
+    invalid_cwd.current_dir(Path.new("/yian-test-directory-that-does-not-exist"));
     match invalid_cwd.spawn(cwd_failure_options) {
         Ok(child) => { child.drop(); @panic("spawn unexpectedly accepted a missing working directory"); },
         Err(problem) => {
@@ -103,7 +104,7 @@ fn main() {
     }
     invalid_cwd.drop();
 
-    let interruptible = Command.new("/bin/sh");
+    let interruptible = Command.new(Path.new("/bin/sh"));
     interruptible.arg("-c");
     interruptible.arg("kill -INT \"$PPID\"; exec sleep 2");
     interruptible.interruptible(true);
@@ -129,7 +130,7 @@ fn main() {
         input.push(u8(index % 251u64));
     }
 
-    let cat = Command.new("/bin/cat");
+    let cat = Command.new(Path.new("/bin/cat"));
     cat.stdin_bytes(input.as_slice());
     input.drop();
     let echoed = cat.output().unwrap();
@@ -139,7 +140,7 @@ fn main() {
     assert echoed.stdout[0u64] == 0u8: "input copy starts at the first byte";
     assert echoed.stdout[1048575u64] == u8(1048575u64 % 251u64): "input copy preserves the last byte";
 
-    let early_exit = Command.new("/bin/true");
+    let early_exit = Command.new(Path.new("/bin/true"));
     early_exit.stdin_bytes(echoed.stdout.as_slice());
     echoed.drop();
     let completed = early_exit.output().unwrap();
@@ -149,7 +150,7 @@ fn main() {
     stream_options.stdin(StdioMode.Piped);
     stream_options.stdout(StdioMode.Piped);
     stream_options.stderr(StdioMode.Null);
-    let streaming = Command.new("/bin/cat");
+    let streaming = Command.new(Path.new("/bin/cat"));
     let child = streaming.spawn(stream_options).unwrap();
     let child_stdin = child.stdin().unwrap();
     let payload = "long-lived child pipe roundtrip";
@@ -196,7 +197,7 @@ fn main() {
 
     let closing_options = SpawnOptions.new();
     closing_options.stdout(StdioMode.Piped);
-    let closing_command = Command.new("/bin/sh");
+    let closing_command = Command.new(Path.new("/bin/sh"));
     closing_command.arg("-c");
     closing_command.arg("trap '' TERM; printf ready; exec sleep 10");
     let closing_child = closing_command.spawn(closing_options).unwrap();

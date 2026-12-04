@@ -314,13 +314,12 @@ impl BuildProfile {
             Ok(_) => {},
             Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
         }
-        let directory = match temporary_directory(base.as_str()) {
+        let directory = match temporary_directory(base.as_path()) {
             Ok(value) => value,
             Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
         };
-        self.run_dir = String.from(directory.as_str());
         self.run_id = leaf(directory.as_str());
-        directory.drop();
+        self.run_dir = directory.into_string();
         let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
         defer compiler_dir.drop();
         match create_dir_all(compiler_dir.as_path()) {

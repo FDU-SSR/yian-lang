@@ -82,7 +82,7 @@ pub fn format_project(start: str, check: bool) -> i32 {
         Err(message) => { @eprintln(f"{message.as_str()}"); message.drop(); return 1i32; },
     };
     defer program.drop();
-    let command = Command.new(program.as_str());
+    let command = Command.new(Path.new(program.as_str()));
     defer command.drop();
     if check { command.arg("--check"); } else { command.arg("--write"); }
     command.arg("--");

@@ -79,7 +79,7 @@ impl Drop for DriverError {
 }
 
 pub fn execute(tool: str, arguments: Vec<String>&) -> Result<ProcessOutput, DriverError> {
-    let command = Command.new(tool);
+    let command = Command.new(Path.new(tool));
     defer command.drop();
     for argument in *arguments { command.arg(argument.as_str()); }
     let output = match command.output() {
@@ -187,12 +187,12 @@ fn less(left: String&, right: String&) -> bool {
     a.len() < b.len()
 }
 
-fn clean_directory(paths: Vec<String>&, directory: str) {
+fn clean_directory(paths: Vec<String>&, directory: Path) {
     for path in *paths {
         match remove_file(Path.new(path.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
     }
     release_strings(paths);
-    match remove_dir(Path.new(directory)) { Ok(_) => {}, Err(problem) => problem.drop(), }
+    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
 }
 
 struct NativeInputs {
@@ -259,7 +259,7 @@ fn has_text(values: Vec<String>&, text: str) -> bool {
 }
 
 fn is_regular_archive(path: str) -> bool {
-    let file = match File.open(path, OpenMode.Read) {
+    let file = match File.open(Path.new(path), OpenMode.Read) {
         Ok(value) => value,
         Err(problem) => { problem.drop(); return false; },
     };
@@ -674,10 +674,10 @@ impl NativeDriver {
             return Result<Artifact, DriverError>.Err(DriverError.message("link", "invalid optimization level"));
         }
         let parent = match Path.new(output).parent() {
-            Some(value) => if value.as_str() == "" { "." } else { value.as_str() },
-            None => ".",
+            Some(value) => if value.is_empty() { Path.new(".") } else { value },
+            None => Path.new("."),
         };
-        match create_dir_all(Path.new(parent)) {
+        match create_dir_all(parent) {
             Ok(_) => {},
             Err(problem) => return Result<Artifact, DriverError>.Err(io_error("link", problem)),
         }
@@ -687,7 +687,7 @@ impl NativeDriver {
         };
         defer directory.drop();
         let temporary = Vec<String>.new();
-        defer clean_directory(&temporary, directory.as_str());
+        defer clean_directory(&temporary, directory.as_path());
         let sources = Vec<String>.new();
         defer release_strings(&sources);
         let source_root = self.root.as_path().join("runtime/src");
@@ -713,7 +713,7 @@ impl NativeDriver {
         let include_flag = String.from("-I");
         defer include_flag.drop();
         include_flag.push_str(include.as_str());
-        let runtime_object = Path.new(directory.as_str()).join("runtime.o");
+        let runtime_object = directory.join("runtime.o");
         defer runtime_object.drop();
         temporary.push(String.from(runtime_object.as_str()));
         arguments.push(String.from("-O2"));
@@ -731,7 +731,7 @@ impl NativeDriver {
         }
         release_strings(&arguments);
         arguments = Vec<String>.new();
-        let archive = Path.new(directory.as_str()).join("runtime.a");
+        let archive = directory.join("runtime.a");
         defer archive.drop();
         temporary.push(String.from(archive.as_str()));
         arguments.push(String.from("rcs"));
@@ -754,7 +754,7 @@ impl NativeDriver {
             Err(problem) => { match &trace { Some(observer) => observer.fail("native.link_flags"), None => {}, }; return Result<Artifact, DriverError>.Err(problem); },
         };
         defer release_strings(&flags);
-        let destination = Path.new(directory.as_str()).join("output");
+        let destination = directory.join("output");
         defer destination.drop();
         temporary.push(String.from(destination.as_str()));
         arguments.push(String.from(object));

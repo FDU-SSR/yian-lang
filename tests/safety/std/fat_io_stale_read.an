@@ -1,9 +1,10 @@
 // A stale slice passed to the trusted read boundary must fail closed.
 
 from std.core.io import File, OpenMode;
+from std.core.path import Path;
 
 fn main() {
-    let file = File.open("/tmp/yian_fat_io_stale_read", OpenMode.ReadWrite).unwrap();
+    let file = File.open(Path.new("/tmp/yian_fat_io_stale_read"), OpenMode.ReadWrite).unwrap();
     defer file.drop();
     let p: u8* = dyn[4] 0u8;
     let view: u8[] = p[0u64..4];

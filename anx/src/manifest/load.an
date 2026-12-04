@@ -63,7 +63,7 @@ fn is_array(document: Document&, id: NodeId) -> bool {
 }
 
 fn normal_archive(path: str) -> bool {
-    let file = match File.open(path, OpenMode.Read) {
+    let file = match File.open(Path.new(path), OpenMode.Read) {
         Ok(value) => value,
         Err(problem) => { problem.drop(); return false; },
     };

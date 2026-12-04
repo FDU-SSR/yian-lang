@@ -4,6 +4,7 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.option import Option;
 from std.core.range import Range;
 from std.core.ops import Index, Deref;
+from std.core.path import Path, PathBuf;
 from std.core.result import Result;
 from std.core.string import String;
 from std.time import Duration, Instant;
@@ -68,9 +69,9 @@ impl Drop for ProcessOutput {
 }
 
 pub struct Command {
-    program: String,
+    program: PathBuf,
     arguments: Vec<String>,
-    directory: Option<String>,
+    directory: Option<PathBuf>,
     input: Vec<u8>,
     input_mode: i32,
     interruptible: bool,
@@ -109,9 +110,9 @@ ffi fn captured(result: cptr<u8>, stream: i32) -> Result<Vec<u8>, IoError> {
 }
 
 impl Command {
-    static pub fn new(program: str) -> Self {
-        Self(program=String.from(program), arguments=Vec<String>.new(),
-            directory=Option<String>.None, input=Vec<u8>.new(), input_mode=0,
+    static pub fn new(program: Path) -> Self {
+        Self(program=PathBuf.from(program.as_str()), arguments=Vec<String>.new(),
+            directory=Option<PathBuf>.None, input=Vec<u8>.new(), input_mode=0,
             interruptible=false, input_configured=false)
     }
 
@@ -119,12 +120,13 @@ impl Command {
         self.arguments.push(String.from(value));
     }
 
-    pub fn current_dir(path: str) {
+    pub fn current_dir(path: Path) {
+        let directory = PathBuf.from(path.as_str());
         match &self.directory {
             Some(value) => value.drop(),
             None => {},
         }
-        self.directory = Option<String>.Some(String.from(path));
+        self.directory = Option<PathBuf>.Some(directory);
     }
 
     // Input bytes are copied because the command may outlive the caller's buffer.
@@ -171,21 +173,21 @@ impl Command {
         }
         pointers.push(@ffi_null<c_char>());
 
-        let directory = match &self.directory {
+        let directory_bytes = match &self.directory {
             Some(path) => terminated(path.as_str())?,
             None => Vec<u8>.new(),
         };
-        defer directory.drop();
-        let cwd = @ffi_null<c_char>();
-        if directory.len() != 0u64 {
-            cwd = @ffi_ptr_cast<c_char>(@ffi_parts(directory.as_slice())[0]);
+        defer directory_bytes.drop();
+        let directory_data = @ffi_null<c_char>();
+        if directory_bytes.len() != 0u64 {
+            directory_data = @ffi_ptr_cast<c_char>(@ffi_parts(directory_bytes.as_slice())[0]);
         }
 
         let modes: i32[3] = [options.mode(options.stdin), options.mode(options.stdout), options.mode(options.stderr)];
         let native_error = 0i32;
         let arguments = @ffi_parts(pointers.as_slice())[0];
         let native = yian_child_spawn(
-            pointers[0], arguments, cwd, @ffi_parts(modes.as_slice())[0], @ffi_addr(&native_error),
+            pointers[0], arguments, directory_data, @ffi_parts(modes.as_slice())[0], @ffi_addr(&native_error),
         );
         if native == @ffi_null<NativeChild>() {
             return Result<Child, IoError>.Err(IoError.from_os_error(native_error, "spawn process"));
@@ -233,20 +235,20 @@ impl Command {
             pointers.push(@ffi_ptr_cast<c_char>(data));
         }
         pointers.push(@ffi_null<c_char>());
-        let directory = match &self.directory {
+        let directory_bytes = match &self.directory {
             Some(path) => terminated(path.as_str())?,
             None => Vec<u8>.new(),
         };
-        defer directory.drop();
-        let cwd = @ffi_null<c_char>();
-        if directory.len() != 0 {
-            let data = @ffi_parts(directory.as_slice())[0];
-            cwd = @ffi_ptr_cast<c_char>(data);
+        defer directory_bytes.drop();
+        let directory_data = @ffi_null<c_char>();
+        if directory_bytes.len() != 0 {
+            let data = @ffi_parts(directory_bytes.as_slice())[0];
+            directory_data = @ffi_ptr_cast<c_char>(data);
         }
         let arguments = @ffi_parts(pointers.as_slice())[0];
         let error = 0i32;
         let input_data = @ffi_parts(self.input.as_slice())[0];
-        let result = yian_process_execute(pointers[0], arguments, cwd, input_data,
+        let result = yian_process_execute(pointers[0], arguments, directory_data, input_data,
             self.input.len(), self.input_mode, if capture_output { 1i32 } else { 0i32 },
             if self.interruptible { 1i32 } else { 0i32 }, @ffi_addr(&error));
         if result == @ffi_null<u8>() {
@@ -511,8 +513,8 @@ impl Drop for Child {
     }
 }
 
-// Resolve the running executable from the kernel rather than from PATH or cwd.
-pub ffi fn executable_path() -> Result<String, IoError> {
+// Resolve the running executable's path through the kernel.
+pub ffi fn executable_path() -> Result<PathBuf, IoError> {
     let capacity = 256u64;
     while capacity <= 1048576u64 {
         let buffer = Vec<u8>.with_capacity(capacity);
@@ -527,16 +529,16 @@ pub ffi fn executable_path() -> Result<String, IoError> {
         }
         if length < 0i64 {
             buffer.drop();
-            return Result<String, IoError>.Err(IoError.from_os_error(i32(-length), "resolve executable path"));
+            return Result<PathBuf, IoError>.Err(IoError.from_os_error(i32(-length), "resolve executable path"));
         }
         defer buffer.drop();
         let text = match str.from_slice(buffer.as_slice()[0u64..u64(length)]) {
             Some(value) => value,
-            None => return Result<String, IoError>.Err(IoError.new(IoErrorKind.InvalidData, "executable path is not UTF-8")),
+            None => return Result<PathBuf, IoError>.Err(IoError.new(IoErrorKind.InvalidData, "executable path is not UTF-8")),
         };
-        return Result<String, IoError>.Ok(String.from(text));
+        return Result<PathBuf, IoError>.Ok(PathBuf.from(text));
     }
-    Result<String, IoError>.Err(IoError.other("executable path is too long"))
+    Result<PathBuf, IoError>.Err(IoError.other("executable path is too long"))
 }
 
 // A missing variable is None; invalid UTF-8 and operating-system errors remain explicit.
@@ -573,11 +575,11 @@ pub ffi fn env_var(name: str) -> Result<Option<String>, IoError> {
 }
 
 // The returned directory is caller-owned and must be removed after its known children.
-pub ffi fn temporary_directory(parent: str) -> Result<String, IoError> {
-    let parent_bytes = terminated(parent)?;
+pub ffi fn temporary_directory(parent: Path) -> Result<PathBuf, IoError> {
+    let parent_bytes = terminated(parent.as_str())?;
     defer parent_bytes.drop();
     let parent_data = @ffi_parts(parent_bytes.as_slice())[0];
-    let capacity = parent.as_slice().len() + 32u64;
+    let capacity = parent.as_str().as_slice().len() + 32u64;
     let bytes = Vec<u8>.with_capacity(capacity);
     defer bytes.drop();
     for index in 0u64..capacity { bytes.push(0u8); }
@@ -586,11 +588,11 @@ pub ffi fn temporary_directory(parent: str) -> Result<String, IoError> {
     let length = buffer_parts[1];
     let result = yian_process_temp_dir(@ffi_ptr_cast<c_char>(parent_data), buffer, length);
     if result < 0 {
-        return Result<String, IoError>.Err(IoError.from_os_error(i32(-result), "create temporary directory"));
+        return Result<PathBuf, IoError>.Err(IoError.from_os_error(i32(-result), "create temporary directory"));
     }
     let text = match str.from_slice(bytes.as_slice()[0u64..u64(result)]) {
         Some(value) => value,
-        None => return Result<String, IoError>.Err(IoError.other("temporary directory path is not UTF-8")),
+        None => return Result<PathBuf, IoError>.Err(IoError.other("temporary directory path is not UTF-8")),
     };
-    Result<String, IoError>.Ok(String.from(text))
+    Result<PathBuf, IoError>.Ok(PathBuf.from(text))
 }

@@ -1,9 +1,10 @@
 // File.read must validate a stale slice before entering the read syscall.
 
 from std.core.io import File, OpenMode;
+from std.core.path import Path;
 
 fn main() {
-    let file = File.open("/dev/null", OpenMode.Read).unwrap();
+    let file = File.open(Path.new("/dev/null"), OpenMode.Read).unwrap();
     let bytes: u8* = dyn[4] 0u8;
     let stale: u8[] = bytes[0u64..4];
     del bytes;

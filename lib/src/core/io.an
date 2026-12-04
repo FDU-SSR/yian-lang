@@ -6,6 +6,7 @@ from std.core.drop import Drop;
 from std.core.range import Range;
 from std.core.ops import Index;
 from std.core.fs import Metadata;
+from std.core.path import Path, PathBuf;
 from std.ffi.c_string import c_string_bytes;
 
 extern "C" {
@@ -31,7 +32,7 @@ pub struct IoError {
     kind: IoErrorKind,
     msg: String,
     code: Option<i32>,
-    path: Option<String>,
+    path: Option<PathBuf>,
 }
 impl Drop for IoError {
     fn drop() {
@@ -43,17 +44,17 @@ impl IoError {
     pub fn kind() -> IoErrorKind { self.kind }
     pub fn msg() -> str { self.msg.as_str() }
     pub fn raw_os_error() -> Option<i32> { self.code }
-    pub fn path() -> Option<str> {
+    pub fn path() -> Option<Path> {
         match &self.path {
-            Some(path) => Option<str>.Some(path.as_str()),
-            None => Option<str>.None,
+            Some(path) => Option<Path>.Some(path.as_path()),
+            None => Option<Path>.None,
         }
     }
     static pub fn new(kind: IoErrorKind, msg: str) -> Self {
-        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None, path=Option<String>.None)
+        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None, path=Option<PathBuf>.None)
     }
-    static pub fn for_path(kind: IoErrorKind, msg: str, path: str) -> Self {
-        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None, path=Option<String>.Some(String.from(path)))
+    static pub fn for_path(kind: IoErrorKind, msg: str, path: Path) -> Self {
+        Self(kind=kind, msg=String.from(msg), code=Option<i32>.None, path=Option<PathBuf>.Some(PathBuf.from(path.as_str())))
     }
     static pub ffi fn from_os_error(code: i32, operation: str) -> Self {
         let kind = match yian_io_error_kind(code) {
@@ -76,17 +77,17 @@ impl IoError {
                 None => {},
             }
         }
-        Self(kind=kind, msg=message, code=Option<i32>.Some(code), path=Option<String>.None)
+        Self(kind=kind, msg=message, code=Option<i32>.Some(code), path=Option<PathBuf>.None)
     }
     static pub fn not_found(msg: str) -> Self { Self.new(IoErrorKind.NotFound, msg) }
     static pub fn permission_denied(msg: str) -> Self { Self.new(IoErrorKind.PermissionDenied, msg) }
     static pub fn unexpected_eof() -> Self { Self.new(IoErrorKind.UnexpectedEof, "unexpected EOF") }
     static pub fn other(msg: str) -> Self { Self.new(IoErrorKind.Other, msg) }
-    pub fn with_path(path: str) -> Self {
+    pub fn with_path(path: Path) -> Self {
         let text = String.from(self.msg.as_str());
         text.push_str(": ");
-        text.push_str(path);
-        Self(kind=self.kind, msg=text, code=self.code, path=Option<String>.Some(String.from(path)))
+        text.push_str(path.as_str());
+        Self(kind=self.kind, msg=text, code=self.code, path=Option<PathBuf>.Some(PathBuf.from(path.as_str())))
     }
 }
 pub fn io_status(status: i32, operation: str) -> Result<(), IoError> {
@@ -174,8 +175,8 @@ impl OpenOptions {
     pub fn create(enabled: bool) -> Self { self.flag(8u32, enabled) }
     pub fn truncate(enabled: bool) -> Self { self.flag(16u32, enabled) }
     pub fn create_new(enabled: bool) -> Self { self.flag(32u32, enabled) }
-    pub ffi fn open(path: str) -> Result<File, IoError> {
-        let bytes = match c_string_bytes(path) {
+    pub ffi fn open(path: Path) -> Result<File, IoError> {
+        let bytes = match c_string_bytes(path.as_str()) {
             Ok(value) => value,
             Err(_) => return Result<File, IoError>.Err(msg=IoError.for_path(IoErrorKind.InvalidInput, "file path contains NUL", path)),
         };
@@ -194,7 +195,7 @@ impl OpenOptions {
 // File owns its descriptor. Passing a reference avoids duplicating ownership.
 pub struct File { descriptor: i32 }
 impl File {
-    static pub fn open(path: str, mode: OpenMode) -> Result<Self, IoError> {
+    static pub fn open(path: Path, mode: OpenMode) -> Result<Self, IoError> {
         let options = OpenOptions.new();
         match mode {
             Read => { options.read(true); },
@@ -437,6 +438,6 @@ impl<W> Drop for PrintTarget<W> { fn drop() { self.buffer.drop(); } }
 fn stdout_printer() -> PrintTarget<Stdout> { PrintTarget<Stdout>.wrap(Stdout.new()) }
 fn stderr_printer() -> PrintTarget<Stderr> { PrintTarget<Stderr>.wrap(Stderr.new()) }
 
-pub fn open_rdonly(path: str) -> Result<File, IoError> { File.open(path, OpenMode.Read) }
-pub fn open_wronly(path: str) -> Result<File, IoError> { File.open(path, OpenMode.Write) }
-pub fn open_append(path: str) -> Result<File, IoError> { File.open(path, OpenMode.Append) }
+pub fn open_rdonly(path: Path) -> Result<File, IoError> { File.open(path, OpenMode.Read) }
+pub fn open_wronly(path: Path) -> Result<File, IoError> { File.open(path, OpenMode.Write) }
+pub fn open_append(path: Path) -> Result<File, IoError> { File.open(path, OpenMode.Append) }

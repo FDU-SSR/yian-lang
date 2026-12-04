@@ -41,14 +41,13 @@ fn find_associated_root() -> Result<Option<PathBuf>, IoError> {
 
     let executable = executable_path()?;
     defer executable.drop();
-    Result<Option<PathBuf>, IoError>.Ok(installed_root(Path.new(executable.as_str())))
+    Result<Option<PathBuf>, IoError>.Ok(installed_root(executable.as_path()))
 }
 
 pub fn associated_root() -> Result<PathBuf, Diagnostic> {
     match find_associated_root() {
         Ok(Some(root)) => Result<PathBuf, Diagnostic>.Ok(root),
-        Ok(None) => Result<PathBuf, Diagnostic>.Err(
-            Diagnostic.input(DiagnosticLocation.Global, "cannot locate compiler resources")),
+        Ok(None) => Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, "cannot locate compiler resources")),
         Err(problem) => {
             defer problem.drop();
             Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, problem.msg()))

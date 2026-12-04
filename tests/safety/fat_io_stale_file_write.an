@@ -1,9 +1,10 @@
 // File.write_str must validate a stale str before entering the write syscall.
 
 from std.core.io import File, OpenMode;
+from std.core.path import Path;
 
 fn main() {
-    let file = File.open("/tmp/yian_stale_file_write.txt", OpenMode.Write).unwrap();
+    let file = File.open(Path.new("/tmp/yian_stale_file_write.txt"), OpenMode.Write).unwrap();
     let bytes: u8* = dyn[4] 0u8;
     bytes[0] = 65u8;
     bytes[1] = 66u8;

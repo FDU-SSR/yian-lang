@@ -59,10 +59,10 @@ fn analysis_config(raw: bool) -> Config {
 }
 
 fn probe_sources(names: TextPool&) -> SourceTable {
-    let directory = *temporary_directory("/tmp").unwrap();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(Path.new(directory.as_str())).unwrap();
-    let path = Path.new(directory.as_str()).join("enum_storage.an");
+    defer remove_dir(directory.as_path()).unwrap();
+    let path = directory.join("enum_storage.an");
     defer path.drop();
     write_string(path.as_path(), "fn main() {}\n").unwrap();
     defer remove_file(path.as_path()).unwrap();
@@ -396,7 +396,7 @@ fn assert_child_panic(flag: str, expected: str) {
     let arguments = args();
     let program = String.from(arguments[0].as_str());
     defer program.drop();
-    let command = Command.new(program.as_str());
+    let command = Command.new(Path.new(program.as_str()));
     defer command.drop();
     command.arg(flag);
     let output = match command.output() {
