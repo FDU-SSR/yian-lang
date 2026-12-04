@@ -35,6 +35,11 @@ pub fn walk_expr(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<()
         return Result<(), AnalysisError>.Ok(());
     }
 
+    walk_expr_children(store, node, visitor)?;
+    visitor.leave_expr(id, node)
+}
+
+pub fn walk_expr_children(store: HirStore&, node: HirNode&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     match &node.kind {
         Block(value) => {
             for id in value.stmts {
@@ -232,7 +237,7 @@ pub fn walk_expr(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<()
         },
     }
 
-    visitor.leave_expr(id, node)
+    Result<(), AnalysisError>.Ok(())
 }
 
 pub fn walk_pattern(store: HirStore&, id: PatternId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
@@ -242,6 +247,11 @@ pub fn walk_pattern(store: HirStore&, id: PatternId, visitor: HirVisitor&) -> Re
         return Result<(), AnalysisError>.Ok(());
     }
 
+    walk_pattern_children(store, node, visitor)?;
+    visitor.leave_pattern(id, node)
+}
+
+pub fn walk_pattern_children(store: HirStore&, node: PatternNode&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     match &node.kind {
         EnumPattern(value) => {
             match &value.fields {
@@ -295,5 +305,5 @@ pub fn walk_pattern(store: HirStore&, id: PatternId, visitor: HirVisitor&) -> Re
         },
     }
 
-    visitor.leave_pattern(id, node)
+    Result<(), AnalysisError>.Ok(())
 }

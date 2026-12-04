@@ -10,7 +10,7 @@ from yianc.frontend.ast.node import Identifier;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
-from json.write import Writer;
+from json.write import JsonWriter;
 from json.parse import parse;
 from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
@@ -60,7 +60,7 @@ fn success() {
     walk_program(tree.root, &counter);
     assert counter.owned_names == 1: "AST names survive token release";
     desugar(&tree, "owned.an", &names).unwrap();
-    let writer = Writer.with_max_depth(512u64);
+    let writer = JsonWriter.with_max_depth(512u64);
     defer writer.drop();
     let formatter = AstFormatter.new(&writer);
     formatter.append_program(tree.root);

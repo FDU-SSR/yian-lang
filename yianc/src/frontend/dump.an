@@ -1,16 +1,26 @@
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.output import OutputError;
-from yianc.dump import dump_path;
+from yianc.diagnostics.model import Diagnostic;
+from yianc.dump import dump_path, write_json_dump;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.observe import append_token_file;
-from yianc.frontend.unit import UnitTable;
-from yianc.json_output import write_json;
-from json.write import Writer;
+from yianc.frontend.unit import UnitData, UnitTable;
+from json.write import JsonWriter, SerializeObject;
 
-pub fn dump_tokens(units: UnitTable&, directory: str) -> Result<(), OutputError> {
+struct AstFile { unit: UnitData& }
+
+impl SerializeObject for AstFile {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("path");
+        output.write_string(self.unit.source.path().as_str());
+        output.key("ast");
+        AstFormatter.new(output).append_program(self.unit.tree.root);
+    }
+}
+
+pub fn dump_tokens(units: UnitTable&, directory: str) -> Result<(), Diagnostic> {
     let path = dump_path(directory, "tokens.txt")?;
     defer path.drop();
-    let tokens = Writer.with_max_depth(512u64);
+    let tokens = JsonWriter.with_max_depth(512u64);
     defer tokens.drop();
     tokens.begin_array();
     let index = 0u64;
@@ -20,26 +30,22 @@ pub fn dump_tokens(units: UnitTable&, directory: str) -> Result<(), OutputError>
         index += 1u64;
     }
     tokens.end_array();
-    write_json(&tokens, path.as_str())
+    write_json_dump(&tokens, path.as_path())
 }
 
-pub fn dump_ast(units: UnitTable&, directory: str) -> Result<(), OutputError> {
+pub fn dump_ast(units: UnitTable&, directory: str) -> Result<(), Diagnostic> {
     let path = dump_path(directory, "ast.txt")?;
     defer path.drop();
-    let ast = Writer.with_max_depth(512u64);
+    let ast = JsonWriter.with_max_depth(512u64);
     defer ast.drop();
     ast.begin_array();
     let index = 0u64;
     while index < units.len() {
         let unit = units.get(UnitId(index)).unwrap();
-        ast.begin_object();
-        ast.key("path");
-        ast.write_string(unit.source.path().as_str());
-        ast.key("ast");
-        AstFormatter.new(&ast).append_program(unit.tree.root);
-        ast.end_object();
+        let file = AstFile(unit);
+        ast.write_object(&file);
         index += 1u64;
     }
     ast.end_array();
-    write_json(&ast, path.as_str())
+    write_json_dump(&ast, path.as_path())
 }

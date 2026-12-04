@@ -1,10 +1,15 @@
-from yianc.input_error import InputError;
-from std.core.fs import canonicalize;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from std.core.ops import Index;
 from std.core.path import Path, PathBuf;
 
-pub fn normalize_path(path: str) -> Result<PathBuf, InputError> {
-    Result<PathBuf, InputError>.Ok(canonicalize(Path.new(path))?)
+pub fn normalize_path(path: str) -> Result<PathBuf, Diagnostic> {
+    match Path.new(path).canonicalize() {
+        Ok(value) => Result<PathBuf, Diagnostic>.Ok(value),
+        Err(error) => {
+            defer error.drop();
+            Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, error.msg()))
+        },
+    }
 }
 
 // Paths must be canonical. Prefix matches stop at a path-component boundary.
@@ -33,8 +38,8 @@ impl SourceTrust {
         self.root.as_str()
     }
 
-    static pub fn new(stdlib_root: str) -> Result<Self, InputError> {
-        Result<Self, InputError>.Ok(Self(normalize_path(stdlib_root)?))
+    static pub fn new(stdlib_root: str) -> Result<Self, Diagnostic> {
+        Result<Self, Diagnostic>.Ok(Self(normalize_path(stdlib_root)?))
     }
 
     pub fn is_stdlib(path: str) -> bool {

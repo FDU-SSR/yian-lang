@@ -4,96 +4,35 @@ from yianc.analysis.hir.traversal import HirVisitor;
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
-from yianc.diagnostics.model import AnalysisError;
-from yianc.diagnostics.output import OutputError;
-from yianc.dump import dump_path;
-from yianc.json_output import write_json;
-from json.write import Writer;
+from yianc.diagnostics.model import AnalysisError, Diagnostic;
+from yianc.dump import dump_path, write_json_dump;
+from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
-struct HirDump {
-    output: Writer&,
-}
+struct HirDump { table: ProcedureTable&, output: JsonWriter& }
+struct ProcedureDump { table: ProcedureTable&, index: u64 }
+struct ExprDump { table: ProcedureTable&, id: HirId, node: HirNode& }
+struct PatternDump { table: ProcedureTable&, id: PatternId, node: PatternNode& }
 
 impl HirVisitor for HirDump {
     fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
-        self.output.begin_object();
-        self.output.key("id");
-        self.output.write_u64(id.index);
-        self.output.key("kind");
-        self.output.write_string(node.kind.name());
-        self.output.key("type");
-        self.output.write_u64(node.type_id.index);
-        self.output.key("place");
-        self.output.write_bool(node.is_place);
-        self.output.key("source");
-        self.output.write_u64(node.span.unit.id);
-        node.span.span.write_json(self.output);
-        match &node.kind {
-            IntLiteral(value) => { self.output.key("bits"); self.output.write_u64(value.raw_bits()); },
-            FloatLiteral(value) => {
-                let text = value.to_string();
-                defer text.drop();
-                self.output.key("value");
-                self.output.write_string(text.as_str());
-            },
-            BoolLiteral(value) => { self.output.key("value"); self.output.write_bool(*value); },
-            CharLiteral(value) => { self.output.key("value"); self.output.write_u64(u64(*value)); },
-            StrLiteral(value) => { self.output.key("name"); self.output.write_u64(value.index); },
-            Var(symbol) => { self.output.key("symbol"); self.output.write_u64(symbol.index); },
-            Call(value) => { self.output.key("callee"); self.output.write_u64(value.func.index); },
-            MethodCall(value) => { self.output.key("callee"); self.output.write_u64(value.method_id.index); },
-            Builtin(value) => { self.output.key("builtin"); self.output.write_string(value.kind.spelling()); },
-            Binary(value) => { self.output.key("operator"); self.output.write_string(value.op.spelling()); },
-            Unary(value) => { self.output.key("operator"); self.output.write_string(value.op.spelling()); },
-            _ => {},
-        }
-        self.output.key("children");
-        self.output.begin_array();
-        Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
-    }
-
-    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
-        self.output.end_array();
-        self.output.end_object();
-        Result<(), AnalysisError>.Ok(())
+        let record = ExprDump(self.table, id, node);
+        self.output.write_object(&record);
+        Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip)
     }
 
     fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
-        self.output.begin_object();
-        self.output.key("pattern");
-        self.output.write_u64(id.index);
-        self.output.key("kind");
-        self.output.write_string(node.kind.name());
-        self.output.key("type");
-        self.output.write_u64(node.type_id.index);
-        self.output.key("source");
-        self.output.write_u64(node.span.unit.id);
-        node.span.span.write_json(self.output);
-        self.output.key("children");
-        self.output.begin_array();
-        Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
-    }
-
-    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
-        self.output.end_array();
-        self.output.end_object();
-        Result<(), AnalysisError>.Ok(())
+        let record = PatternDump(self.table, id, node);
+        self.output.write_object(&record);
+        Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip)
     }
 }
 
-pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), OutputError> {
-    let path = dump_path(directory, "hir.txt")?;
-    defer path.drop();
-    let output = Writer.with_max_depth(512u64);
-    defer output.drop();
-    let visitor = HirDump(&output);
-    output.begin_array();
-    for i in 0u64..table.len() {
-        let procedure = &table[i];
-        output.begin_object();
+impl SerializeObject for ProcedureDump {
+    fn write_json_fields(output: JsonWriter&) {
+        let procedure = &self.table[self.index];
         output.key("definition");
         output.write_u64(procedure.definition.index);
         output.key("callable");
@@ -105,12 +44,86 @@ pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), OutputErro
         for parameter in procedure.parameters { output.write_u64(parameter.index); }
         output.end_array();
         output.key("root");
-        match table.walk_body(i, &visitor) {
-            Ok(_) => {},
-            Err(problem) => { @panic("invalid HIR while dumping"); },
+        let visitor = HirDump(self.table, output);
+        check_walk(self.table.walk_body(self.index, &visitor));
+    }
+}
+
+impl SerializeObject for ExprDump {
+    fn write_json_fields(output: JsonWriter&) {
+        let node = self.node;
+        output.key("id");
+        output.write_u64(self.id.index);
+        output.key("kind");
+        output.write_string(node.kind.name());
+        output.key("type");
+        output.write_u64(node.type_id.index);
+        output.key("place");
+        output.write_bool(node.is_place);
+        output.key("source");
+        output.write_u64(node.span.unit.id);
+        node.span.span.write_json_fields(output);
+        match &node.kind {
+            IntLiteral(value) => { output.key("bits"); output.write_u64(value.raw_bits()); },
+            FloatLiteral(value) => {
+                let text = value.to_string();
+                defer text.drop();
+                output.key("value");
+                output.write_string(text.as_str());
+            },
+            BoolLiteral(value) => { output.key("value"); output.write_bool(*value); },
+            CharLiteral(value) => { output.key("value"); output.write_u64(u64(*value)); },
+            StrLiteral(value) => { output.key("name"); output.write_u64(value.index); },
+            Var(symbol) => { output.key("symbol"); output.write_u64(symbol.index); },
+            Call(value) => { output.key("callee"); output.write_u64(value.func.index); },
+            MethodCall(value) => { output.key("callee"); output.write_u64(value.method_id.index); },
+            Builtin(value) => { output.key("builtin"); output.write_string(value.kind.spelling()); },
+            Binary(value) => { output.key("operator"); output.write_string(value.op.spelling()); },
+            Unary(value) => { output.key("operator"); output.write_string(value.op.spelling()); },
+            _ => {},
         }
-        output.end_object();
+        output.key("children");
+        output.begin_array();
+        let visitor = HirDump(self.table, output);
+        check_walk(self.table.walk_expr_children(node, &visitor));
+        output.end_array();
+    }
+}
+
+impl SerializeObject for PatternDump {
+    fn write_json_fields(output: JsonWriter&) {
+        let node = self.node;
+        output.key("pattern");
+        output.write_u64(self.id.index);
+        output.key("kind");
+        output.write_string(node.kind.name());
+        output.key("type");
+        output.write_u64(node.type_id.index);
+        output.key("source");
+        output.write_u64(node.span.unit.id);
+        node.span.span.write_json_fields(output);
+        output.key("children");
+        output.begin_array();
+        let visitor = HirDump(self.table, output);
+        check_walk(self.table.walk_pattern_children(node, &visitor));
+        output.end_array();
+    }
+}
+
+fn check_walk(result: Result<(), AnalysisError>) {
+    if result.is_err() { @panic("invalid HIR while dumping"); }
+}
+
+pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), Diagnostic> {
+    let path = dump_path(directory, "hir.txt")?;
+    defer path.drop();
+    let output = JsonWriter.with_max_depth(512u64);
+    defer output.drop();
+    output.begin_array();
+    for index in 0u64..table.len() {
+        let procedure = ProcedureDump(table, index);
+        output.write_object(&procedure);
     }
     output.end_array();
-    write_json(&output, path.as_str())
+    write_json_dump(&output, path.as_path())
 }

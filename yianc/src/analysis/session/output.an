@@ -1,7 +1,7 @@
 from yianc.common.ids import DefId, TypeId, SymbolId, HirId, PatternId, UnitId, NameId;
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
-from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
+from yianc.analysis.hir.traversal import HirVisitor, walk_expr, walk_expr_children, walk_pattern_children;
 from yianc.analysis.hir.store import HirStore;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
@@ -46,6 +46,14 @@ impl ProcedureTable {
 
     pub fn walk_body(i: u64, visitor: HirVisitor&) -> Result<(), AnalysisError> {
         walk_expr(&self.hir, self[i].root, visitor)
+    }
+
+    pub fn walk_expr_children(node: HirNode&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+        walk_expr_children(&self.hir, node, visitor)
+    }
+
+    pub fn walk_pattern_children(node: PatternNode&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+        walk_pattern_children(&self.hir, node, visitor)
     }
 
     pub fn require_expr(id: HirId) -> Result<HirNode&, AnalysisError> {

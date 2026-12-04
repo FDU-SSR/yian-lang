@@ -7,7 +7,7 @@ from yianc.frontend.observe import append_token_file;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.ast.node import Expr;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
-from json.write import Writer;
+from json.write import JsonWriter;
 from json.parse import parse;
 from json.value import Value;
 from std.core.ops import Index;
@@ -48,7 +48,7 @@ fn main() {
     let source = "struct Pair { pub left: u64, right: u64 } enum Maybe { None, Some { value: u64 } } fn f((x, y): (u64, u64)) { let label = \"中😀\"; for (a, b) in items() { if let Some(v) = load(a)? { consume(v); } } }";
     let tokens = *Lexer.new(source, &names).run().unwrap();
     defer tokens.drop();
-    let token_writer = Writer.new();
+    let token_writer = JsonWriter.new();
     defer token_writer.drop();
     append_token_file(&token_writer, "memory.an", &tokens);
     let token_text = *token_writer.finish().unwrap();
@@ -78,7 +78,7 @@ fn main() {
     walk_program(tree.root, &check);
     assert check.for_nodes == 0 && check.while_nodes == 0: "control sugar removed";
     assert check.try_nodes == 0 && check.match_nodes == 3: "nested propagation lowered";
-    let writer = Writer.with_max_depth(512u64);
+    let writer = JsonWriter.with_max_depth(512u64);
     defer writer.drop();
     let formatter = AstFormatter.new(&writer);
     formatter.append_program(tree.root);

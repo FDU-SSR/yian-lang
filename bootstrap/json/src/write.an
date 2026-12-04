@@ -1,18 +1,24 @@
 from std.core.fmt import ToString;
 from std.core.iter import Iterator;
 from std.core.ops import Index;
+from std.core.path import Path;
 from std.num.f64 import to_bits;
-from json.value import Value;
-from json.error import WriteError;
+from json.value import Object, Value;
+from json.error import WriteError, WriteFileError;
 
 enum Frame { Array { count: u64 }, Object { count: u64, expect_key: bool } }
 
-// Writer owns its buffer. The first error is sticky; finish consumes the output.
-pub struct Writer {
+// Implementations append complete key/value pairs to the current object.
+pub trait SerializeObject {
+    fn write_json_fields(output: JsonWriter&);
+}
+
+// JsonWriter owns its buffer. The first error is sticky; finish consumes the output.
+pub struct JsonWriter {
     output: String, frames: Vec<Frame>, error: Option<WriteError>,
     root_written: bool, finished: bool, max_depth: u64,
 }
-impl Writer {
+impl JsonWriter {
     static pub fn new() -> Self { Self.with_max_depth(128u64) }
     static pub fn with_max_depth(max_depth: u64) -> Self {
         Self(output=String.new(), frames=Vec<Frame>.new(), error=Option<WriteError>.None,
@@ -129,6 +135,15 @@ impl Writer {
             _ => self.fail(WriteError.InvalidState),
         }
     }
+
+    // Write one object with the value's fields between its opening and closing braces.
+    pub fn write_object(value: SerializeObject&) {
+        self.begin_object();
+        if !self.active() { return; }
+        value.write_json_fields(self);
+        self.end_object();
+    }
+
     pub fn write_value(value: Value&) {
         if !self.active() { return; }
         match value {
@@ -144,12 +159,7 @@ impl Writer {
                 while i < values.len() && self.error.is_none() { self.write_value(&values[i]); i += 1; }
                 self.end_array();
             },
-            Object(value) => {
-                self.begin_object();
-                let iter = value.iter();
-                while let Some((key, child)) = iter.next() { self.key(key); self.write_value(child); }
-                self.end_object();
-            },
+            Object(value) => self.write_object(value),
         }
     }
     pub fn finish() -> Result<String, WriteError> {
@@ -160,10 +170,33 @@ impl Writer {
         let text = self.output; self.output = String.new();
         Result<String, WriteError>.Ok(text)
     }
+
+    // Finish the document, then write it to path. A write failure leaves the writer finished.
+    pub fn finish_to_file(path: Path) -> Result<(), WriteFileError> {
+        let text = match self.finish() {
+            Ok(value) => value,
+            Err(error) => return Result<(), WriteFileError>.Err(WriteFileError.Json(error)),
+        };
+        defer text.drop();
+        match path.write_string(text.as_str()) {
+            Ok(_) => Result<(), WriteFileError>.Ok(()),
+            Err(error) => Result<(), WriteFileError>.Err(WriteFileError.Io(error)),
+        }
+    }
 }
-impl Drop for Writer { fn drop() { self.output.drop(); self.frames.drop(); } }
+impl Drop for JsonWriter { fn drop() { self.output.drop(); self.frames.drop(); } }
+
+impl SerializeObject for Object {
+    fn write_json_fields(output: JsonWriter&) {
+        let iter = self.iter();
+        while let Some((key, value)) = iter.next() {
+            output.key(key);
+            output.write_value(value);
+        }
+    }
+}
 
 pub fn stringify(value: Value&) -> Result<String, WriteError> {
-    let writer = Writer.new(); defer writer.drop();
+    let writer = JsonWriter.new(); defer writer.drop();
     writer.write_value(value); writer.finish()
 }

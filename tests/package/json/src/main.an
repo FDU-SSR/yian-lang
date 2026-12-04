@@ -1,8 +1,8 @@
 from json.parse import parse;
-from json.write import Writer, stringify;
+from json.write import JsonWriter, stringify;
 
 fn main() {
-    let writer = Writer.new(); defer writer.drop();
+    let writer = JsonWriter.new(); defer writer.drop();
     writer.begin_object(); writer.key("compiler"); writer.begin_array();
     writer.write_string("标识符"); writer.write_f64(1.2345678901234567_f64);
     writer.end_array(); writer.end_object();

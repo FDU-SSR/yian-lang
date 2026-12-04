@@ -1,7 +1,7 @@
 from anx.diagnostics.model import Diagnostic;
 from anx.manifest.model import PackageKind;
 from anx.project.model import LoadReport, Package, Project;
-from json.write import Writer;
+from json.write import JsonWriter;
 
 fn kind_name(kind: PackageKind) -> str {
     match kind {
@@ -11,7 +11,7 @@ fn kind_name(kind: PackageKind) -> str {
     }
 }
 
-fn write_names(writer: Writer&, package: Package&, development: bool) {
+fn write_names(writer: JsonWriter&, package: Package&, development: bool) {
     writer.begin_array();
     let count = if development { package.dev_dependency_count() } else { package.dependency_count() };
     let index = 0u64;
@@ -22,7 +22,7 @@ fn write_names(writer: Writer&, package: Package&, development: bool) {
     writer.end_array();
 }
 
-fn write_diagnostics(writer: Writer&, diagnostics: Vec<Diagnostic>&) {
+fn write_diagnostics(writer: JsonWriter&, diagnostics: Vec<Diagnostic>&) {
     writer.begin_array();
     let index = 0u64;
     while index < diagnostics.len() {
@@ -44,7 +44,7 @@ fn write_diagnostics(writer: Writer&, diagnostics: Vec<Diagnostic>&) {
     writer.end_array();
 }
 
-fn write_empty_graph(writer: Writer&, diagnostics: Vec<Diagnostic>&) {
+fn write_empty_graph(writer: JsonWriter&, diagnostics: Vec<Diagnostic>&) {
     writer.begin_object();
     writer.key("root");
     writer.write_null();
@@ -67,7 +67,7 @@ fn write_empty_graph(writer: Writer&, diagnostics: Vec<Diagnostic>&) {
     writer.end_object();
 }
 
-fn write_project_graph(writer: Writer&, project: Project&, diagnostics: Vec<Diagnostic>&) {
+fn write_project_graph(writer: JsonWriter&, project: Project&, diagnostics: Vec<Diagnostic>&) {
     writer.begin_object();
     writer.key("root");
     writer.write_string(project.root_package());
@@ -150,7 +150,7 @@ fn write_project_graph(writer: Writer&, project: Project&, diagnostics: Vec<Diag
 }
 
 pub fn graph_json(report: LoadReport&) -> String {
-    let writer = Writer.new();
+    let writer = JsonWriter.new();
     defer writer.drop();
     match report.project() {
         Some(project) => write_project_graph(&writer, project, report.diagnostics()),

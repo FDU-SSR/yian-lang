@@ -1,4 +1,4 @@
-from json.write import Writer;
+from json.write import JsonWriter, SerializeObject;
 from std.core.convert import From;
 from std.core.fmt import ToString;
 from std.core.fs import create_dir_all, write_atomic;
@@ -24,6 +24,27 @@ struct PassTiming {
     pub incomplete: bool,
 }
 
+impl SerializeObject for PassTiming {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("pass_id");
+        output.write_string(self.pass_id.as_str());
+        output.key("parent");
+        match self.parent { Some(value) => output.write_u64(value), None => output.write_null(), }
+        output.key("kind");
+        output.write_string(self.kind.name());
+        output.key("calls");
+        output.write_u64(self.calls);
+        output.key("duration_ns");
+        output.write_u64(self.duration_ns);
+        output.key("self_ns");
+        output.write_u64(self.self_ns);
+        output.key("failed_calls");
+        output.write_u64(self.failed_calls);
+        output.key("incomplete");
+        output.write_bool(self.incomplete);
+    }
+}
+
 impl Drop for PassTiming {
     fn drop() { self.pass_id.drop(); }
 }
@@ -43,6 +64,42 @@ pub struct ProfileRecorder {
     active: Vec<ActiveSpan>,
     telemetry_errors: Vec<String>,
     state: u8,
+}
+
+struct ProfileReport {
+    recorder: ProfileRecorder&,
+    ok: bool,
+    target: str,
+    optimization: u8,
+    raw_pointers: bool,
+    work_finished_at_ns: Option<i64>,
+}
+
+impl SerializeObject for ProfileReport {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("kind");
+        output.write_string("yianc-profile");
+        output.key("ok");
+        output.write_bool(self.ok);
+        output.key("target");
+        output.write_string(self.target);
+        output.key("optimization");
+        output.write_u64(u64(self.optimization));
+        output.key("pointer_mode");
+        output.write_string(if self.raw_pointers { "raw" } else { "fat" });
+        output.key("work_finished_at_ns");
+        match self.work_finished_at_ns { Some(value) => output.write_i64(value), None => output.write_null(), }
+        output.key("profiling_state");
+        output.write_string(self.recorder.state_name());
+        output.key("timings");
+        output.begin_array();
+        for timing in self.recorder.timings { output.write_object(timing); }
+        output.end_array();
+        output.key("telemetry_errors");
+        output.begin_array();
+        for message in self.recorder.telemetry_errors { output.write_string(message.as_str()); }
+        output.end_array();
+    }
 }
 
 fn release_strings(values: Vec<String>&) {
@@ -249,61 +306,12 @@ impl ProfileRecorder {
         match self.state { 2u8 => "unavailable", 1u8 => "partial", _ => "complete" }
     }
 
-    fn append_timings(writer: Writer&) {
-        writer.key("timings");
-        writer.begin_array();
-        for timing in self.timings {
-            writer.begin_object();
-            writer.key("pass_id");
-            writer.write_string(timing.pass_id.as_str());
-            writer.key("parent");
-            match timing.parent { Some(value) => writer.write_u64(value), None => writer.write_null(), }
-            writer.key("kind");
-            writer.write_string(timing.kind.name());
-            writer.key("calls");
-            writer.write_u64(timing.calls);
-            writer.key("duration_ns");
-            writer.write_u64(timing.duration_ns);
-            writer.key("self_ns");
-            writer.write_u64(timing.self_ns);
-            writer.key("failed_calls");
-            writer.write_u64(timing.failed_calls);
-            writer.key("incomplete");
-            writer.write_bool(timing.incomplete);
-            writer.end_object();
-        }
-        writer.end_array();
-    }
-
-    fn append_errors(writer: Writer&) {
-        writer.key("telemetry_errors");
-        writer.begin_array();
-        for message in self.telemetry_errors { writer.write_string(message.as_str()); }
-        writer.end_array();
-    }
-
     fn json(ok: bool, target: str, optimization: u8, raw_pointers: bool,
         work_finished_at_ns: Option<i64>) -> Result<String, String> {
-        let writer = Writer.new();
+        let writer = JsonWriter.new();
         defer writer.drop();
-        writer.begin_object();
-        writer.key("kind");
-        writer.write_string("yianc-profile");
-        writer.key("ok");
-        writer.write_bool(ok);
-        writer.key("target");
-        writer.write_string(target);
-        writer.key("optimization");
-        writer.write_u64(u64(optimization));
-        writer.key("pointer_mode");
-        writer.write_string(if raw_pointers { "raw" } else { "fat" });
-        writer.key("work_finished_at_ns");
-        match work_finished_at_ns { Some(value) => writer.write_i64(value), None => writer.write_null(), }
-        writer.key("profiling_state");
-        writer.write_string(self.state_name());
-        self.append_timings(&writer);
-        self.append_errors(&writer);
-        writer.end_object();
+        let report = ProfileReport(self, ok, target, optimization, raw_pointers, work_finished_at_ns);
+        writer.write_object(&report);
         match writer.finish() {
             Ok(text) => Result<String, String>.Ok(text),
             Err(_) => Result<String, String>.Err(String.from("could not serialize compiler profile")),

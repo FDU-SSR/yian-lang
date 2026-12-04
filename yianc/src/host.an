@@ -1,7 +1,6 @@
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
-from yianc.input_error import InputError;
-from std.core.convert import From;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from std.core.fs import metadata;
+from std.core.io import IoError;
 from std.core.path import Path, PathBuf;
 from std.core.process import env_var, executable_path;
 
@@ -36,20 +35,28 @@ fn installed_root(executable: Path) -> Option<PathBuf> {
     Option<PathBuf>.Some(root)
 }
 
-pub fn associated_root() -> Result<PathBuf, InputError> {
+fn find_associated_root() -> Result<Option<PathBuf>, IoError> {
     if let Some(root) = env_var("YIAN_ROOT")? {
         defer root.drop();
         if !root.is_empty() {
-            return Result<PathBuf, InputError>.Ok(PathBuf.from(root.as_str()));
+            return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.Some(PathBuf.from(root.as_str())));
         }
     }
 
     let executable = executable_path()?;
     defer executable.drop();
-    match installed_root(Path.new(executable.as_str())) {
-        Some(root) => Result<PathBuf, InputError>.Ok(root),
-        None => Result<PathBuf, InputError>.Err(InputError(DiagnosticCode.Source, DiagnosticLocation.Global,
-            String.from("cannot locate compiler resources"))),
+    Result<Option<PathBuf>, IoError>.Ok(installed_root(Path.new(executable.as_str())))
+}
+
+pub fn associated_root() -> Result<PathBuf, Diagnostic> {
+    match find_associated_root() {
+        Ok(Some(root)) => Result<PathBuf, Diagnostic>.Ok(root),
+        Ok(None) => Result<PathBuf, Diagnostic>.Err(
+            Diagnostic.input(DiagnosticLocation.Global, "cannot locate compiler resources")),
+        Err(problem) => {
+            defer problem.drop();
+            Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, problem.msg()))
+        },
     }
 }
 

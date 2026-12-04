@@ -2,9 +2,8 @@ from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import Position, SourceTable, Span, collect_sources;
 from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.diagnostics.render import render;
-from yianc.input_error import InputError;
 from std.core.fs import create_dir_all, write_string, write, remove_file, remove_dir;
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
@@ -49,7 +48,7 @@ fn main() {
     "the table retains the first read of a source";
 
     let location = SourceSpan(z_unit, Span(Position(2, 3), Position(2, 4)));
-    let diagnostic = InputError(DiagnosticCode.Source, DiagnosticLocation.Source(location), String.from("source error"));
+    let diagnostic = Diagnostic.input(DiagnosticLocation.Source(location), "source error");
     defer diagnostic.drop();
     let message = render(&diagnostic, &sources);
     defer message.drop();

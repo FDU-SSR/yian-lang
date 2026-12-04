@@ -3,7 +3,6 @@ from std.core.path import Path, PathBuf;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.frontend.text import is_alphanumeric;
 from yianc.host import associated_root;
-from yianc.input_error import InputError;
 from yianc.telemetry.log import LogRule;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
@@ -25,13 +24,6 @@ impl CliError {
 
     static fn log_config(message: String) -> Self {
         Self(DiagnosticCode.LogConfiguration, message, Option<String>.None)
-    }
-}
-
-impl From<InputError> for CliError {
-    static fn from(error: InputError) -> Self {
-        defer error.drop();
-        Self(error.code(), error.message(), Option<String>.None)
     }
 }
 
@@ -321,7 +313,13 @@ impl Config {
         let root = if let Ok(Some(path)) = arg_matches.get_string("compiler-root") {
             PathBuf.from(path)
         } else {
-            associated_root()?
+            match associated_root() {
+                Ok(value) => value,
+                Err(error) => {
+                    error.location.drop();
+                    return Result<Self, CliError>.Err(CliError(error.code, error.message, Option<String>.None));
+                },
+            }
         };
         rollback root.drop();
         let input = InputConfig.from_matches(arg_matches)?;

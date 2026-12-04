@@ -1,15 +1,11 @@
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, ScopeId;
-from yianc.codegen.cfg.model import CfgModule, SafetyStage, GuardKind, GuardSite;
-from yianc.codegen.representation import PointerRepresentation;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
-from yianc.diagnostics.output import OutputError;
-from yianc.dump import dump_path;
-from yianc.json_output import write_json;
-from json.write import Writer;
+from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, SafetyCheck, OperationGuard, LiveProof, CheckLocation, Terminator, SafetyStage, GuardKind, GuardSite;
+from yianc.codegen.representation import PointerRepresentation, TypeRepresentation;
+from yianc.diagnostics.model import Diagnostic;
+from yianc.dump import dump_path, write_json_dump;
+from json.write import JsonWriter, SerializeObject;
 from std.core.convert import From;
 from std.core.fmt import ToString;
-from std.core.fs import write;
-from std.core.path import Path;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
@@ -40,17 +36,16 @@ fn guard_site_name(site: GuardSite) -> str {
     match site { Before => "before", AfterAllocation => "after-allocation", BeforeRelease => "before-release", AfterArgumentLoad => "after-argument-load" }
 }
 
-pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), OutputError> {
-    let path = dump_path(directory, "cfg.txt")?;
-    defer path.drop();
-    let output = Writer.with_max_depth(512u64);
-    defer output.drop();
-    output.begin_array();
-    for index in 0u64..module.len() {
-        let function = *module.function(FunctionId(index)).unwrap();
-        output.begin_object();
+struct FunctionDump { module: CfgModule&, index: u64 }
+struct ScopeDump { function: CfgFunction&, index: u64 }
+struct ValueDump { value: Value&, index: u64 }
+struct BlockDump { function: CfgFunction&, index: u64 }
+
+impl SerializeObject for FunctionDump {
+    fn write_json_fields(output: JsonWriter&) {
+        let function = *self.module.function(FunctionId(self.index)).unwrap();
         output.key("function");
-        output.write_u64(index);
+        output.write_u64(self.index);
         output.key("callable");
         output.write_u64(function.callable.index);
         output.key("result");
@@ -60,216 +55,270 @@ pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), OutputError> {
         for parameter in function.parameters { output.write_u64(parameter.index); }
         output.end_array();
         output.key("safety_stage");
-        output.write_string(stage_name(module.safety_stage));
+        output.write_string(stage_name(self.module.safety_stage));
         output.key("scopes");
         output.begin_array();
-        for scope_index in 0u64..function.scopes.len() {
-            let scope = match function.scope(ScopeId(scope_index)) { Ok(value) => value, Err(problem) => { @panic("invalid CFG while dumping"); }, };
-            output.begin_object();
-            output.key("id");
-            output.write_u64(scope_index);
-            output.key("parent");
-            match scope.parent { Some(value) => output.write_u64(value.index), None => output.write_null(), }
-            output.key("callable");
-            output.write_u64(scope.callable.index);
-            output.key("needs_lock");
-            match &function.fat_plan {
-                Some(plan) => output.write_bool(plan.scopes[scope_index].needs_lock),
-                None => output.write_null(),
-            }
-            output.end_object();
+        for index in 0u64..function.scopes.len() {
+            let scope = ScopeDump(function, index);
+            output.write_object(&scope);
         }
         output.end_array();
         output.key("representations");
         output.begin_array();
-        for representation in module.representations {
-            output.begin_object();
-            output.key("type");
-            output.write_u64(representation.type_id.index);
-            output.key("representation");
-            output.write_string(representation_name(representation.representation));
-            output.end_object();
-        }
+        for representation in self.module.representations { output.write_object(representation); }
         output.end_array();
         output.key("values");
         output.begin_array();
         for index in 0u64..function.value_count() {
-            let value = match function.value(ValueId(index)) { Ok(value) => value, Err(problem) => { @panic("invalid CFG while dumping"); }, };
-            output.begin_object();
-            output.key("id");
-            output.write_u64(index);
-            output.key("type");
-            output.write_u64(value.type_id.index);
-            match &value.kind {
-                Integer(bits) => { output.key("integer"); output.write_u64(*bits); },
-                Float(value) => {
-                    let text = value.to_string();
-                    defer text.drop();
-                    output.key("float");
-                    output.write_string(text.as_str());
-                },
-                Zero => { output.key("kind"); output.write_string("zero"); },
-                Undef => { output.key("kind"); output.write_string("undef"); },
-                Bytes(name) => { output.key("name"); output.write_u64(name.index); },
-                Parameter(index) => { output.key("parameter"); output.write_u64(*index); },
-                Function(callable) => { output.key("callable"); output.write_u64(callable.index); },
-                Temporary(block, position) => {
-                    output.key("block");
-                    output.write_u64(block.index);
-                    output.key("instruction");
-                    output.write_u64(*position);
-                },
-            }
-            output.end_object();
+            let value = match function.value(ValueId(index)) {
+                Ok(value) => value,
+                Err(_) => @panic("invalid CFG while dumping"),
+            };
+            let record = ValueDump(value, index);
+            output.write_object(&record);
         }
         output.end_array();
         output.key("blocks");
         output.begin_array();
         for index in 0u64..function.block_count() {
-            let block = match function.block(BlockId(index)) { Ok(value) => value, Err(problem) => { @panic("invalid CFG while dumping"); }, };
-            output.begin_object();
-            output.key("block");
-            output.write_u64(index);
-            output.key("instructions");
-            output.begin_array();
-            for instruction in block.instructions {
-                output.begin_object();
-                output.key("operation");
-                output.write_string(instruction.operation.name());
-                output.key("result");
-                match instruction.result { Some(value) => output.write_u64(value.index), None => output.write_null(), }
-                output.key("operands");
-                output.begin_array();
-                let operands = instruction.operation.operands();
-                defer operands.drop();
-                for operand in operands { output.write_u64(operand.index); }
-                output.end_array();
-                output.key("checks");
-                output.begin_array();
-                for check in instruction.checks {
-                    output.begin_object();
-                    output.key("kind");
-                    output.write_string(check.name());
-                    match check {
-                        Access(_, kind) | Live(_, kind) | AccessBounds(_, kind) => { output.key("code"); output.write_string(kind.code()); },
-                        _ => {},
-                    }
-                    output.key("operands");
-                    output.begin_array();
-                    let operands = check.operands();
-                    defer operands.drop();
-                    for operand in operands { output.write_u64(operand.index); }
-                    output.end_array();
-                    output.end_object();
-                }
-                output.end_array();
-                output.key("guards");
-                output.begin_array();
-                for guard_record in instruction.guards {
-                    output.begin_object();
-                    output.key("kind");
-                    output.write_string(guard_kind_name(guard_record.kind));
-                    output.key("site");
-                    output.write_string(guard_site_name(guard_record.site));
-                    output.end_object();
-                }
-                output.end_array();
-                output.key("live_proofs");
-                output.begin_array();
-                for proof in instruction.live_proofs {
-                    output.begin_object();
-                    output.key("address");
-                    output.write_u64(proof.address.index);
-                    output.key("witness");
-                    output.begin_object();
-                    output.key("block");
-                    output.write_u64(proof.witness.block.index);
-                    output.key("instruction");
-                    output.write_u64(proof.witness.instruction);
-                    output.key("check");
-                    output.write_u64(proof.witness.check);
-                    output.end_object();
-                    output.end_object();
-                }
-                output.end_array();
-                match &instruction.operation {
-                    Binary(op, _, _) => { output.key("operator"); output.write_string(op.spelling()); },
-                    Unary(op, _) => { output.key("operator"); output.write_string(op.spelling()); },
-                    Call(callable, _) => { output.key("callee"); output.write_u64(callable.index); },
-                    Builtin(kind, type_args, _) => {
-                        output.key("builtin");
-                        output.write_string(kind.spelling());
-                        output.key("types");
-                        output.begin_array();
-                        for type_id in *type_args { output.write_u64(type_id.index); }
-                        output.end_array();
-                    },
-                    EnumConstruct(tag, _) => { output.key("tag"); output.write_u64(*tag); },
-                    EnumInitAt(_, enumeration, discriminant, _) => {
-                        output.key("enum");
-                        output.write_u64(enumeration.index);
-                        output.key("tag");
-                        output.write_u64(*discriminant);
-                    },
-                    EnumTagAt(_, enumeration) | EnumCopyAt(_, _, enumeration) => {
-                        output.key("enum");
-                        output.write_u64(enumeration.index);
-                    },
-                    EnumFieldAt(_, enumeration, discriminant, field) => {
-                        output.key("enum");
-                        output.write_u64(enumeration.index);
-                        output.key("tag");
-                        output.write_u64(*discriminant);
-                        output.key("field");
-                        output.write_u64(*field);
-                    },
-                    Extract(_, field) | FieldAddress(_, _, field) => { output.key("field"); output.write_u64(*field); },
-                    ScopeEnter(scope) | ScopeExit(scope) => { output.key("scope"); output.write_u64(scope.index); },
-                    _ => {},
-                }
-                output.end_object();
-            }
-            output.end_array();
-            output.key("terminator");
-            output.begin_object();
-            match &*block.terminator.unwrap() {
-                Return(value) => {
-                    output.key("kind");
-                    output.write_string("return");
-                    output.key("value");
-                    match value { Some(id) => output.write_u64(id.index), None => output.write_null(), }
-                },
-                Jump(destination) => { output.key("jump"); output.write_u64(destination.index); },
-                Branch(condition, yes, no) => {
-                    output.key("condition");
-                    output.write_u64(condition.index);
-                    output.key("yes");
-                    output.write_u64(yes.index);
-                    output.key("no");
-                    output.write_u64(no.index);
-                },
-                Unreachable => { output.key("kind"); output.write_string("unreachable"); },
-            }
-            output.end_object();
-            output.end_object();
+            let block = BlockDump(function, index);
+            output.write_object(&block);
         }
         output.end_array();
-        output.end_object();
     }
-    output.end_array();
-    write_json(&output, path.as_str())
 }
 
-pub fn ir_dump(bytes: Vec<u8>&, directory: str) -> Result<(), OutputError> {
+impl SerializeObject for ScopeDump {
+    fn write_json_fields(output: JsonWriter&) {
+        let scope = match self.function.scope(ScopeId(self.index)) {
+            Ok(value) => value,
+            Err(_) => @panic("invalid CFG while dumping"),
+        };
+        output.key("id");
+        output.write_u64(self.index);
+        output.key("parent");
+        match scope.parent { Some(value) => output.write_u64(value.index), None => output.write_null(), }
+        output.key("callable");
+        output.write_u64(scope.callable.index);
+        output.key("needs_lock");
+        match &self.function.fat_plan {
+            Some(plan) => output.write_bool(plan.scopes[self.index].needs_lock),
+            None => output.write_null(),
+        }
+    }
+}
+
+impl SerializeObject for TypeRepresentation {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("type");
+        output.write_u64(self.type_id.index);
+        output.key("representation");
+        output.write_string(representation_name(self.representation));
+    }
+}
+
+impl SerializeObject for ValueDump {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("id");
+        output.write_u64(self.index);
+        output.key("type");
+        output.write_u64(self.value.type_id.index);
+        match &self.value.kind {
+            Integer(bits) => { output.key("integer"); output.write_u64(*bits); },
+            Float(value) => {
+                let text = value.to_string();
+                defer text.drop();
+                output.key("float");
+                output.write_string(text.as_str());
+            },
+            Zero => { output.key("kind"); output.write_string("zero"); },
+            Undef => { output.key("kind"); output.write_string("undef"); },
+            Bytes(name) => { output.key("name"); output.write_u64(name.index); },
+            Parameter(index) => { output.key("parameter"); output.write_u64(*index); },
+            Function(callable) => { output.key("callable"); output.write_u64(callable.index); },
+            Temporary(block, position) => {
+                output.key("block");
+                output.write_u64(block.index);
+                output.key("instruction");
+                output.write_u64(*position);
+            },
+        }
+    }
+}
+
+impl SerializeObject for BlockDump {
+    fn write_json_fields(output: JsonWriter&) {
+        let block = match self.function.block(BlockId(self.index)) {
+            Ok(value) => value,
+            Err(_) => @panic("invalid CFG while dumping"),
+        };
+        output.key("block");
+        output.write_u64(self.index);
+        output.key("instructions");
+        output.begin_array();
+        for instruction in block.instructions { output.write_object(instruction); }
+        output.end_array();
+        output.key("terminator");
+        output.write_object(block.terminator.unwrap());
+    }
+}
+
+impl SerializeObject for Instruction {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("operation");
+        output.write_string(self.operation.name());
+        output.key("result");
+        match self.result { Some(value) => output.write_u64(value.index), None => output.write_null(), }
+        output.key("operands");
+        output.begin_array();
+        let operands = self.operation.operands();
+        defer operands.drop();
+        for operand in operands { output.write_u64(operand.index); }
+        output.end_array();
+        output.key("checks");
+        output.begin_array();
+        for check in self.checks { output.write_object(check); }
+        output.end_array();
+        output.key("guards");
+        output.begin_array();
+        for guard in self.guards { output.write_object(guard); }
+        output.end_array();
+        output.key("live_proofs");
+        output.begin_array();
+        for proof in self.live_proofs { output.write_object(proof); }
+        output.end_array();
+        match &self.operation {
+            Binary(op, _, _) => { output.key("operator"); output.write_string(op.spelling()); },
+            Unary(op, _) => { output.key("operator"); output.write_string(op.spelling()); },
+            Call(callable, _) => { output.key("callee"); output.write_u64(callable.index); },
+            Builtin(kind, type_args, _) => {
+                output.key("builtin");
+                output.write_string(kind.spelling());
+                output.key("types");
+                output.begin_array();
+                for type_id in *type_args { output.write_u64(type_id.index); }
+                output.end_array();
+            },
+            EnumConstruct(tag, _) => { output.key("tag"); output.write_u64(*tag); },
+            EnumInitAt(_, enumeration, discriminant, _) => {
+                output.key("enum");
+                output.write_u64(enumeration.index);
+                output.key("tag");
+                output.write_u64(*discriminant);
+            },
+            EnumTagAt(_, enumeration) | EnumCopyAt(_, _, enumeration) => {
+                output.key("enum");
+                output.write_u64(enumeration.index);
+            },
+            EnumFieldAt(_, enumeration, discriminant, field) => {
+                output.key("enum");
+                output.write_u64(enumeration.index);
+                output.key("tag");
+                output.write_u64(*discriminant);
+                output.key("field");
+                output.write_u64(*field);
+            },
+            Extract(_, field) | FieldAddress(_, _, field) => { output.key("field"); output.write_u64(*field); },
+            ScopeEnter(scope) | ScopeExit(scope) => { output.key("scope"); output.write_u64(scope.index); },
+            _ => {},
+        }
+    }
+}
+
+impl SerializeObject for SafetyCheck {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("kind");
+        output.write_string(self.name());
+        match self {
+            Access(_, kind) | Live(_, kind) | AccessBounds(_, kind) => {
+                output.key("code");
+                output.write_string(kind.code());
+            },
+            _ => {},
+        }
+        output.key("operands");
+        output.begin_array();
+        let operands = self.operands();
+        defer operands.drop();
+        for operand in operands { output.write_u64(operand.index); }
+        output.end_array();
+    }
+}
+
+impl SerializeObject for OperationGuard {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("kind");
+        output.write_string(guard_kind_name(self.kind));
+        output.key("site");
+        output.write_string(guard_site_name(self.site));
+    }
+}
+
+impl SerializeObject for LiveProof {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("address");
+        output.write_u64(self.address.index);
+        output.key("witness");
+        output.write_object(&self.witness);
+    }
+}
+
+impl SerializeObject for CheckLocation {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("block");
+        output.write_u64(self.block.index);
+        output.key("instruction");
+        output.write_u64(self.instruction);
+        output.key("check");
+        output.write_u64(self.check);
+    }
+}
+
+impl SerializeObject for Terminator {
+    fn write_json_fields(output: JsonWriter&) {
+        match self {
+            Return(value) => {
+                output.key("kind");
+                output.write_string("return");
+                output.key("value");
+                match value { Some(id) => output.write_u64(id.index), None => output.write_null(), }
+            },
+            Jump(destination) => { output.key("jump"); output.write_u64(destination.index); },
+            Branch(condition, yes, no) => {
+                output.key("condition");
+                output.write_u64(condition.index);
+                output.key("yes");
+                output.write_u64(yes.index);
+                output.key("no");
+                output.write_u64(no.index);
+            },
+            Unreachable => { output.key("kind"); output.write_string("unreachable"); },
+        }
+    }
+}
+
+pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), Diagnostic> {
+    let path = dump_path(directory, "cfg.txt")?;
+    defer path.drop();
+    let output = JsonWriter.with_max_depth(512u64);
+    defer output.drop();
+    output.begin_array();
+    for index in 0u64..module.len() {
+        let function = FunctionDump(module, index);
+        output.write_object(&function);
+    }
+    output.end_array();
+    write_json_dump(&output, path.as_path())
+}
+
+pub fn ir_dump(bytes: Vec<u8>&, directory: str) -> Result<(), Diagnostic> {
     let path = dump_path(directory, "ir.ll")?;
     defer path.drop();
-    match write(path.as_path(), bytes.as_slice()) {
-        Ok(_) => Result<(), OutputError>.Ok(()),
+    match path.write(bytes.as_slice()) {
+        Ok(_) => Result<(), Diagnostic>.Ok(()),
         Err(problem) => {
-            let message = String.from(problem.msg());
-            problem.drop();
-            Result<(), OutputError>.Err(OutputError(message, DiagnosticCode.OutputIo,
-                DiagnosticLocation.File(String.from(path.as_str()))))
+            defer problem.drop();
+            Result<(), Diagnostic>.Err(Diagnostic.output(path.as_path(), problem.msg()))
         },
     }
 }

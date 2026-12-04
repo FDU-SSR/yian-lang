@@ -1,41 +1,65 @@
 from yianc.frontend.ast.node import Identifier, IntLiteral, FloatLiteral, CharLiteral, StrLiteral, BoolLiteral, Program, Block, Argument, VarInfo, PatternParam, PatternLet, LetCondition, ElifBranch, MatchArm, Attr, TypeGenericParam, ConstGenericParam, FieldInfo, VariantInfo, MethodDecl, MethodDef, ExternFuncDecl, ImplCondition, CaptureItem, FieldPattern, Expr, TypeSyntax, ConstExpr, Pattern, Item, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment;
 from yianc.frontend.source import Span;
 from std.num.f64 import to_bits;
-from json.write import Writer;
+from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;
 from std.core.ops import Index;
 from yianc.frontend.ast.node import TypeSource;
 
-// Write the AST sequentially to a borrowed JSON writer, preserving tags, source spans, and field structure.
-pub struct AstFormatter { output: Writer&, field_open: bool }
-impl AstFormatter {
-    static pub fn new(output: Writer&) -> Self { Self(output=output, field_open=false) }
+struct AstNode<F> { tag: str, span: Span, generated: bool, fields: F }
 
-    // Field/value pairs preserve declaration order without imposing an internal AST representation.
-    fn node_start(tag: str, span: Span) {
-        self.start_node(tag, span, false);
+impl<F> SerializeObject for AstNode<F> {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("tag");
+        output.write_string(self.tag);
+        if self.generated {
+            output.key("start");
+            output.begin_array();
+            output.write_i64(-1);
+            output.write_i64(-1);
+            output.end_array();
+            output.key("end");
+            output.begin_array();
+            output.write_i64(-1);
+            output.write_i64(-1);
+            output.end_array();
+        } else { self.span.write_json_fields(output); }
+
+        output.key("fields");
+        output.begin_array();
+        let formatter = AstFormatter.new(output);
+        (self.fields)(&formatter);
+        if formatter.field_open { output.end_array(); }
+        output.end_array();
     }
+}
 
-    fn start_node(tag: str, span: Span, generated: bool) {
-        self.output.begin_object();
-        self.output.key("tag");
-        self.output.write_string(tag);
-        if generated {
-            self.output.key("start");
-            self.output.begin_array();
-            self.output.write_i64(-1);
-            self.output.write_i64(-1);
-            self.output.end_array();
-            self.output.key("end");
-            self.output.begin_array();
-            self.output.write_i64(-1);
-            self.output.write_i64(-1);
-            self.output.end_array();
-        } else { span.write_json(self.output); }
+struct InferredTypeSource { argument: Option<u64> }
 
-        self.output.key("fields");
-        self.output.begin_array();
-        self.field_open = false;
+impl SerializeObject for InferredTypeSource {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("node");
+        match self.argument {
+            Some(index) => {
+                output.write_string("ArgumentType");
+                output.key("index");
+                let text = index.to_string();
+                defer text.drop();
+                output.write_string(text.as_str());
+            },
+            None => output.write_string("CallableReturnType"),
+        }
+    }
+}
+
+// Write the AST sequentially to a borrowed JSON writer, preserving tags, source spans, and field structure.
+pub struct AstFormatter { output: JsonWriter&, field_open: bool }
+impl AstFormatter {
+    static pub fn new(output: JsonWriter&) -> Self { Self(output=output, field_open=false) }
+
+    fn write_node<F>(tag: str, span: Span, generated: bool, fields: F) {
+        let node = AstNode(tag, span, generated, fields);
+        self.output.write_object(&node);
     }
 
     fn field(name: str) {
@@ -45,33 +69,16 @@ impl AstFormatter {
         self.field_open = true;
     }
 
-    fn node_end() {
-        if self.field_open { self.output.end_array(); }
-        self.output.end_array();
-        self.output.end_object();
-        // Nested nodes finish inside an open parent field. Root callers reset this on node_start.
-        self.field_open = true;
-    }
-
     fn append_type_source(source: TypeSource&) {
         match source {
             Syntax(value) => self.append_type_syntax(*value),
             ArgumentType(index) => {
-                self.output.begin_object();
-                self.output.key("node");
-                self.output.write_string("ArgumentType");
-
-                self.output.key("index");
-                let text = (*index).to_string();
-                defer text.drop();
-                self.output.write_string(text.as_str());
-                self.output.end_object();
+                let placeholder = InferredTypeSource(Option<u64>.Some(*index));
+                self.output.write_object(&placeholder);
             },
             CallableReturnType => {
-                self.output.begin_object();
-                self.output.key("node");
-                self.output.write_string("CallableReturnType");
-                self.output.end_object();
+                let placeholder = InferredTypeSource(Option<u64>.None);
+                self.output.write_object(&placeholder);
             },
         }
     }
@@ -81,226 +88,200 @@ impl AstFormatter {
     }
 
     fn identifier_at(node: Identifier&, generated: bool) {
-        self.start_node("Identifier", node.span, generated);
+        self.write_node("Identifier", node.span, generated, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.output.write_string((node.data.name).as_str());
 
-        self.field("name");
-        self.output.write_string((node.data.name).as_str());
-
-        self.field("synthetic");
-        self.output.write_bool(node.data.synthetic);
-
-        self.node_end();
+            formatter.field("synthetic");
+            formatter.output.write_bool(node.data.synthetic);
+        });
     }
 
     fn append_int_literal(node: IntLiteral&) {
-        self.node_start("IntLiteral", node.span);
+        self.write_node("IntLiteral", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("raw");
+            formatter.output.write_string(node.data.raw.as_str());
+            formatter.field("value");
+            let text = node.data.value.to_string();
+            defer text.drop();
+            let value = (if node.data.negative { "-" } else { "" }).to_string();
+            defer value.drop();
+            value.push_str(text.as_str());
+            formatter.output.write_string(value.as_str());
 
-        self.field("raw");
-        self.output.write_string(node.data.raw.as_str());
-        self.field("value");
-        let text = node.data.value.to_string();
-        defer text.drop();
-        let value = (if node.data.negative { "-" } else { "" }).to_string();
-        defer value.drop();
-        value.push_str(text.as_str());
-        self.output.write_string(value.as_str());
-
-        self.field("suffix");
-        self.output.write_string((node.data.suffix).spelling());
-
-        self.node_end();
+            formatter.field("suffix");
+            formatter.output.write_string((node.data.suffix).spelling());
+        });
     }
 
     fn append_float_literal(node: FloatLiteral&) {
-        self.node_start("FloatLiteral", node.span);
+        self.write_node("FloatLiteral", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("raw");
+            formatter.output.write_string(node.data.raw.as_str());
+            formatter.field("bits");
+            {
+                let text = to_bits(node.data.value).to_string();
+                formatter.output.write_string(text.as_str());
+                text.drop();
+            }
 
-        self.field("raw");
-        self.output.write_string(node.data.raw.as_str());
-        self.field("bits");
-        {
-            let text = to_bits(node.data.value).to_string();
-            self.output.write_string(text.as_str());
-            text.drop();
-        }
-
-        self.field("suffix");
-        self.output.write_string((node.data.suffix).spelling());
-
-        self.node_end();
+            formatter.field("suffix");
+            formatter.output.write_string((node.data.suffix).spelling());
+        });
     }
 
     fn append_char_literal(node: CharLiteral&) {
-        self.node_start("CharLiteral", node.span);
+        self.write_node("CharLiteral", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("raw");
+            formatter.output.write_string(node.data.raw.as_str());
 
-        self.field("raw");
-        self.output.write_string(node.data.raw.as_str());
-
-        self.field("value");
-        self.output.write_string((node.data.value).as_str());
-
-        self.node_end();
+            formatter.field("value");
+            formatter.output.write_string((node.data.value).as_str());
+        });
     }
 
     fn append_str_literal(node: StrLiteral&) {
-        self.node_start("StrLiteral", node.span);
+        self.write_node("StrLiteral", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("raw");
+            formatter.output.write_string(node.data.raw.as_str());
 
-        self.field("raw");
-        self.output.write_string(node.data.raw.as_str());
-
-        self.field("value");
-        self.output.write_string((node.data.value).as_str());
-
-        self.node_end();
+            formatter.field("value");
+            formatter.output.write_string((node.data.value).as_str());
+        });
     }
 
     fn append_bool_literal(node: BoolLiteral&) {
-        self.node_start("BoolLiteral", node.span);
+        self.write_node("BoolLiteral", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("raw");
+            formatter.output.write_string(if node.data.value { "true" } else { "false" });
 
-        self.field("raw");
-        self.output.write_string(if node.data.value { "true" } else { "false" });
-
-        self.field("value");
-        self.output.write_bool(node.data.value);
-
-        self.node_end();
+            formatter.field("value");
+            formatter.output.write_bool(node.data.value);
+        });
     }
 
     pub fn append_program(node: Program&) {
-        self.node_start("Program", node.span);
+        self.write_node("Program", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("items");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-        self.field("items");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.items).len() {
-                self.append_item((node.data.items)[index]);
-                index += 1;
+                while index < (node.data.items).len() {
+                    formatter.append_item((node.data.items)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
-
-        self.node_end();
+        });
     }
 
     fn append_block(node: Block&) {
-        self.node_start("Block", node.span);
+        self.write_node("Block", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("stmts");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-        self.field("stmts");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.stmts).len() {
-                self.append_expr((node.data.stmts)[index]);
-                index += 1;
+                while index < (node.data.stmts).len() {
+                    formatter.append_expr((node.data.stmts)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
 
-        self.field("end");
-        match &(node.data.end) {
-            Some(value) => {
-                self.output.begin_array();
-                self.output.write_u64((*value).row);
-                self.output.write_u64((*value).column);
-                self.output.end_array();
-            },
-            None => self.output.write_null(),
-        }
-
-        self.field("parameter_bindings");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.parameter_bindings).len() {
-                self.append_pattern_let((node.data.parameter_bindings)[index]);
-                index += 1;
+            formatter.field("end");
+            match &(node.data.end) {
+                Some(value) => {
+                    formatter.output.begin_array();
+                    formatter.output.write_u64((*value).row);
+                    formatter.output.write_u64((*value).column);
+                    formatter.output.end_array();
+                },
+                None => formatter.output.write_null(),
             }
-            self.output.end_array();
-        }
 
-        self.node_end();
+            formatter.field("parameter_bindings");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
+
+                while index < (node.data.parameter_bindings).len() {
+                    formatter.append_pattern_let((node.data.parameter_bindings)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
+            }
+        });
     }
 
     fn append_argument(node: Argument&) {
-        self.node_start("Arg", node.span);
+        self.write_node("Arg", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            match &(node.data.name) {
+                Some(value) => {
+                    formatter.append_identifier(*value);
+                },
+                None => formatter.output.write_null(),
+            }
 
-        self.field("name");
-        match &(node.data.name) {
-            Some(value) => {
-                self.append_identifier(*value);
-            },
-            None => self.output.write_null(),
-        }
-
-        self.field("value");
-        self.append_expr(node.data.value);
-
-        self.node_end();
+            formatter.field("value");
+            formatter.append_expr(node.data.value);
+        });
     }
 
     fn append_var_info(node: VarInfo&) {
-        self.node_start("VarInfo", node.span);
+        self.write_node("VarInfo", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("name");
-        self.append_identifier(node.data.name);
-
-        self.field("var_type");
-        self.append_type_syntax(node.data.var_type);
-
-        self.node_end();
+            formatter.field("var_type");
+            formatter.append_type_syntax(node.data.var_type);
+        });
     }
 
     fn append_pattern_param(node: PatternParam&) {
-        self.node_start("PatternParam", node.span);
+        self.write_node("PatternParam", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("pattern");
+            formatter.append_pattern(node.data.pattern);
 
-        self.field("pattern");
-        self.append_pattern(node.data.pattern);
-
-        self.field("var_type");
-        self.append_type_syntax(node.data.var_type);
-
-        self.node_end();
+            formatter.field("var_type");
+            formatter.append_type_syntax(node.data.var_type);
+        });
     }
 
     fn append_pattern_let(node: PatternLet&) {
-        self.node_start("PatternLet", node.span);
+        self.write_node("PatternLet", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("pattern");
+            formatter.append_pattern(node.data.pattern);
 
-        self.field("pattern");
-        self.append_pattern(node.data.pattern);
+            formatter.field("var_type");
+            formatter.append_type_syntax(node.data.var_type);
 
-        self.field("var_type");
-        self.append_type_syntax(node.data.var_type);
+            formatter.field("init_expr");
+            formatter.append_expr(node.data.init_expr);
 
-        self.field("init_expr");
-        self.append_expr(node.data.init_expr);
+            formatter.field("else_branch");
+            match &(node.data.else_branch) {
+                Some(value) => {
+                    formatter.append_block(*value);
+                },
+                None => formatter.output.write_null(),
+            }
 
-        self.field("else_branch");
-        match &(node.data.else_branch) {
-            Some(value) => {
-                self.append_block(*value);
-            },
-            None => self.output.write_null(),
-        }
-
-        self.field("is_parameter");
-        self.output.write_bool(node.data.is_parameter);
-
-        self.node_end();
+            formatter.field("is_parameter");
+            formatter.output.write_bool(node.data.is_parameter);
+        });
     }
 
     fn append_let_condition(node: LetCondition&) {
-        self.node_start("LetCondition", node.span);
+        self.write_node("LetCondition", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("pattern");
+            formatter.append_pattern(node.data.pattern);
 
-        self.field("pattern");
-        self.append_pattern(node.data.pattern);
-
-        self.field("value");
-        self.append_expr(node.data.value);
-
-        self.node_end();
+            formatter.field("value");
+            formatter.append_expr(node.data.value);
+        });
     }
 
     fn append_elif_branch(node: ElifBranch&) {
@@ -311,195 +292,177 @@ impl AstFormatter {
     }
 
     fn append_match_arm(node: MatchArm&) {
-        self.node_start("MatchArm", node.span);
+        self.write_node("MatchArm", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("pattern");
+            formatter.append_pattern(node.data.pattern);
 
-        self.field("pattern");
-        self.append_pattern(node.data.pattern);
+            formatter.field("guard");
+            match &(node.data.guard) {
+                Some(value) => {
+                    formatter.append_expr(*value);
+                },
+                None => formatter.output.write_null(),
+            }
 
-        self.field("guard");
-        match &(node.data.guard) {
-            Some(value) => {
-                self.append_expr(*value);
-            },
-            None => self.output.write_null(),
-        }
+            formatter.field("body");
+            formatter.append_block(node.data.body);
 
-        self.field("body");
-        self.append_block(node.data.body);
-
-        self.field("origin");
-        self.output.write_string((node.data.origin).spelling());
-
-        self.node_end();
+            formatter.field("origin");
+            formatter.output.write_string((node.data.origin).spelling());
+        });
     }
 
     fn append_attr(node: Attr&) {
-        self.node_start("Attr", node.span);
-
-        self.field("kind");
-        self.output.write_string((node.data.kind).spelling());
-
-        self.node_end();
+        self.write_node("Attr", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("kind");
+            formatter.output.write_string((node.data.kind).spelling());
+        });
     }
 
     fn append_type_generic_param(node: TypeGenericParam&) {
-        self.node_start("TypeGenericParam", node.span);
-
-        self.field("name");
-        self.append_identifier(node.data.name);
-
-        self.node_end();
+        self.write_node("TypeGenericParam", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
+        });
     }
 
     fn append_const_generic_param(node: ConstGenericParam&) {
-        self.node_start("ConstGenericParam", node.span);
+        self.write_node("ConstGenericParam", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("name");
-        self.append_identifier(node.data.name);
-
-        self.field("value_type");
-        self.append_type_syntax(node.data.const_type);
-
-        self.node_end();
+            formatter.field("value_type");
+            formatter.append_type_syntax(node.data.const_type);
+        });
     }
 
     fn append_field_info(node: FieldInfo&) {
-        self.node_start("FieldInfo", node.span);
+        self.write_node("FieldInfo", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("attrs");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-        self.field("attrs");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.attrs).len() {
-                self.append_attr((node.data.attrs)[index]);
-                index += 1;
+                while index < (node.data.attrs).len() {
+                    formatter.append_attr((node.data.attrs)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
 
-        self.field("name");
-        self.append_identifier(node.data.name);
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("field_type");
-        self.append_type_syntax(node.data.field_type);
-
-        self.node_end();
+            formatter.field("field_type");
+            formatter.append_type_syntax(node.data.field_type);
+        });
     }
 
     fn append_variant_info(node: VariantInfo&) {
-        self.node_start("VariantInfo", node.span);
+        self.write_node("VariantInfo", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("name");
-        self.append_identifier(node.data.name);
+            formatter.field("fields");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-        self.field("fields");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.fields).len() {
-                self.append_var_info((node.data.fields)[index]);
-                index += 1;
+                while index < (node.data.fields).len() {
+                    formatter.append_var_info((node.data.fields)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
-
-        self.node_end();
+        });
     }
 
     fn append_method_decl(node: MethodDecl&) {
-        self.node_start("MethodDecl", node.span);
+        self.write_node("MethodDecl", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("attrs");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-        self.field("attrs");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.attrs).len() {
-                self.append_attr((node.data.attrs)[index]);
-                index += 1;
+                while index < (node.data.attrs).len() {
+                    formatter.append_attr((node.data.attrs)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
 
-        self.field("name");
-        self.append_identifier(node.data.name);
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("generics");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
+            formatter.field("generics");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-            while index < (node.data.generics).len() {
-                self.append_generic_param(&((node.data.generics)[index]));
-                index += 1;
+                while index < (node.data.generics).len() {
+                    formatter.append_generic_param(&((node.data.generics)[index]));
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
 
-        self.field("params");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
+            formatter.field("params");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-            while index < (node.data.params).len() {
-                self.append_parameter(&((node.data.params)[index]));
-                index += 1;
+                while index < (node.data.params).len() {
+                    formatter.append_parameter(&((node.data.params)[index]));
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
 
-        self.field("ret_type");
-        match &(node.data.ret_type) {
-            Some(value) => {
-                self.append_type_syntax(*value);
-            },
-            None => self.output.write_null(),
-        }
-
-        self.node_end();
+            formatter.field("ret_type");
+            match &(node.data.ret_type) {
+                Some(value) => {
+                    formatter.append_type_syntax(*value);
+                },
+                None => formatter.output.write_null(),
+            }
+        });
     }
 
     fn append_method_def(node: MethodDef&) {
-        self.node_start("MethodDef", node.span);
+        self.write_node("MethodDef", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("decl");
+            formatter.append_method_decl(node.data.decl);
 
-        self.field("decl");
-        self.append_method_decl(node.data.decl);
-
-        self.field("body");
-        self.append_block(node.data.body);
-
-        self.node_end();
+            formatter.field("body");
+            formatter.append_block(node.data.body);
+        });
     }
 
     fn append_extern_func_decl(node: ExternFuncDecl&) {
-        self.node_start("ExternFuncDecl", node.span);
+        self.write_node("ExternFuncDecl", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("name");
-        self.append_identifier(node.data.name);
+            formatter.field("params");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
 
-        self.field("params");
-        {
-            self.output.begin_array();
-            let index: u64 = 0;
-
-            while index < (node.data.params).len() {
-                self.append_var_info((node.data.params)[index]);
-                index += 1;
+                while index < (node.data.params).len() {
+                    formatter.append_var_info((node.data.params)[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
             }
-            self.output.end_array();
-        }
 
-        self.field("ret_type");
-        match &(node.data.ret_type) {
-            Some(value) => {
-                self.append_type_syntax(*value);
-            },
-            None => self.output.write_null(),
-        }
-
-        self.node_end();
+            formatter.field("ret_type");
+            match &(node.data.ret_type) {
+                Some(value) => {
+                    formatter.append_type_syntax(*value);
+                },
+                None => formatter.output.write_null(),
+            }
+        });
     }
 
     fn append_impl_condition(node: ImplCondition&) {
@@ -520,579 +483,503 @@ impl AstFormatter {
     }
 
     fn append_capture_item(node: CaptureItem&) {
-        self.node_start("CaptureItem", node.span);
+        self.write_node("CaptureItem", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("name");
-        self.append_identifier(node.data.name);
-
-        self.field("expr");
-        self.append_expr(node.data.expr);
-
-        self.node_end();
+            formatter.field("expr");
+            formatter.append_expr(node.data.expr);
+        });
     }
 
     fn append_field_pattern(node: FieldPattern&) {
-        self.node_start("FieldPattern", node.span);
+        self.write_node("FieldPattern", node.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.data.name);
 
-        self.field("name");
-        self.append_identifier(node.data.name);
-
-        self.field("pattern");
-        self.append_pattern(node.data.pattern);
-
-        self.node_end();
+            formatter.field("pattern");
+            formatter.append_pattern(node.data.pattern);
+        });
     }
 
     fn append_expr(node: Expr&) {
         match &node.data {
             Identifier(name) => {
-                self.node_start("Identifier", node.span);
+                self.write_node("Identifier", node.span, false, |name = name| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.output.write_string(name.data.name.as_str());
 
-                self.field("name");
-                self.output.write_string(name.data.name.as_str());
-
-                self.field("synthetic");
-                self.output.write_bool(name.data.synthetic);
-
-                self.node_end();
+                    formatter.field("synthetic");
+                    formatter.output.write_bool(name.data.synthetic);
+                });
             },
             Literal(literal) => {
-                self.node_start("Literal", node.span);
-
-                self.field("literal");
-                self.append_literal(&(*literal));
-
-                self.node_end();
+                self.write_node("Literal", node.span, false, |literal = literal| (formatter: AstFormatter&) {
+                    formatter.field("literal");
+                    formatter.append_literal(&(*literal));
+                });
             },
             Binary(op, left, right) => {
-                self.node_start("Binary", node.span);
+                self.write_node("Binary", node.span, false, |op = op, left = left, right = right| (formatter: AstFormatter&) {
+                    formatter.field("op");
+                    formatter.output.write_string((*op).spelling());
 
-                self.field("op");
-                self.output.write_string((*op).spelling());
+                    formatter.field("left");
+                    formatter.append_expr(*left);
 
-                self.field("left");
-                self.append_expr(*left);
-
-                self.field("right");
-                self.append_expr(*right);
-
-                self.node_end();
+                    formatter.field("right");
+                    formatter.append_expr(*right);
+                });
             },
             Unary(op, operand) => {
-                self.node_start("Unary", node.span);
+                self.write_node("Unary", node.span, false, |op = op, operand = operand| (formatter: AstFormatter&) {
+                    formatter.field("op");
+                    formatter.output.write_string((*op).spelling());
 
-                self.field("op");
-                self.output.write_string((*op).spelling());
-
-                self.field("operand");
-                self.append_expr(*operand);
-
-                self.node_end();
+                    formatter.field("operand");
+                    formatter.append_expr(*operand);
+                });
             },
             TryExpr(operand) => {
-                self.node_start("TryExpr", node.span);
-
-                self.field("operand");
-                self.append_expr(*operand);
-
-                self.node_end();
+                self.write_node("TryExpr", node.span, false, |operand = operand| (formatter: AstFormatter&) {
+                    formatter.field("operand");
+                    formatter.append_expr(*operand);
+                });
             },
             TraitCall(trait, self_type, trait_args, method_name, args) => {
-                self.node_start("TraitCall", node.span);
+                self.write_node("TraitCall", node.span, false, |trait = trait, self_type = self_type, trait_args = trait_args, method_name = method_name, args = args| (formatter: AstFormatter&) {
+                    formatter.field("trait");
+                    formatter.append_expr(*trait);
 
-                self.field("trait");
-                self.append_expr(*trait);
+                    formatter.field("self_type");
+                    formatter.append_type_source(self_type);
 
-                self.field("self_type");
-                self.append_type_source(self_type);
+                    formatter.field("trait_args");
+                    formatter.output.begin_array();
+                    let index: u64 = 0;
 
-                self.field("trait_args");
-                self.output.begin_array();
-                let index: u64 = 0;
+                    while index < trait_args.len() {
+                        match &(*trait_args)[index] { Some(value) => formatter.append_type_source(value), None => formatter.output.write_null() }
+                        index += 1;
+                    }
+                    formatter.output.end_array();
 
-                while index < trait_args.len() {
-                    match &(*trait_args)[index] { Some(value) => self.append_type_source(value), None => self.output.write_null() }
-                    index += 1;
-                }
-                self.output.end_array();
+                    formatter.field("method_name");
+                    formatter.append_identifier(*method_name);
 
-                self.field("method_name");
-                self.append_identifier(*method_name);
+                    formatter.field("args");
+                    formatter.output.begin_array();
+                    index = 0;
 
-                self.field("args");
-                self.output.begin_array();
-                index = 0;
-
-                while index < args.len() {
-                    self.append_argument((*args)[index]);
-                    index += 1;
-                }
-                self.output.end_array();
-
-                self.node_end();
+                    while index < args.len() {
+                        formatter.append_argument((*args)[index]);
+                        index += 1;
+                    }
+                    formatter.output.end_array();
+                });
             },
             Call(callee, args) => {
-                self.node_start("Call", node.span);
+                self.write_node("Call", node.span, false, |callee = callee, args = args| (formatter: AstFormatter&) {
+                    formatter.field("callee");
+                    formatter.append_expr(*callee);
 
-                self.field("callee");
-                self.append_expr(*callee);
+                    formatter.field("args");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("args");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*args).len() {
-                        self.append_argument((*args)[index]);
-                        index += 1;
+                        while index < (*args).len() {
+                            formatter.append_argument((*args)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             MethodCall(receiver, method_name, generics, args) => {
-                self.node_start("MethodCall", node.span);
+                self.write_node("MethodCall", node.span, false, |receiver = receiver, method_name = method_name, generics = generics, args = args| (formatter: AstFormatter&) {
+                    formatter.field("receiver");
+                    formatter.append_expr(*receiver);
 
-                self.field("receiver");
-                self.append_expr(*receiver);
+                    formatter.field("method_name");
+                    formatter.append_identifier(*method_name);
 
-                self.field("method_name");
-                self.append_identifier(*method_name);
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*generics).len() {
-                        self.append_type_syntax((*generics)[index]);
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_type_syntax((*generics)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("args");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("args");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*args).len() {
-                        self.append_argument((*args)[index]);
-                        index += 1;
+                        while index < (*args).len() {
+                            formatter.append_argument((*args)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             FieldAccess(receiver, field_name) => {
-                self.node_start("FieldAccess", node.span);
+                self.write_node("FieldAccess", node.span, false, |receiver = receiver, field_name = field_name| (formatter: AstFormatter&) {
+                    formatter.field("receiver");
+                    formatter.append_expr(*receiver);
 
-                self.field("receiver");
-                self.append_expr(*receiver);
-
-                self.field("field_name");
-                self.append_identifier(*field_name);
-
-                self.node_end();
+                    formatter.field("field_name");
+                    formatter.append_identifier(*field_name);
+                });
             },
             Builtin(kind, type_args, args) => {
-                self.node_start("Builtin", node.span);
+                self.write_node("Builtin", node.span, false, |kind = kind, type_args = type_args, args = args| (formatter: AstFormatter&) {
+                    formatter.field("kind");
+                    formatter.output.write_string((*kind).spelling());
 
-                self.field("kind");
-                self.output.write_string((*kind).spelling());
+                    formatter.field("type_args");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("type_args");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*type_args).len() {
-                        self.append_type_syntax((*type_args)[index]);
-                        index += 1;
+                        while index < (*type_args).len() {
+                            formatter.append_type_syntax((*type_args)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("args");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("args");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*args).len() {
-                        self.append_argument((*args)[index]);
-                        index += 1;
+                        while index < (*args).len() {
+                            formatter.append_argument((*args)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             TypeItem(name, generics) => {
-                self.node_start("TypeItem", node.span);
+                self.write_node("TypeItem", node.span, false, |name = name, generics = generics| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*generics).len() {
-                        self.append_generic_argument(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_argument(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             Block(block) => {
                 self.append_block(*block);
             },
             Tuple(elements) => {
-                self.node_start("Tuple", node.span);
+                self.write_node("Tuple", node.span, false, |elements = elements| (formatter: AstFormatter&) {
+                    formatter.field("elements");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("elements");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*elements).len() {
-                        self.append_expr((*elements)[index]);
-                        index += 1;
+                        while index < (*elements).len() {
+                            formatter.append_expr((*elements)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             Array(elements) => {
-                self.node_start("Array", node.span);
+                self.write_node("Array", node.span, false, |elements = elements| (formatter: AstFormatter&) {
+                    formatter.field("elements");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("elements");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*elements).len() {
-                        self.append_expr((*elements)[index]);
-                        index += 1;
+                        while index < (*elements).len() {
+                            formatter.append_expr((*elements)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             ArrayRepeat(element, count) => {
-                self.node_start("ArrayRepeat", node.span);
+                self.write_node("ArrayRepeat", node.span, false, |element = element, count = count| (formatter: AstFormatter&) {
+                    formatter.field("element");
+                    formatter.append_expr(*element);
 
-                self.field("element");
-                self.append_expr(*element);
-
-                self.field("count");
-                self.append_expr(*count);
-
-                self.node_end();
+                    formatter.field("count");
+                    formatter.append_expr(*count);
+                });
             },
             DynValue(value) => {
-                self.node_start("DynValue", node.span);
-
-                self.field("value");
-                self.append_expr(*value);
-
-                self.node_end();
+                self.write_node("DynValue", node.span, false, |value = value| (formatter: AstFormatter&) {
+                    formatter.field("value");
+                    formatter.append_expr(*value);
+                });
             },
             DynBuffer(size, element) => {
-                self.node_start("DynBuffer", node.span);
+                self.write_node("DynBuffer", node.span, false, |size = size, element = element| (formatter: AstFormatter&) {
+                    formatter.field("size");
+                    formatter.append_expr(*size);
 
-                self.field("size");
-                self.append_expr(*size);
-
-                self.field("element");
-                self.append_expr(*element);
-
-                self.node_end();
+                    formatter.field("element");
+                    formatter.append_expr(*element);
+                });
             },
             VarDecl(name, var_type, init_expr) => {
-                self.node_start("VarDecl", node.span);
+                self.write_node("VarDecl", node.span, false, |name = name, var_type = var_type, init_expr = init_expr| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("var_type");
+                    formatter.append_type_syntax(*var_type);
 
-                self.field("var_type");
-                self.append_type_syntax(*var_type);
-
-                self.field("init_expr");
-                match &(*init_expr) {
-                    Some(value) => {
-                        self.append_expr(*value);
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.node_end();
+                    formatter.field("init_expr");
+                    match &(*init_expr) {
+                        Some(value) => {
+                            formatter.append_expr(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
+                });
             },
             PatternLet(binding) => {
                 self.append_pattern_let(*binding);
             },
             If(condition, then_branch, elif_branches, else_branch) => {
-                self.node_start("If", node.span);
+                self.write_node("If", node.span, false, |condition = condition, then_branch = then_branch, elif_branches = elif_branches, else_branch = else_branch| (formatter: AstFormatter&) {
+                    formatter.field("condition");
+                    formatter.append_condition(&(*condition));
 
-                self.field("condition");
-                self.append_condition(&(*condition));
+                    formatter.field("then_branch");
+                    formatter.append_block(*then_branch);
 
-                self.field("then_branch");
-                self.append_block(*then_branch);
+                    formatter.field("elif_branches");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("elif_branches");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*elif_branches).len() {
-                        self.append_elif_branch((*elif_branches)[index]);
-                        index += 1;
+                        while index < (*elif_branches).len() {
+                            formatter.append_elif_branch((*elif_branches)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("else_branch");
-                match &(*else_branch) {
-                    Some(value) => {
-                        self.append_block(*value);
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.node_end();
+                    formatter.field("else_branch");
+                    match &(*else_branch) {
+                        Some(value) => {
+                            formatter.append_block(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
+                });
             },
             ComptimeIf(condition, then_branch, else_branch) => {
-                self.node_start("ComptimeIf", node.span);
+                self.write_node("ComptimeIf", node.span, false, |condition = condition, then_branch = then_branch, else_branch = else_branch| (formatter: AstFormatter&) {
+                    formatter.field("condition");
+                    formatter.append_expr(*condition);
 
-                self.field("condition");
-                self.append_expr(*condition);
+                    formatter.field("then_branch");
+                    formatter.append_block(*then_branch);
 
-                self.field("then_branch");
-                self.append_block(*then_branch);
-
-                self.field("else_branch");
-                self.append_block(*else_branch);
-
-                self.node_end();
+                    formatter.field("else_branch");
+                    formatter.append_block(*else_branch);
+                });
             },
             For(pattern, iterable, body) => {
-                self.node_start("For", node.span);
+                self.write_node("For", node.span, false, |pattern = pattern, iterable = iterable, body = body| (formatter: AstFormatter&) {
+                    formatter.field("pattern");
+                    formatter.append_pattern(*pattern);
 
-                self.field("pattern");
-                self.append_pattern(*pattern);
+                    formatter.field("iterable");
+                    formatter.append_expr(*iterable);
 
-                self.field("iterable");
-                self.append_expr(*iterable);
-
-                self.field("body");
-                self.append_block(*body);
-
-                self.node_end();
+                    formatter.field("body");
+                    formatter.append_block(*body);
+                });
             },
             While(condition, body) => {
-                self.node_start("While", node.span);
+                self.write_node("While", node.span, false, |condition = condition, body = body| (formatter: AstFormatter&) {
+                    formatter.field("condition");
+                    formatter.append_condition(&(*condition));
 
-                self.field("condition");
-                self.append_condition(&(*condition));
-
-                self.field("body");
-                self.append_block(*body);
-
-                self.node_end();
+                    formatter.field("body");
+                    formatter.append_block(*body);
+                });
             },
             Loop(body) => {
-                self.node_start("Loop", node.span);
-
-                self.field("body");
-                self.append_block(*body);
-
-                self.node_end();
+                self.write_node("Loop", node.span, false, |body = body| (formatter: AstFormatter&) {
+                    formatter.field("body");
+                    formatter.append_block(*body);
+                });
             },
             Match(expr, arms) => {
-                self.node_start("Match", node.span);
+                self.write_node("Match", node.span, false, |expr = expr, arms = arms| (formatter: AstFormatter&) {
+                    formatter.field("expr");
+                    formatter.append_expr(*expr);
 
-                self.field("expr");
-                self.append_expr(*expr);
+                    formatter.field("arms");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("arms");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*arms).len() {
-                        self.append_match_arm((*arms)[index]);
-                        index += 1;
+                        while index < (*arms).len() {
+                            formatter.append_match_arm((*arms)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             Matches(value, pattern) => {
-                self.node_start("Matches", node.span);
+                self.write_node("Matches", node.span, false, |value = value, pattern = pattern| (formatter: AstFormatter&) {
+                    formatter.field("value");
+                    formatter.append_expr(*value);
 
-                self.field("value");
-                self.append_expr(*value);
-
-                self.field("pattern");
-                self.append_pattern(*pattern);
-
-                self.node_end();
+                    formatter.field("pattern");
+                    formatter.append_pattern(*pattern);
+                });
             },
             Return(expr) => {
-                self.node_start("Return", node.span);
-
-                self.field("expr");
-                match &(*expr) {
-                    Some(value) => {
-                        self.append_expr(*value);
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.node_end();
+                self.write_node("Return", node.span, false, |expr = expr| (formatter: AstFormatter&) {
+                    formatter.field("expr");
+                    match &(*expr) {
+                        Some(value) => {
+                            formatter.append_expr(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
+                });
             },
             Break(expr) => {
-                self.node_start("Break", node.span);
-
-                self.field("expr");
-                match &(*expr) {
-                    Some(value) => {
-                        self.append_expr(*value);
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.node_end();
+                self.write_node("Break", node.span, false, |expr = expr| (formatter: AstFormatter&) {
+                    formatter.field("expr");
+                    match &(*expr) {
+                        Some(value) => {
+                            formatter.append_expr(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
+                });
             },
             Continue => {
-                self.node_start("Continue", node.span);
-
-                self.node_end();
+                self.write_node("Continue", node.span, false, || (_fields: AstFormatter&) {});
             },
             Defer(action) => {
-                self.node_start("Defer", node.span);
-
-                self.field("action");
-                self.append_expr(*action);
-
-                self.node_end();
+                self.write_node("Defer", node.span, false, |action = action| (formatter: AstFormatter&) {
+                    formatter.field("action");
+                    formatter.append_expr(*action);
+                });
             },
             Rollback(action) => {
-                self.node_start("Rollback", node.span);
-
-                self.field("action");
-                self.append_expr(*action);
-
-                self.node_end();
+                self.write_node("Rollback", node.span, false, |action = action| (formatter: AstFormatter&) {
+                    formatter.field("action");
+                    formatter.append_expr(*action);
+                });
             },
             Commit => {
-                self.node_start("Commit", node.span);
-
-                self.node_end();
+                self.write_node("Commit", node.span, false, || (_fields: AstFormatter&) {});
             },
             Assert(condition, message) => {
-                self.node_start("Assert", node.span);
+                self.write_node("Assert", node.span, false, |condition = condition, message = message| (formatter: AstFormatter&) {
+                    formatter.field("condition");
+                    formatter.append_expr(*condition);
 
-                self.field("condition");
-                self.append_expr(*condition);
-
-                self.field("message");
-                match &(*message) {
-                    Some(value) => {
-                        self.append_expr(*value);
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.node_end();
+                    formatter.field("message");
+                    match &(*message) {
+                        Some(value) => {
+                            formatter.append_expr(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
+                });
             },
             Delete(target) => {
-                self.node_start("Delete", node.span);
-
-                self.field("target");
-                self.append_expr(*target);
-
-                self.node_end();
+                self.write_node("Delete", node.span, false, |target = target| (formatter: AstFormatter&) {
+                    formatter.field("target");
+                    formatter.append_expr(*target);
+                });
             },
             Semi(expr) => {
-                self.node_start("Semi", node.span);
-
-                self.field("expr");
-                self.append_expr(*expr);
-
-                self.node_end();
+                self.write_node("Semi", node.span, false, |expr = expr| (formatter: AstFormatter&) {
+                    formatter.field("expr");
+                    formatter.append_expr(*expr);
+                });
             },
             ClosureExpr(captures, params, return_type, body) => {
-                self.node_start("ClosureExpr", node.span);
+                self.write_node("ClosureExpr", node.span, false, |captures = captures, params = params, return_type = return_type, body = body| (formatter: AstFormatter&) {
+                    formatter.field("captures");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("captures");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*captures).len() {
-                        self.append_capture_item((*captures)[index]);
-                        index += 1;
+                        while index < (*captures).len() {
+                            formatter.append_capture_item((*captures)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("params");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("params");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*params).len() {
-                        self.append_parameter(&((*params)[index]));
-                        index += 1;
+                        while index < (*params).len() {
+                            formatter.append_parameter(&((*params)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("return_type");
-                match &(*return_type) {
-                    Some(value) => {
-                        self.append_type_syntax(*value);
-                    },
-                    None => self.output.write_null(),
-                }
+                    formatter.field("return_type");
+                    match &(*return_type) {
+                        Some(value) => {
+                            formatter.append_type_syntax(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
 
-                self.field("body");
-                self.append_block(*body);
-
-                self.node_end();
+                    formatter.field("body");
+                    formatter.append_block(*body);
+                });
             },
             CompileConfig(name) => {
-                self.node_start("CompileConfig", node.span);
-
-                self.field("name");
-                self.output.write_string((*name).as_str());
-
-                self.node_end();
+                self.write_node("CompileConfig", node.span, false, |name = name| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.output.write_string((*name).as_str());
+                });
             },
             FormatTemplate(parts) => {
-                self.node_start("FormatTemplate", node.span);
+                self.write_node("FormatTemplate", node.span, false, |parts = parts| (formatter: AstFormatter&) {
+                    formatter.field("parts");
+                    formatter.output.begin_array();
+                    let index: u64 = 0;
 
-                self.field("parts");
-                self.output.begin_array();
-                let index: u64 = 0;
-
-                while index < (*parts).len() {
-                    self.append_format_part(&((*parts)[index]));
-                    index += 1;
-                }
-                self.output.end_array();
-
-                self.node_end();
+                    while index < (*parts).len() {
+                        formatter.append_format_part(&((*parts)[index]));
+                        index += 1;
+                    }
+                    formatter.output.end_array();
+                });
             },
         }
     }
@@ -1100,56 +987,50 @@ impl AstFormatter {
     fn append_format_part(part: FormatPart&) {
         match part {
             Literal(text, span) => {
-                self.node_start("FormatLiteralPart", *span);
-
-                self.field("text");
-                self.output.write_string((*text).as_str());
-
-                self.node_end();
+                self.write_node("FormatLiteralPart", *span, false, |text = text| (formatter: AstFormatter&) {
+                    formatter.field("text");
+                    formatter.output.write_string((*text).as_str());
+                });
             },
             Value(expr, span, spec) => {
-                self.node_start("FormatValuePart", *span);
+                self.write_node("FormatValuePart", *span, false, |expr = expr, spec = spec| (formatter: AstFormatter&) {
+                    formatter.field("expr");
+                    formatter.append_expr(*expr);
 
-                self.field("expr");
-                self.append_expr(*expr);
-
-                match spec {
-                    Some(value) => {
-                        self.field("spec");
-                        self.append_format_spec(value);
-                    },
-                    None => {},
-                }
-
-                self.node_end();
+                    match spec {
+                        Some(value) => {
+                            formatter.field("spec");
+                            formatter.append_format_spec(value);
+                        },
+                        None => {},
+                    }
+                });
             },
         }
     }
 
     // Specification nodes appear only when the interpolation has an explicit nonempty specification.
     fn append_format_spec(spec: FormatSpec&) {
-        self.node_start("FormatSpec", (*spec).span);
+        self.write_node("FormatSpec", (*spec).span, false, |spec = spec| (formatter: AstFormatter&) {
+            formatter.field("alignment");
+            formatter.output.write_string(match (*spec).alignment {
+                Default => "Default",
+                Left => "Left",
+                Right => "Right",
+            });
 
-        self.field("alignment");
-        self.output.write_string(match (*spec).alignment {
-            Default => "Default",
-            Left => "Left",
-            Right => "Right",
+            formatter.field("zero_pad");
+            formatter.output.write_bool((*spec).zero_pad);
+
+            formatter.field("fixed");
+            formatter.output.write_bool((*spec).fixed);
+
+            formatter.field("width");
+            formatter.append_format_count(&((*spec).width));
+
+            formatter.field("precision");
+            formatter.append_format_count(&((*spec).precision));
         });
-
-        self.field("zero_pad");
-        self.output.write_bool((*spec).zero_pad);
-
-        self.field("fixed");
-        self.output.write_bool((*spec).fixed);
-
-        self.field("width");
-        self.append_format_count(&((*spec).width));
-
-        self.field("precision");
-        self.append_format_count(&((*spec).precision));
-
-        self.node_end();
     }
 
     fn append_format_count(count: Option<FormatCount>&) {
@@ -1157,22 +1038,18 @@ impl AstFormatter {
             Some(value) => {
                 match value {
                     Literal(value, span) => {
-                        self.node_start("FormatCountLiteral", *span);
-
-                        self.field("value");
-                        let text = (*value).to_string();
-                        defer text.drop();
-                        self.output.write_string(text.as_str());
-
-                        self.node_end();
+                        self.write_node("FormatCountLiteral", *span, false, |value = value| (formatter: AstFormatter&) {
+                            formatter.field("value");
+                            let text = (*value).to_string();
+                            defer text.drop();
+                            formatter.output.write_string(text.as_str());
+                        });
                     },
                     Dynamic(expr, span) => {
-                        self.node_start("FormatCountDynamic", *span);
-
-                        self.field("expr");
-                        self.append_expr(*expr);
-
-                        self.node_end();
+                        self.write_node("FormatCountDynamic", *span, false, |expr = expr| (formatter: AstFormatter&) {
+                            formatter.field("expr");
+                            formatter.append_expr(*expr);
+                        });
                     },
                 }
             },
@@ -1183,173 +1060,137 @@ impl AstFormatter {
     fn append_type_syntax(node: TypeSyntax&) {
         match &node.data {
             IntType(signed, width) => {
-                self.node_start("IntType", node.span);
+                self.write_node("IntType", node.span, false, |signed = signed, width = width| (formatter: AstFormatter&) {
+                    formatter.field("signed");
+                    formatter.output.write_bool(*signed);
 
-                self.field("signed");
-                self.output.write_bool(*signed);
-
-                self.field("width");
-                let text = (*width).to_string();
-                defer text.drop();
-                self.output.write_string(text.as_str());
-
-                self.node_end();
+                    formatter.field("width");
+                    let text = (*width).to_string();
+                    defer text.drop();
+                    formatter.output.write_string(text.as_str());
+                });
             },
             FloatType(width) => {
-                self.node_start("FloatType", node.span);
-
-                self.field("width");
-                let text = (*width).to_string();
-                defer text.drop();
-                self.output.write_string(text.as_str());
-
-                self.node_end();
+                self.write_node("FloatType", node.span, false, |width = width| (formatter: AstFormatter&) {
+                    formatter.field("width");
+                    let text = (*width).to_string();
+                    defer text.drop();
+                    formatter.output.write_string(text.as_str());
+                });
             },
             BoolType => {
-                self.node_start("BoolType", node.span);
-
-                self.node_end();
+                self.write_node("BoolType", node.span, false, || (_fields: AstFormatter&) {});
             },
             StrType => {
-                self.node_start("StrType", node.span);
-
-                self.node_end();
+                self.write_node("StrType", node.span, false, || (_fields: AstFormatter&) {});
             },
             CharType => {
-                self.node_start("CharType", node.span);
-
-                self.node_end();
+                self.write_node("CharType", node.span, false, || (_fields: AstFormatter&) {});
             },
             VoidType => {
-                self.node_start("VoidType", node.span);
-
-                self.node_end();
+                self.write_node("VoidType", node.span, false, || (_fields: AstFormatter&) {});
             },
             NeverType => {
-                self.node_start("NeverType", node.span);
-
-                self.node_end();
+                self.write_node("NeverType", node.span, false, || (_fields: AstFormatter&) {});
             },
             DeducedType => {
-                self.node_start("DeducedType", node.span);
-
-                self.node_end();
+                self.write_node("DeducedType", node.span, false, || (_fields: AstFormatter&) {});
             },
             CScalarType(name) => {
-                self.node_start("CScalarType", node.span);
-
-                self.field("name");
-                self.output.write_string((*name).as_str());
-
-                self.node_end();
+                self.write_node("CScalarType", node.span, false, |name = name| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.output.write_string((*name).as_str());
+                });
             },
             CPtrType(pointee_type) => {
-                self.node_start("CPtrType", node.span);
-
-                self.field("pointee_type");
-                self.append_type_syntax(*pointee_type);
-
-                self.node_end();
+                self.write_node("CPtrType", node.span, false, |pointee_type = pointee_type| (formatter: AstFormatter&) {
+                    formatter.field("pointee_type");
+                    formatter.append_type_syntax(*pointee_type);
+                });
             },
             NamedType(name) => {
-                self.node_start("NamedType", node.span);
-
-                self.field("name");
-                self.append_identifier(*name);
-
-                self.node_end();
+                self.write_node("NamedType", node.span, false, |name = name| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
+                });
             },
             ArrayType(element_type, size) => {
-                self.node_start("ArrayType", node.span);
+                self.write_node("ArrayType", node.span, false, |element_type = element_type, size = size| (formatter: AstFormatter&) {
+                    formatter.field("element_type");
+                    formatter.append_type_syntax(*element_type);
 
-                self.field("element_type");
-                self.append_type_syntax(*element_type);
-
-                self.field("size");
-                self.append_const_expr(*size);
-
-                self.node_end();
+                    formatter.field("size");
+                    formatter.append_const_expr(*size);
+                });
             },
             TupleType(element_types) => {
-                self.node_start("TupleType", node.span);
+                self.write_node("TupleType", node.span, false, |element_types = element_types| (formatter: AstFormatter&) {
+                    formatter.field("element_types");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("element_types");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*element_types).len() {
-                        self.append_type_syntax((*element_types)[index]);
-                        index += 1;
+                        while index < (*element_types).len() {
+                            formatter.append_type_syntax((*element_types)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             PointerType(pointee_type) => {
-                self.node_start("PointerType", node.span);
-
-                self.field("pointee_type");
-                self.append_type_syntax(*pointee_type);
-
-                self.node_end();
+                self.write_node("PointerType", node.span, false, |pointee_type = pointee_type| (formatter: AstFormatter&) {
+                    formatter.field("pointee_type");
+                    formatter.append_type_syntax(*pointee_type);
+                });
             },
             RefType(pointee_type) => {
-                self.node_start("RefType", node.span);
-
-                self.field("pointee_type");
-                self.append_type_syntax(*pointee_type);
-
-                self.node_end();
+                self.write_node("RefType", node.span, false, |pointee_type = pointee_type| (formatter: AstFormatter&) {
+                    formatter.field("pointee_type");
+                    formatter.append_type_syntax(*pointee_type);
+                });
             },
             SliceType(element_type) => {
-                self.node_start("SliceType", node.span);
-
-                self.field("element_type");
-                self.append_type_syntax(*element_type);
-
-                self.node_end();
+                self.write_node("SliceType", node.span, false, |element_type = element_type| (formatter: AstFormatter&) {
+                    formatter.field("element_type");
+                    formatter.append_type_syntax(*element_type);
+                });
             },
             InstanceType(base, generic_args) => {
-                self.node_start("InstanceType", node.span);
+                self.write_node("InstanceType", node.span, false, |base = base, generic_args = generic_args| (formatter: AstFormatter&) {
+                    formatter.field("base");
+                    formatter.append_type_syntax(*base);
 
-                self.field("base");
-                self.append_type_syntax(*base);
+                    formatter.field("generic_args");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("generic_args");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*generic_args).len() {
-                        self.append_generic_argument(&((*generic_args)[index]));
-                        index += 1;
+                        while index < (*generic_args).len() {
+                            formatter.append_generic_argument(&((*generic_args)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             FunctionType(param_types, return_type) => {
-                self.node_start("FunctionType", node.span);
+                self.write_node("FunctionType", node.span, false, |param_types = param_types, return_type = return_type| (formatter: AstFormatter&) {
+                    formatter.field("param_types");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("param_types");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*param_types).len() {
-                        self.append_type_syntax((*param_types)[index]);
-                        index += 1;
+                        while index < (*param_types).len() {
+                            formatter.append_type_syntax((*param_types)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("return_type");
-                self.append_type_syntax(*return_type);
-
-                self.node_end();
+                    formatter.field("return_type");
+                    formatter.append_type_syntax(*return_type);
+                });
             },
         }
     }
@@ -1357,45 +1198,37 @@ impl AstFormatter {
     fn append_const_expr(node: ConstExpr&) {
         match &node.data {
             LiteralConstExpr(literal) => {
-                self.node_start("LiteralConstExpr", node.span);
-
-                self.field("literal");
-                self.append_int_literal(*literal);
-
-                self.node_end();
+                self.write_node("LiteralConstExpr", node.span, false, |literal = literal| (formatter: AstFormatter&) {
+                    formatter.field("literal");
+                    formatter.append_int_literal(*literal);
+                });
             },
             GenericConstExpr(name) => {
-                self.node_start("GenericConstExpr", node.span);
-
-                self.field("name");
-                self.append_identifier(*name);
-
-                self.node_end();
+                self.write_node("GenericConstExpr", node.span, false, |name = name| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
+                });
             },
             UnaryConstExpr(op, operand) => {
-                self.node_start("UnaryConstExpr", node.span);
+                self.write_node("UnaryConstExpr", node.span, false, |op = op, operand = operand| (formatter: AstFormatter&) {
+                    formatter.field("op");
+                    formatter.output.write_string((*op).spelling());
 
-                self.field("op");
-                self.output.write_string((*op).spelling());
-
-                self.field("operand");
-                self.append_const_expr(*operand);
-
-                self.node_end();
+                    formatter.field("operand");
+                    formatter.append_const_expr(*operand);
+                });
             },
             BinaryConstExpr(op, left, right) => {
-                self.node_start("BinaryConstExpr", node.span);
+                self.write_node("BinaryConstExpr", node.span, false, |op = op, left = left, right = right| (formatter: AstFormatter&) {
+                    formatter.field("op");
+                    formatter.output.write_string((*op).spelling());
 
-                self.field("op");
-                self.output.write_string((*op).spelling());
+                    formatter.field("left");
+                    formatter.append_const_expr(*left);
 
-                self.field("left");
-                self.append_const_expr(*left);
-
-                self.field("right");
-                self.append_const_expr(*right);
-
-                self.node_end();
+                    formatter.field("right");
+                    formatter.append_const_expr(*right);
+                });
             },
         }
     }
@@ -1403,130 +1236,112 @@ impl AstFormatter {
     fn append_pattern(node: Pattern&) {
         match &node.data {
             WildcardPattern => {
-                self.node_start("WildcardPattern", node.span);
-
-                self.node_end();
+                self.write_node("WildcardPattern", node.span, false, || (_fields: AstFormatter&) {});
             },
             LiteralPattern(literal) => {
-                self.node_start("LiteralPattern", node.span);
-
-                self.field("literal");
-                self.append_literal(&(*literal));
-
-                self.node_end();
+                self.write_node("LiteralPattern", node.span, false, |literal = literal| (formatter: AstFormatter&) {
+                    formatter.field("literal");
+                    formatter.append_literal(&(*literal));
+                });
             },
             RangePattern(bounds) => {
-                self.node_start("RangePattern", node.span);
-
-                self.append_range_bounds(&(*bounds));
-
-                self.node_end();
+                self.write_node("RangePattern", node.span, false, |bounds = bounds| (formatter: AstFormatter&) {
+                    formatter.append_range_bounds(&(*bounds));
+                });
             },
             NamePattern(name) => {
-                self.node_start("NamePattern", node.span);
-
-                self.field("name");
-                self.append_identifier(*name);
-
-                self.node_end();
+                self.write_node("NamePattern", node.span, false, |name = name| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
+                });
             },
             BindPattern(name, inner) => {
-                self.node_start("BindPattern", node.span);
+                self.write_node("BindPattern", node.span, false, |name = name, inner = inner| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("name");
-                self.append_identifier(*name);
-
-                self.field("inner");
-                self.append_pattern(*inner);
-
-                self.node_end();
+                    formatter.field("inner");
+                    formatter.append_pattern(*inner);
+                });
             },
             OrPattern(alternatives) => {
-                self.node_start("OrPattern", node.span);
+                self.write_node("OrPattern", node.span, false, |alternatives = alternatives| (formatter: AstFormatter&) {
+                    formatter.field("alternatives");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("alternatives");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*alternatives).len() {
-                        self.append_pattern((*alternatives)[index]);
-                        index += 1;
+                        while index < (*alternatives).len() {
+                            formatter.append_pattern((*alternatives)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             ConstructPattern(name, qualifier, arguments, rest) => {
-                self.node_start("ConstructPattern", node.span);
+                self.write_node("ConstructPattern", node.span, false, |name = name, qualifier = qualifier, arguments = arguments, rest = rest| (formatter: AstFormatter&) {
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("qualifier");
+                    match &(*qualifier) {
+                        Some(value) => {
+                            formatter.append_type_syntax(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
 
-                self.field("qualifier");
-                match &(*qualifier) {
-                    Some(value) => {
-                        self.append_type_syntax(*value);
-                    },
-                    None => self.output.write_null(),
-                }
+                    formatter.append_pattern_arguments(&(*arguments));
 
-                self.append_pattern_arguments(&(*arguments));
-
-                self.field("rest");
-                self.output.write_bool(*rest);
-
-                self.node_end();
+                    formatter.field("rest");
+                    formatter.output.write_bool(*rest);
+                });
             },
             TuplePattern(elements) => {
-                self.node_start("TuplePattern", node.span);
+                self.write_node("TuplePattern", node.span, false, |elements = elements| (formatter: AstFormatter&) {
+                    formatter.field("elements");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("elements");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*elements).len() {
-                        self.append_pattern((*elements)[index]);
-                        index += 1;
+                        while index < (*elements).len() {
+                            formatter.append_pattern((*elements)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             SequencePattern(prefix, suffix, rest) => {
-                self.node_start("SequencePattern", node.span);
+                self.write_node("SequencePattern", node.span, false, |prefix = prefix, suffix = suffix, rest = rest| (formatter: AstFormatter&) {
+                    formatter.field("prefix");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("prefix");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*prefix).len() {
-                        self.append_pattern((*prefix)[index]);
-                        index += 1;
+                        while index < (*prefix).len() {
+                            formatter.append_pattern((*prefix)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("suffix");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("suffix");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*suffix).len() {
-                        self.append_pattern((*suffix)[index]);
-                        index += 1;
+                        while index < (*suffix).len() {
+                            formatter.append_pattern((*suffix)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("rest");
-                self.output.write_bool(*rest);
-
-                self.node_end();
+                    formatter.field("rest");
+                    formatter.output.write_bool(*rest);
+                });
             },
         }
     }
@@ -1535,395 +1350,375 @@ impl AstFormatter {
         match &node.data {
             Import(paths, target, alias, end) => {
                 let generated = target.data.synthetic;
-                self.start_node("Import", node.span, generated);
+                self.write_node("Import", node.span, generated, |paths = paths, target = target, alias = alias, end = end, generated = generated| (formatter: AstFormatter&) {
+                    formatter.field("paths");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("paths");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*paths).len() {
-                        self.identifier_at((*paths)[index], generated);
-                        index += 1;
+                        while index < (*paths).len() {
+                            formatter.identifier_at((*paths)[index], generated);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("target");
-                self.identifier_at(*target, generated);
+                    formatter.field("target");
+                    formatter.identifier_at(*target, generated);
 
-                self.field("alias");
-                match &(*alias) {
-                    Some(value) => {
-                        self.identifier_at(*value, generated);
-                    },
-                    None => self.output.write_null(),
-                }
+                    formatter.field("alias");
+                    match &(*alias) {
+                        Some(value) => {
+                            formatter.identifier_at(*value, generated);
+                        },
+                        None => formatter.output.write_null(),
+                    }
 
-                self.field("end");
-                match &(*end) {
-                    Some(value) => {
-                        self.output.begin_array();
-                        self.output.write_u64((*value).row);
-                        self.output.write_u64((*value).column);
-                        self.output.end_array();
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.node_end();
+                    formatter.field("end");
+                    match &(*end) {
+                        Some(value) => {
+                            formatter.output.begin_array();
+                            formatter.output.write_u64((*value).row);
+                            formatter.output.write_u64((*value).column);
+                            formatter.output.end_array();
+                        },
+                        None => formatter.output.write_null(),
+                    }
+                });
             },
             Alias(attrs, name, generics, target) => {
-                self.node_start("Alias", node.span);
+                self.write_node("Alias", node.span, false, |attrs = attrs, name = name, generics = generics, target = target| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*generics).len() {
-                        self.append_generic_param(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_param(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("target");
-                self.append_type_syntax(*target);
-
-                self.node_end();
+                    formatter.field("target");
+                    formatter.append_type_syntax(*target);
+                });
             },
             FuncDef(attrs, name, generics, params, ret_type, body) => {
-                self.node_start("FuncDef", node.span);
+                self.write_node("FuncDef", node.span, false, |attrs = attrs, name = name, generics = generics, params = params, ret_type = ret_type, body = body| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*generics).len() {
-                        self.append_generic_param(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_param(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("params");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("params");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*params).len() {
-                        self.append_parameter(&((*params)[index]));
-                        index += 1;
+                        while index < (*params).len() {
+                            formatter.append_parameter(&((*params)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("ret_type");
-                match &(*ret_type) {
-                    Some(value) => {
-                        self.append_type_syntax(*value);
-                    },
-                    None => self.output.write_null(),
-                }
+                    formatter.field("ret_type");
+                    match &(*ret_type) {
+                        Some(value) => {
+                            formatter.append_type_syntax(*value);
+                        },
+                        None => formatter.output.write_null(),
+                    }
 
-                self.field("body");
-                self.append_block(*body);
-
-                self.node_end();
+                    formatter.field("body");
+                    formatter.append_block(*body);
+                });
             },
             ConstDef(attrs, name, const_type, value) => {
-                self.node_start("ConstDef", node.span);
+                self.write_node("ConstDef", node.span, false, |attrs = attrs, name = name, const_type = const_type, value = value| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("const_type");
-                self.append_type_syntax(*const_type);
+                    formatter.field("const_type");
+                    formatter.append_type_syntax(*const_type);
 
-                self.field("value");
-                self.append_expr(*value);
-
-                self.node_end();
+                    formatter.field("value");
+                    formatter.append_expr(*value);
+                });
             },
             OpaqueTypeDef(attrs, name) => {
-                self.node_start("OpaqueTypeDef", node.span);
+                self.write_node("OpaqueTypeDef", node.span, false, |attrs = attrs, name = name| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
-
-                self.node_end();
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
+                });
             },
             ExternBlock(attrs, abi, functions) => {
-                self.node_start("ExternBlock", node.span);
+                self.write_node("ExternBlock", node.span, false, |attrs = attrs, abi = abi, functions = functions| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("abi");
-                self.output.write_string((*abi).as_str());
+                    formatter.field("abi");
+                    formatter.output.write_string((*abi).as_str());
 
-                self.field("functions");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("functions");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*functions).len() {
-                        self.append_extern_func_decl((*functions)[index]);
-                        index += 1;
+                        while index < (*functions).len() {
+                            formatter.append_extern_func_decl((*functions)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             StructDef(attrs, name, generics, fields) => {
-                self.node_start("StructDef", node.span);
+                self.write_node("StructDef", node.span, false, |attrs = attrs, name = name, generics = generics, fields = fields| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*generics).len() {
-                        self.append_generic_param(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_param(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("fields");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("fields");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*fields).len() {
-                        self.append_field_info((*fields)[index]);
-                        index += 1;
+                        while index < (*fields).len() {
+                            formatter.append_field_info((*fields)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             EnumDef(attrs, name, generics, variants) => {
-                self.node_start("EnumDef", node.span);
+                self.write_node("EnumDef", node.span, false, |attrs = attrs, name = name, generics = generics, variants = variants| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*generics).len() {
-                        self.append_generic_param(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_param(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("variants");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("variants");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*variants).len() {
-                        self.append_variant_info((*variants)[index]);
-                        index += 1;
+                        while index < (*variants).len() {
+                            formatter.append_variant_info((*variants)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             TraitDef(attrs, name, generics, items) => {
-                self.node_start("TraitDef", node.span);
+                self.write_node("TraitDef", node.span, false, |attrs = attrs, name = name, generics = generics, items = items| (formatter: AstFormatter&) {
+                    formatter.field("attrs");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("attrs");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*attrs).len() {
-                        self.append_attr((*attrs)[index]);
-                        index += 1;
+                        while index < (*attrs).len() {
+                            formatter.append_attr((*attrs)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("name");
-                self.append_identifier(*name);
+                    formatter.field("name");
+                    formatter.append_identifier(*name);
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*generics).len() {
-                        self.append_generic_param(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_param(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("items");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("items");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*items).len() {
-                        self.append_trait_member(&((*items)[index]));
-                        index += 1;
+                        while index < (*items).len() {
+                            formatter.append_trait_member(&((*items)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
-
-                self.node_end();
+                });
             },
             Impl(generics, target, trait_type, items, conditions) => {
-                self.node_start("Impl", node.span);
+                self.write_node("Impl", node.span, false, |generics = generics, target = target, trait_type = trait_type, items = items, conditions = conditions| (formatter: AstFormatter&) {
+                    formatter.field("generics");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                self.field("generics");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*generics).len() {
-                        self.append_generic_param(&((*generics)[index]));
-                        index += 1;
+                        while index < (*generics).len() {
+                            formatter.append_generic_param(&((*generics)[index]));
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.field("target");
-                self.append_type_syntax(*target);
+                    formatter.field("target");
+                    formatter.append_type_syntax(*target);
 
-                self.field("trait");
-                match &(*trait_type) {
-                    Some(value) => {
-                        self.append_type_syntax(*value);
-                    },
-                    None => self.output.write_null(),
-                }
-
-                self.field("items");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
-
-                    while index < (*items).len() {
-                        self.append_method_def((*items)[index]);
-                        index += 1;
+                    formatter.field("trait");
+                    match &(*trait_type) {
+                        Some(value) => {
+                            formatter.append_type_syntax(*value);
+                        },
+                        None => formatter.output.write_null(),
                     }
-                    self.output.end_array();
-                }
 
-                self.field("conditions");
-                {
-                    self.output.begin_array();
-                    let index: u64 = 0;
+                    formatter.field("items");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
 
-                    while index < (*conditions).len() {
-                        self.append_impl_condition((*conditions)[index]);
-                        index += 1;
+                        while index < (*items).len() {
+                            formatter.append_method_def((*items)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
                     }
-                    self.output.end_array();
-                }
 
-                self.node_end();
+                    formatter.field("conditions");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
+
+                        while index < (*conditions).len() {
+                            formatter.append_impl_condition((*conditions)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
+                    }
+                });
             },
         }
     }

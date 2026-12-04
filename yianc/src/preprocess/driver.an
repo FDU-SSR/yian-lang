@@ -1,9 +1,8 @@
 from yianc.common.text_pool import TextPool;
 from yianc.config import Config;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths;
-from yianc.input_error import InputError;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust, normalize_path;
 from yianc.package.source_info import SourceInfo;
@@ -24,7 +23,7 @@ fn finish_profile(trace: CompilerTrace&, pass_id: str, success: bool) {
 }
 
 // Input failures are terminal: report with an empty source table and exit without returning.
-fn exit_with_error(trace: CompilerTrace&, error: InputError) -> ! {
+fn exit_with_error(trace: CompilerTrace&, error: Diagnostic) -> ! {
     trace.fail("preprocessing");
     let empty = SourceTable.new();
     report(&error, &empty);
@@ -55,12 +54,12 @@ impl Preprocessor {
         (SourceInfo.new(packages, trust), sources)
     }
 
-    fn standard_library_root() -> Result<PathBuf, InputError> {
-        let root = self.config.root.canonicalize()?;
+    fn standard_library_root() -> Result<PathBuf, Diagnostic> {
+        let root = normalize_path(self.config.root.as_str())?;
         defer root.drop();
         let path = root.join("lib/src");
         defer path.drop();
-        Result<PathBuf, InputError>.Ok(path.canonicalize()?)
+        normalize_path(path.as_str())
     }
 
     fn load_packages() -> PackageMap {
@@ -83,13 +82,12 @@ impl Preprocessor {
                     Ok(value) => value,
                     Err(problem) => {
                         defer problem.drop();
-                        exit_with_error(trace, InputError(DiagnosticCode.Source,
-                            DiagnosticLocation.File(String.from(path)), String.from(problem.msg())))
+                        exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
                     },
                 };
                 if !is_file || !path.ends_with(".an") {
-                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(path)),
-                        String.from("standalone input must be an .an file")));
+                    exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)),
+                        "standalone input must be an .an file"));
                 }
                 let entry = match normalize_path(path) {
                     Ok(value) => value,
@@ -105,14 +103,14 @@ impl Preprocessor {
                     Err(problem) => {
                         defer problem.drop();
                         finish_profile(trace, "input.source_roots", false);
-                        exit_with_error(trace, InputError(DiagnosticCode.Source,
-                            DiagnosticLocation.File(String.from(root.as_str())), String.from(problem.msg())))
+                        exit_with_error(trace, Diagnostic.input(
+                            DiagnosticLocation.File(String.from(root.as_str())), problem.msg()))
                     },
                 };
                 if !is_dir {
                     finish_profile(trace, "input.source_roots", false);
-                    exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(root.as_str())),
-                        String.from("standard library root is not a directory")));
+                    exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
+                        "standard library root is not a directory"));
                 }
                 finish_profile(trace, "input.source_roots", true);
                 start_profile(trace, "input.package_map");
@@ -135,8 +133,8 @@ impl Preprocessor {
             let mapped = packages.find("std").unwrap().source_root.as_str();
             if mapped != expected.as_str() {
                 finish_profile(trace, "input.source_roots", false);
-                exit_with_error(trace, InputError(DiagnosticCode.Source, DiagnosticLocation.File(String.from(mapped)),
-                    String.from("package map std.sourceRoot must match lib/src under the compiler resource root")));
+                exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(mapped)),
+                    "package map std.sourceRoot must match lib/src under the compiler resource root"));
             }
             finish_profile(trace, "input.source_roots", true);
         }
@@ -167,8 +165,8 @@ impl Preprocessor {
         finish_profile(trace, "input.collect_sources", match &paths_result { Ok(_) => true, Err(_) => false });
         let paths = match paths_result {
             Ok(value) => value,
-            Err(error) => exit_with_error(trace, InputError(DiagnosticCode.Source,
-                DiagnosticLocation.File(String.from(error.path.as_str())), String.from(error.error.msg()))),
+            Err(error) => exit_with_error(trace, Diagnostic.input(
+                DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg())),
         };
         defer release_paths(&paths);
         start_profile(trace, "input.read_sources");
@@ -176,8 +174,8 @@ impl Preprocessor {
         finish_profile(trace, "input.read_sources", match &read_result { Ok(_) => true, Err(_) => false });
         match read_result {
             Ok(value) => value,
-            Err(error) => exit_with_error(trace, InputError(DiagnosticCode.Source,
-                DiagnosticLocation.File(String.from(error.path.as_str())), String.from(error.error.msg()))),
+            Err(error) => exit_with_error(trace, Diagnostic.input(
+                DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg())),
         }
     }
 }

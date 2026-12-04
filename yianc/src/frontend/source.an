@@ -7,7 +7,7 @@ from std.core.fs import Directory, DirectoryWalk;
 from std.core.io import IoError, IoErrorKind;
 from std.core.ops import Add, AddAssign, Index, PartialEq, PartialOrd, min, max;
 from std.core.iter import Iterator, IntoIterator;
-from json.write import Writer;
+from json.write import JsonWriter, SerializeObject;
 
 pub struct Position {
     pub row: u64,
@@ -38,9 +38,8 @@ pub struct Span {
     pub end: Position,
 }
 
-impl Span {
-    // Write start and end coordinates as fields of an already-open JSON object.
-    pub fn write_json(output: Writer&) {
+impl SerializeObject for Span {
+    fn write_json_fields(output: JsonWriter&) {
         output.key("start");
         output.begin_array();
         output.write_u64(self.start.row);

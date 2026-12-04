@@ -1,3 +1,5 @@
+from std.core.io import IoError;
+
 pub enum ParseErrorKind {
     UnexpectedEnd, UnexpectedToken, InvalidEscape, InvalidUnicode,
     InvalidNumber, NumberOutOfRange, DepthLimit, TrailingInput,
@@ -10,3 +12,17 @@ pub struct ParseError {
 }
 
 pub enum WriteError { InvalidState, Incomplete, NonFiniteNumber, DepthLimit, InvalidUnicode }
+
+pub enum WriteFileError {
+    Json { error: WriteError },
+    Io { error: IoError },
+}
+
+impl Drop for WriteFileError {
+    fn drop() {
+        match self {
+            Json(_) => {},
+            Io(error) => error.drop(),
+        }
+    }
+}

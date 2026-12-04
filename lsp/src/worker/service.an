@@ -4,7 +4,7 @@ from anx.project.package_map import package_map_json;
 from anx.project.paths import standard_library_root;
 from json.parse import parse;
 from json.value import Number, Object, Value;
-from json.write import Writer;
+from json.write import JsonWriter;
 from lsp.analysis.snapshot import Snapshot;
 from lsp.analysis.cache import CacheIdentity, cache_path, gather_identity, load as cache_load, publish as cache_publish;
 from lsp.analysis.fingerprint import sha256;
@@ -70,7 +70,7 @@ fn field_string(object: Object&, key: str) -> Option<str> {
 
 fn semantic_input_identity(unit_key: str, mode: str, raw_pointers: bool,
     std_root: str, package_map: str, manifests: Vec<String>&) -> Result<String, String> {
-    let writer = Writer.new();
+    let writer = JsonWriter.new();
     defer writer.drop();
     writer.begin_object();
     writer.key("unit_key");

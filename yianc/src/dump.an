@@ -1,21 +1,30 @@
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
-from yianc.diagnostics.output import OutputError;
-from std.core.convert import From;
-from std.core.fs import create_dir_all;
+from yianc.diagnostics.model import Diagnostic;
+from json.write import JsonWriter;
 from std.core.path import Path, PathBuf;
 
-fn output_error(path: str, message: str) -> OutputError {
-    OutputError(String.from(message), DiagnosticCode.OutputIo, DiagnosticLocation.File(String.from(path)))
+// Creates the dump directory and returns the path of one artifact under it.
+pub fn dump_path(directory: str, name: str) -> Result<PathBuf, Diagnostic> {
+    let path = Path.new(directory);
+    if path.is_empty() {
+        return Result<PathBuf, Diagnostic>.Err(Diagnostic.output(path, "dump directory is empty"));
+    }
+    match path.create_dir_all() {
+        Ok(_) => {},
+        Err(problem) => {
+            defer problem.drop();
+            return Result<PathBuf, Diagnostic>.Err(Diagnostic.output(path, problem.msg()));
+        },
+    }
+    Result<PathBuf, Diagnostic>.Ok(path.join(name))
 }
 
-// Creates the dump directory and returns the path of one artifact under it.
-pub fn dump_path(directory: str, name: str) -> Result<PathBuf, OutputError> {
-    if directory.as_slice().len() == 0u64 {
-        return Result<PathBuf, OutputError>.Err(output_error(directory, "dump directory is empty"));
+pub fn write_json_dump(output: JsonWriter&, path: Path) -> Result<(), Diagnostic> {
+    match output.finish_to_file(path) {
+        Ok(_) => Result<(), Diagnostic>.Ok(()),
+        Err(Json(_)) => @panic("stage dump exceeds JSON writer limits"),
+        Err(Io(problem)) => {
+            defer problem.drop();
+            Result<(), Diagnostic>.Err(Diagnostic.output(path, problem.msg()))
+        },
     }
-    match create_dir_all(Path.new(directory)) {
-        Ok(_) => {},
-        Err(problem) => { defer problem.drop(); return Result<PathBuf, OutputError>.Err(output_error(directory, problem.msg())); },
-    }
-    Result<PathBuf, OutputError>.Ok(Path.new(directory).join(name))
 }

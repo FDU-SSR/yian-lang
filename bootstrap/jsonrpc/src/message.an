@@ -1,6 +1,6 @@
 from json.parse import parse as parse_json;
 from json.value import Value, Number, Object;
-from json.write import Writer;
+from json.write import JsonWriter;
 
 pub enum RequestId {
     Null,
@@ -201,7 +201,7 @@ pub fn parse(body: str) -> Result<Message, ProtocolError> {
 }
 
 pub fn encode(message: Message&) -> Result<String, ProtocolError> {
-    let writer = Writer.new();
+    let writer = JsonWriter.new();
     defer writer.drop();
     writer.begin_object();
     writer.key("jsonrpc");

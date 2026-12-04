@@ -1,6 +1,6 @@
 from json.parse import parse;
 from json.value import Value, Number;
-from json.write import Writer;
+from json.write import JsonWriter;
 from std.core.convert import From;
 from std.core.fmt import ToString;
 from std.core.fs import canonicalize, create_dir_all, read_to_string, write_atomic;
@@ -523,7 +523,7 @@ impl BuildProfile {
 
     fn profile_state() -> str { match self.state { 2u8 => "unavailable", 1u8 => "partial", _ => "complete" } }
 
-    fn append_anx_timings(writer: Writer&) {
+    fn append_anx_timings(writer: JsonWriter&) {
         writer.key("anx_timings");
         writer.begin_array();
         for timing in self.timings {
@@ -547,7 +547,7 @@ impl BuildProfile {
         writer.end_array();
     }
 
-    fn append_invocations(writer: Writer&) {
+    fn append_invocations(writer: JsonWriter&) {
         writer.key("invocations");
         writer.begin_array();
         for invocation in self.invocations {
@@ -600,7 +600,7 @@ impl BuildProfile {
         writer.end_array();
     }
 
-    fn append_totals(writer: Writer&) {
+    fn append_totals(writer: JsonWriter&) {
         writer.key("pass_totals");
         writer.begin_array();
         for total in self.pass_totals {
@@ -623,7 +623,7 @@ impl BuildProfile {
     }
 
     fn json(build_ok: bool, exit_code: i32) -> Result<String, String> {
-        let writer = Writer.new();
+        let writer = JsonWriter.new();
         defer writer.drop();
         writer.begin_object();
         writer.key("kind");

@@ -1,12 +1,12 @@
 from anx.manifest.model import PackageKind;
 from anx.project.model import Package, Project;
-from json.write import Writer;
+from json.write import JsonWriter;
 
 fn kind_name(kind: PackageKind) -> str {
     match kind { Bin => "bin", Lib => "lib", Hybrid => "hybrid" }
 }
 
-fn write_names(writer: Writer&, package: Package&) {
+fn write_names(writer: JsonWriter&, package: Package&) {
     writer.begin_array();
     let index = 0u64;
     while index < package.dependency_count() {
@@ -16,7 +16,7 @@ fn write_names(writer: Writer&, package: Package&) {
     writer.end_array();
 }
 
-fn write_native(writer: Writer&, package: Package&) {
+fn write_native(writer: JsonWriter&, package: Package&) {
     match package.native_llvm() {
         None => writer.write_null(),
         Some(native) => {
@@ -48,7 +48,7 @@ fn write_native(writer: Writer&, package: Package&) {
     }
 }
 
-fn write_native_c_paths(writer: Writer&, package: Package&, kind: u8) {
+fn write_native_c_paths(writer: JsonWriter&, package: Package&, kind: u8) {
     let root = package.root();
     let count = match package.native_c() {
         Some(native) => match kind {
@@ -79,7 +79,7 @@ fn write_native_c_paths(writer: Writer&, package: Package&, kind: u8) {
     writer.end_array();
 }
 
-fn write_native_c(writer: Writer&, package: Package&) {
+fn write_native_c(writer: JsonWriter&, package: Package&) {
     match package.native_c() {
         None => {},
         Some(_) => {
@@ -100,7 +100,7 @@ fn root_has_native_input(package: Package&) -> bool {
     package.native_c().is_some() || package.native_llvm().is_some()
 }
 
-fn write_package(writer: Writer&, package: Package&) {
+fn write_package(writer: JsonWriter&, package: Package&) {
     writer.begin_object();
     writer.key("sourceRoot");
     writer.write_string(package.source_root());
@@ -125,7 +125,7 @@ fn write_package(writer: Writer&, package: Package&) {
 }
 
 pub fn package_map_json(project: Project&) -> String {
-    let writer = Writer.new();
+    let writer = JsonWriter.new();
     defer writer.drop();
     writer.begin_object();
     writer.key("root");
@@ -148,7 +148,7 @@ pub fn package_map_json(project: Project&) -> String {
 }
 
 pub fn test_package_map_json(project: Project&, test_root: str, test_entry: str) -> String {
-    let writer = Writer.new();
+    let writer = JsonWriter.new();
     defer writer.drop();
     let root_index = project.package_index(project.root_package()).unwrap();
     let root = project.package(*root_index);

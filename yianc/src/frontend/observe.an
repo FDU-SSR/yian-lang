@@ -1,7 +1,7 @@
 from yianc.frontend.lex.token import Token;
 from yianc.frontend.lex.token import KeywordKind;
 from std.num.f64 import to_bits;
-from json.write import Writer;
+from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;
 from std.core.ops import Index;
 
@@ -24,51 +24,55 @@ fn token_kind(token: Token&) -> str {
     }
 }
 
-fn append_token(output: Writer&, token: Token&) {
-    output.begin_object();
-    output.key("kind");
-    output.write_string(token_kind(token));
+impl SerializeObject for Token {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("kind");
+        output.write_string(token_kind(self));
 
-    output.key("raw");
-    output.write_string(token.raw);
+        output.key("raw");
+        output.write_string(self.raw);
 
-    output.key("value");
-    match token.kind() {
-        Integer(_, _) => {
-            let value = token.integer_value().to_string_radix(10u64);
-            output.write_string(value.as_str());
-            value.drop();
-        },
-        Float(_, _) => {
-            output.write_string("");
-        },
-        FStrExprBegin | FStrExprEnd | FStrEnd => output.write_string(""),
-        _ => output.write_string(token.value()),
+        output.key("value");
+        match self.kind() {
+            Integer(_, _) => {
+                let value = self.integer_value().to_string_radix(10u64);
+                output.write_string(value.as_str());
+                value.drop();
+            },
+            Float(_, _) => {
+                output.write_string("");
+            },
+            FStrExprBegin | FStrExprEnd | FStrEnd => output.write_string(""),
+            _ => output.write_string(self.value()),
+        }
+
+        output.key("suffix");
+        output.write_string(self.suffix());
+        output.key("bits");
+        let bits = match self.kind() { Float(_, _) => to_bits(self.float_value()), _ => 0u64, }.to_string();
+        defer bits.drop();
+        output.write_string(bits.as_str());
+        self.span.write_json_fields(output);
     }
-
-    output.key("suffix");
-    output.write_string(token.suffix());
-    output.key("bits");
-    let bits = match token.kind() { Float(_, _) => to_bits(token.float_value()), _ => 0u64, }.to_string();
-    defer bits.drop();
-    output.write_string(bits.as_str());
-    token.span.write_json(output);
-    output.end_object();
 }
 
-pub fn append_token_file(output: Writer&, path: str, tokens: Vec<Token>&) {
-    output.begin_object();
-    output.key("path");
-    output.write_string(path);
+struct TokenFile { path: str, tokens: Vec<Token>& }
 
-    output.key("tokens");
-    output.begin_array();
-    let index: u64 = 0u64;
+impl SerializeObject for TokenFile {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("path");
+        output.write_string(self.path);
 
-    while index < tokens.len() {
-        append_token(output, &tokens[index]);
-        index += 1u64;
+        output.key("tokens");
+        output.begin_array();
+        for index in 0u64..self.tokens.len() {
+            output.write_object(&self.tokens[index]);
+        }
+        output.end_array();
     }
-    output.end_array();
-    output.end_object();
+}
+
+pub fn append_token_file(output: JsonWriter&, path: str, tokens: Vec<Token>&) {
+    let file = TokenFile(path, tokens);
+    output.write_object(&file);
 }

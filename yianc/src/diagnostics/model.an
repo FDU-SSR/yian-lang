@@ -2,6 +2,7 @@ from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
 from std.core.convert import From;
 from std.core.fmt import ToString;
+from std.core.path import Path;
 
 pub enum DiagnosticCode {
     UnterminatedComment,
@@ -190,6 +191,32 @@ impl Drop for DiagnosticLocation {
             _ => {},
         }
     }
+}
+
+pub struct Diagnostic {
+    pub code: DiagnosticCode,
+    pub location: DiagnosticLocation,
+    pub message: String,
+}
+
+impl Diagnostic {
+    static pub fn input(location: DiagnosticLocation, message: str) -> Self {
+        Self(DiagnosticCode.Source, location, String.from(message))
+    }
+
+    static pub fn output(path: Path, message: str) -> Self {
+        Self(DiagnosticCode.OutputIo, DiagnosticLocation.File(String.from(path.as_str())), String.from(message))
+    }
+}
+
+impl Drop for Diagnostic {
+    fn drop() { self.location.drop(); self.message.drop(); }
+}
+
+impl UserDiagnostic for Diagnostic {
+    fn code() -> DiagnosticCode { self.code }
+    fn location() -> DiagnosticLocation { self.location.copy() }
+    fn message() -> String { String.from(self.message.as_str()) }
 }
 
 pub struct AnalysisError {

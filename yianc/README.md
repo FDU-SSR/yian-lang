@@ -35,7 +35,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll` 或 `.bc`。可执�
 |------|------|
 | `src/main.an` | 程序入口、阶段组合和顶层错误出口 |
 | `src/config.an` | 命令行解析、编译器配置与资源根选择 |
-| `src/preprocess/driver.an`、`src/input_error.an` | 输入预处理驱动（包图、源码根/信任、源码收集）与共享输入诊断 |
+| `src/preprocess/driver.an` | 输入预处理驱动（包图、源码根/信任、源码收集） |
 | `src/frontend/driver.an`、`src/analysis/driver.an`、`src/codegen/driver.an` | 各阶段的组合入口：pass 顺序、CFG/LLVM 与发布 |
 | `src/frontend/` | 源码/单元表、词法、语法、AST、去糖、遍历和前端转储 |
 | `src/types/` | 共享类型模型、结构驻留存储、替换、常量表达式、显示/属性查询和目标尺寸服务接口 |

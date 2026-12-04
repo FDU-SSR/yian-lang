@@ -15,12 +15,11 @@
 | `telemetry/`   | 日志、计时与 profile 记录                             |
 | `compilation.an` | 编译驱动共用的 trace、文本驻留与诊断报告             |
 | `common/`      | 编译内 ID、源码位置、文本驻留与共享整数值等不依赖分析或 codegen 的基础类型 |
-| `diagnostics/` | 诊断模型、渲染和 stderr 输出                          |
+| `diagnostics/` | 共享诊断、诊断模型、渲染和 stderr 输出                |
 | `package/`     | 包图校验、来源信任与 `SourceInfo` 输入聚合，不依赖 AST 或 HIR |
 | `config.an` | 命令行解析、编译器配置与资源根选择 |
 | `host.an` | 主机资源定位与单调时钟 |
 | `preprocess/` | 输入预处理阶段驱动（包图、源码根/信任、源码收集） |
-| `input_error.an` | 共享输入诊断 |
 
 依赖方向从底层到上层：
 
