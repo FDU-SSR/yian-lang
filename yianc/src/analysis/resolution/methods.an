@@ -79,7 +79,7 @@ pub fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, re
     let name = ctx.names.intern(syntax.data.name.data.name.as_str());
     let name_span = ctx.span(unit, syntax.span);
 
-    if (has_attr(&syntax.data.attrs, AttrKind.Ffi) || has_attr(&syntax.data.attrs, AttrKind.PubFfi)) && !ctx.permissions.get(unit.index).unwrap().allows_ffi {
+    if (has_attr(&syntax.data.attrs, AttrKind.Ffi) || has_attr(&syntax.data.attrs, AttrKind.PubFfi)) && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "FFI method requires permission"));
     }
 
@@ -204,7 +204,7 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<(), AnalysisError> {
     match &item.data {
         Impl(generics, target, trait_type, items, conditions) => {
-            let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[unit.index]))?;
+            let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[unit.id]))?;
             let generic_ids = collect_generics(ctx, unit, scope, generics)?;
             let methods = HashMap<NameId, TypeId>.new();
             let obligations = Vec<ImplCondition>.new();

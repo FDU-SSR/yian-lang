@@ -17,30 +17,19 @@ from lsp.workspace.units import WorkspaceUnits;
 from lsp_protocol.types import Position, Range, ReferenceParams, TextDocumentIdentifier, TextDocumentPositionParams;
 from lsp_protocol.uri import path_to_uri, uri_to_path;
 from std.collections.hash_map import HashMap;
-from std.core.fs import canonicalize, read_to_string, resolve;
+from std.core.fs import canonicalize, read_to_string, resolve, try_exists;
 from std.core.ops import Index;
 from std.core.path import Path, PathBuf;
 from std.core.time import monotonic_now;
 from yianc.diagnostics.model import Severity;
 from lsp.analysis.diagnostic import LspDiagnostic;
-from yianc.frontend.source import Position as SourcePosition, Span, collect_sources, collect_standalone_std_sources;
+from yianc.common.ids import UnitId;
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources, collect_standalone_std_sources;
 from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust;
 from yianc.package.source_info import SourceInfo;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
-
-struct OpenInput {
-    path: PathBuf,
-    text: String,
-    version: Option<i64>,
-}
-
-impl Drop for OpenInput {
-    fn drop() {
-        self.path.drop();
-        self.text.drop();
-    }
-}
 
 struct StandaloneSnapshot {
     path: String,
@@ -630,59 +619,33 @@ fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
     }
 }
 
-fn parse_open_inputs(value: Value&) -> Result<Vec<OpenInput>, String> {
+fn parse_open_paths(value: Value&) -> Result<Vec<PathBuf>, String> {
     let array = match value.as_array() {
         Some(value) => value,
-        None => return Result<Vec<OpenInput>, String>.Err(failure("documents must be an array")),
+        None => return Result<Vec<PathBuf>, String>.Err(failure("open_uris must be an array")),
     };
-    let inputs = Vec<OpenInput>.new();
-    let transferred = false;
-    defer { if !transferred { release_open_inputs(&inputs); } };
+    let paths = Vec<PathBuf>.new();
+    rollback release_paths(&paths);
 
     for item in *array {
-        let object = match item.as_object() {
-            Some(value) => value,
-            None => return Result<Vec<OpenInput>, String>.Err(failure("document must be an object")),
-        };
-        let uri = match field_string(object, "uri") {
-            Some(value) => value,
-            None => return Result<Vec<OpenInput>, String>.Err(failure("document.uri must be a string")),
-        };
-        let text = match field_string(object, "text") {
-            Some(value) => value,
-            None => return Result<Vec<OpenInput>, String>.Err(failure("document.text must be a string")),
+        let uri = match item {
+            String(value) => value.as_str(),
+            _ => return Result<Vec<PathBuf>, String>.Err(failure("open document URI must be a string")),
         };
         let path = match uri_to_path(uri) {
             Ok(value) => value,
-            Err(_) => return Result<Vec<OpenInput>, String>.Err(failure("document URI must be a local file URI")),
+            Err(_) => continue,
         };
         defer path.drop();
         let resolved = match resolve(Path.new(path.as_str())) {
             Ok(value) => value,
-            Err(problem) => { problem.drop(); return Result<Vec<OpenInput>, String>.Err(failure("could not resolve document path")); },
+            Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, String>.Err(failure("could not resolve document path")); },
         };
-        let version = match object.get("version") {
-            Some(number) => match number {
-                Null => Option<i64>.None,
-                Number(value) => match value {
-                    Signed(value) => Option<i64>.Some(*value),
-                    Unsigned(value) if *value <= 9223372036854775807u64 => Option<i64>.Some(i64(*value)),
-                    _ => { resolved.drop(); return Result<Vec<OpenInput>, String>.Err(failure("document.version must be an integer or null")); },
-                },
-                _ => { resolved.drop(); return Result<Vec<OpenInput>, String>.Err(failure("document.version must be an integer or null")); },
-            },
-            None => Option<i64>.None,
-        };
-        inputs.push(OpenInput(path=resolved, text=String.from(text), version=version));
+        paths.push(resolved);
     }
 
-    transferred = true;
-    Result<Vec<OpenInput>, String>.Ok(inputs)
-}
-
-fn release_open_inputs(inputs: Vec<OpenInput>&) {
-    for input in *inputs { input.drop(); }
-    inputs.drop();
+    commit;
+    Result<Vec<PathBuf>, String>.Ok(paths)
 }
 
 fn release_paths(paths: Vec<PathBuf>&) {
@@ -700,38 +663,6 @@ fn release_string_paths(paths: Vec<String>&) {
     paths.drop();
 }
 
-fn overlay_index(inputs: Vec<OpenInput>&, path: str) -> Option<u64> {
-    let index = 0u64;
-    while index < inputs.len() {
-        if inputs[index].path.as_str() == path { return Option<u64>.Some(index); }
-        index += 1u64;
-    }
-    Option<u64>.None
-}
-
-fn contains_path(paths: Vec<PathBuf>&, path: str) -> bool {
-    let index = 0u64;
-    while index < paths.len() {
-        let resolved = match resolve(paths[index].as_path()) {
-            Ok(value) => value,
-            Err(problem) => { problem.drop(); index += 1u64; continue; },
-        };
-        let equal = resolved.as_str() == path;
-        resolved.drop();
-        if equal { return true; }
-        index += 1u64;
-    }
-    false
-}
-
-fn collect_input_paths(project: Option<Project&>)
--> Result<Vec<PathBuf>, String> {
-    match project {
-        Some(value) => Result<Vec<PathBuf>, String>.Ok(value.build_files()),
-        None => Result<Vec<PathBuf>, String>.Ok(Vec<PathBuf>.new()),
-    }
-}
-
 fn collect_standalone_paths(std_root: str, source_path: str) -> Result<Vec<PathBuf>, String> {
     let collected = match collect_standalone_std_sources(std_root) {
         Ok(value) => value,
@@ -745,7 +676,7 @@ fn collect_standalone_paths(std_root: str, source_path: str) -> Result<Vec<PathB
     let result = Vec<PathBuf>.with_capacity(collected.len() + 1u64);
     for path in collected { result.push(PathBuf.from(path.as_str())); path.drop(); }
     collected.drop();
-    if !contains_path(&result, source_path) { result.push(PathBuf.from(source_path)); }
+    result.push(PathBuf.from(source_path));
     Result<Vec<PathBuf>, String>.Ok(result)
 }
 
@@ -823,69 +754,34 @@ fn project_files(project: Project&) -> Vec<String> {
     paths
 }
 
-fn make_documents(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) -> Result<Vec<SourceDocument>, String> {
-    let documents = Vec<SourceDocument>.new();
-    let transferred = false;
-    defer { if !transferred { release_documents(&documents); } };
-    for path in *paths {
-        let normalized = match resolve(Path.new(path.as_str())) {
-            Ok(value) => value,
-            Err(problem) => {
-                let message = String.from(problem.msg());
-                problem.drop();
-                return Result<Vec<SourceDocument>, String>.Err(message);
-            },
-        };
-        defer normalized.drop();
-        let already_loaded = false;
-        for document in documents {
-            if document.path.as_str() == normalized.as_str() { already_loaded = true; break; }
-        }
-        if already_loaded { continue; }
-        let overlay = overlay_index(open, normalized.as_str());
-        match overlay {
-            Some(index) => documents.push(SourceDocument(path=String.from(normalized.as_str()),
-                text=String.from(open[index].text.as_str()))),
-            None => match read_to_string(normalized.as_path()) {
-                Ok(text) => {
-                    documents.push(SourceDocument(path=String.from(normalized.as_str()), text=text));
-                },
-                Err(problem) => {
-                    let message = String.from(problem.msg());
-                    problem.drop();
-                    return Result<Vec<SourceDocument>, String>.Err(message);
-                },
-            },
-        }
-    }
-    transferred = true;
-    Result<Vec<SourceDocument>, String>.Ok(documents)
-}
-
-fn primary_open_inputs(open: Vec<OpenInput>&, routes: WorkspaceUnits&) -> Vec<OpenInput> {
-    let result = Vec<OpenInput>.new();
-    for input in *open {
-        if routes.is_primary_path(input.path.as_str()) {
-            result.push(OpenInput(path=PathBuf.from(input.path.as_str()),
-                text=String.from(input.text.as_str()), version=input.version));
-        }
-    }
-    result
-}
-
-fn append_open_paths(paths: Vec<PathBuf>&, open: Vec<OpenInput>&) {
-    for input in *open {
-        if input.path.as_str().ends_with(".an") &&
-        !contains_path(paths, input.path.as_str()) {
-            paths.push(PathBuf.from(input.path.as_str()));
-        }
+fn load_sources(paths: Vec<PathBuf>&, names: TextPool&) -> Result<SourceTable, String> {
+    match SourceTable.from_paths(paths.as_slice(), names) {
+        Ok(sources) => Result<SourceTable, String>.Ok(sources),
+        Err(problem) => {
+            let message = String.from(problem.error.msg());
+            problem.drop();
+            Result<SourceTable, String>.Err(message)
+        },
     }
 }
 
-fn one_open_input(input: OpenInput&) -> Vec<OpenInput> {
-    let result = Vec<OpenInput>.new();
-    result.push(OpenInput(path=PathBuf.from(input.path.as_str()),
-        text=String.from(input.text.as_str()), version=input.version));
+fn snapshot_documents(sources: SourceTable&) -> Vec<SourceDocument> {
+    let documents = Vec<SourceDocument>.with_capacity(sources.len());
+    let index = 0u64;
+    while index < sources.len() {
+        let source = sources.file(UnitId(index));
+        documents.push(SourceDocument(path=String.from(source.path().as_str()),
+            text=String.from(source.text())));
+        index += 1u64;
+    }
+    documents
+}
+
+fn primary_open_paths(open: Vec<PathBuf>&, routes: WorkspaceUnits&) -> Vec<PathBuf> {
+    let result = Vec<PathBuf>.new();
+    for path in *open {
+        if routes.is_primary_path(path.as_str()) { result.push(PathBuf.from(path.as_str())); }
+    }
     result
 }
 
@@ -1063,7 +959,7 @@ fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, grou
     uri.drop();
 }
 
-fn snapshot_diagnostics(snapshot: Snapshot&, open: Vec<OpenInput>&, project_diagnostics: Value,
+fn snapshot_diagnostics(snapshot: Snapshot&, open: PathBuf[], project_diagnostics: Value,
     global_path: Option<str>) -> Value {
     let groups = Object.new();
     let failure_index = 0u64;
@@ -1087,8 +983,8 @@ fn snapshot_diagnostics(snapshot: Snapshot&, open: Vec<OpenInput>&, project_diag
         },
         None => {},
     }
-    for document in *open {
-        let uri = match path_to_uri(document.path.as_str()) {
+    for path in open {
+        let uri = match path_to_uri(path.as_str()) {
             Ok(value) => value,
             Err(problem) => { let _ = problem.kind; continue; },
         };
@@ -1111,10 +1007,10 @@ fn snapshot_diagnostics(snapshot: Snapshot&, open: Vec<OpenInput>&, project_diag
     Value.Object(result)
 }
 
-fn project_diagnostic_groups(open: Vec<OpenInput>&, project_diagnostics: Value&) -> Object {
+fn project_diagnostic_groups(open: Vec<PathBuf>&, project_diagnostics: Value&) -> Object {
     let groups = Object.new();
-    for document in *open {
-        let uri = match path_to_uri(document.path.as_str()) {
+    for path in *open {
+        let uri = match path_to_uri(path.as_str()) {
             Ok(value) => value,
             Err(problem) => { let _ = problem.kind; continue; },
         };
@@ -1319,7 +1215,7 @@ impl WorkerState {
         }
     }
 
-    fn prune_standalone_snapshots(open: Vec<OpenInput>&) {
+    fn prune_standalone_snapshots(open: Vec<PathBuf>&) {
         let index = self.standalone_snapshots.len();
         while index != 0u64 {
             index -= 1u64;
@@ -1327,7 +1223,7 @@ impl WorkerState {
             let keep = false;
             if !self.routes.is_primary_path(path) {
                 for input in *open {
-                    if input.path.as_str() == path { keep = true; break; }
+                    if input.as_str() == path { keep = true; break; }
                 }
             }
             if !keep {
@@ -1400,12 +1296,12 @@ impl WorkerState {
         let project_finished_ns = timing_now_ns();
         match &root { Some(path) => path.drop(), None => {}, }
 
-        let documents_value = match object.get("documents") {
+        let open_uris = match object.get("open_uris") {
             Some(value) => value,
-            None => return Result<Value, String>.Err(failure("worker/sync documents are missing")),
+            None => return Result<Value, String>.Err(failure("worker/sync open_uris are missing")),
         };
-        let open = parse_open_inputs(documents_value)?;
-        defer release_open_inputs(&open);
+        let open = parse_open_paths(open_uris)?;
+        defer release_paths(&open);
         let paths_started_ns = timing_now_ns();
         let paths_finished_ns = timing_now_ns();
         let freeze_finished_ns = timing_now_ns();
@@ -1418,18 +1314,9 @@ impl WorkerState {
 
         let analyze_primary = refresh_all || selected_unit.as_str() == "primary";
         if analyze_primary {
-            let primary_paths = collect_input_paths(match &self.project {
-                    Some(value) => Option<Project&>.Some(value),
-                    None => Option<Project&>.None,
-                })?;
-            defer release_paths(&primary_paths);
-            let primary_open = primary_open_inputs(&open, &self.routes);
-            defer release_open_inputs(&primary_open);
-            append_open_paths(&primary_paths, &primary_open);
-            let primary_documents = make_documents(&primary_paths, &primary_open)?;
-            defer release_documents(&primary_documents);
-
             if self.project.is_some() || self.project_invalid {
+                let primary_open = primary_open_paths(&open, &self.routes);
+                defer release_paths(&primary_open);
                 let key = "primary";
                 let unit_revision_value = match unit_revisions {
                     Some(values) => unit_revision(values, key, revision),
@@ -1447,6 +1334,17 @@ impl WorkerState {
                     match self.primary_snapshot.take() { Some(previous) => previous.drop(), None => {}, }
                     project_diagnostic_groups(&primary_open, &self.project_diagnostics)
                 } else {
+                    let primary_paths = match &self.project {
+                        Some(project) => project.build_files(),
+                        None => @panic("primary analysis requires a project"),
+                    };
+                    defer release_paths(&primary_paths);
+                    let names = TextPool.new();
+                    defer names.drop();
+                    let sources = load_sources(&primary_paths, &names)?;
+                    defer sources.drop();
+                    let primary_documents = snapshot_documents(&sources);
+                    defer release_documents(&primary_documents);
                     let package_identity = String.new();
                     defer package_identity.drop();
                     let package_map = match &self.project {
@@ -1528,7 +1426,7 @@ impl WorkerState {
                                 };
                                 let source_info = SourceInfo.new(*package_map.unwrap(), trust);
                                 match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
-                                    &primary_documents, source_info, self.raw_pointers, self.std_root.as_str()) {
+                                    &primary_documents, &sources, &names, source_info, self.raw_pointers, self.std_root.as_str()) {
                                     Ok(value) => value,
                                     Err(message) => { configuration_identity.drop(); return Result<Value, String>.Err(message); },
                                 }
@@ -1558,7 +1456,7 @@ impl WorkerState {
                         },
                         None => Option<str>.None,
                     };
-                    let result = snapshot_diagnostics(&snapshot, &primary_open,
+                    let result = snapshot_diagnostics(&snapshot, primary_open.as_slice(),
                         self.project_diagnostics.clone(), global_path);
                     let groups = diagnostics_from_result(result);
                     ready = snapshot.ready();
@@ -1572,14 +1470,11 @@ impl WorkerState {
                             Some(path) => {
                                 match &self.cache_identity {
                                     Some(identity) => {
-                                        let overlays = overlay_documents(&primary_open);
-                                        defer release_documents(&overlays);
                                         match snapshot.query() {
                                             Some(query) => {
                                                 match cache_publish(path.as_str(), identity, config_digest.as_str(),
-                                                    &primary_documents, &overlays, query) {
-                                                    Ok(true) => { cache_state = "published"; },
-                                                    Ok(false) => { cache_state = "ineligible"; },
+                                                    &primary_documents, query) {
+                                                    Ok(_) => { cache_state = "published"; },
                                                     Err(message) => {
                                                         report_cache_error(message.as_str());
                                                         message.drop();
@@ -1615,13 +1510,13 @@ impl WorkerState {
         if refresh_all { self.prune_standalone_snapshots(&open); }
         let selected_standalone_found = false;
         for input in *open {
-            if !input.path.as_str().ends_with(".an") || self.routes.is_primary_path(input.path.as_str()) {
+            if !input.as_str().ends_with(".an") || self.routes.is_primary_path(input.as_str()) {
                 continue;
             }
-            let unit_key = self.routes.key_for_path(input.path.as_str());
+            let unit_key = self.routes.key_for_path(input.as_str());
+            defer unit_key.drop();
             let key = unit_key.as_str();
             if !refresh_all && key != selected_unit.as_str() {
-                unit_key.drop();
                 continue;
             }
             selected_standalone_found = true;
@@ -1629,14 +1524,38 @@ impl WorkerState {
                 Some(values) => unit_revision(values, key, revision),
                 None => revision,
             };
-            let paths = match collect_standalone_paths(self.std_root.as_str(), input.path.as_str()) {
+            let exists = match try_exists(input.as_path()) {
                 Ok(value) => value,
-                Err(message) => { unit_key.drop(); return Result<Value, String>.Err(message); },
+                Err(problem) => {
+                    let message = String.from(problem.msg());
+                    problem.drop();
+                    return Result<Value, String>.Err(message);
+                },
+            };
+            if !exists {
+                self.remove_standalone_unit(key);
+                let diagnostics = Object.new();
+                defer diagnostics.drop();
+                if let Ok(uri) = path_to_uri(input.as_str()) {
+                    json_put(&diagnostics, uri.as_str(), empty_array());
+                    uri.drop();
+                }
+                append_diagnostic_groups(&all_diagnostics, &diagnostics);
+                unit_results.push(unit_result(key, unit_revision_value, false, false,
+                    "missing", 0i64, 0i64, 0i64, 0i64, "disabled", &diagnostics));
+                all_ready = false;
+                continue;
+            }
+            let paths = match collect_standalone_paths(self.std_root.as_str(), input.as_str()) {
+                Ok(value) => value,
+                Err(message) => return Result<Value, String>.Err(message),
             };
             defer release_paths(&paths);
-            let standalone_open = one_open_input(input);
-            defer release_open_inputs(&standalone_open);
-            let documents = make_documents(&paths, &standalone_open)?;
+            let names = TextPool.new();
+            defer names.drop();
+            let sources = load_sources(&paths, &names)?;
+            defer sources.drop();
+            let documents = snapshot_documents(&sources);
             defer release_documents(&documents);
             let no_manifests = Vec<String>.new();
             let identity_result = semantic_input_identity(key, "standalone", self.raw_pointers,
@@ -1644,9 +1563,9 @@ impl WorkerState {
             no_manifests.drop();
             let identity = match identity_result {
                 Ok(value) => value,
-                Err(message) => { unit_key.drop(); return Result<Value, String>.Err(message); },
+                Err(message) => return Result<Value, String>.Err(message),
             };
-            let previous = self.take_standalone_snapshot(input.path.as_str());
+            let previous = self.take_standalone_snapshot(input.as_str());
             let reused = match &previous {
                 Some(snapshot) => snapshot.same_inputs(identity.as_str(), &documents),
                 None => false,
@@ -1659,7 +1578,6 @@ impl WorkerState {
                     },
                     None => {
                         identity.drop();
-                        unit_key.drop();
                         return Result<Value, String>.Err(failure("reusable standalone snapshot disappeared"));
                     },
                 }
@@ -1670,32 +1588,23 @@ impl WorkerState {
                     Err(error) => {
                         error.drop();
                         identity.drop();
-                        unit_key.drop();
                         return Result<Value, String>.Err(failure(
                             "could not classify standard-library sources"));
                     },
                 };
-                let entry = match resolve(Path.new(input.path.as_str())) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        error.drop();
-                        trust.drop();
-                        identity.drop();
-                        unit_key.drop();
-                        return Result<Value, String>.Err(failure("could not resolve standalone document"));
-                    },
-                };
+                let entry = PathBuf.from(input.as_str());
                 let packages = PackageMap.standalone(entry, PathBuf.from(self.std_root.as_str()));
                 let source_info = SourceInfo.new(packages, trust);
                 match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
-                    &documents, source_info, self.raw_pointers,
+                    &documents, &sources, &names, source_info, self.raw_pointers,
                     self.std_root.as_str()) {
                     Ok(value) => value,
-                    Err(message) => { identity.drop(); unit_key.drop(); return Result<Value, String>.Err(message); },
+                    Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
                 }
             };
             identity.drop();
-            let result = snapshot_diagnostics(&snapshot, &standalone_open, empty_array(), Option<str>.Some(input.path.as_str()));
+            let standalone_open = [*input];
+            let result = snapshot_diagnostics(&snapshot, standalone_open.as_slice(), empty_array(), Option<str>.Some(input.as_str()));
             let diagnostics = diagnostics_from_result(result);
             append_diagnostic_groups(&all_diagnostics, &diagnostics);
             let ready = snapshot.ready();
@@ -1710,8 +1619,7 @@ impl WorkerState {
             unit_results.push(unit_result(key, unit_revision_value, ready, !reused,
                 reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, "disabled", &diagnostics));
             diagnostics.drop();
-            self.store_standalone_snapshot(input.path.as_str(), snapshot);
-            unit_key.drop();
+            self.store_standalone_snapshot(input.as_str(), snapshot);
             if !reused { full_analysis = true; }
         }
         if !refresh_all && !selected_standalone_found &&
@@ -1792,9 +1700,21 @@ impl WorkerState {
         let primary_route = self.routes.is_primary_path(normalized.as_str());
         let snapshot = match self.snapshot_for_path(normalized.as_str()) {
             Some(value) => value,
-            None if primary_route => return Result<Value, WorkerFailure>.Ok(empty_query_result(method)),
-            _ => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32801i64, "no current analysis snapshot for this document")),
+            None => {
+                if primary_route { return Result<Value, WorkerFailure>.Ok(empty_query_result(method)); }
+                match try_exists(normalized.as_path()) {
+                    Ok(false) => return Result<Value, WorkerFailure>.Ok(empty_query_result(method)),
+                    Ok(true) => {},
+                    Err(problem) => problem.drop(),
+                }
+                return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32801i64, "no current analysis snapshot for this document"));
+            },
         };
+        if let Some(query) = snapshot.query() {
+            if query.file_for_path(normalized.as_str()).is_none() {
+                return Result<Value, WorkerFailure>.Ok(empty_query_result(method));
+            }
+        }
         let ready = snapshot.ready();
 
         match method {
@@ -1961,15 +1881,6 @@ fn report_cache_error(message: str) {
     text.push_str(message);
     text.push('\n');
     @eprint(f"{text.as_str()}");
-}
-
-fn overlay_documents(open: Vec<OpenInput>&) -> Vec<SourceDocument> {
-    let result = Vec<SourceDocument>.with_capacity(open.len());
-    for item in *open {
-        result.push(SourceDocument(path=String.from(item.path.as_str()),
-            text=String.from(item.text.as_str())));
-    }
-    result
 }
 
 impl WorkerState {

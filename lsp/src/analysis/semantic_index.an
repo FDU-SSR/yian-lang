@@ -109,13 +109,13 @@ fn signature_text(analysis: CompilerAnalysis&, type_id: TypeId) -> Option<String
         if index != 0u64 { text.push_str(", "); }
         text.push_str(analysis.names.text(parameter.name));
         text.push_str(": ");
-        let rendered = stored_type_text(analysis.type_space(), &analysis.names, parameter.type_id);
+        let rendered = stored_type_text(analysis.type_space(), analysis.names, parameter.type_id);
         text.push_str(rendered.as_str());
         rendered.drop();
         index += 1u64;
     }
     text.push(')');
-    let rendered = stored_type_text(analysis.type_space(), &analysis.names, signature.result);
+    let rendered = stored_type_text(analysis.type_space(), analysis.names, signature.result);
     if rendered.as_str() != "void" {
         text.push_str(" -> ");
         text.push_str(rendered.as_str());
@@ -134,13 +134,13 @@ fn callable_text(analysis: CompilerAnalysis&, name: str, body: CallableDefinitio
         if index != 0u64 { text.push_str(", "); }
         text.push_str(analysis.names.text(parameter.name));
         text.push_str(": ");
-        let rendered = stored_type_text(analysis.type_space(), &analysis.names, parameter.type_id);
+        let rendered = stored_type_text(analysis.type_space(), analysis.names, parameter.type_id);
         text.push_str(rendered.as_str());
         rendered.drop();
         index += 1u64;
     }
     text.push(')');
-    let rendered = stored_type_text(analysis.type_space(), &analysis.names, body.result);
+    let rendered = stored_type_text(analysis.type_space(), analysis.names, body.result);
     if rendered.as_str() != "void" {
         text.push_str(" -> ");
         text.push_str(rendered.as_str());
@@ -250,7 +250,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
                     match &field.span {
                         Some(span) => match member_decl(index, *span, DeclKind.Field) {
                             Some(decl) => {
-                                let rendered = stored_type_text(analysis.type_space(), &analysis.names, field.type_id);
+                                let rendered = stored_type_text(analysis.type_space(), analysis.names, field.type_id);
                                 assign_type_text(index, decl, rendered);
                             },
                             None => {},
@@ -278,7 +278,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
                                             match &field.span {
                                                 Some(span) => match member_decl(index, *span, DeclKind.Field) {
                                                     Some(decl) => {
-                                                        let rendered = stored_type_text(analysis.type_space(), &analysis.names, field.type_id);
+                                                        let rendered = stored_type_text(analysis.type_space(), analysis.names, field.type_id);
                                                         assign_type_text(index, decl, rendered);
                                                     },
                                                     None => {},
@@ -348,13 +348,13 @@ fn enrich_symbols(analysis: CompilerAnalysis&, index: SourceIndex&) {
             },
             Alias | Constant | Variable | Parameter => {
                 if index.decls[target].type_text.is_none() {
-                    let rendered = stored_type_text(analysis.type_space(), &analysis.names, symbol.type_id);
+                    let rendered = stored_type_text(analysis.type_space(), analysis.names, symbol.type_id);
                     assign_type_text(index, target, rendered);
                 }
                 if index.decls[target].binding && !index.decls[target].annotated &&
                     index.decls[target].type_hint.is_none() &&
                     displayable_type(analysis.type_space(), symbol.type_id, 0u64) {
-                    let rendered = stored_type_text(analysis.type_space(), &analysis.names, symbol.type_id);
+                    let rendered = stored_type_text(analysis.type_space(), analysis.names, symbol.type_id);
                     index.decls[target].type_hint = Option<String>.Some(rendered);
                 }
             },
@@ -395,7 +395,7 @@ impl SemanticCollector {
         let id = *target.unwrap();
         let kind = self.index.decls[id].kind;
         let type_text = match type_id {
-            Some(value) => Option<String>.Some(stored_type_text(self.analysis.type_space(), &self.analysis.names, value)),
+            Some(value) => Option<String>.Some(stored_type_text(self.analysis.type_space(), self.analysis.names, value)),
             None => Option<String>.None,
         };
         self.index.add_occurrence(span.unit, span, Option<u64>.Some(id), kind, declaration,

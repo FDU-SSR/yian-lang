@@ -3,7 +3,7 @@ from std.core.slice import SliceIter, RevSliceIter;
 from std.core.option import Option;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From, Into;
-from std.core.ops import PartialEq, Index;
+from std.core.ops import PartialEq, PartialOrd, Ordering, Index, min;
 from std.core.range import Range;
 from std.core.string import String;
 
@@ -580,6 +580,24 @@ impl Into<u8[]> for str {
 impl PartialEq<str> for str {
     fn eq(other: str&) -> bool {
         self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialOrd<str> for str {
+    fn partial_cmp(other: str&) -> Ordering {
+        let left = self.as_slice();
+        let right = other.as_slice();
+        let limit = min(left.len(), right.len());
+        for index in 0u64..limit {
+            let a = left[index];
+            let b = right[index];
+            if a < b { return Ordering.Less; }
+            if a > b { return Ordering.Greater; }
+        }
+
+        if left.len() < right.len() { return Ordering.Less; }
+        if left.len() > right.len() { return Ordering.Greater; }
+        Ordering.Equal
     }
 }
 

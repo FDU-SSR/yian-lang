@@ -29,7 +29,7 @@ pub fn register_automatic(ctx: ResolutionContext&) -> Result<(), AnalysisError> 
         let declaration = ctx.declaration(index);
         let symbol = *ctx.symbols.get(declaration.symbol).unwrap();
 
-        if ctx.permissions.get(declaration.unit.index).unwrap().is_stdlib && ctx.names.text(symbol.name) == "PartialEq" {
+        if ctx.permissions.get(declaration.unit.id).unwrap().is_stdlib && ctx.names.text(symbol.name) == "PartialEq" {
             equality = Option<TypeId>.Some(symbol.type_id);
         }
 
@@ -100,7 +100,7 @@ pub fn register_automatic(ctx: ResolutionContext&) -> Result<(), AnalysisError> 
                 params.push(Parameter(ctx.names.intern("other"), ctx.types.reference(target), Option<SourceSpan>.Some(ctx.span(declaration.unit, span))));
                 ctx.types.finish_definition(identity, DefinitionBody.Method(CallableDefinition(params, TypeId(BOOL_TYPE_ID), Option<TypeId>.Some(target), false, false, false, false, false, true, generics.len())))?;
                 let method = ctx.types.instance(identity, &generics)?;
-                ctx.callable_scopes.insert(identity, ctx.scopes[declaration.unit.index]);
+                ctx.callable_scopes.insert(identity, ctx.scopes[declaration.unit.id]);
                 ctx.definitions.register(Procedure(identity, method, declaration.unit, body, DefinitionKind.Method))?;
                 let arguments = Vec<TypeId>.new();
                 defer arguments.drop();

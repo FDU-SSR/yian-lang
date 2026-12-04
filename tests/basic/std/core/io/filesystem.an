@@ -1,5 +1,5 @@
 from std.core.fs import read, read_to_string, write, write_string, append, metadata, symlink_metadata;
-from std.core.fs import create_dir, create_dir_all, remove_file, remove_dir, rename, try_exists, canonicalize, current_dir, Directory;
+from std.core.fs import create_dir, create_dir_all, remove_file, remove_dir, rename, try_exists, canonicalize, current_dir, Directory, DirectoryWalk;
 from std.core.path import Path;
 from std.core.io import File, OpenMode, OpenOptions, SeekFrom, IoError, IoErrorKind;
 
@@ -9,6 +9,31 @@ fn error_kind<T>(result: Result<T, IoError>, kind: IoErrorKind) {
         Ok(_) => @panic("expected filesystem error"),
     }
 }
+
+fn check_walk(root: Path) -> Result<(), IoError> {
+    let walk = DirectoryWalk.new(Directory.open(root)?);
+    defer walk.drop();
+    let count = 0u64;
+    let saw_nested = false;
+    for item in walk {
+        let file = item?;
+        defer file.drop();
+        count += 1;
+        saw_nested = file.as_str().ends_with("/nested/deep/child");
+        break;
+    }
+    assert count == 1: "walk yields a file before the break";
+    for item in walk {
+        let file = item?;
+        defer file.drop();
+        count += 1;
+        saw_nested = saw_nested || file.as_str().ends_with("/nested/deep/child");
+    }
+    assert count == 3 && saw_nested: "walk resumes and finds the nested file";
+    assert walk.into_iter().next().is_none(): "a completed walk stays exhausted";
+    Result<(), IoError>.Ok(())
+}
+
 fn main() {
     let root = "/tmp/yian-io-infrastructure";
     create_dir_all(Path.new(root)).unwrap();
@@ -62,18 +87,22 @@ fn main() {
     assert metadata(Path.new("/tmp/yian-io-infrastructure/nested/deep")).unwrap().is_dir(): "recursive directories";
     assert symlink_metadata(Path.new(path)).unwrap().is_file(): "ordinary file type";
     let directory = *Directory.open(Path.new(root)).unwrap();
-    let entry = *directory.next().unwrap().unwrap();
+    let entry = *directory.entries().next().unwrap().unwrap();
     let saved = entry.name();
-    loop {
-        match *directory.next().unwrap() {
-            Some(next) => { next.drop(); },
-            None => { break; },
-        }
+    let remaining = 0u64;
+    for item in directory.entries() {
+        item.unwrap().drop();
+        remaining += 1;
     }
+    assert remaining == 2: "entries resumes the root cursor without descending";
     directory.close().unwrap(); directory.close().unwrap(); directory.drop();
     assert entry.name() == saved: "entry name survives directory close";
     assert entry.path().as_str().starts_with(root): "entry owns path";
     entry.drop();
+    let nested_file = Path.new("/tmp/yian-io-infrastructure/nested/deep/child");
+    write_string(nested_file, "nested").unwrap();
+    check_walk(Path.new(root)).unwrap();
+    remove_file(nested_file).unwrap();
     let cwd = *current_dir().unwrap(); defer cwd.drop();
     assert cwd.as_path().is_absolute(): "current directory";
     let canonical = *canonicalize(Path.new("/tmp/yian-io-infrastructure/nested/../data")).unwrap(); defer canonical.drop();

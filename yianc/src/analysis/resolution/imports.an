@@ -91,7 +91,7 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
 
 fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str, alias: str, span: Span) -> Result<bool, AnalysisError> {
     let name_id = ctx.names.intern(name);
-    let symbol = match ctx.symbols.lookup(ctx.scopes[target.index], name_id) {
+    let symbol = match ctx.symbols.lookup(ctx.scopes[target.id], name_id) {
         Some(value) => value,
         None => return Result<bool, AnalysisError>.Ok(false),
     };
@@ -103,11 +103,11 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str,
     }
 
     let alias_id = ctx.names.intern(alias);
-    if record.ffi_only && !ctx.permissions.get(unit.index).unwrap().allows_ffi {
+    if record.ffi_only && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
         return Result<bool, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
     }
 
-    let scope = ctx.scopes[unit.index];
+    let scope = ctx.scopes[unit.id];
 
     match ctx.symbols.lookup(scope, alias_id) {
         Some(previous) => {
@@ -208,7 +208,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         let unit = UnitId(index);
         let record = *ctx.units.get(unit).unwrap();
 
-        if !ctx.permissions.get(unit.index).unwrap().is_stdlib {
+        if !ctx.permissions.get(unit.id).unwrap().is_stdlib {
             for entry in entries {
                 let filename = String.from(ctx.stdlib_root);
                 defer filename.drop();
@@ -233,8 +233,8 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                 }
 
                 let name = ctx.names.intern(entry[1]);
-                let provided = ctx.symbols.lookup(ctx.scopes[destination.index], name);
-                let bound = ctx.symbols.lookup(ctx.scopes[unit.index], name);
+                let provided = ctx.symbols.lookup(ctx.scopes[destination.id], name);
+                let bound = ctx.symbols.lookup(ctx.scopes[unit.id], name);
                 let redundant = false;
 
                 match &provided {

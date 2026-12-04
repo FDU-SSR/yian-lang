@@ -1,4 +1,3 @@
-from std.core.fs import resolve;
 // CFG contract probe for the enum place operations.
 //
 // The probe builds a valid graph with EnumInitAt, EnumTagAt, EnumFieldAt and
@@ -25,7 +24,7 @@ from yianc.codegen.types import BackendTypes;
 from yianc.common.ids import DefId, NameId, TypeId, UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
-from yianc.frontend.source import SourceFile, Position, SourceTable, Span;
+from yianc.frontend.source import Position, SourceTable, Span;
 from yianc.package.model import PackageMap;
 from yianc.package.source_info import SourceInfo;
 from std.core.path import Path, PathBuf;
@@ -33,7 +32,8 @@ from yianc.package.provenance import SourceTrust;
 from llvm.object import Module;
 from std.collections.hash_map import HashMap;
 from std.core.env import args;
-from std.core.process import Command, ExitStatus;
+from std.core.fs import remove_dir, remove_file, write_string;
+from std.core.process import Command, ExitStatus, temporary_directory;
 
 struct Fixture {
     packet: TypeId,
@@ -58,18 +58,16 @@ fn analysis_config(raw: bool) -> Config {
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
-fn load_source(path: str, text: str, names: TextPool&) -> SourceTable {
-    let canonical = match resolve(Path.new(path)) {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
-    };
-    defer canonical.drop();
-    let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical.as_path(), text, names));
-    match SourceTable.from_files(files) {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("fixture source load failed"); },
-    }
+fn probe_sources(names: TextPool&) -> SourceTable {
+    let directory = *temporary_directory("/tmp").unwrap();
+    defer directory.drop();
+    defer remove_dir(Path.new(directory.as_str())).unwrap();
+    let path = Path.new(directory.as_str()).join("enum_storage.an");
+    defer path.drop();
+    write_string(path.as_path(), "fn main() {}\n").unwrap();
+    defer remove_file(path.as_path()).unwrap();
+    let paths = [path];
+    *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
 
 fn definition(types: TypeSpace&, names: TextPool&, name_text: str, kind: NominalKind, location: SourceSpan, generics: Vec<TypeId>) -> DefId {
@@ -334,10 +332,8 @@ fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
 }
 
 // The probe document supplies source metadata; the hand-built CFG is the tested graph.
-fn probe_units(compilation: CompilationSession&) -> UnitTable {
-    let sources = load_source("/tmp/enum-storage-probe.an", "fn main() {}\n", compilation.names);
-    defer sources.drop();
-    let frontend = FrontendDriver.new(&sources, compilation);
+fn probe_units(sources: SourceTable&, compilation: CompilationSession&) -> UnitTable {
+    let frontend = FrontendDriver.new(sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -364,18 +360,21 @@ fn run_negative(index: u64) {
     defer types.drop();
     let names = TextPool.new();
     defer names.drop();
+    let sources = probe_sources(&names);
+    defer sources.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
+    let entry = sources.file(UnitId(0)).path().as_str();
+    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
-    let units = probe_units(&compilation);
+    let units = probe_units(&sources, &compilation);
     defer units.drop();
     let output = analyze_probe(&units, &types, &symbols, &compilation);
     defer output.drop();
@@ -437,18 +436,21 @@ fn main() {
     defer types.drop();
     let names = TextPool.new();
     defer names.drop();
+    let sources = probe_sources(&names);
+    defer sources.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
-    let packages = PackageMap.standalone(PathBuf.from("/tmp/enum-storage-probe.an"), PathBuf.from(source_trust.stdlib_root()));
+    let entry = sources.file(UnitId(0)).path().as_str();
+    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
-    let units = probe_units(&compilation);
+    let units = probe_units(&sources, &compilation);
     defer units.drop();
     let output = analyze_probe(&units, &types, &symbols, &compilation);
     defer output.drop();

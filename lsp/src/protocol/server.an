@@ -836,27 +836,18 @@ impl ServerState {
         }
     }
 
-    fn document_json(index: u64) -> Value {
-        let document = self.documents.at(index);
-        let item = Object.new();
-        put(&item, "uri", Value.String(document.uri.clone()));
-        put(&item, "text", Value.String(document.text.clone()));
-        match document.version {
-            Some(version) => put(&item, "version", Value.Number(Number.Signed(version))),
-            None => put(&item, "version", Value.Null),
-        }
-        Value.Object(item)
-    }
-
-    fn sync_documents(unit_key: str, refresh_all: bool) -> Value {
-        if refresh_all { return self.documents.to_json(); }
+    fn sync_open_uris(unit_key: str, refresh_all: bool) -> Value {
         let result = Vec<Value>.new();
         let index = 0u64;
         while index < self.documents.len() {
-            let document = self.documents.at(index);
-            let key = self.workspace_units.key_for_uri(document.uri.as_str());
-            if key.as_str() == unit_key { result.push(self.document_json(index)); }
-            key.drop();
+            let uri = &self.documents.at(index).uri;
+            if refresh_all {
+                result.push(Value.String(uri.clone()));
+            } else {
+                let key = self.workspace_units.key_for_uri(uri.as_str());
+                defer key.drop();
+                if key.as_str() == unit_key { result.push(Value.String(uri.clone())); }
+            }
             index += 1u64;
         }
         Value.Array(result)
@@ -916,7 +907,7 @@ impl ServerState {
             Some(value) => put(&payload, "workspace_root", Value.String(value.clone())),
             None => put(&payload, "workspace_root", Value.Null),
         }
-        put(&payload, "documents", self.sync_documents(unit_key, refresh_all));
+        put(&payload, "open_uris", self.sync_open_uris(unit_key, refresh_all));
         let unit_revisions = Object.new();
         if refresh_all {
             let index = 0u64;
@@ -1113,13 +1104,6 @@ impl ServerState {
         let payload = Object.new();
         put(&payload, "uri", Value.String(String.from(uri)));
         put(&payload, "diagnostics", empty_array());
-        match self.documents.find(uri) {
-            Some(index) => match self.documents.at(index).version {
-                Some(version) => put(&payload, "version", Value.Number(Number.Signed(version))),
-                None => {},
-            },
-            None => {},
-        }
         self.notification("textDocument/publishDiagnostics", Value.Object(payload))
     }
 
@@ -1161,7 +1145,7 @@ impl ServerState {
         self.clear_unit_diagnostics(unit_key)
     }
 
-    fn update_revision(unit_key: str, topology: bool, debounce: bool) -> Result<(), IoError> {
+    fn update_revision(unit_key: str, topology: bool) -> Result<(), IoError> {
         self.revision += 1u64;
         self.topology_retry_blocked = false;
         if topology {
@@ -1169,8 +1153,7 @@ impl ServerState {
             self.topology_pending = true;
         }
         self.ensure_unit_revisions();
-        let now = monotonic_now()?.nanoseconds();
-        let deadline = now + if debounce { 600000000i64 } else { 0i64 };
+        let deadline = monotonic_now()?.nanoseconds();
         self.unit_revisions.mark_changed(unit_key, deadline);
         self.invalidate_unit_requests(unit_key)?;
         if topology && unit_key != "primary" {
@@ -1180,12 +1163,11 @@ impl ServerState {
         Result<(), IoError>.Ok(())
     }
 
-    fn update_all_units(debounce: bool) -> Result<(), IoError> {
+    fn update_all_units() -> Result<(), IoError> {
         self.revision += 1u64;
         self.topology_retry_blocked = false;
         self.ensure_unit_revisions();
-        let now = monotonic_now()?.nanoseconds();
-        let deadline = now + if debounce { 600000000i64 } else { 0i64 };
+        let deadline = monotonic_now()?.nanoseconds();
         let index = 0u64;
         while index < self.unit_revisions.count() {
             let key = String.from(self.unit_revisions.key_at(index));
@@ -1208,30 +1190,29 @@ impl ServerState {
         };
         value.drop();
         let document = decoded.text_document;
-        let uri = String.from(document.uri.as_str());
-        self.documents.set(document.uri.as_str(), document.text.as_str(), Option<i64>.Some(document.version));
-        document.drop();
-        let key = self.workspace_units.key_for_uri(uri.as_str());
-        let path = match uri_to_path(uri.as_str()) {
+        defer document.drop();
+        self.documents.set(document.uri.as_str(), document.text.as_str());
+        self.schedule_disk_input(document.uri.as_str())?;
+        self.register_file_watchers()
+    }
+
+    fn schedule_disk_input(uri: str) -> Result<(), IoError> {
+        let path = match uri_to_path(uri) {
             Ok(value) => value,
-            Err(problem) => { let _ = problem.kind; String.new() },
+            Err(_) => return Result<(), IoError>.Ok(()),
         };
+        defer path.drop();
         let discovers_primary_member = self.workspace_units.routes_known() &&
-            Self.source_path_uri(uri.as_str()) &&
+            Self.source_path_uri(uri) &&
             self.workspace_units.is_primary_path(path.as_str()) &&
-            !self.workspace_units.is_primary_file_uri(uri.as_str());
-        path.drop();
-        let topology = (!self.workspace_units.routes_known() && Self.source_path_uri(uri.as_str())) ||
+            !self.workspace_units.is_primary_file_uri(uri);
+        let topology = (!self.workspace_units.routes_known() && Self.source_path_uri(uri)) ||
             discovers_primary_member ||
-            (Self.manifest_uri(uri.as_str()) && self.workspace_units.is_primary_uri(uri.as_str()));
-        let route_key = if topology { "primary" } else { key.as_str() };
-        let result = self.update_revision(route_key, topology, false);
-        key.drop();
-        uri.drop();
-        match result {
-            Ok(_) => self.register_file_watchers(),
-            Err(problem) => Result<(), IoError>.Err(problem),
-        }
+            (Self.manifest_uri(uri) && self.workspace_units.is_primary_uri(uri));
+        if topology { return self.update_revision("primary", true); }
+        let key = self.workspace_units.key_for_uri(uri);
+        defer key.drop();
+        self.update_revision(key.as_str(), false)
     }
 
     fn process_did_change(params: Option<Value>) -> Result<(), IoError> {
@@ -1244,23 +1225,12 @@ impl ServerState {
             None => { value.drop(); return Result<(), IoError>.Err(process_error("invalid didChange params")); },
         };
         value.drop();
-        let uri = String.from(decoded.text_document.uri.as_str());
-        let text = if decoded.content_changes.len() == 0u64 {
-            match self.documents.find(uri.as_str()) {
-                Some(index) => String.from(self.documents.at(index).text.as_str()),
-                None => String.new(),
-            }
-        } else {
-            String.from(decoded.content_changes[decoded.content_changes.len() - 1u64].text.as_str())
-        };
-        self.documents.set(uri.as_str(), text.as_str(), Option<i64>.Some(decoded.text_document.version));
-        let key = self.workspace_units.key_for_uri(uri.as_str());
-        uri.drop();
-        text.drop();
-        decoded.drop();
-        let result = self.update_revision(key.as_str(), false, true);
-        key.drop();
-        result
+        defer decoded.drop();
+        if decoded.content_changes.len() > 0u64 {
+            let latest = &decoded.content_changes[decoded.content_changes.len() - 1u64];
+            self.documents.set(decoded.text_document.uri.as_str(), latest.text.as_str());
+        }
+        Result<(), IoError>.Ok(())
     }
 
     fn process_did_close(params: Option<Value>) -> Result<(), IoError> {
@@ -1282,7 +1252,7 @@ impl ServerState {
         put(&clear, "diagnostics", empty_array());
         self.notification("textDocument/publishDiagnostics", Value.Object(clear))?;
         self.remove_published_diagnostic(uri.as_str());
-        let result = self.update_revision(key.as_str(), false, false);
+        let result = self.update_revision(key.as_str(), false);
         key.drop();
         uri.drop();
         match result {
@@ -1314,21 +1284,8 @@ impl ServerState {
         };
         value.drop();
 
-        let uri = decoded.text_document.uri.as_str();
-        if let Some(text) = &decoded.text {
-            let version = match self.documents.find(uri) {
-                Some(index) => self.documents.at(index).version,
-                None => Option<i64>.None,
-            };
-            self.documents.set(uri, text.as_str(), version);
-        }
-        let refresh_topology = Self.manifest_uri(uri) && self.workspace_units.is_primary_uri(uri);
-        let key = if refresh_topology { String.from("primary") }
-            else { self.workspace_units.key_for_uri(uri) };
-        decoded.drop();
-        let result = self.update_revision(key.as_str(), refresh_topology, false);
-        key.drop();
-        result
+        defer decoded.drop();
+        self.schedule_disk_input(decoded.text_document.uri.as_str())
     }
 
     fn process_watched_files(params: Option<Value>) -> Result<(), IoError> {
@@ -1356,17 +1313,17 @@ impl ServerState {
                 let topology = manifest || (source &&
                     (event.kind.value() == 1u64 || event.kind.value() == 3u64));
                 let key = String.from("primary");
-                self.update_revision(key.as_str(), topology, false)?;
+                self.update_revision(key.as_str(), topology)?;
                 key.drop();
             } elif open && source {
                 let key = self.workspace_units.key_for_uri(uri);
-                self.update_revision(key.as_str(), false, false)?;
+                self.update_revision(key.as_str(), false)?;
                 key.drop();
             }
             event.drop();
         }
         decoded.drop();
-        if standard_library_changed { self.update_all_units(false)?; }
+        if standard_library_changed { self.update_all_units()?; }
         Result<(), IoError>.Ok(())
     }
 
@@ -1717,13 +1674,6 @@ impl ServerState {
             let payload = Object.new();
             put(&payload, "uri", Value.String(String.from(uri)));
             put(&payload, "diagnostics", values.clone());
-            match self.documents.find(uri) {
-                Some(index) => match self.documents.at(index).version {
-                    Some(version) => put(&payload, "version", Value.Number(Number.Signed(version))),
-                    None => {},
-                },
-                None => {},
-            }
             self.notification("textDocument/publishDiagnostics", Value.Object(payload))?;
             self.published_diagnostics.push(PublishedDiagnostic(
                 uri=String.from(uri), unit_key=String.from(unit_key)));

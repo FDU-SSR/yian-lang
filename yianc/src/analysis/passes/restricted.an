@@ -50,7 +50,7 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
     while index < units.len() {
         let unit = *units.get(UnitId(index)).unwrap();
 
-        if !permissions.get(unit.id.index).unwrap().allows_restricted {
+        if !permissions.get(unit.id.id).unwrap().allows_restricted {
             let visitor = RestrictedVisitor(unit.id);
             match try_walk_program<AnalysisError>(unit.tree.root, &visitor) {
                 Ok(_) => {},

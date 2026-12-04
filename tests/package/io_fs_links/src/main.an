@@ -24,10 +24,11 @@ ffi fn invalid_name() {
     assert fd >= 0i64: "non-UTF-8 filename fixture";
     assert yian_io_close(i32(fd)) == 0: "fixture close";
     let directory = *Directory.open(Path.new("/tmp/yian-io-links")).unwrap();
+    let entries = directory.entries();
     let seen = false;
-    loop {
-        match directory.next() {
-            Ok(value) => match value { Some(entry) => entry.drop(), None => { break; }, },
+    while let Some(item) = entries.next() {
+        match item {
+            Ok(entry) => entry.drop(),
             Err(error) => {
                 defer error.drop();
                 assert error.kind() == IoErrorKind.InvalidData: "non-UTF-8 name error";
@@ -36,6 +37,7 @@ ffi fn invalid_name() {
             },
         }
     }
+    assert entries.next().is_none(): "entries stops after a read error";
     directory.drop();
     assert seen: "directory rejects non-UTF-8 names";
     assert unlink(@ffi_ptr_cast<c_char>(path)) == 0: "invalid filename cleanup";
@@ -55,18 +57,15 @@ fn main() {
     assert canonical.as_str() == "/tmp/yian-io-links/中.an": "canonical symlink path";
     let directory = *Directory.open(Path.new("/tmp/yian-io-links")).unwrap();
     let count = 0u64;
-    loop {
-        match *directory.next().unwrap() {
-            Some(entry) => {
-                assert entry.path().as_str().starts_with("/tmp/yian-io-links/"): "owned entry path";
-                if entry.name() == "file.an" {
-                    assert entry.symlink_metadata().unwrap().is_symlink(): "entry lstat";
-                    assert entry.metadata().unwrap().is_file(): "entry stat";
-                }
-                entry.drop(); count += 1u64;
-            },
-            None => { break; },
+    for item in directory.entries() {
+        let entry = *item.unwrap();
+        defer entry.drop();
+        assert entry.path().as_str().starts_with("/tmp/yian-io-links/"): "owned entry path";
+        if entry.name() == "file.an" {
+            assert entry.symlink_metadata().unwrap().is_symlink(): "entry lstat";
+            assert entry.metadata().unwrap().is_file(): "entry stat";
         }
+        count += 1u64;
     }
     assert count == 5u64: "entries include dangling link";
     directory.drop();

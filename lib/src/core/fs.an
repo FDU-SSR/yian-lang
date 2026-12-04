@@ -1,5 +1,6 @@
 from std.core.drop import Drop;
 from std.core.io import File, OpenMode, OpenOptions, IoError, IoErrorKind, io_status;
+from std.core.iter import Iterator, IntoIterator;
 from std.core.option import Option;
 from std.core.ops import Index;
 from std.core.range import Range;
@@ -352,10 +353,9 @@ impl DirEntry {
     pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(self.path.as_path()) }
 }
 impl Drop for DirEntry { fn drop() { self.name.drop(); self.path.drop(); } }
-// Directory owns its native handle and path. Callers borrow it by reference.
-pub struct Directory { handle: cptr<DirHandle>, path: PathBuf }
-impl Directory {
-    static pub ffi fn open(path: Path) -> Result<Self, IoError> {
+struct DirectoryCursor { handle: cptr<DirHandle>, path: PathBuf }
+impl DirectoryCursor {
+    static ffi fn open(path: Path) -> Result<Self, IoError> {
         let bytes = c_path(path.as_str())?;
         defer bytes.drop();
         let (data, _) = @ffi_parts(bytes.as_slice());
@@ -369,7 +369,7 @@ impl Directory {
         }
         Result<Self, IoError>.Ok(val=Self(handle=handle, path=PathBuf.from(path.as_str())))
     }
-    pub ffi fn next() -> Result<Option<DirEntry>, IoError> {
+    ffi fn read_entry() -> Result<Option<DirEntry>, IoError> {
         if self.handle == @ffi_null<DirHandle>() { return Result<Option<DirEntry>, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "directory is closed")); }
         let buffer: u8[4096];
         @assume_init(buffer);
@@ -398,16 +398,144 @@ impl Directory {
         };
         Result<Option<DirEntry>, IoError>.Ok(val=Option<DirEntry>.Some(DirEntry(name=String.from(text), path=path, kind=info.file_type())))
     }
-    pub ffi fn close() -> Result<(), IoError> {
+    ffi fn close() -> Result<(), IoError> {
         if self.handle == @ffi_null<DirHandle>() { return Result<(), IoError>.Ok(val=()); }
         let handle = self.handle;
         self.handle = @ffi_null<DirHandle>();
         path_status(yian_io_dir_close(handle), "close directory", self.path.as_str())
     }
 }
-impl Drop for Directory {
+impl Drop for DirectoryCursor {
     fn drop() {
         match self.close() { Ok(_) => {}, Err(error) => error.drop(), }
         self.path.drop();
+    }
+}
+
+// Owns one open directory cursor.
+pub struct Directory {
+    root: DirectoryCursor,
+}
+
+impl Directory {
+    static pub ffi fn open(path: Path) -> Result<Self, IoError> {
+        let root = DirectoryCursor.open(path)?;
+        Result<Self, IoError>.Ok(Self(root))
+    }
+
+    pub fn entries() -> DirectoryEntries {
+        DirectoryEntries(&self.root, false)
+    }
+
+    pub ffi fn close() -> Result<(), IoError> {
+        self.root.close()
+    }
+}
+
+impl Drop for Directory {
+    fn drop() { self.root.drop(); }
+}
+
+pub struct DirectoryEntries {
+    // Borrows the root cursor of the directory that produced this iterator.
+    cursor: DirectoryCursor&,
+    finished: bool,
+}
+
+impl Iterator<Result<DirEntry, IoError>> for DirectoryEntries {
+    fn next() -> Option<Result<DirEntry, IoError>> {
+        if self.finished { return Option<Result<DirEntry, IoError>>.None; }
+        match self.cursor.read_entry() {
+            Ok(Some(entry)) => Option<Result<DirEntry, IoError>>.Some(Result<DirEntry, IoError>.Ok(entry)),
+            Ok(None) => {
+                self.finished = true;
+                Option<Result<DirEntry, IoError>>.None
+            },
+            Err(error) => {
+                self.finished = true;
+                Option<Result<DirEntry, IoError>>.Some(Result<DirEntry, IoError>.Err(error))
+            },
+        }
+    }
+}
+
+pub struct DirectoryWalk {
+    directory: Directory,
+    children: Vec<DirectoryCursor>,
+    finished: bool,
+}
+
+impl DirectoryWalk {
+    // Takes responsibility for closing the supplied directory.
+    static pub fn new(directory: Directory) -> Self {
+        Self(directory, Vec<DirectoryCursor>.new(), false)
+    }
+
+    fn next_file() -> Result<Option<PathBuf>, IoError> {
+        loop {
+            let next = match self.children.last() {
+                Some(child) => child.read_entry(),
+                None => self.directory.root.read_entry(),
+            }?;
+            match next {
+                Some(entry) => {
+                    defer entry.drop();
+                    let is_file = match entry.kind() {
+                        Directory => {
+                            self.children.push(DirectoryCursor.open(entry.path())?);
+                            false
+                        },
+                        File => true,
+                        Link => entry.metadata()?.is_file(),
+                        Other => false,
+                    };
+                    if is_file {
+                        let path = entry.path;
+                        entry.path = PathBuf.new();
+                        return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.Some(path));
+                    }
+                },
+                None => match self.children.pop() {
+                    Some(child) => child.drop(),
+                    None => return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None),
+                },
+            }
+        }
+    }
+}
+
+impl Drop for DirectoryWalk {
+    fn drop() {
+        while let Some(child) = self.children.pop() { child.drop(); }
+        self.children.drop();
+        self.directory.drop();
+    }
+}
+
+pub struct DirectoryWalkIter {
+    // The caller keeps the walk alive while this iterator is in use.
+    walk: DirectoryWalk&,
+}
+
+impl IntoIterator<DirectoryWalkIter> for DirectoryWalk {
+    fn into_iter() -> DirectoryWalkIter {
+        DirectoryWalkIter(self)
+    }
+}
+
+impl Iterator<Result<PathBuf, IoError>> for DirectoryWalkIter {
+    fn next() -> Option<Result<PathBuf, IoError>> {
+        if self.walk.finished { return Option<Result<PathBuf, IoError>>.None; }
+        match self.walk.next_file() {
+            Ok(Some(path)) => Option<Result<PathBuf, IoError>>.Some(Result<PathBuf, IoError>.Ok(path)),
+            Ok(None) => {
+                self.walk.finished = true;
+                Option<Result<PathBuf, IoError>>.None
+            },
+            Err(error) => {
+                self.walk.finished = true;
+                Option<Result<PathBuf, IoError>>.Some(Result<PathBuf, IoError>.Err(error))
+            },
+        }
     }
 }

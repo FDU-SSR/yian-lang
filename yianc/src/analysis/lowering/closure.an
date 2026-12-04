@@ -48,7 +48,7 @@ impl ExprChecker {
         let result = match return_type {
             Some(value) => self.local_type(*value)?, None => TypeId(VOID_TYPE_ID)
         };
-        let scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(self.ctx.scopes[self.unit.index]))?;
+        let scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(self.ctx.scopes[self.unit.id]))?;
         self.ctx.symbols.inherit_types(scope, self.scope)?;
 
         for capture in *captures {

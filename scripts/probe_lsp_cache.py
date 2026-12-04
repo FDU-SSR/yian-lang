@@ -93,7 +93,7 @@ def open_document(client: StdioSession, path: Path, text: str, version: int = 1)
             "text": text,
         }
     })
-    return client.wait_diagnostics(path.as_uri(), version)
+    return client.wait_diagnostics(path.as_uri())
 
 
 def definition(client: StdioSession, path: Path, text: str, token: str,
@@ -379,22 +379,16 @@ def run_unchanged(native: Path, timeout: float) -> dict[str, Any]:
             provider_diagnostics = open_document(client, provider, provider_text)
             unchanged_after("opening an existing provider", provider_diagnostics)
 
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": provider.as_uri(), "version": 2},
-                "contentChanges": [{"text": provider_text}],
-            })
-            unchanged_after("same-text change", client.wait_diagnostics(provider.as_uri(), 2))
-
             client.notify("textDocument/didSave", {
                 "textDocument": {"uri": provider.as_uri()},
             })
-            unchanged_after("same-text save", client.wait_diagnostics(provider.as_uri(), 2))
+            unchanged_after("same-text save", client.wait_diagnostics(provider.as_uri()))
 
             client.notify("workspace/didChangeWatchedFiles", {
                 "changes": [{"uri": provider.as_uri(), "type": 2}],
             })
             unchanged_after("duplicate file watcher event",
-                            client.wait_diagnostics(provider.as_uri(), 2))
+                            client.wait_diagnostics(provider.as_uri()))
 
             require(location_matches(
                 definition(client, main, main_text, "answer", occurrence=1),
@@ -461,15 +455,11 @@ def run_invalidation(native: Path, timeout: float) -> dict[str, Any]:
             require(all(event.get("strict_analysis_count") == 0 for event in events[initial_count:]),
                     "opening the existing provider rebuilt the project snapshot")
 
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": provider.as_uri(), "version": 2},
-                "contentChanges": [{"text": broken_text}],
-            })
+            client.save_document(provider, broken_text)
             broken_diagnostics = client.until(lambda message: (
                 message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
                 and message["params"].get("uri") == provider.as_uri()
-                and message["params"].get("version") == 2
                 and bool(message["params"].get("diagnostics"))
             ))
             require(broken_diagnostics["params"].get("diagnostics"),
@@ -491,7 +481,6 @@ def run_invalidation(native: Path, timeout: float) -> dict[str, Any]:
                 message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
                 and message["params"].get("uri") == provider.as_uri()
-                and message["params"].get("version") == 2
                 and bool(message["params"].get("diagnostics"))
             ))
             require(saved_diagnostics["params"].get("diagnostics"),
@@ -502,11 +491,8 @@ def run_invalidation(native: Path, timeout: float) -> dict[str, Any]:
             require(saved_failure.get("reuse_kind") == "failed_memory",
                     f"the failed input was not reused from memory: {saved_failure!r}")
 
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": provider.as_uri(), "version": 3},
-                "contentChanges": [{"text": repaired_text}],
-            })
-            repaired_diagnostics = client.wait_diagnostics(provider.as_uri(), 3)
+            client.save_document(provider, repaired_text)
+            repaired_diagnostics = client.wait_diagnostics(provider.as_uri())
             require(repaired_diagnostics["params"].get("diagnostics") == [],
                     "the repaired input kept stale diagnostics")
             events = wait_unit_sync(trace, "primary", len(events) + 1, timeout)
@@ -521,7 +507,8 @@ def run_invalidation(native: Path, timeout: float) -> dict[str, Any]:
                 provider.as_uri(), repaired_text, "answer"),
                 "the repaired input did not return the new declaration range")
 
-            loose_text = "pub const local: i32 = 3;\n"
+            loose_text = "fn main() {}\n"
+            write(loose, loose_text)
             primary_before_standalone = len(primary_sync_events(trace))
             loose_diagnostics = open_document(client, loose, loose_text)
             require(loose_diagnostics["params"].get("diagnostics") == [],
@@ -641,10 +628,7 @@ def run_unit_isolation(native: Path, timeout: float) -> dict[str, Any]:
                 },
             })
             changed_other = other_text.replace("hidden", "missing")
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": other.as_uri(), "version": 2},
-                "contentChanges": [{"text": changed_other}],
-            })
+            client.save_document(other, changed_other)
             barrier = client.request_message("yian-probe/processed", {})
             require(barrier.get("error", {}).get("code") == -32601,
                     "the protocol processing barrier did not reject the probe method")
@@ -657,24 +641,18 @@ def run_unit_isolation(native: Path, timeout: float) -> dict[str, Any]:
                                      provider_text, "answer"),
                     "the pending primary query returned the wrong definition")
 
-            # Revision invalidation publishes an immediate empty diagnostic at the
-            # new version. Wait for the final analysis publication containing the
-            # expected unresolved-import diagnostic instead of accepting that clear.
+            # Wait for the unresolved-import diagnostic after the immediate clear.
             changed_diagnostics = client.until(lambda message: (
                 message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
                 and message["params"].get("uri") == other.as_uri()
-                and message["params"].get("version") == 2
                 and bool(message["params"].get("diagnostics"))
             ))
             require(changed_diagnostics["params"].get("diagnostics"),
                     "the unrelated file's changed error was not reported")
-            fixed_loose = "pub const lone: i32 = 3;\n"
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": loose.as_uri(), "version": 2},
-                "contentChanges": [{"text": fixed_loose}],
-            })
-            fixed_diagnostics = client.wait_diagnostics(loose.as_uri(), 2)
+            fixed_loose = "fn main() {}\n"
+            client.save_document(loose, fixed_loose)
+            fixed_diagnostics = client.wait_diagnostics(loose.as_uri())
             require(fixed_diagnostics["params"].get("diagnostics") == [],
                     "the standalone unit did not recover independently")
             require(location_matches(
@@ -791,7 +769,6 @@ def run_primary_routing(native: Path, timeout: float) -> dict[str, Any]:
                 if message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
                 and message["params"].get("uri") == extra_provider.as_uri()
-                and message["params"].get("version") == 1
             ]
             require(messages and messages[-1].get("diagnostics") == [],
                     "the migrated file kept diagnostics from its old standalone route")
@@ -832,9 +809,9 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             diagnostics = open_document(client, main, main_text)
             require(diagnostics["params"].get("diagnostics") == [],
                     "the coalescing fixture did not start from a valid analysis")
-            baseline_syncs = wait_unit_sync(trace, "primary", 1, timeout)
+            open_document(client, provider, provider_text)
             baseline_queued = wait_trace_event_count(
-                trace, "server_sync_queued", 1, timeout)
+                trace, "server_sync_queued", 2, timeout)
             baseline_syncs = wait_unit_sync(
                 trace, "primary", len(baseline_queued), timeout)
             baseline_analyses = [event for event in trace_events(trace)
@@ -863,10 +840,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
                     "position": source_position(main_text, "answer", 1),
                 },
             })
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": provider.as_uri(), "version": 2},
-                "contentChanges": [{"text": invalid_text}],
-            })
+            client.save_document(provider, invalid_text)
             stale_response = client.until(lambda value: value.get("id") == stale_query_id)
             require(stale_response.get("error", {}).get("code") == -32801,
                     f"an old in-flight query was not rejected by unit revision: {stale_response!r}")
@@ -876,17 +850,14 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             require(len(queued) == len(baseline_queued) + 1 and
                     queued[-1].get("unit_key") == "primary" and
                     queued[-1].get("refresh_all") is False,
-                    f"version 2 did not produce one selected-unit in-flight sync: {queued!r}")
+                    f"the first save did not produce one selected-unit in-flight sync: {queued!r}")
 
-            for version, text in (
-                (3, "// middle version 3\n" + invalid_text),
-                (4, "// middle version 4\n// another line\n" + invalid_text),
-                (5, latest_text),
+            for text in (
+                "// first intermediate save\n" + invalid_text,
+                "// second intermediate save\n" + invalid_text,
+                latest_text,
             ):
-                client.notify("textDocument/didChange", {
-                    "textDocument": {"uri": provider.as_uri(), "version": version},
-                    "contentChanges": [{"text": text}],
-                })
+                client.save_document(provider, text)
 
             cancelled_query_id = client.next_id + 1
             client.next_id = cancelled_query_id
@@ -914,7 +885,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
 
             os.kill(worker_pid, signal.SIGCONT)
             stopped = False
-            latest_diagnostics = client.wait_diagnostics(provider.as_uri(), 5)
+            latest_diagnostics = client.wait_diagnostics(provider.as_uri())
             require(latest_diagnostics["params"].get("diagnostics") == [],
                     "the latest valid provider input did not replace the stale failure")
             final_queued = wait_trace_event_count(
@@ -923,7 +894,8 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
                     final_queued[-1].get("unit_key") == "primary" and
                     final_queued[-1].get("refresh_all") is False,
                     f"coalesced versions did not produce exactly one latest sync: {final_queued!r}")
-            require(final_queued[-1].get("unit_revision") == 5,
+            latest_revision = baseline_queued[-1]["unit_revision"] + 4
+            require(final_queued[-1].get("unit_revision") == latest_revision,
                     f"the queued sync did not carry the latest unit revision: {final_queued[-1]!r}")
             result = definition(client, main, main_text, "answer", occurrence=1)
             require(location_matches(result, provider.as_uri(), latest_text, "answer"),
@@ -931,13 +903,13 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             final_analyses = [event for event in trace_events(trace)
                               if event.get("event") == "analysis_completed"
                               and event.get("unit_key") == "primary"]
-            require(len(final_analyses) == len(baseline_analyses) + 2,
-                    "middle versions were strictly analyzed instead of coalesced")
+            require(len(final_analyses) == len(baseline_analyses) + 1,
+                    "the resumed worker should analyze the latest disk text once")
             return {
                 "initial_syncs": len(baseline_queued),
                 "in_flight_old_sync": True,
-                "intermediate_versions_coalesced": [3, 4],
-                "latest_version_dispatched": 5,
+                "intermediate_saves_coalesced": 2,
+                "latest_revision_dispatched": latest_revision,
                 "stale_query_code": stale_response.get("error", {}).get("code"),
                 "cancelled_query_code": cancelled.get("error", {}).get("code"),
                 "strict_analysis_events": len(final_analyses),
@@ -1383,49 +1355,61 @@ def run_publish(native: Path, timeout: float) -> dict[str, Any]:
         project = parent / "project"
         main = project / "src" / "main.an"
         disk_text = RESTART_MAIN_TEXT
-        unsaved_text = disk_text + "// unsaved analysis overlay\n"
+        unsaved_text = "// editor text differs from disk\n" + disk_text
         changed_text = "// changed on disk\n" + disk_text
         write(project / "package.anx", manifest("app", kind="bin"))
         write(main, disk_text)
         trace = parent / "trace.jsonl"
-        client, diagnostics, events = wait_for_cache(
+        client, _, events = wait_for_cache(
             native, project, trace, timeout, main, unsaved_text)
         try:
             cache_path = project / "build" / "lsp" / "analysis-v1.json"
-            require(not cache_path.exists(),
-                    "an unsaved overlay was published to the disk cache")
-            require(events[-1].get("cache_state") == "ineligible",
-                    f"unsaved inputs were not marked ineligible: {events[-1]!r}")
-            before = len(events)
-            write(main, unsaved_text)
-            client.notify("textDocument/didSave", {
-                "textDocument": {"uri": main.as_uri()},
+            require(cache_path.is_file() and events[-1].get("cache_state") == "published",
+                    f"the initial disk snapshot was not published: {events[-1]!r}")
+            require(location_matches(definition(client, main, disk_text, "answer", 1),
+                                     main.as_uri(), disk_text, "answer", 0),
+                    "opening a different editor buffer changed the source coordinates")
+            baseline_cache = cache_path.read_bytes()
+            before = len(primary_sync_events(trace))
+            client.notify("textDocument/didChange", {
+                "textDocument": {"uri": main.as_uri(), "version": 2},
+                "contentChanges": [{"text": "fn main() { let invalid = ; }\n"}],
             })
+            require(location_matches(definition(client, main, disk_text, "answer", 1),
+                                     main.as_uri(), disk_text, "answer", 0),
+                    "an unsaved syntax error changed navigation")
+            require(cache_path.read_bytes() == baseline_cache,
+                    "an unsaved change replaced the disk snapshot")
+            require(len(primary_sync_events(trace)) == before,
+                    "an unsaved change scheduled analysis")
+
+            client.save_document(main, unsaved_text)
             saved_events = wait_unit_sync(trace, "primary", before + 1, timeout)
-            require(cache_path.is_file(), "saving an unchanged overlay did not publish the cache")
             require(saved_events[-1].get("cache_state") == "published",
-                    f"save did not publish the existing result: {saved_events[-1]!r}")
-            require(saved_events[-1].get("strict_analysis_count") == 0,
-                    "saving an unchanged overlay repeated strict analysis")
+                    f"save did not publish the updated disk result: {saved_events[-1]!r}")
+            require(saved_events[-1].get("strict_analysis_count") == 1,
+                    f"saving different disk contents did not trigger analysis: {saved_events[-1]!r}")
             require(location_matches(definition(client, main, unsaved_text, "answer", 1),
                                      main.as_uri(), unsaved_text, "answer", 0),
-                    "navigation was lost while publishing a saved snapshot")
+                    "navigation did not use the coordinates of the saved source")
+            require(cache_path.read_bytes() != baseline_cache,
+                    "saving a change left the previous disk snapshot on disk")
         finally:
             client.shutdown()
 
         write(main, changed_text)
         trace = parent / "mismatch.jsonl"
-        client, diagnostics, events = wait_for_cache(
+        client, _, events = wait_for_cache(
             native, project, trace, timeout, main, changed_text, version=2)
         try:
             require(events[-1].get("cache_hit") is False,
                     f"disk-mismatched cache was accepted: {events[-1]!r}")
-            require(events[-1].get("strict_analysis_count") == 1,
+            require(sum(event.get("strict_analysis_count", 0) for event in events) == 1,
                     "disk-mismatched inputs did not reanalyze")
             require(location_matches(definition(client, main, changed_text, "answer", 1),
                                      main.as_uri(), changed_text, "answer", 0),
                     "disk-mismatched fallback returned stale navigation")
-            return {"unsaved_not_published": True, "saved_published_without_analysis": True,
+            return {"unsaved_text_ignored": True, "saved_text_analyzed_and_published": True,
                     "disk_mismatch_rejected": True}
         finally:
             client.shutdown()

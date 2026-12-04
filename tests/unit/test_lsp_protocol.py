@@ -308,8 +308,12 @@ class LspProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "helper.an"
-            text = "fn helper() {}\n"
-            source.write_text(text, encoding="utf-8")
+            source.write_text("fn helper() {}\n", encoding="utf-8")
+            repaired = (
+                'from std.core.fs import try_exists;\n'
+                'from std.core.path import Path;\n'
+                'fn main() { let present = try_exists(Path.new(".")); }\n'
+            )
             uri = source.as_uri()
             client = StdioClient()
             try:
@@ -317,7 +321,7 @@ class LspProtocolTests(unittest.TestCase):
                 client.send({
                     "jsonrpc": "2.0", "method": "textDocument/didOpen",
                     "params": {"textDocument": {
-                        "uri": uri, "languageId": "yian", "version": 1, "text": text,
+                        "uri": uri, "languageId": "yian", "version": 1, "text": repaired,
                     }},
                 })
                 published = client.until(lambda message: (
@@ -327,24 +331,21 @@ class LspProtocolTests(unittest.TestCase):
                 ))
                 self.assertEqual(published["params"]["diagnostics"][0]["message"], "No 'main' function found")
                 self.assertEqual(published["params"]["diagnostics"][0]["code"], "E599")
-                repaired = 'from std.core.fs import try_exists;\nfn main() { let present = try_exists("."); }\n'
+                self.assertNotIn("version", published["params"])
+                source.write_text(repaired, encoding="utf-8")
                 client.send({
-                    "jsonrpc": "2.0", "method": "textDocument/didChange",
-                    "params": {
-                        "textDocument": {"uri": uri, "version": 2},
-                        "contentChanges": [{"text": repaired}],
-                    },
+                    "jsonrpc": "2.0", "method": "textDocument/didSave",
+                    "params": {"textDocument": {"uri": uri}, "text": "fn helper() {}\n"},
                 })
                 client.until(lambda message: (
                     message.get("method") == "textDocument/publishDiagnostics"
                     and message.get("params", {}).get("uri") == uri
-                    and message.get("params", {}).get("version") == 2
                     and message.get("params", {}).get("diagnostics") == []
                 ))
                 client.send({
                     "jsonrpc": "2.0", "id": 2, "method": "textDocument/definition",
                     "params": {"textDocument": {"uri": uri},
-                               "position": {"line": 1, "character": repaired.splitlines()[1].index("try_exists")}},
+                               "position": {"line": 2, "character": repaired.splitlines()[2].index("try_exists")}},
                 })
                 definition = client.until(lambda message: message.get("id") == 2)
                 self.assertEqual(definition["result"]["uri"], (ROOT / "lib/src/core/fs.an").as_uri())
@@ -458,7 +459,6 @@ class LspProtocolTests(unittest.TestCase):
                 client.until(lambda message: (
                     message.get("method") == "textDocument/publishDiagnostics"
                     and message.get("params", {}).get("uri") == uri
-                    and message.get("params", {}).get("version") == 1
                 ))
                 child_path = (
                     Path("/proc")
@@ -509,7 +509,6 @@ class LspProtocolTests(unittest.TestCase):
                 client.until(lambda message: (
                     message.get("method") == "textDocument/publishDiagnostics"
                     and message.get("params", {}).get("uri") == uri
-                    and message.get("params", {}).get("version") == 1
                     and message.get("params", {}).get("diagnostics") == []
                 ))
                 client.send({
@@ -536,23 +535,21 @@ class LspProtocolTests(unittest.TestCase):
                 self.assertEqual(declaration["result"]["uri"], uri)
                 self.assertEqual(declaration["result"]["range"]["start"],
                                  {"line": 0, "character": helper.index("unused")})
+                source.write_text(invalid, encoding="utf-8")
                 client.send({
                     "jsonrpc": "2.0",
-                    "method": "textDocument/didChange",
-                    "params": {
-                        "textDocument": {"uri": uri, "version": 2},
-                        "contentChanges": [{"text": invalid}],
-                    },
+                    "method": "textDocument/didSave",
+                    "params": {"textDocument": {"uri": uri}},
                 })
                 diagnostic = client.until(lambda message: (
                     message.get("method") == "textDocument/publishDiagnostics"
-                    and message.get("params", {}).get("version") == 2
+                    and message.get("params", {}).get("uri") == uri
                     and any(
                         item.get("code") == "E502"
                         for item in message.get("params", {}).get("diagnostics", [])
                     )
                 ))
-                self.assertEqual(diagnostic["params"]["version"], 2)
+                self.assertNotIn("version", diagnostic["params"])
             finally:
                 client.shutdown()
 

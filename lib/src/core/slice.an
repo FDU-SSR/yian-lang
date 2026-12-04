@@ -2,7 +2,7 @@ from std.core.hash import Hash, Murmur3Hasher;
 from std.core.option import Option;
 from std.core.vec import Vec;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.ops import PartialEq, Index;
+from std.core.ops import PartialEq, Index, min;
 from std.core.range import Range;
 
 // A struct representation of a slice
@@ -52,6 +52,58 @@ impl<T> T[] {
         self.get(self.len() - 1)
     }
 
+    // Stable mergesort using one temporary element buffer. The comparator must define a strict weak ordering.
+    pub fn sort_by<F>(less: F) {
+        let length = self.len();
+        if length < 2 { return; }
+
+        let buffer = self.to_vec();
+        defer buffer.drop();
+        let source = *self;
+        let destination = buffer.as_slice();
+        let result_in_buffer = false;
+        let width = 1u64;
+        while width < length {
+            let start = 0u64;
+            while start < length {
+                let middle = start + min(width, length - start);
+                let end = middle + min(width, length - middle);
+                merge_runs(source, destination, start, middle, end, less);
+                start = end;
+            }
+
+            let previous = source;
+            source = destination;
+            destination = previous;
+            result_in_buffer = !result_in_buffer;
+            width += min(width, length - width);
+        }
+
+        if result_in_buffer {
+            for index in 0u64..length { destination[index] = source[index]; }
+        }
+    }
+
+    // In-place heapsort with a comparator that defines a strict weak ordering.
+    pub fn sort_unstable_by<F>(less: F) {
+        let values = *self;
+        let length = values.len();
+        let start = length / 2;
+        while start > 0 {
+            start -= 1;
+            sift_down(values, start, length, less);
+        }
+
+        let end = length;
+        while end > 1 {
+            end -= 1;
+            let saved = values[0];
+            values[0] = values[end];
+            values[end] = saved;
+            sift_down(values, 0, end, less);
+        }
+    }
+
     // Clone the slice into a Vec
     // Copy only the element buffer; do not recursively copy resources owned by elements. For deep copies,
     // callers explicitly invoke clone() on elements.
@@ -59,6 +111,35 @@ impl<T> T[] {
         let vec = Vec<T>.with_capacity(self.len());
         vec.extend_from_slice(*self);
         vec
+    }
+}
+
+fn merge_runs<T, F>(source: T[], destination: T[], start: u64, middle: u64, end: u64, less: F) {
+    let left = start;
+    let right = middle;
+    for index in start..end {
+        // Prefer the left run when the elements compare equal.
+        if right < end && (left == middle || less(&source[right], &source[left])) {
+            destination[index] = source[right];
+            right += 1;
+        } else {
+            destination[index] = source[left];
+            left += 1;
+        }
+    }
+}
+
+fn sift_down<T, F>(values: T[], start: u64, end: u64, less: F) {
+    let root = start;
+    while root < end / 2 {
+        let child = root * 2 + 1;
+        if child + 1 < end && less(&values[child], &values[child + 1]) { child += 1; }
+        if !less(&values[root], &values[child]) { return; }
+
+        let saved = values[root];
+        values[root] = values[child];
+        values[child] = saved;
+        root = child;
     }
 }
 

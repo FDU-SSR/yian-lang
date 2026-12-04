@@ -697,10 +697,9 @@ impl NativeDriver {
             Err(problem) => return Result<Artifact, DriverError>.Err(io_error("runtime", problem)),
         };
         defer listing.drop();
-        while true {
-            let entry = match listing.next() {
-                Ok(Some(value)) => value,
-                Ok(None) => { break; },
+        for item in listing.entries() {
+            let entry = match item {
+                Ok(value) => value,
                 Err(problem) => return Result<Artifact, DriverError>.Err(io_error("runtime", problem)),
             };
             defer entry.drop();

@@ -192,15 +192,19 @@ class StdioSession:
                 "text": scenario.text if text is None else text,
             }
         })
-        self.wait_diagnostics(scenario.source.as_uri(), version)
+        self.wait_diagnostics(scenario.source.as_uri())
         return (time.perf_counter() - started) * 1000
 
-    def wait_diagnostics(self, uri: str, version: int) -> dict[str, Json]:
+    def save_document(self, path: Path, text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        self.notify("textDocument/didSave", {"textDocument": {"uri": path.as_uri()}})
+
+    def wait_diagnostics(self, uri: str, *, has_diagnostics: bool | None = None) -> dict[str, Json]:
         return self.until(lambda message: (
             message.get("method") == "textDocument/publishDiagnostics"
             and isinstance(message.get("params"), dict)
             and message["params"].get("uri") == uri
-            and message["params"].get("version") == version
+            and (has_diagnostics is None or bool(message["params"].get("diagnostics")) == has_diagnostics)
         ))
 
     def shutdown(self) -> int:
@@ -481,34 +485,28 @@ def __observe(client: StdioSession, scenario: Scenario) -> dict[str, Json]:
         "textDocument": {"uri": uri, "version": 2},
         "contentChanges": [{"text": unsaved}],
     })
-    client.wait_diagnostics(uri, 2)
     result["formatting"] = client.request("textDocument/formatting", {
         "textDocument": document,
         "options": {"tabSize": 4, "insertSpaces": True},
     })
     client.request("textDocument/documentSymbol", {"textDocument": document})
     invalid = "fn main() { let value = ; }\n"
-    client.notify("textDocument/didChange", {
-        "textDocument": {"uri": uri, "version": 3},
-        "contentChanges": [{"text": invalid}],
-    })
-    invalid_diagnostics = client.wait_diagnostics(uri, 3)
+    client.save_document(scenario.source, invalid)
+    invalid_diagnostics = client.wait_diagnostics(uri, has_diagnostics=True)
     client.request("textDocument/documentSymbol", {"textDocument": document})
     result["invalid_diagnostics"] = invalid_diagnostics.get("params")
-    client.notify("textDocument/didChange", {
-        "textDocument": {"uri": uri, "version": 4},
-        "contentChanges": [{"text": scenario.text}],
-    })
-    valid_diagnostics = client.wait_diagnostics(uri, 4)
+    client.save_document(scenario.source, scenario.text)
     client.request("textDocument/documentSymbol", {"textDocument": document})
+    valid_diagnostics = client.wait_diagnostics(uri, has_diagnostics=False)
     result["cleared_diagnostics"] = valid_diagnostics.get("params")
+    received_before_close = {id(message) for message in client.messages}
     client.notify("textDocument/didClose", {"textDocument": document})
     try:
         close_clear = client.until(lambda message: (
-            message.get("method") == "textDocument/publishDiagnostics"
+            id(message) not in received_before_close
+            and message.get("method") == "textDocument/publishDiagnostics"
             and isinstance(message.get("params"), dict)
             and message["params"].get("uri") == uri
-            and "version" not in message["params"]
             and message["params"].get("diagnostics") == []
         ), timeout=0.5)
         result["close_notification"] = close_clear.get("params")
@@ -731,16 +729,7 @@ def __run_session(
         open_ms = client.open_document(scenario)
         if functional:
             observation = __observe(client, scenario)
-            uri = scenario.source.as_uri()
-            close_clear = any(
-                message.get("method") == "textDocument/publishDiagnostics"
-                and isinstance(message.get("params"), dict)
-                and message["params"].get("uri") == uri
-                and "version" not in message["params"]
-                and message["params"].get("diagnostics") == []
-                for message in client.messages
-            )
-            observation["did_close_clears_diagnostics"] = close_clear
+            observation["did_close_clears_diagnostics"] = observation.get("close_notification") is not None
         status = client.shutdown()
     except Exception as exception:
         error = f"{type(exception).__name__}: {exception}"
@@ -851,19 +840,16 @@ def __run_control_probe(
         client.open_document(scenario)
         busy_offset = trace_path.stat().st_size if trace_path.exists() else 0
         probe_started_ns = time.monotonic_ns()
-        client.notify("textDocument/didChange", {
-            "textDocument": {"uri": scenario.source.as_uri(), "version": 2},
-            "contentChanges": [{"text": large_text}],
-        })
+        client.save_document(scenario.source, large_text)
         busy_confirmed = __wait_for_worker_operation(
-            trace_path, "syntax", busy_offset, timeout=timeout
+            trace_path, "analysis", busy_offset, timeout=timeout
         )
         events = __read_trace(trace_path)
         for event in events:
             if (
                 isinstance(event, dict)
                 and event.get("event") == "worker_operation_started"
-                and event.get("operation") == "syntax"
+                and event.get("operation") == "analysis"
             ):
                 timestamp = event.get("monotonic_ns")
                 if isinstance(timestamp, int) and timestamp >= probe_started_ns:
@@ -883,22 +869,22 @@ def __run_control_probe(
         raise
 
     trace = __read_trace(trace_path)
-    syntax_finished_ns: int | None = None
+    analysis_finished_ns: int | None = None
     for event in trace:
         if (
             isinstance(event, dict)
             and event.get("event") == "worker_operation_finished"
-            and event.get("operation") == "syntax"
+            and event.get("operation") == "analysis"
         ):
             timestamp = event.get("monotonic_ns")
             if isinstance(timestamp, int) and timestamp >= probe_started_ns:
-                syntax_finished_ns = timestamp
+                analysis_finished_ns = timestamp
     busy_through_probe = (
         busy_confirmed
         and busy_started_ns is not None
         and (
-            syntax_finished_ns is None
-            or syntax_finished_ns >= control_finished_ns
+            analysis_finished_ns is None
+            or analysis_finished_ns >= control_finished_ns
         )
     )
     return {
@@ -906,7 +892,7 @@ def __run_control_probe(
         "worker_busy_confirmed": busy_confirmed,
         "worker_busy_through_probe": busy_through_probe,
         "worker_operation_started_ns": busy_started_ns,
-        "worker_operation_finished_ns": syntax_finished_ns,
+        "worker_operation_finished_ns": analysis_finished_ns,
         "samples_ms": response_ms,
         "p95_ms": __percentile(response_ms, 0.95),
         "response_error_codes": error_codes,
@@ -1081,11 +1067,8 @@ def __run_memory_probe(
         capture("initial", 0)
         for cycle in range(1, sample_count + 1):
             changed_text = scenario.text + f"// memory cycle {cycle}\n"
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": scenario.source.as_uri(), "version": cycle + 1},
-                "contentChanges": [{"text": changed_text}],
-            })
-            client.wait_diagnostics(scenario.source.as_uri(), cycle + 1)
+            client.save_document(scenario.source, changed_text)
+            client.wait_diagnostics(scenario.source.as_uri())
             client.request("textDocument/hover", {
                 "textDocument": {"uri": scenario.source.as_uri()},
                 "position": {"line": 6, "character": 4},
@@ -1315,14 +1298,10 @@ def __run_benchmark(
         client.initialize(scenario.root if scenario.project_root else None)
         client.open_document(scenario)
         for index in range(analysis_samples):
-            version = index + 2
             changed_text = scenario.text + f"// analysis sample {index}\n"
             started = time.perf_counter()
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": uri, "version": version},
-                "contentChanges": [{"text": changed_text}],
-            })
-            client.wait_diagnostics(uri, version)
+            client.save_document(scenario.source, changed_text)
+            client.wait_diagnostics(uri)
             syntax_samples.append((time.perf_counter() - started) * 1000)
             full_started = time.perf_counter()
             client.request("textDocument/documentSymbol", {

@@ -4,6 +4,8 @@ from lsp.analysis.query_index import QuerySnapshot;
 from lsp.analysis.semantic_index import SemanticIndex, build as build_semantic;
 from lsp.analysis.source_index import SourceIndex;
 from lsp.analysis.diagnostic import LspDiagnostic;
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.source import SourceTable;
 from yianc.package.source_info import SourceInfo;
 from std.core.time import monotonic_now;
 
@@ -67,7 +69,7 @@ fn same_document_text(left: Vec<SourceDocument>&, right: Vec<SourceDocument>&) -
 
 impl Snapshot {
     static pub fn analyze(revision: u64, topology_revision: u64, configuration_identity: str,
-        documents: Vec<SourceDocument>&, source_info: SourceInfo,
+        documents: Vec<SourceDocument>&, sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
         raw_pointers: bool, std_root: str) -> Result<Self, String> {
         let owned = copy_documents(documents);
         let identity = InputIdentity.build(configuration_identity, documents);
@@ -80,7 +82,7 @@ impl Snapshot {
         };
 
         let strict_started_ns = timing_now_ns();
-        match compiler_analyze(documents, source_info, raw_pointers) {
+        match compiler_analyze(sources, names, source_info, raw_pointers) {
             Err(failure) => {
                 let strict_finished_ns = timing_now_ns();
                 let diagnostics = failure.take_diagnostics();
@@ -98,7 +100,7 @@ impl Snapshot {
                 let strict_finished_ns = timing_now_ns();
                 let source_started_ns = timing_now_ns();
                 let index = match SourceIndex.build(&analysis.units, &analysis.source_info,
-                    &analysis.names, &analysis.stdlib, std_root) {
+                    analysis.names, &analysis.stdlib, std_root) {
                     Ok(value) => value,
                     Err(message) => {
                         analysis.drop();

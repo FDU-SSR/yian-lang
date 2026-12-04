@@ -1,13 +1,10 @@
 from yianc.common.text_pool import TextPool, CText;
 from std.core.path import Path, PathBuf;
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation;
-from yianc.input_error import InputError;
 from yianc.package.provenance import within;
 from std.collections.hash_set import HashSet;
-from std.collections.sort import sort_by;
 from std.core.convert import From;
-from std.core.fs import Directory, DirEntryKind, metadata, canonicalize, resolve;
+from std.core.fs import Directory, DirectoryWalk, metadata, canonicalize, resolve;
 from std.core.io import IoError, IoErrorKind;
 from std.core.ops import Add, AddAssign, Index, PartialEq, PartialOrd, min, max;
 from std.core.iter import Iterator, IntoIterator;
@@ -147,47 +144,10 @@ impl SourceTable {
         Result<Self, SourceCollectionError>.Ok(Self(files))
     }
 
-    // Build the immutable table from caller-owned source files; duplicate conflicts are rejected.
-    static pub fn from_files(files: Vec<SourceFile>) -> Result<Self, InputError> {
-        let index = 0u64;
-        while index < files.len() {
-            let next = index + 1u64;
-            while next < files.len() {
-                if files[index].path().as_str() == files[next].path().as_str() && files[index].text() != files[next].text() {
-                    let path = String.from(files[index].path().as_str());
-                    files.drop();
-                    return Result<Self, InputError>.Err(InputError(DiagnosticCode.Source,
-                        DiagnosticLocation.File(path), String.from("conflicting source text for path")));
-                }
-                next += 1u64;
-            }
-            index += 1u64;
-        }
-        defer files.drop();
-        let accepted = Vec<SourceFile>.new();
-        while files.len() > 0 {
-            let source = files.remove(0u64);
-            let duplicate = false;
-            let current = 0u64;
-            while current < accepted.len() {
-                if accepted[current].path().as_str() == source.path().as_str() {
-                    duplicate = true;
-                    break;
-                }
-                current += 1u64;
-            }
-            if !duplicate { accepted.push(source); }
-        }
-        Result<Self, InputError>.Ok(Self(accepted))
-    }
-
     pub fn len() -> u64 { self.files.len() }
 
     pub fn file(unit: UnitId) -> SourceFile& {
-        match self.files.as_slice().get(unit.index) {
-            Some(file) => file,
-            None => @panic("invalid source unit ID"),
-        }
+        &self.files[unit.id]
     }
 }
 
@@ -195,95 +155,21 @@ impl Drop for SourceTable {
     fn drop() { self.files.drop(); }
 }
 
-fn less(left: str, right: str) -> bool {
-    let a = left.as_slice();
-    let b = right.as_slice();
-    let limit = a.len();
-    if b.len() < limit {
-        limit = b.len();
-    }
-
-    let index: u64 = 0u64;
-
-    while index < limit {
-        if a[index] < b[index] {
-            return true;
-        }
-
-        if a[index] > b[index] {
-            return false;
-        }
-        index += 1u64;
-    }
-
-    return a.len() < b.len();
-}
-
-// Sort only paths appended by this directory collection; preceding input roots retain their order.
-fn sort_paths(paths: Vec<PathBuf>&, start: u64) {
-    sort_by(paths.as_slice()[start..paths.len()], path_less);
-}
-
-fn path_less(left: PathBuf&, right: PathBuf&) -> bool {
-    // pathlib orders path components, so directory "cli" sorts before sibling "cli.an".
-    let a = left.as_str().as_slice();
-    let b = right.as_str().as_slice();
-    let begin_a = 0u64;
-    let begin_b = 0u64;
-    loop {
-        let end_a = begin_a;
-        let end_b = begin_b;
-        while end_a < a.len() && a[end_a] != b'/' { end_a += 1; }
-        while end_b < b.len() && b[end_b] != b'/' { end_b += 1; }
-        let component_a = str.from_slice_unchecked(a[begin_a..end_a]);
-        let component_b = str.from_slice_unchecked(b[begin_b..end_b]);
-        if component_a != component_b { return less(component_a, component_b); }
-        if end_a == a.len() || end_b == b.len() { return end_a == a.len() && end_b != b.len(); }
-        begin_a = end_a + 1;
-        begin_b = end_b + 1;
-    }
-}
-
-// Recurse into actual directories; collect symlinks only when they target source files, never recurse into linked directories.
+// Collect all .an files in a directory tree, appending them to the given vector.
 fn collect_dir(path: str, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionError> {
-    let directory = match Directory.open(Path.new(path)) {
-        Ok(value) => value,
-        Err(error) => return Result<(), SourceCollectionError>.Err(SourceCollectionError.new(path, error)),
-    };
-    defer directory.drop();
+    let walk = DirectoryWalk.new(Directory.open(Path.new(path))?);
+    defer walk.drop();
 
-    loop {
-        let next = match directory.next() {
-            Ok(value) => value,
-            Err(error) => return Result<(), SourceCollectionError>.Err(SourceCollectionError.new(path, error)),
-        };
-        let entry = match next {
-            Some(value) => value,
-            None => {
-                break;
-            },
-        };
-        defer entry.drop();
-        let child = entry.path().as_str();
-        let kind = entry.kind();
-        if kind == DirEntryKind.Directory {
-            collect_dir(child, paths)?;
-        } elif kind == DirEntryKind.File {
-            if entry.name().ends_with(".an") {
-                paths.push(PathBuf.from(child));
-            }
-        } elif kind == DirEntryKind.Link {
-            let info = match entry.metadata() {
-                Ok(value) => value,
-                Err(error) => return Result<(), SourceCollectionError>.Err(SourceCollectionError.new(child, error)),
-            };
-            if info.is_file() && entry.name().ends_with(".an") {
-                paths.push(PathBuf.from(child));
-            }
+    for item in walk {
+        let file = item?;
+        if file.as_str().ends_with(".an") {
+            paths.push(file);
+        } else {
+            file.drop();
         }
     }
 
-    Result<(), SourceCollectionError>.Ok(val=())
+    Result<(), SourceCollectionError>.Ok(())
 }
 
 fn release_paths(paths: Vec<PathBuf>&) {
@@ -301,7 +187,9 @@ pub fn collect_standalone_std_sources(std_root: str) -> Result<Vec<PathBuf>, Sou
     let transferred = false;
     defer { if !transferred { release_paths(&paths); } };
     collect_dir(std_root, &paths)?;
-    sort_paths(&paths, 0u64);
+    paths.as_slice().sort_unstable_by(|| (left: PathBuf&, right: PathBuf&) -> bool {
+        left.as_str() < right.as_str()
+    });
     for path in paths {
         let canonical = match canonicalize(path.as_path()) {
             Ok(value) => value,
@@ -338,7 +226,9 @@ pub fn collect_sources(inputs: Vec<PathBuf>&) -> Result<Vec<PathBuf>, SourceColl
         if info.is_dir() {
             let start = paths.len();
             collect_dir(root, &paths)?;
-            sort_paths(&paths, start);
+            paths.as_slice()[start..paths.len()].sort_unstable_by(|| (left: PathBuf&, right: PathBuf&) -> bool {
+                left.as_str() < right.as_str()
+            });
         } elif info.is_file() {
             if root.ends_with(".an") {
                 paths.push(PathBuf.from(root));

@@ -30,13 +30,13 @@ impl FrontendPreparation {
 
     // A lexed file transfers here in the same order as the frozen source table.
     pub fn accept(id: UnitId, prepared: PreparedFile) {
-        if id.index != self.units.len() { @panic("invalid prepared unit order"); }
+        if id.id != self.units.len() { @panic("invalid prepared unit order"); }
         self.sources.file(id);
         self.units.push(prepared);
     }
 
     pub fn unit(id: UnitId) -> Option<PreparedFile&> {
-        self.units.as_slice().get(id.index)
+        self.units.as_slice().get(id.id)
     }
 
     pub fn source(id: UnitId) -> SourceFile& {

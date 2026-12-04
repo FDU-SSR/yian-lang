@@ -278,7 +278,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
         NeverType => Result<TypeId, AnalysisError>.Ok(TypeId(NEVER_TYPE_ID)),
         DeducedType => Result<TypeId, AnalysisError>.Ok(TypeId(ERROR_TYPE_ID)),
         CScalarType(name) => {
-            if !ctx.permissions.get(unit.index).unwrap().allows_ffi {
+            if !ctx.permissions.get(unit.id).unwrap().allows_ffi {
                 return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "C ABI types require FFI permission"));
             }
 
@@ -322,7 +322,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
             Result<TypeId, AnalysisError>.Ok(ctx.types.pointer(inner))
         },
         CPtrType(pointee) => {
-            if !ctx.permissions.get(unit.index).unwrap().allows_ffi {
+            if !ctx.permissions.get(unit.id).unwrap().allows_ffi {
                 return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "cptr requires FFI permission"));
             }
 

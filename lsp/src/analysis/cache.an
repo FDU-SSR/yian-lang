@@ -533,45 +533,29 @@ pub fn load(path: str, identity: CacheIdentity&, config_sha256: str,
     }
 }
 
-// Only open overlays can differ from the frozen disk inputs; every other
-// document was read from disk while assembling this synchronization.
+// The record uses the same captured disk inputs as the query snapshot.
 pub fn publish(path: str, identity: CacheIdentity&, config_sha256: str,
-    documents: Vec<SourceDocument>&, overlays: Vec<SourceDocument>&,
-    query: QuerySnapshot&) -> Result<bool, String> {
-    let cursor = 0u64;
-    while cursor < overlays.len() {
-        let disk = match read_to_string(Path.new(overlays[cursor].path.as_str())) {
-            Ok(value) => value,
-            Err(error) => {
-                error.drop();
-                return Result<bool, String>.Ok(val=false);
-            },
-        };
-        let same = disk.as_str() == overlays[cursor].text.as_str();
-        disk.drop();
-        if !same { return Result<bool, String>.Ok(val=false); }
-        cursor += 1u64;
-    }
+    documents: Vec<SourceDocument>&, query: QuerySnapshot&) -> Result<(), String> {
     let document = build_cache(identity, config_sha256, documents, query);
     let encoded = match stringify(&document) {
         Ok(value) => value,
-        Err(_) => { document.drop(); return Result<bool, String>.Err(String.from("could not encode the analysis cache")); },
+        Err(_) => { document.drop(); return Result<(), String>.Err(String.from("could not encode the analysis cache")); },
     };
     defer encoded.drop();
     document.drop();
     let parent = match Path.new(path).parent() {
         Some(value) => value,
-        None => return Result<bool, String>.Err(String.from("analysis cache path has no parent")),
+        None => return Result<(), String>.Err(String.from("analysis cache path has no parent")),
     };
     match create_dir_all(parent) {
         Ok(_) => {},
-        Err(error) => { error.drop(); return Result<bool, String>.Err(String.from("could not create the analysis cache directory")); },
+        Err(error) => { error.drop(); return Result<(), String>.Err(String.from("could not create the analysis cache directory")); },
     }
     match write_atomic(Path.new(path), encoded.as_str().as_slice()) {
-        Ok(_) => Result<bool, String>.Ok(val=true),
+        Ok(_) => Result<(), String>.Ok(()),
         Err(error) => {
             error.drop();
-            Result<bool, String>.Err(String.from("could not publish the analysis cache"))
+            Result<(), String>.Err(String.from("could not publish the analysis cache"))
         },
     }
 }

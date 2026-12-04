@@ -562,7 +562,7 @@ impl QuerySnapshot {
         let decl_cursor = 0u64;
         while decl_cursor < index.decls.len() {
             let source = &index.decls[decl_cursor];
-            let file = u64(source.source.index);
+            let file = u64(source.source.id);
             let owner = match &source.owner {
                 Some(value) => Option<Span>.Some(value.span),
                 None => Option<Span>.None,
@@ -597,7 +597,7 @@ impl QuerySnapshot {
         let occurrence_cursor = 0u64;
         while occurrence_cursor < index.occurrences.len() {
             let source = &index.occurrences[occurrence_cursor];
-            let file = u64(source.source.index);
+            let file = u64(source.source.id);
             let target = match &source.target {
                 Some(value) => Option<u64>.Some(*value),
                 None => Option<u64>.None,

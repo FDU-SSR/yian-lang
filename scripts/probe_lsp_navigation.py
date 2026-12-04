@@ -188,11 +188,11 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                     }
                 })
             require(
-                client.wait_diagnostics(provider_uri, 1)["params"]["diagnostics"] == [],
+                client.wait_diagnostics(provider_uri)["params"]["diagnostics"] == [],
                 "valid provider produced diagnostics",
             )
             require(
-                client.wait_diagnostics(main_uri, 1)["params"]["diagnostics"] == [],
+                client.wait_diagnostics(main_uri)["params"]["diagnostics"] == [],
                 "valid main produced diagnostics",
             )
 
@@ -361,23 +361,19 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
             report["formatting_edits"] = len(formatted)
 
             broken = PROVIDER.replace("pub typedef A = i32;", "pub typedef A = Missing;")
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": provider_uri, "version": 2},
-                "contentChanges": [{"text": broken}],
-            })
+            client.save_document(provider, broken)
             # The server clears diagnostics when the revision changes, so skip the empty clear
             # publication and wait for the analysis result of this revision.
             broken_diagnostics = client.until(lambda message: (
                 message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
                 and message["params"].get("uri") == provider_uri
-                and message["params"].get("version") == 2
                 and message["params"].get("diagnostics")
             ))["params"]["diagnostics"]
             require(len(broken_diagnostics) == 1, "failed analysis did not publish exactly one root diagnostic")
             require(broken_diagnostics[0].get("code") == "E302", "failed analysis lost its diagnostic code")
             require(
-                client.wait_diagnostics(main_uri, 1)["params"]["diagnostics"] == [],
+                client.wait_diagnostics(main_uri)["params"]["diagnostics"] == [],
                 "dependency failure left stale diagnostics on main",
             )
             require(
@@ -400,24 +396,18 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
 
             repaired = PROVIDER.replace("pub typedef A = i32;", "pub typedef A = i32; // repaired")
             repaired_main = MAIN.replace("let a: Imported", "let alpha: Imported").replace("Cell<i32>(a)", "Cell<i32>(alpha)")
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": provider_uri, "version": 3},
-                "contentChanges": [{"text": repaired}],
-            })
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": main_uri, "version": 2},
-                "contentChanges": [{"text": repaired_main}],
-            })
+            main.write_text(repaired_main, encoding="utf-8")
+            client.save_document(provider, repaired)
             repaired_lines = repaired_main.splitlines()
             repaired_position = {
                 "line": 6,
                 "character": repaired_lines[6].index("Imported") + 1,
             }
             require(
-                client.wait_diagnostics(provider_uri, 3)["params"]["diagnostics"] == [],
+                client.wait_diagnostics(provider_uri)["params"]["diagnostics"] == [],
                 "repaired provider retained diagnostics",
             )
-            repaired_main_diagnostics = client.wait_diagnostics(main_uri, 2)["params"]["diagnostics"]
+            repaired_main_diagnostics = client.wait_diagnostics(main_uri)["params"]["diagnostics"]
             require(
                 repaired_main_diagnostics == [],
                 f"repaired main retained diagnostics: {repaired_main_diagnostics!r}",
@@ -448,7 +438,7 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                     "text": UTF16_MAIN,
                 }
             })
-            require(client.wait_diagnostics(utf16.as_uri(), 1)["params"]["diagnostics"] == [],
+            require(client.wait_diagnostics(utf16.as_uri())["params"]["diagnostics"] == [],
                     "UTF-16 fixture produced diagnostics")
             utf16_line = UTF16_MAIN.splitlines()[1]
             utf16_position = {"line": 1, "character": utf16_line.index("Imported") + 2}
@@ -484,7 +474,7 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                     "text": TYPED_MAIN,
                 }
             })
-            require(client.wait_diagnostics(typed_uri, 1)["params"]["diagnostics"] == [],
+            require(client.wait_diagnostics(typed_uri)["params"]["diagnostics"] == [],
                     "typed fixture produced diagnostics")
 
             def line_of(marker: str) -> int:
@@ -587,11 +577,8 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
             )
 
             refresh_mark = len(client.messages)
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": typed_uri, "version": 2},
-                "contentChanges": [{"text": TYPED_MAIN + "// refresh probe\n"}],
-            })
-            require(client.wait_diagnostics(typed_uri, 2)["params"]["diagnostics"] == [],
+            client.save_document(typed, TYPED_MAIN + "// refresh probe\n")
+            require(client.wait_diagnostics(typed_uri)["params"]["diagnostics"] == [],
                     "edited typed fixture produced diagnostics")
             # This round trip reads the frames the server wrote after the diagnostics, so the
             # retained transcript has the refresh request even though StdioSession answers it.
@@ -605,15 +592,11 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
             )
             report["inlay_hint_refresh"] = True
 
-            client.notify("textDocument/didChange", {
-                "textDocument": {"uri": typed_uri, "version": 3},
-                "contentChanges": [{"text": "fn main() { let broken: Missing = 1; }\n"}],
-            })
+            client.save_document(typed, "fn main() { let broken: Missing = 1; }\n")
             require(client.until(lambda message: (
                 message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
                 and message["params"].get("uri") == typed_uri
-                and message["params"].get("version") == 3
                 and message["params"].get("diagnostics")
             )), "invalid typed fixture did not publish a diagnostic")
             require(

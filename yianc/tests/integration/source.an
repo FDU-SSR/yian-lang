@@ -1,11 +1,11 @@
 from yianc.common.text_pool import TextPool;
-from yianc.frontend.source import Position, SourceFile, SourceTable, Span, collect_sources;
+from yianc.frontend.source import Position, SourceTable, Span, collect_sources;
 from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.diagnostics.render import render;
 from yianc.input_error import InputError;
-from std.core.fs import create_dir_all, write_string, write, remove_file, remove_dir, resolve;
+from std.core.fs import create_dir_all, write_string, write, remove_file, remove_dir;
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 
@@ -18,12 +18,12 @@ fn main() {
     let names = TextPool.new();
     defer names.drop();
     let root = "/tmp/yian-bootstrap-sources";
-    create_dir_all(Path.new("/tmp/yian-bootstrap-sources/nested")).unwrap();
+    create_dir_all(Path.new("/tmp/yian-bootstrap-sources/a")).unwrap();
     let first_source = "// first\r\n// second\rfn z() {}\n";
     write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), first_source).unwrap();
     write_string(Path.new("/tmp/yian-bootstrap-sources/a.an"), "fn a() { let s = \"中😀\"; }").unwrap();
     write_string(Path.new("/tmp/yian-bootstrap-sources/ignored.txt"), "ignored").unwrap();
-    write_string(Path.new("/tmp/yian-bootstrap-sources/nested/b.an"), "fn b() {}").unwrap();
+    write_string(Path.new("/tmp/yian-bootstrap-sources/a/b.an"), "fn b() {}").unwrap();
     let inputs = Vec<PathBuf>.new();
     defer release_paths(&inputs);
     inputs.push(PathBuf.from("/tmp/yian-bootstrap-sources/z.an"));
@@ -32,8 +32,8 @@ fn main() {
     defer release_paths(&paths);
     assert paths.len() == 4u64: "root order preserves explicit file plus recursive sources";
     assert paths[0].as_str() == "/tmp/yian-bootstrap-sources/z.an": "explicit root first";
-    assert paths[1].as_str() == "/tmp/yian-bootstrap-sources/a.an": "directory sorted first";
-    assert paths[2].as_str() == "/tmp/yian-bootstrap-sources/nested/b.an": "nested source";
+    assert paths[1].as_str() == "/tmp/yian-bootstrap-sources/a.an": "the dot sorts before the path separator";
+    assert paths[2].as_str() == "/tmp/yian-bootstrap-sources/a/b.an": "the nested file follows a.an";
     assert paths[3].as_str() == "/tmp/yian-bootstrap-sources/z.an": "directory sorted last";
     let sources = match SourceTable.from_paths(&paths, &names) {
         Ok(value) => value,
@@ -54,22 +54,6 @@ fn main() {
     defer message.drop();
     assert message.as_str().ends_with(":3:4\n    fn z() {}\n       ^"): "mixed line breaks locate the diagnostic excerpt and caret";
 
-    let canonical = match resolve(paths[1].as_path()) {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not resolve fixture path"); },
-    };
-    defer canonical.drop();
-    let path = canonical.as_path();
-    let duplicate_files = Vec<SourceFile>.new();
-    duplicate_files.push(SourceFile.new(path, "overlay", &names));
-    duplicate_files.push(SourceFile.new(path, "different", &names));
-    match SourceTable.from_files(duplicate_files) {
-        Err(error) => {
-            assert error.message().contains("conflicting"): "conflicting in-memory inputs rejected";
-            error.drop();
-        },
-        Ok(_) => @panic("conflicting in-memory inputs accepted"),
-    }
     let bad: u8[1] = [255u8];
     write(Path.new("/tmp/yian-bootstrap-sources/bad.an"), bad.as_slice()).unwrap();
     let invalid = PathBuf.from("/tmp/yian-bootstrap-sources/bad.an");
@@ -99,7 +83,7 @@ fn main() {
     remove_file(Path.new("/tmp/yian-bootstrap-sources/z.an")).unwrap();
     remove_file(Path.new("/tmp/yian-bootstrap-sources/a.an")).unwrap();
     remove_file(Path.new("/tmp/yian-bootstrap-sources/ignored.txt")).unwrap();
-    remove_file(Path.new("/tmp/yian-bootstrap-sources/nested/b.an")).unwrap();
-    remove_dir(Path.new("/tmp/yian-bootstrap-sources/nested")).unwrap();
+    remove_file(Path.new("/tmp/yian-bootstrap-sources/a/b.an")).unwrap();
+    remove_dir(Path.new("/tmp/yian-bootstrap-sources/a")).unwrap();
     remove_dir(Path.new(root)).unwrap();
 }

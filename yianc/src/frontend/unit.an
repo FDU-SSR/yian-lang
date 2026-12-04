@@ -32,12 +32,12 @@ impl UnitTable {
 
     // The next index must equal the ID; only the frontend builds the table.
     pub fn add(id: UnitId, source: SourceFile, tokens: Vec<Token>, tree: AstTree) {
-        if id.index != self.units.len() { @panic("invalid unit table order"); }
+        if id.id != self.units.len() { @panic("invalid unit table order"); }
         self.units.push(UnitData(id, source, tokens, tree));
     }
 
     pub fn get(id: UnitId) -> Option<UnitData&> {
-        self.units.as_slice().get(id.index)
+        self.units.as_slice().get(id.id)
     }
 
     pub fn file(unit: UnitId) -> SourceFile& {
@@ -49,8 +49,8 @@ impl UnitTable {
 
 impl Index<UnitId, UnitData&> for UnitTable {
     fn index(id: UnitId&) -> UnitData& {
-        if id.index >= self.units.len() { @panic("invalid source unit ID"); }
-        return &self.units[id.index];
+        if id.id >= self.units.len() { @panic("invalid source unit ID"); }
+        return &self.units[id.id];
     }
 }
 

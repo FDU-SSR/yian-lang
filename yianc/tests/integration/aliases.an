@@ -1,4 +1,5 @@
-from std.core.fs import resolve;
+from std.core.fs import remove_dir, remove_file, write_string;
+from std.core.process import temporary_directory;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
@@ -20,7 +21,7 @@ from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.common.ids import UnitId, TypeId;
 from yianc.diagnostics.model import AnalysisError, DiagnosticReporter, UserDiagnostic;
-from yianc.frontend.source import SourceFile, SourceTable;
+from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.model import PackageMap;
 from std.core.path import Path, PathBuf;
@@ -30,18 +31,16 @@ from yianc.package.source_info import SourceInfo;
 struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
 
-fn load_source(path: str, text: str, names: TextPool&) -> SourceTable {
-    let canonical = match resolve(Path.new(path)) {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("fixture source path resolution failed"); },
-    };
-    defer canonical.drop();
-    let files = Vec<SourceFile>.new();
-    files.push(SourceFile.new(canonical.as_path(), text, names));
-    match SourceTable.from_files(files) {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("fixture source load failed"); },
-    }
+fn load_source(text: str, names: TextPool&) -> SourceTable {
+    let directory = *temporary_directory("/tmp").unwrap();
+    defer directory.drop();
+    defer remove_dir(Path.new(directory.as_str())).unwrap();
+    let path = Path.new(directory.as_str()).join("aliases.an");
+    defer path.drop();
+    write_string(path.as_path(), text).unwrap();
+    defer remove_file(path.as_path()).unwrap();
+    let paths = [path];
+    *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
 
 fn trust() -> SourceTrust {
@@ -70,10 +69,8 @@ impl Drop for AliasSymbols {
     }
 }
 
-fn parse_units(source: str, path: str, compilation: CompilationSession&) -> UnitTable {
-    let sources = load_source(path, source, compilation.names);
-    defer sources.drop();
-    let frontend = FrontendDriver.new(&sources, compilation);
+fn parse_units(sources: SourceTable&, compilation: CompilationSession&) -> UnitTable {
+    let frontend = FrontendDriver.new(sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
@@ -82,10 +79,13 @@ fn parse_units(source: str, path: str, compilation: CompilationSession&) -> Unit
     units
 }
 
-fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
+fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     let names = TextPool.new();
+    let sources = load_source(source, &names);
+    defer sources.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
+    let path = sources.file(UnitId(0)).path().as_str();
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
@@ -93,7 +93,7 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
-    let units = parse_units(source, path, &compilation);
+    let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
     let codegen = CodegenSession.new(types, &compilation);
     defer codegen.drop();
@@ -108,11 +108,14 @@ fn analyze_success(source: str, path: str, types: TypeSpace&) -> AliasSymbols {
     AliasSymbols(names, symbols)
 }
 
-fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
+fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     let names = TextPool.new();
     defer names.drop();
+    let sources = load_source(source, &names);
+    defer sources.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
+    let path = sources.file(UnitId(0)).path().as_str();
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
@@ -120,7 +123,7 @@ fn analyze_failure(source: str, path: str, types: TypeSpace&) -> AnalysisError {
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
-    let units = parse_units(source, path, &compilation);
+    let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
     let codegen = CodegenSession.new(types, &compilation);
     defer codegen.drop();
@@ -150,7 +153,7 @@ fn nested_aliases_share_structural_identity() {
     let source = "typedef Int = i32;\nstruct Box<T> { value: T }\ntrait View<T> { fn get() -> T; }\ntypedef Left = (Box<Int>, Int*, Int&, Int[], Int[4], Fn<(Int,), Int>, View<Int>&);\ntypedef Right = (Box<i32>, i32*, i32&, i32[], i32[4], Fn<(i32,), i32>, View<i32>&);\nstruct Vec<T> { value: T }\ntypedef AliasVec = Vec<Int>;\ntypedef DirectVec = Vec<i32>;\nfn main() { let left: Left; let right: Right; let alias: AliasVec; let direct: DirectVec; }\n";
     let types = TypeSpace.new();
     defer types.drop();
-    let fixture = analyze_success(source, "/tmp/yian-native-alias-identities.an", &types);
+    let fixture = analyze_success(source, &types);
     assert symbol_type(&fixture, "Left") == symbol_type(&fixture, "Right"):
     "transparent aliases preserve nested tuple, pointer, reference, slice, array, function and trait-object TypeIds";
     assert symbol_type(&fixture, "AliasVec") == symbol_type(&fixture, "DirectVec"):
@@ -162,7 +165,7 @@ fn alias_binders_resolve_in_declaration_order() {
     let source = "struct Pair<A, B> { left: A, right: B }\ntypedef Reverse<A, B> = Pair<B, A>;\ntypedef Duplicate<T> = Pair<T, T>;\ntypedef First<A, B> = A;\ntypedef Chain<X, Y> = Reverse<Y, X>;\ntypedef Count = u64;\ntypedef Arr<T, const N: Count> = T[N];\ntypedef Reordered = Chain<i32, u64>;\ntypedef Expected = Pair<i32, u64>;\ntypedef Repeated = Duplicate<i32>;\ntypedef ExpectedRepeated = Pair<i32, i32>;\ntypedef Unused = First<i32, u64>;\ntypedef Array = Arr<i32, 4>;\ntypedef DirectArray = i32[4];\ntypedef Typed<T, const N: T> = T[N];\ntypedef Dependent = Typed<u64, 4>;\ntypedef DirectDependent = u64[4];\ntypedef DirectInt = i32;\nfn check_reordered(value: Reordered) -> Expected { value }\nfn check_repeated(value: Repeated) -> ExpectedRepeated { value }\nfn check_array(value: Array) -> DirectArray { value }\nfn check_dependent(value: Dependent) -> DirectDependent { value }\nfn check_unused(value: Unused) -> DirectInt { value }\nfn main() { let a = check_reordered; let b = check_repeated; let c = check_array; let d = check_dependent; let e = check_unused; }\n";
     let types = TypeSpace.new();
     defer types.drop();
-    let fixture = analyze_success(source, "/tmp/yian-native-alias-binders.an", &types);
+    let fixture = analyze_success(source, &types);
     assert symbol_type(&fixture, "Reordered") == symbol_type(&fixture, "Expected"):
     "generic alias binders apply in the declaration's order";
     assert symbol_type(&fixture, "Repeated") == symbol_type(&fixture, "ExpectedRepeated"):
@@ -172,11 +175,14 @@ fn alias_binders_resolve_in_declaration_order() {
     fixture.drop();
 }
 
-fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64 {
+fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     let names = TextPool.new();
     defer names.drop();
+    let sources = load_source(source, &names);
+    defer sources.drop();
     let reporter = IgnoreDiagnostics();
     let source_trust = trust();
+    let path = sources.file(UnitId(0)).path().as_str();
     let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
     let source_info = SourceInfo.new(packages, source_trust);
     defer source_info.drop();
@@ -184,7 +190,7 @@ fn registered_definition_count(source: str, path: str, types: TypeSpace&) -> u64
     defer config.drop();
     let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
-    let units = parse_units(source, path, &compilation);
+    let units = parse_units(&sources, &compilation);
     defer units.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
@@ -225,7 +231,7 @@ fn explicit_and_inferred_alias_calls_analyze() {
     let source = "typedef Int = i32;\nstruct Box<T> { value: T }\ntypedef AliasBox<T> = Box<T>;\nfn identity<T>(value: T) -> T { value }\nfn main() {\n    identity<AliasBox<Int>>(AliasBox<Int>(1));\n    identity<Box<i32>>(Box<i32>(2));\n    identity(AliasBox<i32>(3));\n}\n";
     let types = TypeSpace.new();
     defer types.drop();
-    let registered = registered_definition_count(source, "/tmp/yian-native-alias-instances.an", &types);
+    let registered = registered_definition_count(source, &types);
     assert registered == 3u64:
     "two source procedures and one interned identity<i32> instance are registered";
 }
@@ -233,7 +239,7 @@ fn explicit_and_inferred_alias_calls_analyze() {
 fn check_alias_failure(source: str, message: str, code: str) {
     let types = TypeSpace.new();
     defer types.drop();
-    let error = analyze_failure(source, "/tmp/yian-native-alias-cycle.an", &types);
+    let error = analyze_failure(source, &types);
     assert error.message.as_str().contains(message):
     "unused alias cycles and undefined alias bodies retain their diagnostic";
     assert error.code.text() == code: "alias diagnostic keeps its code";
@@ -249,7 +255,7 @@ fn alias_cycles_and_recursive_nominal_fields_keep_their_boundaries() {
     let source = "typedef Node = Link;\nstruct Link { next: Node* }\nfn main() { let node: Node; }\n";
     let types = TypeSpace.new();
     defer types.drop();
-    let fixture = analyze_success(source, "/tmp/yian-native-alias-recursive-field.an", &types);
+    let fixture = analyze_success(source, &types);
     let node = symbol_type(&fixture, "Node");
     let fields = struct_fields(&types, node).unwrap();
     defer fields.drop();
@@ -265,7 +271,7 @@ fn check_alias_argument_failure(declaration: str, use: str, message: str, code: 
     source.push_str("; }\n");
     let types = TypeSpace.new();
     defer types.drop();
-    let error = analyze_failure(source.as_str(), "/tmp/yian-native-alias-argument.an", &types);
+    let error = analyze_failure(source.as_str(), &types);
     assert error.code.text() == code: "alias argument diagnostic keeps its code";
     assert error.message.as_str().contains(message):
     "alias argument diagnostic keeps its reason";

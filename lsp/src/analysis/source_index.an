@@ -205,7 +205,7 @@ pub struct SourceIndex {
 }
 
 fn span_key(source: UnitId, span: SourceSpan) -> SpanKey {
-    SpanKey(source.index, span.span.start.row, span.span.start.column,
+    SpanKey(source.id, span.span.start.row, span.span.start.column,
         span.span.end.row, span.span.end.column)
 }
 
@@ -826,13 +826,13 @@ impl SourceIndex {
 
     fn add_module(source: UnitId) {
         let span = position_span(source, 0u64, 0u64);
-        let stem = module_stem(self.paths[source.index].as_str());
+        let stem = module_stem(self.paths[source.id].as_str());
         self.add_decl(source, span, DeclKind.Module, stem.as_str(), Option<SourceSpan>.None);
         stem.drop();
     }
 
     fn collect_source(source: UnitId, names: TextPool&) {
-        match &self.asts[source.index] {
+        match &self.asts[source.id] {
             Some(tree) => {
                 for item in tree.root.data.items {
                     self.collect_item(source, *item, names);
@@ -869,7 +869,7 @@ impl SourceIndex {
                 let id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Alias,
                     name.data.name.as_str(), Option<SourceSpan>.None);
                 self.collect_generics(source, generics);
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), id);
             },
             StructDef(_, name, generics, fields) => {
                 let struct_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Struct,
@@ -880,7 +880,7 @@ impl SourceIndex {
                     self.add_decl(source, SourceSpan(source, field.data.name.span), DeclKind.Field,
                         field.data.name.data.name.as_str(), owner);
                 }
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), struct_id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), struct_id);
             },
             EnumDef(_, name, generics, variants) => {
                 let enum_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Enum,
@@ -896,7 +896,7 @@ impl SourceIndex {
                             field.data.name.data.name.as_str(), payload_owner);
                     }
                 }
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), enum_id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), enum_id);
             },
             TraitDef(_, name, generics, members) => {
                 let trait_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Trait,
@@ -909,29 +909,29 @@ impl SourceIndex {
                         Definition(value) => self.collect_method(source, value.data.decl, owner),
                     }
                 }
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), trait_id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), trait_id);
             },
             FuncDef(_, name, generics, _, _, _) => {
                 let function_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Function,
                     name.data.name.as_str(), Option<SourceSpan>.None);
                 self.collect_generics(source, generics);
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), function_id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), function_id);
             },
             ConstDef(_, name, _, _) => {
                 let constant_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Constant,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), constant_id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), constant_id);
             },
             OpaqueTypeDef(_, name) => {
                 let opaque_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Type,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.module_names[source.index].insert(names.intern(name.data.name.as_str()), opaque_id);
+                self.module_names[source.id].insert(names.intern(name.data.name.as_str()), opaque_id);
             },
             ExternBlock(_, _, functions) => {
                 for function in *functions {
                     let extern_id = self.add_decl(source, SourceSpan(source, function.data.name.span), DeclKind.Function,
                         function.data.name.data.name.as_str(), Option<SourceSpan>.None);
-                    self.module_names[source.index].insert(names.intern(function.data.name.data.name.as_str()), extern_id);
+                    self.module_names[source.id].insert(names.intern(function.data.name.data.name.as_str()), extern_id);
                 }
             },
             Impl(_, _, _, methods, _) => {
@@ -958,7 +958,7 @@ impl SourceIndex {
                                     match self.module_source(paths) {
                                         Some(provider) => {
                                             let name_id = names.intern(target.data.name.as_str());
-                                            match self.module_names[provider.index].get(&name_id) {
+                                            match self.module_names[provider.id].get(&name_id) {
                                                 Some(found) => {
                                                     let binding_name = match alias {
                                                         Some(value) => value.data.name.as_str(),
@@ -1011,7 +1011,7 @@ impl SourceIndex {
                             let found = self.source_for_path(canonical.as_str());
                             canonical.drop();
                             match found {
-                                Some(provider) => match self.module_names[provider.index].get(&name_id) {
+                                Some(provider) => match self.module_names[provider.id].get(&name_id) {
                                     Some(decl) => { self.module_names[source].insert(name_id, *decl); },
                                     None => {},
                                 },
@@ -1075,7 +1075,7 @@ impl SourceIndex {
                                 match self.module_source(paths) {
                                     Some(provider) => {
                                         let name_id = names.intern(target.data.name.as_str());
-                                        match self.module_names[provider.index].get(&name_id) {
+                                        match self.module_names[provider.id].get(&name_id) {
                                             Some(found) => {
                                                 let target_id = *found;
                                                 self.add_occurrence(UnitId(source),
@@ -1107,7 +1107,7 @@ impl SourceIndex {
     }
 
     fn walk_source(source: UnitId, names: TextPool&) -> Result<(), String> {
-        let root = match &self.asts[source.index] {
+        let root = match &self.asts[source.id] {
             Some(tree) => tree.root,
             None => return Result<(), String>.Ok(()),
         };
@@ -1118,7 +1118,7 @@ impl SourceIndex {
             item_scopes=Vec<bool>.new(), method_def_pending=0u64, method_modes=Vec<bool>.new(),
             pattern_marks=Vec<u64>.new(), pattern_modes=Vec<u64>.new());
         binder.push_scope();
-        for entry in self.module_names[source.index].entries() {
+        for entry in self.module_names[source.id].entries() {
             let name = *entry[0];
             let target = *entry[1];
             match self.decls[target].kind {
@@ -1321,19 +1321,19 @@ impl SourceIndex {
     }
 
     pub fn path(source: UnitId) -> Option<str> {
-        if source.index < self.paths.len() {
-            return Option<str>.Some(self.paths[source.index].as_str());
+        if source.id < self.paths.len() {
+            return Option<str>.Some(self.paths[source.id].as_str());
         }
         Option<str>.None
     }
 
     pub fn is_stdlib_source(source: UnitId) -> bool {
-        if source.index < self.stdlib.len() { return self.stdlib[source.index]; }
+        if source.id < self.stdlib.len() { return self.stdlib[source.id]; }
         false
     }
 
     pub fn tokens_of(source: UnitId) -> Option<Vec<Token>&> {
-        if source.index < self.tokens.len() { return Option<Vec<Token>&>.Some(&self.tokens[source.index]); }
+        if source.id < self.tokens.len() { return Option<Vec<Token>&>.Some(&self.tokens[source.id]); }
         Option<Vec<Token>&>.None
     }
 

@@ -1,9 +1,6 @@
-from json.value import Value, Number, Object;
-
 pub struct OpenDocument {
     pub uri: String,
     pub text: String,
-    pub version: Option<i64>,
 }
 
 impl Drop for OpenDocument {
@@ -33,15 +30,14 @@ impl Documents {
         Option<u64>.None
     }
 
-    pub fn set(uri: str, text: str, version: Option<i64>) {
+    pub fn set(uri: str, text: str) {
         match self.find(uri) {
             Some(index) => {
                 self.entries[index].text.drop();
                 self.entries[index].text = String.from(text);
-                self.entries[index].version = version;
             },
             None => self.entries.push(OpenDocument(
-                uri=String.from(uri), text=String.from(text), version=version)),
+                uri=String.from(uri), text=String.from(text))),
         }
     }
 
@@ -54,21 +50,6 @@ impl Documents {
             },
             None => false,
         }
-    }
-
-    pub fn to_json() -> Value {
-        let result = Vec<Value>.with_capacity(self.entries.len());
-        for entry in self.entries {
-            let item = Object.new();
-            let _ = item.insert("uri", Value.String(entry.uri.clone()));
-            let _ = item.insert("text", Value.String(entry.text.clone()));
-            match entry.version {
-                Some(version) => { let _ = item.insert("version", Value.Number(Number.Signed(version))); },
-                None => { let _ = item.insert("version", Value.Null); },
-            }
-            result.push(Value.Object(item));
-        }
-        Value.Array(result)
     }
 }
 

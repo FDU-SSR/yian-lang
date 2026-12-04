@@ -29,7 +29,7 @@ impl HirVisitor for HirDump {
         self.output.key("place");
         self.output.write_bool(node.is_place);
         self.output.key("source");
-        self.output.write_u64(node.span.unit.index);
+        self.output.write_u64(node.span.unit.id);
         node.span.span.write_json(self.output);
         match &node.kind {
             IntLiteral(value) => { self.output.key("bits"); self.output.write_u64(value.raw_bits()); },
@@ -70,7 +70,7 @@ impl HirVisitor for HirDump {
         self.output.key("type");
         self.output.write_u64(node.type_id.index);
         self.output.key("source");
-        self.output.write_u64(node.span.unit.index);
+        self.output.write_u64(node.span.unit.id);
         node.span.span.write_json(self.output);
         self.output.key("children");
         self.output.begin_array();
@@ -99,7 +99,7 @@ pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), OutputErro
         output.key("callable");
         output.write_u64(procedure.type_id.index);
         output.key("unit");
-        output.write_u64(procedure.unit.index);
+        output.write_u64(procedure.unit.id);
         output.key("parameters");
         output.begin_array();
         for parameter in procedure.parameters { output.write_u64(parameter.index); }

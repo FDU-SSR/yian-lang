@@ -3,6 +3,14 @@
 // Expected output: 0
 
 fn main() {
+    assert "" < "a": "the empty string sorts before a nonempty string";
+    assert "cli" < "cli.an": "a prefix sorts before the longer string";
+    assert "cli.an" > "cli": "the longer string sorts after its prefix";
+    assert "z" > "aa": "the first differing byte decides before length";
+    assert "中" < "😀": "non-ASCII text is compared by unsigned UTF-8 bytes";
+    assert "中" <= "中" && "中" >= "中": "equal strings satisfy both inclusive comparisons";
+    assert !("中" < "中") && !("中" > "中"): "equal strings satisfy neither strict comparison";
+
     // ---- from_slice: valid UTF-8 ----
 
     // ASCII

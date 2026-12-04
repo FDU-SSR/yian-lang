@@ -3,18 +3,18 @@ from std.core.ops import PartialEq;
 
 // IDs identify append-only records within one analysis session.
 pub struct UnitId {
-    pub index: u64
+    pub id: u64
 }
 
 impl PartialEq<UnitId> for UnitId {
     fn eq(other: UnitId&) -> bool {
-        self.index == other.index
+        self.id == other.id
     }
 }
 
 impl Hash<Murmur3Hasher> for UnitId {
     fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
+        self.id.hash(hasher);
     }
 }
 

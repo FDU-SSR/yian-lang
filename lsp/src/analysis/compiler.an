@@ -8,24 +8,22 @@ from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic, DiagnosticReporter;
-from yianc.frontend.source import SourceFile, SourceTable;
+from yianc.diagnostics.model import UserDiagnostic, DiagnosticReporter;
+from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
-from lsp.analysis.inputs import SourceDocument;
-from yianc.input_error import InputError;
 from yianc.package.source_info import SourceInfo;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from std.core.convert import From;
-from std.core.fs import resolve;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.path import Path, PathBuf;
+from std.core.path import PathBuf;
 
 // Output IDs refer to these owned tables. The output owns the HIR store; release
 // it before the symbol, unit and type tables.
 pub struct CompilerAnalysis {
     pub units: UnitTable,
     pub source_info: SourceInfo,
-    pub names: TextPool,
+    // The worker's text pool remains live until snapshot extraction finishes.
+    pub names: TextPool&,
     pub symbols: SymbolSpace,
     pub stdlib: Vec<bool>,
     pub output: ProcedureTable,
@@ -57,7 +55,6 @@ impl Drop for CompilerAnalysis {
         self.output.drop();
         self.symbols.drop();
         self.units.drop();
-        self.names.drop();
         self.stdlib.drop();
         self.source_info.drop();
         self.types.drop();
@@ -101,7 +98,7 @@ impl DiagnosticReporter for LspReporter {
     }
 }
 
-// Editor documents are supplied directly, so the analysis configuration has no
+// The worker supplies the source table, so the analysis configuration has no
 // input paths, compiler resource root or artifact target.
 fn analysis_config(raw_mode: bool) -> Config {
     Config(check=true, raw_mode=raw_mode, root=PathBuf.new(),
@@ -109,58 +106,25 @@ fn analysis_config(raw_mode: bool) -> Config {
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
-// Convert all diagnostics while the source table is still owned by the compiler.
-pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
+// Convert diagnostics against the worker's captured source table.
+pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
     raw_pointers: bool) -> Result<CompilerAnalysis, CompilerFailure> {
     let source_info_transferred = false;
     defer { if !source_info_transferred { source_info.drop(); } };
     let analysis_transferred = false;
-    let names = TextPool.new();
-    defer { if !analysis_transferred { names.drop(); } };
-    let files = Vec<SourceFile>.new();
-    let files_transferred = false;
-    defer { if !files_transferred { files.drop(); } };
-    for document in *documents {
-        let canonical = match resolve(Path.new(document.path.as_str())) {
-            Ok(value) => value,
-            Err(error) => {
-                defer error.drop();
-                let diagnosis = InputError(DiagnosticCode.Source,
-                    DiagnosticLocation.File(String.from(document.path.as_str())), String.from(error.msg()));
-                defer diagnosis.drop();
-                let empty = SourceTable.new();
-                defer empty.drop();
-                return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&diagnosis, &empty));
-            },
-        };
-        defer canonical.drop();
-        files.push(SourceFile.new(canonical.as_path(), document.text.as_str(), &names));
-    }
-    let built = SourceTable.from_files(files);
-    files_transferred = true;
-    let input_sources = match built {
-        Ok(value) => value,
-        Err(diagnosis) => {
-            defer diagnosis.drop();
-            let empty = SourceTable.new();
-            defer empty.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&diagnosis, &empty));
-        },
-    };
-    defer input_sources.drop();
-    let reporter = LspReporter(&input_sources, Vec<LspDiagnostic>.new());
+    let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
     defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
     let config = analysis_config(raw_pointers);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = CompilationSession.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
     defer compilation.drop();
-    let frontend = FrontendDriver.new(&input_sources, &compilation);
+    let frontend = FrontendDriver.new(input_sources, &compilation);
     defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, &input_sources));
+            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
         },
     };
     defer { if !analysis_transferred { units.drop(); } };
@@ -187,7 +151,7 @@ pub fn analyze(documents: Vec<SourceDocument>&, source_info: SourceInfo,
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, &input_sources));
+            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
         },
     };
     // Copy source permissions in UnitId order before releasing their middle-end owner.

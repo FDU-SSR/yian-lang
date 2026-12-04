@@ -1,6 +1,6 @@
 from lsp.analysis.fingerprint import sha256;
 
-// One editor or disk document before compilation; load_text resolves its canonical path.
+// A canonical path and its captured disk text.
 pub struct SourceDocument {
     pub path: String,
     pub text: String,

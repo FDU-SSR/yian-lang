@@ -74,7 +74,7 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
     while index < ctx.units.len() {
         let unit = *ctx.units.get(UnitId(index)).unwrap();
         if ctx.units.file(unit.id).path().as_str() == entry {
-            if info.standalone_entry().is_some() && ctx.permissions.get(unit.id.index).unwrap().is_stdlib {
+            if info.standalone_entry().is_some() && ctx.permissions.get(unit.id.id).unwrap().is_stdlib {
                 return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
             }
             return match main_in(ctx, unit.id) {

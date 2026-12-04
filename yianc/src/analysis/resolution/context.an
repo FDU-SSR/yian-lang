@@ -139,7 +139,7 @@ impl ResolutionContext {
         while index < self.symbols.symbol_count() {
             let symbol = self.symbols.symbol_at(index).unwrap();
             index += 1;
-            if symbol.kind == SymbolKind.Type && self.permissions.get(symbol.unit.index).unwrap().is_stdlib && self.names.text(symbol.name) == name {
+            if symbol.kind == SymbolKind.Type && self.permissions.get(symbol.unit.id).unwrap().is_stdlib && self.names.text(symbol.name) == name {
                 match self.types.get(symbol.type_id) {
                     Some(Nominal(_, _)) => return Option<TypeId>.Some(symbol.type_id),
                     _ => {},
