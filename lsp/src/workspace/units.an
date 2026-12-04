@@ -1,5 +1,6 @@
 from std.core.fs import resolve;
 from std.core.path import Path;
+from std.time import Instant;
 from lsp_protocol.uri import uri_to_path;
 
 fn release_strings(values: Vec<String>&) {
@@ -215,7 +216,7 @@ struct UnitRevision {
     key: String,
     revision: u64,
     analyzed_revision: Option<u64>,
-    deadline_ns: Option<i64>,
+    deadline: Option<Instant>,
 }
 
 impl Drop for UnitRevision {
@@ -246,7 +247,7 @@ impl UnitRevisions {
     pub fn ensure(key: str) {
         if self.find(key).is_some() { return; }
         self.entries.push(UnitRevision(key=String.from(key), revision=0u64,
-            analyzed_revision=Option<u64>.None, deadline_ns=Option<i64>.None));
+            analyzed_revision=Option<u64>.None, deadline=Option<Instant>.None));
     }
 
     pub fn revision(key: str) -> u64 {
@@ -266,12 +267,12 @@ impl UnitRevisions {
         }
     }
 
-    pub fn mark_changed(key: str, deadline_ns: i64) -> u64 {
+    pub fn mark_changed(key: str, deadline: Instant) -> u64 {
         self.ensure(key);
         let index = *self.find(key).unwrap();
         self.entries[index].revision += 1u64;
         self.entries[index].analyzed_revision = Option<u64>.None;
-        self.entries[index].deadline_ns = Option<i64>.Some(deadline_ns);
+        self.entries[index].deadline = Option<Instant>.Some(deadline);
         self.entries[index].revision
     }
 
@@ -283,10 +284,10 @@ impl UnitRevisions {
         true
     }
 
-    pub fn set_deadline(key: str, deadline_ns: Option<i64>) {
+    pub fn set_deadline(key: str, deadline: Option<Instant>) {
         self.ensure(key);
         let index = *self.find(key).unwrap();
-        self.entries[index].deadline_ns = deadline_ns;
+        self.entries[index].deadline = deadline;
     }
 
     pub fn remove(key: str) {
@@ -312,17 +313,17 @@ impl UnitRevisions {
 
     pub fn revision_at(index: u64) -> u64 { self.entries[index].revision }
 
-    pub fn take_due(now_ns: i64) -> Option<String> {
+    pub fn take_due(now: Instant) -> Option<String> {
         if self.entries.len() == 0u64 { return Option<String>.None; }
         let inspected = 0u64;
         while inspected < self.entries.len() {
             let index = (self.schedule_cursor + inspected) % self.entries.len();
-            let due = match self.entries[index].deadline_ns {
-                Some(deadline) => now_ns >= deadline,
+            let due = match self.entries[index].deadline {
+                Some(deadline) => now >= deadline,
                 None => false,
             };
             if due {
-                self.entries[index].deadline_ns = Option<i64>.None;
+                self.entries[index].deadline = Option<Instant>.None;
                 self.schedule_cursor = (index + 1u64) % self.entries.len();
                 return Option<String>.Some(String.from(self.entries[index].key.as_str()));
             }
@@ -331,13 +332,16 @@ impl UnitRevisions {
         Option<String>.None
     }
 
-    pub fn wait_milliseconds(now_ns: i64, maximum: u64) -> u64 {
+    pub fn wait_milliseconds(now: Instant, maximum: u64) -> u64 {
         let wait = maximum;
         for entry in self.entries {
-            match entry.deadline_ns {
+            match entry.deadline {
                 Some(deadline) => {
-                    if deadline <= now_ns { return 0u64; }
-                    let remaining = u64(deadline - now_ns) / 1000000u64;
+                    if deadline <= now { return 0; }
+                    let remaining = match deadline.checked_duration_since(now) {
+                        Some(duration) => duration.as_millis(),
+                        None => return 0,
+                    };
                     if remaining < wait { wait = remaining; }
                 },
                 None => {},

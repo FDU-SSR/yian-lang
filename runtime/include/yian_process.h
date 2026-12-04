@@ -34,6 +34,5 @@ void yian_child_drop(void *child);
 int64_t yian_poller_wait(const int32_t *descriptors, const uint32_t *interests,
                          uint64_t count, int64_t timeout_milliseconds,
                          uint32_t *ready);
-int64_t yian_monotonic_nanos(void);
 int64_t yian_process_executable_path(uint8_t *buffer, uint64_t capacity);
 #endif

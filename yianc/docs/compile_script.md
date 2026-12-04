@@ -98,7 +98,9 @@ yianc --profile-output build/profile tests/basic/array/assign.an
 报告含目标、优化级别、指针模式、成功状态、每项的 `pass_id`、父项、类型、调用次数、
 累计耗时、自耗时、失败次数、不完整标记和统计错误。耗时为包含子项的总耗时，`self_ns` 扣除
 直接子项；重复执行的 pass 累计调用次数及耗时。
-`work_finished_at_ns` 记录编译工作结束、profile 序列化开始前的 monotonic 时间；anx 用它关闭子进程等待区间，
+`work_finished_at_ns` 记录编译工作结束、profile 序列化开始前由 `std.time.monotonic_nanos()`
+读取的单调纳秒值，JSON 中按 `i64` 编码，零是有效读数；读钟失败或读数超出 `i64` 范围时写 `null`
+并把统计状态记为不可用。anx 用同一读钟入口的读数关闭子进程等待区间，
 因此 JSON/文本序列化和写盘时间不计入 `build_total_ns`。
 
 计时阶段的配对错误通过统计状态和错误字段记录，不改变编译结果。

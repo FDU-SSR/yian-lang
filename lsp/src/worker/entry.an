@@ -2,13 +2,15 @@ from std.core.io import IoError, Read, Stdin, Stdout, Write;
 from std.core.fs import append;
 from std.core.path import Path;
 from std.core.process import env_var;
-from std.core.time import Instant, monotonic_now;
+from std.time import monotonic_nanos;
 from json.value import Value, Number, Object;
 from json.write import stringify;
 from jsonrpc.frame import FrameDecoder, WriteQueue;
 from jsonrpc.message import Message, RequestId, RpcError, encode, parse;
 from lsp.config import Config, log, parse_config;
 from lsp.worker.service import WorkerState;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
 
 fn frame_error() -> IoError {
     IoError.other("invalid worker message frame")
@@ -183,7 +185,7 @@ fn write_trace(config: Config&, event: str, operation: str, method: Option<Strin
         let timings = Object.new();
         match elapsed_ns {
             Some(value) => {
-                timings.insert("analysis_total_ms", Value.Number(Number.Float(f64(value) / 1000000.0)));
+                timings.insert("analysis_total_ms", Value.Number(Number.Float(f64(value) / f64(NANOS_PER_MILLISECOND))));
             },
             None => {},
         }
@@ -222,12 +224,21 @@ fn write_trace(config: Config&, event: str, operation: str, method: Option<Strin
     line.drop();
 }
 
+fn trace_now_ns() -> Option<i64> {
+    match monotonic_nanos() {
+        Ok(value) => {
+            if value <= u64(i64.max()) { Option<i64>.Some(i64(value)) } else { Option<i64>.None }
+        },
+        Err(problem) => { problem.drop(); Option<i64>.None },
+    }
+}
+
 fn trace_start(config: Config&, operation: str, method: Option<String>&,
     revision: u64) -> i64 {
     if config.trace_file.is_none() { return -1i64; }
-    let now = match monotonic_now() {
-        Ok(value) => value.nanoseconds(),
-        Err(problem) => { problem.drop(); return -1i64; },
+    let now = match trace_now_ns() {
+        Some(value) => value,
+        None => return -1,
     };
     write_trace(config, "worker_operation_started", operation, method,
         revision, now, Option<i64>.None, -1i32, false, Option<Object&>.None,
@@ -247,9 +258,9 @@ fn trace_finish_with_timings(config: Config&, operation: str, method: Option<Str
     revision: u64, started_ns: i64, cache_hit: i32, full_analysis: bool,
     phase_timings: Option<Object&>) {
     if started_ns < 0i64 { return; }
-    let now = match monotonic_now() {
-        Ok(value) => value.nanoseconds(),
-        Err(problem) => { problem.drop(); return; },
+    let now = match trace_now_ns() {
+        Some(value) => value,
+        None => { return; },
     };
     let elapsed = now - started_ns;
     write_trace(config, "worker_operation_finished", operation, method,
@@ -318,9 +329,9 @@ fn trace_unit_results(config: Config&, result: Value&) {
                 Some(value) => value.as_object(),
                 None => Option<Object&>.None,
             };
-            let now = match monotonic_now() {
-                Ok(value) => value.nanoseconds(),
-                Err(problem) => { problem.drop(); continue; },
+            let now = match trace_now_ns() {
+                Some(value) => value,
+                None => continue,
             };
             let method = Option<String>.None;
             write_trace(config, "unit_sync_completed", "analysis", &method,

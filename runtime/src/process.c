@@ -728,13 +728,6 @@ int64_t yian_poller_wait(const int32_t *descriptors, const uint32_t *interests,
     return error == 0 ? result : -error;
 }
 
-int64_t yian_monotonic_nanos(void) {
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -errno;
-    if ((uint64_t)now.tv_sec > (uint64_t)INT64_MAX / 1000000000u) return -EOVERFLOW;
-    return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
-}
-
 int64_t yian_process_executable_path(uint8_t *buffer, uint64_t capacity) {
     if (buffer == NULL || capacity == 0 || capacity > SIZE_MAX) return -EINVAL;
     ssize_t length = readlink("/proc/self/exe", (char *)buffer, (size_t)capacity);

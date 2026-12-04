@@ -1,0 +1,9 @@
+// Test i64 utility methods: max().
+//
+// Expected output: 0
+
+const I64_MAX: i64 = 9223372036854775807;
+
+fn main() {
+    assert i64.max() == I64_MAX: "i64.max returns the maximum signed value";
+}

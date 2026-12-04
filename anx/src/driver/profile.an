@@ -6,7 +6,10 @@ from std.core.fmt import ToString;
 from std.core.fs import canonicalize, create_dir_all, read_to_string, write_atomic;
 from std.core.path import Path, PathBuf;
 from std.core.process import temporary_directory;
-from std.core.time import monotonic_now;
+from std.time import monotonic_nanos;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
+const MILLISECOND_FRACTION_DIGITS: u64 = 6;
 
 struct AnxTiming {
     pub pass_id: String,
@@ -174,7 +177,7 @@ fn signed_number(value: Value&) -> Option<i64> {
     match value {
         Number(item) => match item {
             Signed(n) => Option<i64>.Some(*n),
-            Unsigned(n) if *n <= 9223372036854775807u64 => Option<i64>.Some(i64(*n)),
+            Unsigned(n) if *n <= u64(i64.max()) => Option<i64>.Some(i64(*n)),
             _ => Option<i64>.None,
         },
         _ => Option<i64>.None,
@@ -337,8 +340,16 @@ impl BuildProfile {
     }
 
     pub fn begin(pass_id: str) -> u64 {
-        let now = match monotonic_now() {
-            Ok(value) => Option<i64>.Some(value.nanoseconds()),
+        let now = match monotonic_nanos() {
+            Ok(value) => {
+                if value <= u64(i64.max()) {
+                    Option<i64>.Some(i64(value))
+                } else {
+                    self.warning("monotonic clock reading is out of range");
+                    self.state = 2;
+                    Option<i64>.None
+                }
+            },
             Err(problem) => {
                 let message = String.from("monotonic clock unavailable: ");
                 message.push_str(problem.msg());
@@ -371,8 +382,16 @@ impl BuildProfile {
     }
 
     pub fn finish(token: u64, success: bool) {
-        let now = match monotonic_now() {
-            Ok(value) => Option<i64>.Some(value.nanoseconds()),
+        let now = match monotonic_nanos() {
+            Ok(value) => {
+                if value <= u64(i64.max()) {
+                    Option<i64>.Some(i64(value))
+                } else {
+                    self.warning("monotonic clock reading is out of range");
+                    self.state = 2;
+                    Option<i64>.None
+                }
+            },
             Err(problem) => {
                 let message = String.from("monotonic clock unavailable: ");
                 message.push_str(problem.msg());
@@ -657,13 +676,13 @@ impl BuildProfile {
     }
 
     static fn milliseconds(nanoseconds: u64) -> String {
-        let whole = (nanoseconds / 1000000u64).to_string();
-        let fraction = (nanoseconds % 1000000u64).to_string();
+        let whole = (nanoseconds / NANOS_PER_MILLISECOND).to_string();
+        let fraction = (nanoseconds % NANOS_PER_MILLISECOND).to_string();
         defer fraction.drop();
         let output = String.from(whole.as_str());
         whole.drop();
         output.push('.');
-        let zeros = 6u64 - fraction.as_str().as_slice().len();
+        let zeros = MILLISECOND_FRACTION_DIGITS - fraction.as_str().as_slice().len();
         for _ in 0u64..zeros { output.push('0'); }
         output.push_str(fraction.as_str());
         output

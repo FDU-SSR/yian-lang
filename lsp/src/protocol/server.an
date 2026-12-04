@@ -2,7 +2,7 @@ from std.core.fs import append;
 from std.core.io import IoError, IoErrorKind, NonblockingGuard, Read, Stderr, Stdin, Stdout, Write;
 from std.core.path import Path;
 from std.core.process import Command, Child, SpawnOptions, StdioMode, executable_path;
-from std.core.time import Instant, monotonic_now;
+from std.time import Duration, Instant, monotonic_nanos;
 from std.core.poller import PollEvent, PollInterests, Poller, PollSource, PollToken;
 from json.value import Value, Number, Object;
 from json.write import stringify;
@@ -15,6 +15,9 @@ from lsp.workspace.units import UnitRevisions, WorkspaceUnits;
 from lsp_protocol.sync import DidOpenParams, DidChangeParams, DidSaveParams, DidCloseParams;
 from lsp_protocol.sync import DidChangeWatchedFilesParams, FileChangeType;
 from lsp_protocol.uri import path_to_uri, uri_to_path;
+
+const STARTUP_TIMEOUT_SECONDS: u64 = 10;
+const MAX_WAIT_MILLISECONDS: u64 = 100;
 
 enum PendingKind { Initialize, Synchronize, ClientRequest }
 
@@ -105,7 +108,7 @@ struct ServerState {
     shutdown_received: bool,
     exiting: bool,
     input_closed: bool,
-    startup_started_ns: i64,
+    startup_deadline: Instant,
     exit_status: i32,
     workspace_root: Option<String>,
     trace_file: Option<String>,
@@ -209,7 +212,7 @@ fn request_id_matches_json(id: RequestId&, value: Value&) -> bool {
         RequestId.Signed(expected) => match value {
             Value.Number(number) => match number {
                 Number.Signed(actual) => *expected == *actual,
-                Number.Unsigned(actual) if *actual <= 9223372036854775807u64 => *expected == i64(*actual),
+                Number.Unsigned(actual) if *actual <= u64(i64.max()) => *expected == i64(*actual),
                 _ => false,
             },
             _ => false,
@@ -248,7 +251,16 @@ impl ServerState {
         };
         let error_source = PollSource.from_reader(worker_stderr)?;
         let worker_error_token = poller.register(error_source, PollInterests.readable())?;
-        let started = monotonic_now()?.nanoseconds();
+        let started = Instant.now()?;
+        let startup_window = match Duration.from_secs(STARTUP_TIMEOUT_SECONDS) {
+            Some(value) => value,
+            None => return Result<Self, IoError>.Err(process_error("startup window is too large")),
+        };
+        let startup_deadline = match started.checked_add(startup_window) {
+            Some(value) => value,
+            None => return Result<Self, IoError>.Err(IoError.new(
+                IoErrorKind.InvalidInput, "startup deadline is too far in the future")),
+        };
 
         let state = Self(
             child=child,
@@ -290,7 +302,7 @@ impl ServerState {
             shutdown_received=false,
             exiting=false,
             input_closed=false,
-            startup_started_ns=started,
+            startup_deadline=startup_deadline,
             exit_status=1i32,
             workspace_root=Option<String>.None,
             trace_file=match &config.trace_file {
@@ -858,8 +870,10 @@ impl ServerState {
             Some(value) => value.as_str(),
             None => { return; },
         };
-        let timestamp = match monotonic_now() {
-            Ok(value) => value.nanoseconds(),
+        let timestamp = match monotonic_nanos() {
+            Ok(value) => {
+                if value <= u64(i64.max()) { i64(value) } else { return; }
+            },
             Err(problem) => { problem.drop(); return; },
         };
         let fields = Object.new();
@@ -943,7 +957,7 @@ impl ServerState {
             if !self.topology_retry_blocked { self.queue_sync("primary")?; }
             return Result<(), IoError>.Ok(());
         }
-        let now = monotonic_now()?.nanoseconds();
+        let now = Instant.now()?;
         if let Some(key) = self.unit_revisions.take_due(now) {
             let result = self.queue_sync(key.as_str());
             key.drop();
@@ -953,9 +967,9 @@ impl ServerState {
     }
 
     fn next_wait_milliseconds() -> Result<u64, IoError> {
-        if self.sync_in_flight { return Result<u64, IoError>.Ok(100u64); }
-        let now = monotonic_now()?.nanoseconds();
-        Result<u64, IoError>.Ok(self.unit_revisions.wait_milliseconds(now, 100u64))
+        if self.sync_in_flight { return Result<u64, IoError>.Ok(MAX_WAIT_MILLISECONDS); }
+        let now = Instant.now()?;
+        Result<u64, IoError>.Ok(self.unit_revisions.wait_milliseconds(now, MAX_WAIT_MILLISECONDS))
     }
 
     fn queue_query(id: RequestId, method: String, params: Option<Value>,
@@ -1153,7 +1167,7 @@ impl ServerState {
             self.topology_pending = true;
         }
         self.ensure_unit_revisions();
-        let deadline = monotonic_now()?.nanoseconds();
+        let deadline = Instant.now()?;
         self.unit_revisions.mark_changed(unit_key, deadline);
         self.invalidate_unit_requests(unit_key)?;
         if topology && unit_key != "primary" {
@@ -1167,7 +1181,7 @@ impl ServerState {
         self.revision += 1u64;
         self.topology_retry_blocked = false;
         self.ensure_unit_revisions();
-        let deadline = monotonic_now()?.nanoseconds();
+        let deadline = Instant.now()?;
         let index = 0u64;
         while index < self.unit_revisions.count() {
             let key = String.from(self.unit_revisions.key_at(index));
@@ -1500,7 +1514,7 @@ impl ServerState {
     fn record_watcher_response(id: RequestId, accepted: bool) {
         let response_id = match &id {
             RequestId.Signed(value) => Option<i64>.Some(*value),
-            RequestId.Unsigned(value) if *value <= 9223372036854775807u64 =>
+            RequestId.Unsigned(value) if *value <= u64(i64.max()) =>
                 Option<i64>.Some(i64(*value)),
             _ => Option<i64>.None,
         };
@@ -1598,7 +1612,7 @@ impl ServerState {
         }
         self.workspace_units.set_routes_known();
 
-        let now = monotonic_now()?.nanoseconds();
+        let now = Instant.now()?;
         let doc_index = 0u64;
         while doc_index < self.documents.len() {
             let old_key = &old_keys[doc_index];
@@ -1804,7 +1818,7 @@ impl ServerState {
                     Synchronize => {
                         self.sync_in_flight = false;
                         if self.unit_revisions.revision(pending.unit_key.as_str()) == pending.unit_revision {
-                            self.unit_revisions.set_deadline(pending.unit_key.as_str(), Option<i64>.None);
+                            self.unit_revisions.set_deadline(pending.unit_key.as_str(), Option<Instant>.None);
                         }
                         if pending.unit_key.as_str() == "primary" && self.topology_pending &&
                             pending.topology_revision == self.topology_revision {
@@ -2070,7 +2084,6 @@ impl ServerState {
     }
 
     fn run(output_guard: NonblockingGuard&) -> i32 {
-        let deadline_ns = self.startup_started_ns + 10000000000i64;
         loop {
             if let Err(problem) = self.schedule_due_work() {
                 @eprint("yian-lsp: ");
@@ -2089,8 +2102,15 @@ impl ServerState {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); return 1i32; },
             };
-            let deadline = match Instant.after_milliseconds(wait_milliseconds) {
-                Ok(value) => value,
+            let wait_duration = match Duration.from_millis(wait_milliseconds) {
+                Some(value) => value,
+                None => return 1,
+            };
+            let deadline = match Instant.now() {
+                Ok(now) => match now.checked_add(wait_duration) {
+                    Some(value) => value,
+                    None => return 1,
+                },
                 Err(problem) => { problem.drop(); return 1i32; },
             };
             let events = match self.poller.wait(Option<Instant>.Some(deadline)) {
@@ -2110,14 +2130,13 @@ impl ServerState {
             events.drop();
 
             if !self.worker_ready {
-                match monotonic_now() {
-                    Ok(now) => {
-                        if now.nanoseconds() >= deadline_ns {
-                            @eprintln("yian-lsp: worker readiness timed out");
-                            return 1i32;
-                        }
-                    },
+                let now = match Instant.now() {
+                    Ok(value) => value,
                     Err(problem) => { problem.drop(); return 1i32; },
+                };
+                if now >= self.startup_deadline {
+                    @eprintln("yian-lsp: worker readiness timed out");
+                    return 1;
                 }
                 match self.child.try_wait() {
                     Ok(Some(_)) => { @eprintln("yian-lsp: worker exited before readiness"); return 1i32; },

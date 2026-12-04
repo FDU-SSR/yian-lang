@@ -6,9 +6,11 @@ from std.core.range import Range;
 from std.core.ops import Index, Deref;
 from std.core.result import Result;
 from std.core.string import String;
-from std.core.time import Instant, monotonic_now;
+from std.time import Duration, Instant;
 from std.core.vec import Vec;
 from std.ffi.c_string import c_string_bytes;
+
+const CHILD_CLOSE_GRACE_MILLISECONDS: u64 = 250;
 
 extern "C" {
     fn yian_process_execute(program: cptr<c_char>, arguments: cptr<cptr<c_char>>,
@@ -212,7 +214,7 @@ impl Command {
             closed=false,
             close_requested=false,
             kill_sent=false,
-            close_deadline_ns=Option<i64>.None,
+            close_deadline=Option<Instant>.None,
             ))
     }
 
@@ -371,7 +373,7 @@ pub struct Child {
     closed: bool,
     close_requested: bool,
     kill_sent: bool,
-    close_deadline_ns: Option<i64>,
+    close_deadline: Option<Instant>,
 }
 
 impl Child {
@@ -433,8 +435,18 @@ impl Child {
     pub fn request_close() -> Result<(), IoError> {
         if self.closed || self.close_requested { return Result<(), IoError>.Ok(()); }
 
-        let deadline = Instant.after_milliseconds(250u64)?;
-        self.close_deadline_ns = Option<i64>.Some(deadline.nanoseconds());
+        let grace = match Duration.from_millis(CHILD_CLOSE_GRACE_MILLISECONDS) {
+            Some(value) => value,
+            None => return Result<(), IoError>.Err(IoError.new(
+                IoErrorKind.InvalidInput, "child close grace period is too large")),
+        };
+        let now = Instant.now()?;
+        let deadline = match now.checked_add(grace) {
+            Some(value) => value,
+            None => return Result<(), IoError>.Err(IoError.new(
+                IoErrorKind.InvalidInput, "child close deadline is too far in the future")),
+        };
+        self.close_deadline = Option<Instant>.Some(deadline);
 
         if self.stdin_pipe.is_some() { self.stdin_pipe.unwrap().close()?; }
         if self.stdout_pipe.is_some() { self.stdout_pipe.unwrap().close()?; }
@@ -457,20 +469,20 @@ impl Child {
         match self.try_wait()? {
             Some(status) => {
                 self.closed = true;
-                self.close_deadline_ns = Option<i64>.None;
+                self.close_deadline = Option<Instant>.None;
                 return Result<Option<ExitStatus>, IoError>.Ok(Option<ExitStatus>.Some(status));
             },
             None => {},
         }
 
         if !self.kill_sent {
-            let now = monotonic_now()?;
-            let deadline = match &self.close_deadline_ns {
+            let now = Instant.now()?;
+            let deadline = match &self.close_deadline {
                 Some(value) => *value,
                 None => return Result<Option<ExitStatus>, IoError>.Err(IoError.new(
                     IoErrorKind.InvalidInput, "missing child close deadline")),
             };
-            if now.nanoseconds() >= deadline {
+            if now >= deadline {
                 self.kill()?;
                 self.kill_sent = true;
             }

@@ -20,7 +20,7 @@ from std.collections.hash_map import HashMap;
 from std.core.fs import canonicalize, read_to_string, resolve, try_exists;
 from std.core.ops import Index;
 from std.core.path import Path, PathBuf;
-from std.core.time import monotonic_now;
+from std.time import Instant;
 from yianc.diagnostics.model import Severity;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.ids import UnitId;
@@ -30,6 +30,8 @@ from yianc.package.model import PackageMap;
 from yianc.package.provenance import SourceTrust;
 from yianc.package.source_info import SourceInfo;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
 
 struct StandaloneSnapshot {
     path: String,
@@ -48,16 +50,21 @@ impl Drop for StandaloneSnapshot {
 
 fn failure(message: str) -> String { String.from(message) }
 
-fn timing_now_ns() -> i64 {
-    match monotonic_now() {
-        Ok(value) => value.nanoseconds(),
-        Err(problem) => { problem.drop(); -1i64 },
+fn timing_now() -> Option<Instant> {
+    match Instant.now() {
+        Ok(value) => Option<Instant>.Some(value),
+        Err(problem) => { problem.drop(); Option<Instant>.None },
     }
 }
 
-fn record_timing(timings: Object&, name: str, started_ns: i64, finished_ns: i64) {
-    if started_ns >= 0i64 && finished_ns >= started_ns {
-        timings.insert(name, Value.Number(Number.Float(f64(finished_ns - started_ns) / 1000000.0)));
+fn record_timing(timings: Object&, name: str, started: Option<Instant>, finished: Option<Instant>) {
+    let from = match started { Some(value) => value, None => { return; } };
+    let to = match finished { Some(value) => value, None => { return; } };
+    match to.checked_duration_since(from) {
+        Some(duration) => {
+            timings.insert(name, Value.Number(Number.Float(f64(duration.as_nanos()) / f64(NANOS_PER_MILLISECOND))));
+        },
+        None => {},
     }
 }
 
@@ -821,13 +828,13 @@ fn unit_result(key: str, revision: u64, ready: bool, full_analysis: bool,
         Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
     let timings = Object.new();
     timings.insert("strict_analysis_ms",
-        Value.Number(Number.Float(f64(strict_analysis_ns) / 1000000.0)));
+        Value.Number(Number.Float(f64(strict_analysis_ns) / f64(NANOS_PER_MILLISECOND))));
     timings.insert("source_index_ms",
-        Value.Number(Number.Float(f64(source_index_ns) / 1000000.0)));
+        Value.Number(Number.Float(f64(source_index_ns) / f64(NANOS_PER_MILLISECOND))));
     timings.insert("semantic_index_ms",
-        Value.Number(Number.Float(f64(semantic_index_ns) / 1000000.0)));
+        Value.Number(Number.Float(f64(semantic_index_ns) / f64(NANOS_PER_MILLISECOND))));
     timings.insert("query_index_ms",
-        Value.Number(Number.Float(f64(query_index_ns) / 1000000.0)));
+        Value.Number(Number.Float(f64(query_index_ns) / f64(NANOS_PER_MILLISECOND))));
     json_put(&result, "analysis_timings", Value.Object(timings));
     json_put(&result, "diagnostics", Value.Object(diagnostics.clone()));
     Value.Object(result)
@@ -1235,7 +1242,7 @@ impl WorkerState {
     }
 
     pub fn synchronize(params: Option<Value>) -> Result<Value, String> {
-        let sync_started_ns = timing_now_ns();
+        let sync_started = timing_now();
         let value = match params {
             Some(value) => value,
             None => return Result<Value, String>.Err(failure("worker/sync is missing params")),
@@ -1288,13 +1295,13 @@ impl WorkerState {
                 "worker topology changed without a full input refresh"));
         }
         let refresh_all = requested_refresh_all || route_changed;
-        let project_started_ns = timing_now_ns();
+        let project_started = timing_now();
         if route_changed {
             let root_text = match &root { Some(path) => Option<str>.Some(path.as_str()), None => Option<str>.None };
             self.reload_project(root_text)?;
             self.topology_revision = topology;
         }
-        let project_finished_ns = timing_now_ns();
+        let project_finished = timing_now();
         match &root { Some(path) => path.drop(), None => {}, }
 
         let open_uris = match object.get("open_uris") {
@@ -1303,15 +1310,15 @@ impl WorkerState {
         };
         let open = parse_open_paths(open_uris)?;
         defer release_paths(&open);
-        let paths_started_ns = timing_now_ns();
-        let paths_finished_ns = timing_now_ns();
-        let freeze_finished_ns = timing_now_ns();
+        let paths_started = timing_now();
+        let paths_finished = timing_now();
+        let freeze_finished = timing_now();
 
         let unit_results = Vec<Value>.new();
         let all_diagnostics = Object.new();
         let all_ready = true;
         let full_analysis = false;
-        let analysis_started_ns = timing_now_ns();
+        let analysis_started = timing_now();
 
         let analyze_primary = refresh_all || selected_unit.as_str() == "primary";
         if analyze_primary {
@@ -1627,9 +1634,9 @@ impl WorkerState {
         selected_unit.as_str().starts_with("file:") {
             self.remove_standalone_unit(selected_unit.as_str());
         }
-        let analysis_finished_ns = timing_now_ns();
+        let analysis_finished = timing_now();
 
-        let diagnostics_finished_ns = timing_now_ns();
+        let diagnostics_finished = timing_now();
         let result = Object.new();
         json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
         json_put(&result, "project_loaded", Value.Boolean(self.project.is_some() && !self.project_invalid));
@@ -1651,12 +1658,12 @@ impl WorkerState {
         release_string_paths(&manifests);
         stdlib.drop();
         let timings = Object.new();
-        record_timing(&timings, "project_load_ms", project_started_ns, project_finished_ns);
-        record_timing(&timings, "input_path_collection_ms", paths_started_ns, paths_finished_ns);
-        record_timing(&timings, "input_freeze_ms", paths_finished_ns, freeze_finished_ns);
-        record_timing(&timings, "editor_analyze_ms", analysis_started_ns, analysis_finished_ns);
-        record_timing(&timings, "diagnostic_render_ms", analysis_finished_ns, diagnostics_finished_ns);
-        record_timing(&timings, "sync_total_ms", sync_started_ns, diagnostics_finished_ns);
+        record_timing(&timings, "project_load_ms", project_started, project_finished);
+        record_timing(&timings, "input_path_collection_ms", paths_started, paths_finished);
+        record_timing(&timings, "input_freeze_ms", paths_finished, freeze_finished);
+        record_timing(&timings, "editor_analyze_ms", analysis_started, analysis_finished);
+        record_timing(&timings, "diagnostic_render_ms", analysis_finished, diagnostics_finished);
+        record_timing(&timings, "sync_total_ms", sync_started, diagnostics_finished);
         json_put(&result, "analysis_timings", Value.Object(timings));
         Result<Value, String>.Ok(Value.Object(result))
     }

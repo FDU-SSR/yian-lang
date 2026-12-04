@@ -1,11 +1,15 @@
 from std.core.io import IoError, IoErrorKind, NonblockingGuard;
 from std.core.process import PipeReader, PipeWriter;
-from std.core.time import Instant, monotonic_now;
+from std.time import Instant;
 from std.core.option import Option;
 from std.core.result import Result;
 from std.core.range import Range;
 from std.core.vec import Vec;
 from std.core.drop import Drop;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
+// poll(2) takes an int timeout; clamp longer waits to INT_MAX milliseconds.
+const MAX_TIMEOUT_MILLISECONDS: u64 = 2147483647;
 
 extern "C" {
     fn yian_poller_wait(descriptors: cptr<i32>, interests: cptr<u32>, count: u64,
@@ -149,11 +153,14 @@ impl Poller {
         match deadline {
             None => Result<i64, IoError>.Ok(-1i64),
             Some(value) => {
-                let current = monotonic_now()?;
-                let remaining = value.nanoseconds() - current.nanoseconds();
-                if remaining <= 0i64 { return Result<i64, IoError>.Ok(0i64); }
-                let milliseconds = remaining / 1000000i64 + if remaining % 1000000i64 == 0i64 { 0i64 } else { 1i64 };
-                Result<i64, IoError>.Ok(if milliseconds > 2147483647i64 { 2147483647i64 } else { milliseconds })
+                let current = Instant.now()?;
+                let remaining = match value.checked_duration_since(current) {
+                    Some(duration) => duration,
+                    None => return Result<i64, IoError>.Ok(0),
+                };
+                let nanoseconds = remaining.as_nanos();
+                let milliseconds = nanoseconds / NANOS_PER_MILLISECOND + if nanoseconds % NANOS_PER_MILLISECOND == 0 { 0 } else { 1 };
+                Result<i64, IoError>.Ok(if milliseconds > MAX_TIMEOUT_MILLISECONDS { i64(MAX_TIMEOUT_MILLISECONDS) } else { i64(milliseconds) })
             },
         }
     }

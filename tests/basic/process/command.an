@@ -2,7 +2,7 @@ from std.core.env import args;
 from std.core.io import IoErrorKind, Read, Stderr, Stdout, Write;
 from std.core.process import Command, ExitStatus, SpawnOptions, StdioMode;
 from std.core.poller import PollInterests, Poller, PollSource;
-from std.core.time import Instant, monotonic_now;
+from std.time import Duration, Instant;
 
 fn main() {
     let arguments = args();
@@ -160,7 +160,7 @@ fn main() {
     let output_source = PollSource.from_fd(output_pipe.fd()).unwrap();
     let poller = Poller.new();
     let token = poller.register(*output_source, PollInterests.readable()).unwrap();
-    let deadline = Instant.after_milliseconds(1000u64).unwrap();
+    let deadline = Instant.now().unwrap().checked_add(*Duration.from_millis(1000).unwrap()).unwrap();
     let events = poller.wait(Option<Instant>.Some(*deadline)).unwrap();
     assert !events.is_empty(): "poll reports data or hangup from a completed child";
     assert events[0u64].token().same(*token): "poll events preserve registration identity";
@@ -205,7 +205,7 @@ fn main() {
     let ready_source = PollSource.from_fd(ready_pipe.fd()).unwrap();
     let ready_poller = Poller.new();
     let ready_token = ready_poller.register(*ready_source, PollInterests.readable()).unwrap();
-    let ready_deadline = Instant.after_milliseconds(1000u64).unwrap();
+    let ready_deadline = Instant.now().unwrap().checked_add(*Duration.from_millis(1000).unwrap()).unwrap();
     let ready_events = ready_poller.wait(Option<Instant>.Some(*ready_deadline)).unwrap();
     assert !ready_events.is_empty(): "close escalation child reports readiness";
     let ready_bytes: u8[5] = [0u8, 0u8, 0u8, 0u8, 0u8];
@@ -230,6 +230,7 @@ fn main() {
     closing_child.drop();
     closing_command.drop();
 
-    let now = monotonic_now().unwrap();
-    assert now.nanoseconds() > 0i64: "monotonic clock returns a process-local timestamp";
+    let before = Instant.now().unwrap();
+    let after = Instant.now().unwrap();
+    assert *after >= *before: "successive monotonic clock readings do not go backwards";
 }

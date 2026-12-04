@@ -1,0 +1,183 @@
+from std.core.io import IoError, IoErrorKind;
+from std.core.ops import Ordering, PartialEq, PartialOrd;
+from std.core.option import Option;
+from std.core.result import Result;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
+const NANOS_PER_SECOND: u64 = 1000000000;
+const MAX_SUBSECOND_NANOSECONDS: u32 = 999999999;
+
+extern "C" {
+    fn yian_time_monotonic_nanos() -> i64;
+    fn yian_realtime_parts(seconds: cptr<i64>, nanoseconds: cptr<u32>) -> i32;
+    fn yian_sleep_until(deadline_nanoseconds: i64) -> i32;
+}
+
+// Durations are non-negative totals of nanoseconds.
+pub struct Duration { nanoseconds: u64 }
+
+impl Duration {
+    static pub fn from_nanos(nanoseconds: u64) -> Duration {
+        Duration(nanoseconds=nanoseconds)
+    }
+
+    static pub fn from_millis(milliseconds: u64) -> Option<Duration> {
+        if milliseconds > u64.max() / NANOS_PER_MILLISECOND { return Option<Duration>.None; }
+        Option<Duration>.Some(Duration(nanoseconds=milliseconds * NANOS_PER_MILLISECOND))
+    }
+
+    static pub fn from_secs(seconds: u64) -> Option<Duration> {
+        if seconds > u64.max() / NANOS_PER_SECOND { return Option<Duration>.None; }
+        Option<Duration>.Some(Duration(nanoseconds=seconds * NANOS_PER_SECOND))
+    }
+
+    pub fn as_nanos() -> u64 { self.nanoseconds }
+
+    pub fn as_millis() -> u64 { self.nanoseconds / NANOS_PER_MILLISECOND }
+
+    pub fn as_secs() -> u64 { self.nanoseconds / NANOS_PER_SECOND }
+
+    pub fn checked_add(other: Duration) -> Option<Duration> {
+        if other.nanoseconds > u64.max() - self.nanoseconds { return Option<Duration>.None; }
+        Option<Duration>.Some(Duration(nanoseconds=self.nanoseconds + other.nanoseconds))
+    }
+
+    pub fn checked_sub(other: Duration) -> Option<Duration> {
+        if other.nanoseconds > self.nanoseconds { return Option<Duration>.None; }
+        Option<Duration>.Some(Duration(nanoseconds=self.nanoseconds - other.nanoseconds))
+    }
+}
+
+impl PartialEq<Duration> for Duration {
+    fn eq(other: Duration&) -> bool { self.nanoseconds == other.nanoseconds }
+}
+
+impl PartialOrd<Duration> for Duration {
+    fn partial_cmp(other: Duration&) -> Ordering {
+        if self.nanoseconds < other.nanoseconds { return Ordering.Less; }
+        if self.nanoseconds > other.nanoseconds { return Ordering.Greater; }
+        Ordering.Equal
+    }
+}
+
+// Instants are opaque readings of one monotonic clock domain.
+pub struct Instant { nanoseconds: i64 }
+
+impl Instant {
+    static pub ffi fn now() -> Result<Instant, IoError> {
+        let value = yian_time_monotonic_nanos();
+        if value < 0 {
+            return Result<Instant, IoError>.Err(msg=IoError.from_os_error(i32(-value), "read monotonic clock"));
+        }
+        Result<Instant, IoError>.Ok(val=Instant(nanoseconds=value))
+    }
+
+    // The result is representable only when the duration fits above this instant.
+    pub fn checked_add(duration: Duration) -> Option<Instant> {
+        let limit = u64(i64.max() - self.nanoseconds);
+        if duration.nanoseconds > limit { return Option<Instant>.None; }
+        Option<Instant>.Some(Instant(nanoseconds=self.nanoseconds + i64(duration.nanoseconds)))
+    }
+
+    pub fn checked_duration_since(earlier: Instant) -> Option<Duration> {
+        if self.nanoseconds < earlier.nanoseconds { return Option<Duration>.None; }
+        Option<Duration>.Some(Duration.from_nanos(u64(self.nanoseconds - earlier.nanoseconds)))
+    }
+}
+
+impl PartialEq<Instant> for Instant {
+    fn eq(other: Instant&) -> bool { self.nanoseconds == other.nanoseconds }
+}
+
+impl PartialOrd<Instant> for Instant {
+    fn partial_cmp(other: Instant&) -> Ordering {
+        if self.nanoseconds < other.nanoseconds { return Ordering.Less; }
+        if self.nanoseconds > other.nanoseconds { return Ordering.Greater; }
+        Ordering.Equal
+    }
+}
+
+// Read the shared monotonic clock as total nanoseconds. Zero is a valid reading.
+pub ffi fn monotonic_nanos() -> Result<u64, IoError> {
+    let value = yian_time_monotonic_nanos();
+    if value < 0 {
+        return Result<u64, IoError>.Err(msg=IoError.from_os_error(i32(-value), "read monotonic clock"));
+    }
+    Result<u64, IoError>.Ok(val=u64(value))
+}
+
+// Wall-clock time as Unix seconds plus normalized subsecond nanoseconds.
+pub struct SystemTime { seconds: i64, nanoseconds: u32 }
+
+impl SystemTime {
+    static pub ffi fn now() -> Result<SystemTime, IoError> {
+        let seconds: i64 = 0;
+        let nanoseconds: u32 = 0;
+        let status = yian_realtime_parts(@ffi_addr(&seconds), @ffi_addr(&nanoseconds));
+        if status < 0 {
+            return Result<SystemTime, IoError>.Err(msg=IoError.from_os_error(-status, "read system clock"));
+        }
+        Result<SystemTime, IoError>.Ok(val=SystemTime(seconds=seconds, nanoseconds=nanoseconds))
+    }
+
+    static pub fn from_unix_parts(seconds: i64, nanoseconds: u32) -> Option<SystemTime> {
+        if nanoseconds > MAX_SUBSECOND_NANOSECONDS { return Option<SystemTime>.None; }
+        Option<SystemTime>.Some(SystemTime(seconds=seconds, nanoseconds=nanoseconds))
+    }
+
+    pub fn unix_parts() -> (i64, u32) { (self.seconds, self.nanoseconds) }
+
+    // Reverse order and differences beyond the Duration range are not representable.
+    pub fn checked_duration_since(earlier: SystemTime) -> Option<Duration> {
+        if self.seconds < earlier.seconds { return Option<Duration>.None; }
+        if self.seconds == earlier.seconds {
+            if self.nanoseconds < earlier.nanoseconds { return Option<Duration>.None; }
+            return Option<Duration>.Some(Duration.from_nanos(u64(self.nanoseconds - earlier.nanoseconds)));
+        }
+
+        let seconds = u64(self.seconds) - u64(earlier.seconds);
+        let nanoseconds: u32 = 0;
+        if self.nanoseconds >= earlier.nanoseconds {
+            nanoseconds = self.nanoseconds - earlier.nanoseconds;
+        } else {
+            nanoseconds = self.nanoseconds + u32(NANOS_PER_SECOND) - earlier.nanoseconds;
+            seconds -= 1;
+        }
+        if seconds > (u64.max() - u64(nanoseconds)) / NANOS_PER_SECOND {
+            return Option<Duration>.None;
+        }
+        Option<Duration>.Some(Duration.from_nanos(seconds * NANOS_PER_SECOND + u64(nanoseconds)))
+    }
+}
+
+impl PartialEq<SystemTime> for SystemTime {
+    fn eq(other: SystemTime&) -> bool {
+        self.seconds == other.seconds && self.nanoseconds == other.nanoseconds
+    }
+}
+
+impl PartialOrd<SystemTime> for SystemTime {
+    fn partial_cmp(other: SystemTime&) -> Ordering {
+        if self.seconds < other.seconds { return Ordering.Less; }
+        if self.seconds > other.seconds { return Ordering.Greater; }
+        if self.nanoseconds < other.nanoseconds { return Ordering.Less; }
+        if self.nanoseconds > other.nanoseconds { return Ordering.Greater; }
+        Ordering.Equal
+    }
+}
+
+// Block the calling thread for a non-negative duration.
+pub ffi fn sleep(duration: Duration) -> Result<(), IoError> {
+    if duration.nanoseconds == 0 { return Result<(), IoError>.Ok(val=()); }
+    let now = Instant.now()?;
+    let deadline = match now.checked_add(duration) {
+        Some(value) => value,
+        None => return Result<(), IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput,
+            "sleep deadline is too far in the future")),
+    };
+    let status = yian_sleep_until(deadline.nanoseconds);
+    if status < 0 {
+        return Result<(), IoError>.Err(msg=IoError.from_os_error(-status, "sleep"));
+    }
+    Result<(), IoError>.Ok(val=())
+}

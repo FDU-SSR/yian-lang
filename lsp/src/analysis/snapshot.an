@@ -7,7 +7,7 @@ from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import SourceTable;
 from yianc.package.source_info import SourceInfo;
-from std.core.time import monotonic_now;
+from std.time import Instant;
 
 pub enum SnapshotState {
     Failed { documents: Vec<SourceDocument>, diagnostics: Vec<LspDiagnostic> },
@@ -21,23 +21,34 @@ pub struct Snapshot {
     pub topology_revision: u64,
     pub configuration_identity: String,
     pub identity: InputIdentity,
-    strict_analysis_ns: i64,
-    source_index_ns: i64,
-    semantic_index_ns: i64,
-    query_index_ns: i64,
+    strict_started: Option<Instant>,
+    strict_finished: Option<Instant>,
+    source_started: Option<Instant>,
+    source_finished: Option<Instant>,
+    semantic_started: Option<Instant>,
+    semantic_finished: Option<Instant>,
+    query_started: Option<Instant>,
+    query_finished: Option<Instant>,
     state: SnapshotState,
 }
 
-fn timing_now_ns() -> i64 {
-    match monotonic_now() {
-        Ok(value) => value.nanoseconds(),
-        Err(problem) => { problem.drop(); -1i64 },
+fn timing_now() -> Option<Instant> {
+    match Instant.now() {
+        Ok(value) => Option<Instant>.Some(value),
+        Err(problem) => { problem.drop(); Option<Instant>.None },
     }
 }
 
-fn elapsed_ns(started: i64, finished: i64) -> i64 {
-    if started < 0i64 || finished < started { return 0i64; }
-    finished - started
+fn elapsed_ns(started: Option<Instant>&, finished: Option<Instant>&) -> i64 {
+    let from = match started { Some(value) => *value, None => return 0 };
+    let to = match finished { Some(value) => *value, None => return 0 };
+    match to.checked_duration_since(from) {
+        Some(duration) => {
+            let nanoseconds = duration.as_nanos();
+            if nanoseconds > u64(i64.max()) { 0 } else { i64(nanoseconds) }
+        },
+        None => 0,
+    }
 }
 
 fn release_documents(documents: Vec<SourceDocument>&) {
@@ -71,94 +82,99 @@ impl Snapshot {
     static pub fn analyze(revision: u64, topology_revision: u64, configuration_identity: str,
         documents: Vec<SourceDocument>&, sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
         raw_pointers: bool, std_root: str) -> Result<Self, String> {
-        let owned = copy_documents(documents);
-        let identity = InputIdentity.build(configuration_identity, documents);
-        let accepted = false;
-        defer {
-            if !accepted {
-                release_documents(&owned);
-                identity.drop();
-            }
-        };
+            let owned = copy_documents(documents);
+            let identity = InputIdentity.build(configuration_identity, documents);
+            let accepted = false;
+            defer {
+                if !accepted {
+                    release_documents(&owned);
+                    identity.drop();
+                }
+            };
 
-        let strict_started_ns = timing_now_ns();
-        match compiler_analyze(sources, names, source_info, raw_pointers) {
-            Err(failure) => {
-                let strict_finished_ns = timing_now_ns();
-                let diagnostics = failure.take_diagnostics();
-                failure.drop();
-                let snapshot = Self(revision=revision, topology_revision=topology_revision,
-                    configuration_identity=String.from(configuration_identity),
-                    identity=identity,
-                    strict_analysis_ns=elapsed_ns(strict_started_ns, strict_finished_ns),
-                    source_index_ns=0i64, semantic_index_ns=0i64, query_index_ns=0i64,
-                    state=SnapshotState.Failed(documents=owned, diagnostics=diagnostics));
-                accepted = true;
-                return Result<Self, String>.Ok(snapshot);
-            },
-            Ok(analysis) => {
-                let strict_finished_ns = timing_now_ns();
-                let source_started_ns = timing_now_ns();
-                let index = match SourceIndex.build(&analysis.units, &analysis.source_info,
-                    analysis.names, &analysis.stdlib, std_root) {
-                    Ok(value) => value,
-                    Err(message) => {
-                        analysis.drop();
-                        return Result<Self, String>.Err(message);
-                    },
-                };
-                let source_finished_ns = timing_now_ns();
-                let semantic_started_ns = timing_now_ns();
-                let semantic = match build_semantic(&index, &analysis) {
-                    Ok(value) => value,
-                    Err(message) => {
-                        index.drop();
-                        analysis.drop();
-                        return Result<Self, String>.Err(message);
-                    },
-                };
-                let semantic_finished_ns = timing_now_ns();
-                let query_started_ns = timing_now_ns();
-                let query = match QuerySnapshot.extract(&index, &analysis) {
-                    Ok(value) => value,
-                    Err(message) => {
-                        semantic.drop();
-                        index.drop();
-                        analysis.drop();
-                        return Result<Self, String>.Err(message);
-                    },
-                };
-                let query_finished_ns = timing_now_ns();
-                // The query snapshot owns every string, token record and position table.
-                // Build state is released before queries can observe this snapshot.
-                semantic.drop();
-                index.drop();
-                analysis.drop();
-                release_documents(&owned);
-                let snapshot = Self(revision=revision, topology_revision=topology_revision,
-                    configuration_identity=String.from(configuration_identity),
-                    identity=identity,
-                    strict_analysis_ns=elapsed_ns(strict_started_ns, strict_finished_ns),
-                    source_index_ns=elapsed_ns(source_started_ns, source_finished_ns),
-                    semantic_index_ns=elapsed_ns(semantic_started_ns, semantic_finished_ns),
-                    query_index_ns=elapsed_ns(query_started_ns, query_finished_ns),
-                    state=SnapshotState.Ready(query=query));
-                accepted = true;
-                Result<Self, String>.Ok(snapshot)
-            },
+            let strict_started = timing_now();
+            match compiler_analyze(sources, names, source_info, raw_pointers) {
+                Err(failure) => {
+                    let strict_finished = timing_now();
+                    let diagnostics = failure.take_diagnostics();
+                    failure.drop();
+                    let snapshot = Self(revision=revision, topology_revision=topology_revision,
+                        configuration_identity=String.from(configuration_identity),
+                        identity=identity,
+                        strict_started=strict_started, strict_finished=strict_finished,
+                        source_started=Option<Instant>.None, source_finished=Option<Instant>.None,
+                        semantic_started=Option<Instant>.None, semantic_finished=Option<Instant>.None,
+                        query_started=Option<Instant>.None, query_finished=Option<Instant>.None,
+                        state=SnapshotState.Failed(documents=owned, diagnostics=diagnostics));
+                    accepted = true;
+                    return Result<Self, String>.Ok(snapshot);
+                },
+                Ok(analysis) => {
+                    let strict_finished = timing_now();
+                    let source_started = timing_now();
+                    let index = match SourceIndex.build(&analysis.units, &analysis.source_info,
+                        analysis.names, &analysis.stdlib, std_root) {
+                            Ok(value) => value,
+                            Err(message) => {
+                                analysis.drop();
+                                return Result<Self, String>.Err(message);
+                            },
+                        };
+                    let source_finished = timing_now();
+                    let semantic_started = timing_now();
+                    let semantic = match build_semantic(&index, &analysis) {
+                        Ok(value) => value,
+                        Err(message) => {
+                            index.drop();
+                            analysis.drop();
+                            return Result<Self, String>.Err(message);
+                        },
+                    };
+                    let semantic_finished = timing_now();
+                    let query_started = timing_now();
+                    let query = match QuerySnapshot.extract(&index, &analysis) {
+                        Ok(value) => value,
+                        Err(message) => {
+                            semantic.drop();
+                            index.drop();
+                            analysis.drop();
+                            return Result<Self, String>.Err(message);
+                        },
+                    };
+                    let query_finished = timing_now();
+                    // The query snapshot owns every string, token record and position table.
+                    // Build state is released before queries can observe this snapshot.
+                    semantic.drop();
+                    index.drop();
+                    analysis.drop();
+                    release_documents(&owned);
+                    let snapshot = Self(revision=revision, topology_revision=topology_revision,
+                        configuration_identity=String.from(configuration_identity),
+                        identity=identity,
+                        strict_started=strict_started, strict_finished=strict_finished,
+                        source_started=source_started, source_finished=source_finished,
+                        semantic_started=semantic_started, semantic_finished=semantic_finished,
+                        query_started=query_started, query_finished=query_finished,
+                        state=SnapshotState.Ready(query=query));
+                    accepted = true;
+                    Result<Self, String>.Ok(snapshot)
+                },
+            }
         }
-    }
 
     // Cache restoration already owns extracted text and token data. It performs no
     // compiler, source or semantic indexing; only the input identity is rebuilt.
     static pub fn restored(revision: u64, topology_revision: u64, configuration_identity: str,
         documents: Vec<SourceDocument>&, query: QuerySnapshot) -> Self {
-        let identity = InputIdentity.build(configuration_identity, documents);
-        Self(revision=revision, topology_revision=topology_revision,
-            configuration_identity=String.from(configuration_identity), identity=identity,
-            strict_analysis_ns=0i64, source_index_ns=0i64, semantic_index_ns=0i64,
-            query_index_ns=0i64, state=SnapshotState.Ready(query=query))
-    }
+            let identity = InputIdentity.build(configuration_identity, documents);
+            Self(revision=revision, topology_revision=topology_revision,
+                configuration_identity=String.from(configuration_identity), identity=identity,
+                strict_started=Option<Instant>.None, strict_finished=Option<Instant>.None,
+                source_started=Option<Instant>.None, source_finished=Option<Instant>.None,
+                semantic_started=Option<Instant>.None, semantic_finished=Option<Instant>.None,
+                query_started=Option<Instant>.None, query_finished=Option<Instant>.None,
+                state=SnapshotState.Ready(query=query))
+        }
 
     pub fn ready() -> bool {
         match &self.state { Ready(_) => true, _ => false }
@@ -178,19 +194,23 @@ impl Snapshot {
     pub fn rebind_revision(revision: u64, topology_revision: u64) {
         self.revision = revision;
         self.topology_revision = topology_revision;
-        self.strict_analysis_ns = 0i64;
-        self.source_index_ns = 0i64;
-        self.semantic_index_ns = 0i64;
-        self.query_index_ns = 0i64;
+        self.strict_started = Option<Instant>.None;
+        self.strict_finished = Option<Instant>.None;
+        self.source_started = Option<Instant>.None;
+        self.source_finished = Option<Instant>.None;
+        self.semantic_started = Option<Instant>.None;
+        self.semantic_finished = Option<Instant>.None;
+        self.query_started = Option<Instant>.None;
+        self.query_finished = Option<Instant>.None;
     }
 
-    pub fn strict_analysis_ns() -> i64 { self.strict_analysis_ns }
+    pub fn strict_analysis_ns() -> i64 { elapsed_ns(&self.strict_started, &self.strict_finished) }
 
-    pub fn source_index_ns() -> i64 { self.source_index_ns }
+    pub fn source_index_ns() -> i64 { elapsed_ns(&self.source_started, &self.source_finished) }
 
-    pub fn semantic_index_ns() -> i64 { self.semantic_index_ns }
+    pub fn semantic_index_ns() -> i64 { elapsed_ns(&self.semantic_started, &self.semantic_finished) }
 
-    pub fn query_index_ns() -> i64 { self.query_index_ns }
+    pub fn query_index_ns() -> i64 { elapsed_ns(&self.query_started, &self.query_finished) }
 
     pub fn failed() -> bool {
         match &self.state { Failed(_, _) => true, _ => false }

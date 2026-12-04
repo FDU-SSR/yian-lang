@@ -8,7 +8,7 @@ from std.core.result import Result;
 from std.core.string import String;
 from std.core.vec import Vec;
 from std.core.path import Path, PathBuf;
-from std.core.time import monotonic_now;
+from std.time import SystemTime;
 from std.ffi.c_string import c_string_bytes;
 
 opaque type DirHandle;
@@ -263,10 +263,11 @@ fn atomic_temporary_path(path: Path, attempt: u64) -> Result<PathBuf, IoError> {
         None => return Result<PathBuf, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput,
             "atomic write target has no file name")),
     };
-    let now = match monotonic_now() {
+    let now = match SystemTime.now() {
         Ok(value) => value,
         Err(error) => return Result<PathBuf, IoError>.Err(msg=error),
     };
+    let (seconds, nanoseconds) = now.unix_parts();
     let parent = match path.parent() {
         Some(value) => value,
         None => Path.new("."),
@@ -276,9 +277,13 @@ fn atomic_temporary_path(path: Path, attempt: u64) -> Result<PathBuf, IoError> {
     temporary_name.push('.');
     temporary_name.push_str(name);
     temporary_name.push_str(".tmp-");
-    let stamp = u64(now.nanoseconds()).to_string_radix(10u64);
+    let stamp = seconds.to_string();
     defer stamp.drop();
     temporary_name.push_str(stamp.as_str());
+    temporary_name.push('-');
+    let fraction = nanoseconds.to_string();
+    defer fraction.drop();
+    temporary_name.push_str(fraction.as_str());
     temporary_name.push('-');
     let suffix = attempt.to_string_radix(10u64);
     defer suffix.drop();

@@ -1,0 +1,87 @@
+// Test Unix system time representation and blocking sleep.
+//
+// Expected output: 0
+
+from std.core.io import IoErrorKind;
+from std.time import Duration, Instant, SystemTime, sleep;
+
+const NANOS_PER_SECOND: u64 = 1000000000;
+const HALF_SECOND: u32 = 500000000;
+const MAX_SUBSECOND_NANOSECONDS: u32 = 999999999;
+const SUBSECOND_STEP: u32 = 100;
+const START_FRACTION: u32 = 400000000;
+const MAX_DURATION_SECONDS: i64 = 18446744073;
+const MAX_DURATION_REMAINDER: u32 = 109551615;
+const MIN_SECONDS: i64 = -9223372036854775807 - 1;
+
+fn case_unix_parts() {
+    let before_epoch = *SystemTime.from_unix_parts(-1, HALF_SECOND).unwrap();
+    let epoch = *SystemTime.from_unix_parts(0, 0).unwrap();
+
+    assert before_epoch < epoch: "a pre-epoch time orders before the epoch";
+    assert epoch > before_epoch: "the reverse ordering also holds";
+    assert before_epoch != epoch: "different wall-clock times are unequal";
+
+    let (seconds, nanoseconds) = before_epoch.unix_parts();
+    assert seconds == -1: "the signed second field is preserved";
+    assert nanoseconds == HALF_SECOND: "the subsecond field is preserved";
+    assert *SystemTime.from_unix_parts(seconds, nanoseconds).unwrap() == before_epoch: "parts round-trip losslessly";
+
+    assert epoch.checked_duration_since(before_epoch).unwrap().as_nanos() == u64(HALF_SECOND): "the gap is half a second";
+    assert before_epoch.checked_duration_since(epoch).is_none(): "reverse wall-clock differences have no result";
+    assert epoch.checked_duration_since(epoch).unwrap().as_nanos() == 0: "equal wall-clock times differ by zero";
+
+    let early = *SystemTime.from_unix_parts(0, SUBSECOND_STEP).unwrap();
+    let late = *SystemTime.from_unix_parts(0, 2 * SUBSECOND_STEP).unwrap();
+    assert early < late: "subsecond fields order within one second";
+    assert late.checked_duration_since(early).unwrap().as_nanos() == u64(SUBSECOND_STEP): "subsecond difference is preserved";
+
+    assert SystemTime.from_unix_parts(0, MAX_SUBSECOND_NANOSECONDS).is_some(): "the largest subsecond value is valid";
+    assert SystemTime.from_unix_parts(0, MAX_SUBSECOND_NANOSECONDS + 1).is_none(): "a non-normalized subsecond value is rejected";
+}
+
+fn case_duration_bounds() {
+    let start = *SystemTime.from_unix_parts(-1, START_FRACTION).unwrap();
+    let edge = *SystemTime.from_unix_parts(MAX_DURATION_SECONDS, MAX_DURATION_REMAINDER).unwrap();
+    assert edge.checked_duration_since(start).unwrap().as_nanos() == u64.max():
+    "the largest representable duration survives subsecond borrowing";
+    let beyond = *SystemTime.from_unix_parts(MAX_DURATION_SECONDS, MAX_DURATION_REMAINDER + 1).unwrap();
+    assert beyond.checked_duration_since(start).is_none(): "one nanosecond beyond the duration range has no result";
+
+    let minimum = *SystemTime.from_unix_parts(MIN_SECONDS, 0).unwrap();
+    let maximum = *SystemTime.from_unix_parts(i64.max(), 0).unwrap();
+    assert maximum.checked_duration_since(minimum).is_none(): "the full signed second range exceeds a duration";
+}
+
+fn case_system_clock() {
+    let now = *SystemTime.now().unwrap();
+    let (seconds, nanoseconds) = now.unix_parts();
+    assert u64(nanoseconds) < NANOS_PER_SECOND: "the system clock reports a normalized subsecond field";
+    assert *SystemTime.from_unix_parts(seconds, nanoseconds).unwrap() == now: "the clock reading round-trips";
+}
+
+fn case_sleep() {
+    sleep(Duration.from_nanos(0)).unwrap();
+
+    let requested = *Duration.from_millis(1).unwrap();
+    let started = *Instant.now().unwrap();
+    sleep(requested).unwrap();
+    let finished = *Instant.now().unwrap();
+    let elapsed = *finished.checked_duration_since(started).unwrap();
+    assert elapsed >= requested: "a successful sleep waits at least the requested duration";
+
+    match sleep(Duration.from_nanos(u64.max())) {
+        Ok(_) => @panic("an unrepresentable sleep deadline unexpectedly succeeded"),
+        Err(problem) => {
+            assert problem.kind() == IoErrorKind.InvalidInput: "an unrepresentable deadline is invalid input";
+            problem.drop();
+        },
+    };
+}
+
+fn main() {
+    case_unix_parts();
+    case_duration_bounds();
+    case_system_clock();
+    case_sleep();
+}

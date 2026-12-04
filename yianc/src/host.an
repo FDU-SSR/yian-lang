@@ -4,10 +4,6 @@ from std.core.io import IoError;
 from std.core.path import Path, PathBuf;
 from std.core.process import env_var, executable_path;
 
-extern "C" {
-    fn yian_compiler_monotonic_ns() -> u64;
-}
-
 fn installed_root(executable: Path) -> Option<PathBuf> {
     let bin = executable.parent()?;
     let bin_name = bin.file_name()?;
@@ -59,5 +55,3 @@ pub fn associated_root() -> Result<PathBuf, Diagnostic> {
         },
     }
 }
-
-pub ffi fn monotonic_ns() -> u64 { yian_compiler_monotonic_ns() }

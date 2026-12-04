@@ -1,0 +1,126 @@
+// Test non-negative durations, opaque monotonic instants, and shared-clock readings.
+//
+// Expected output: 0
+
+from std.core.env import args;
+from std.core.io import Stdout, Write;
+from std.core.process import Command;
+from std.time import Duration, Instant, monotonic_nanos;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
+const NANOS_PER_SECOND: u64 = 1000000000;
+const MILLIS_PER_SECOND: u64 = 1000;
+
+fn case_duration_values() {
+    let second = *Duration.from_secs(1).unwrap();
+    let milliseconds = *Duration.from_millis(MILLIS_PER_SECOND).unwrap();
+    assert second == milliseconds: "one second equals one thousand milliseconds";
+    assert second.as_nanos() == NANOS_PER_SECOND: "seconds convert to total nanoseconds";
+    assert second.as_millis() == MILLIS_PER_SECOND: "nanoseconds convert down to milliseconds";
+    assert second.as_secs() == 1: "nanoseconds convert down to seconds";
+
+    let fractional = Duration.from_nanos(2 * NANOS_PER_MILLISECOND - 1);
+    assert fractional.as_nanos() == 2 * NANOS_PER_MILLISECOND - 1: "nanoseconds are preserved";
+    assert fractional.as_millis() == 1: "millisecond conversion truncates";
+    assert fractional.as_secs() == 0: "second conversion truncates";
+
+    let zero = Duration.from_nanos(0);
+    assert zero.as_nanos() == 0: "zero nanoseconds is constructible";
+    assert zero.as_millis() == 0: "zero milliseconds";
+    assert zero.as_secs() == 0: "zero seconds";
+
+    let maximum = Duration.from_nanos(u64.max());
+    assert maximum.as_nanos() == u64.max(): "maximum nanoseconds is constructible";
+
+    let max_seconds = u64.max() / NANOS_PER_SECOND;
+    assert Duration.from_secs(max_seconds).is_some(): "largest whole second count is representable";
+    assert Duration.from_secs(max_seconds + 1).is_none(): "one second beyond the range is rejected";
+    let max_milliseconds = u64.max() / NANOS_PER_MILLISECOND;
+    assert Duration.from_millis(max_milliseconds).is_some(): "largest whole millisecond count is representable";
+    assert Duration.from_millis(max_milliseconds + 1).is_none(): "one millisecond beyond the range is rejected";
+}
+
+fn case_duration_arithmetic() {
+    let zero = Duration.from_nanos(0);
+    let one = Duration.from_nanos(1);
+    let maximum = Duration.from_nanos(u64.max());
+
+    assert maximum.checked_add(one).is_none(): "adding past the maximum has no result";
+    assert zero.checked_sub(one).is_none(): "subtracting below zero has no result";
+    assert maximum.checked_sub(maximum).unwrap().as_nanos() == 0: "equal durations subtract to zero";
+    assert zero.checked_add(one).unwrap().as_nanos() == 1: "small sums are representable";
+
+    assert zero < one: "zero is less than one nanosecond";
+    assert one <= one: "a duration is not greater than itself";
+    assert maximum > one: "the maximum exceeds one nanosecond";
+    assert maximum >= maximum: "the maximum is at least itself";
+    assert zero != one: "different durations are unequal";
+}
+
+fn case_instant_values() {
+    let first = *Instant.now().unwrap();
+    let second = *Instant.now().unwrap();
+    assert second >= first: "successive monotonic readings do not go backwards";
+
+    let later = *first.checked_add(Duration.from_nanos(1)).unwrap();
+    assert later > first: "one nanosecond later orders after its base";
+    assert first < later: "the reverse ordering also holds";
+    assert later != first: "different instants are unequal";
+    assert later == later: "equal instants compare equal";
+    assert later.checked_duration_since(first).unwrap().as_nanos() == 1: "forward difference is one nanosecond";
+    assert first.checked_duration_since(later).is_none(): "reverse difference has no result";
+    assert first.checked_duration_since(first).unwrap().as_nanos() == 0: "equal instants differ by zero";
+    assert first.checked_add(Duration.from_nanos(u64.max())).is_none(): "the maximum duration does not fit";
+    assert *first.checked_add(Duration.from_nanos(0)).unwrap() == first: "adding zero preserves the instant";
+}
+
+fn emit_monotonic_nanos() {
+    let value = *monotonic_nanos().unwrap();
+    let text = value.to_string();
+    defer text.drop();
+    let stdout = Stdout.new();
+    stdout.write_str(text.as_str()).unwrap();
+}
+
+fn case_cross_process_readings() {
+    let before = *monotonic_nanos().unwrap();
+
+    let arguments = args();
+    let command = Command.new(arguments[0].as_str());
+    command.arg("--emit-monotonic-nanos");
+    let output = command.output().unwrap();
+    assert output.status.success(): "the child reports one monotonic reading and exits successfully";
+    let text = match str.from_slice(output.stdout.as_slice()) {
+        Some(value) => value,
+        None => @panic("the child did not write UTF-8"),
+    };
+    let child = match u64.parse(text) {
+        Ok(value) => value,
+        Err(_) => @panic("the child did not write a u64"),
+    };
+
+    let after = *monotonic_nanos().unwrap();
+    assert child >= before: "the child reading is not earlier than the parent's first reading";
+    assert child <= after: "the child reading is not later than the parent's second reading";
+
+    output.drop();
+    command.drop();
+    for argument in arguments { argument.drop(); }
+    arguments.drop();
+}
+
+fn main() {
+    let arguments = args();
+    let emit = arguments.len() > 1 && arguments[1].as_str() == "--emit-monotonic-nanos";
+    for argument in arguments { argument.drop(); }
+    arguments.drop();
+
+    if emit {
+        emit_monotonic_nanos();
+    } else {
+        case_duration_values();
+        case_duration_arithmetic();
+        case_instant_values();
+        case_cross_process_readings();
+    }
+}
