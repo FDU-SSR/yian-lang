@@ -1,6 +1,6 @@
 from yianc.config import OutputKind;
 from yianc.analysis.session.output import ProcedureTable;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.codegen.cfg.model import CfgModule;
@@ -28,7 +28,7 @@ pub struct BackendDriver {
     table: ProcedureTable&,
     symbols: SymbolSpace&,
     session: CodegenSession&,
-    compilation: CompilationSession&,
+    compilation: Session&,
     cfg: Option<CfgModule>,
     pass_options: CfgPassOptions,
 }
@@ -36,7 +36,7 @@ pub struct BackendDriver {
 impl BackendDriver {
     static pub fn new(table: ProcedureTable&,
         symbols: SymbolSpace&, session: CodegenSession&,
-        compilation: CompilationSession&) -> Self {
+        compilation: Session&) -> Self {
         let opt = compilation.config.opt;
         let pass_options = CfgPassOptions(opt.cfg_inline, opt.fat_check_elimination);
         Self(table, symbols, session, compilation,

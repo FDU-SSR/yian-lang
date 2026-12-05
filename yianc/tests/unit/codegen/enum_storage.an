@@ -11,7 +11,7 @@ from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
 from yianc.common.text_pool import TextPool;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
@@ -332,7 +332,7 @@ fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
 }
 
 // The probe document supplies source metadata; the hand-built CFG is the tested graph.
-fn probe_units(sources: SourceTable&, compilation: CompilationSession&) -> UnitTable {
+fn probe_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
@@ -342,7 +342,7 @@ fn probe_units(sources: SourceTable&, compilation: CompilationSession&) -> UnitT
     units
 }
 
-fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: CompilationSession&) -> ProcedureTable {
+fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: Session&) -> ProcedureTable {
     let codegen = CodegenSession.new(types, compilation);
     defer codegen.drop();
     let driver = MiddleEndDriver.new(units, types, symbols, &codegen, compilation);
@@ -372,7 +372,7 @@ fn run_negative(index: u64) {
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = probe_units(&sources, &compilation);
     defer units.drop();
@@ -448,7 +448,7 @@ fn main() {
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = probe_units(&sources, &compilation);
     defer units.drop();

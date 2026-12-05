@@ -1,10 +1,10 @@
 from yianc.common.ids import UnitId;
 from yianc.diagnostics.model import Diagnostic;
-from yianc.dump import dump_path, write_json_dump;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.observe import append_token_file;
 from yianc.frontend.unit import UnitData, UnitTable;
 from json.write import JsonWriter, SerializeObject;
+from std.core.path import Path;
 
 struct AstFile { unit: UnitData& }
 
@@ -17,8 +17,8 @@ impl SerializeObject for AstFile {
     }
 }
 
-pub fn dump_tokens(units: UnitTable&, directory: str) -> Result<(), Diagnostic> {
-    let path = dump_path(directory, "tokens.txt")?;
+pub fn dump_tokens(units: UnitTable&, directory: Path) -> Result<(), Diagnostic> {
+    let path = directory.join("tokens.txt");
     defer path.drop();
     let tokens = JsonWriter.with_max_depth(512u64);
     defer tokens.drop();
@@ -26,15 +26,16 @@ pub fn dump_tokens(units: UnitTable&, directory: str) -> Result<(), Diagnostic> 
     let index = 0u64;
     while index < units.len() {
         let unit = units.get(UnitId(index)).unwrap();
-        append_token_file(&tokens, unit.source.path().as_str(), &unit.tokens);
+        append_token_file(&tokens, unit.source.path(), &unit.tokens);
         index += 1u64;
     }
     tokens.end_array();
-    write_json_dump(&tokens, path.as_path())
+    tokens.finish_to_file(path.as_path())?;
+    Result<(), Diagnostic>.Ok(())
 }
 
-pub fn dump_ast(units: UnitTable&, directory: str) -> Result<(), Diagnostic> {
-    let path = dump_path(directory, "ast.txt")?;
+pub fn dump_ast(units: UnitTable&, directory: Path) -> Result<(), Diagnostic> {
+    let path = directory.join("ast.txt");
     defer path.drop();
     let ast = JsonWriter.with_max_depth(512u64);
     defer ast.drop();
@@ -47,5 +48,6 @@ pub fn dump_ast(units: UnitTable&, directory: str) -> Result<(), Diagnostic> {
         index += 1u64;
     }
     ast.end_array();
-    write_json_dump(&ast, path.as_path())
+    ast.finish_to_file(path.as_path())?;
+    Result<(), Diagnostic>.Ok(())
 }

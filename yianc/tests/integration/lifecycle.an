@@ -15,7 +15,7 @@ from json.parse import parse;
 from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
 from yianc.common.text_pool import TextPool;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
@@ -153,7 +153,7 @@ fn analysis_config(raw: bool) -> Config {
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
-fn prepare_units(sources: SourceTable&, compilation: CompilationSession&) -> UnitTable {
+fn prepare_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
@@ -176,7 +176,7 @@ fn check_strict_lifecycle(raw: bool) {
     defer source_info.drop();
     let config = analysis_config(raw);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = prepare_units(&sources, &compilation);
     defer units.drop();
@@ -217,7 +217,7 @@ fn strict_analysis_reports_first_error() {
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = prepare_units(&sources, &compilation);
     defer units.drop();
@@ -266,7 +266,7 @@ fn unit_table_contract() {
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let table = prepare_units(&sources, &compilation);
     defer table.drop();

@@ -1,7 +1,9 @@
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
+from json.error import WriteFileError;
 from std.core.convert import From;
 from std.core.fmt import ToString;
+from std.core.io import IoError;
 from std.core.path import Path;
 
 pub enum DiagnosticCode {
@@ -206,6 +208,25 @@ impl Diagnostic {
 
     static pub fn output(path: Path, message: str) -> Self {
         Self(DiagnosticCode.OutputIo, DiagnosticLocation.File(String.from(path.as_str())), String.from(message))
+    }
+}
+
+impl From<IoError> for Diagnostic {
+    static fn from(error: IoError) -> Self {
+        defer error.drop();
+        match error.path() {
+            Some(path) => Self.output(path, error.msg()),
+            None => Self(DiagnosticCode.OutputIo, DiagnosticLocation.Global, String.from(error.msg())),
+        }
+    }
+}
+
+impl From<WriteFileError> for Diagnostic {
+    static fn from(error: WriteFileError) -> Self {
+        match error {
+            Json(_) => @panic("stage dump exceeds JSON writer limits"),
+            Io(problem) => From<IoError>.from<Diagnostic>(problem),
+        }
     }
 }
 

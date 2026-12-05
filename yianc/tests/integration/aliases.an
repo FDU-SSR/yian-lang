@@ -4,7 +4,7 @@ from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.common.text_pool import TextPool;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
@@ -69,7 +69,7 @@ impl Drop for AliasSymbols {
     }
 }
 
-fn parse_units(sources: SourceTable&, compilation: CompilationSession&) -> UnitTable {
+fn parse_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
     defer frontend.drop();
     let units = match frontend.run() {
@@ -91,7 +91,7 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
@@ -121,7 +121,7 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
@@ -188,7 +188,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
-    let compilation = CompilationSession.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     defer units.drop();

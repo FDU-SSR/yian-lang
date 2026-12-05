@@ -2,12 +2,12 @@ from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, SafetyCheck, OperationGuard, LiveProof, CheckLocation, Terminator, SafetyStage, GuardKind, GuardSite;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation;
 from yianc.diagnostics.model import Diagnostic;
-from yianc.dump import dump_path, write_json_dump;
 from json.write import JsonWriter, SerializeObject;
 from std.core.convert import From;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
+from std.core.path import Path;
 
 fn stage_name(stage: SafetyStage) -> str {
     match stage { Neutral => "neutral", Prepared => "prepared", Optimized => "optimized" }
@@ -297,8 +297,8 @@ impl SerializeObject for Terminator {
     }
 }
 
-pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), Diagnostic> {
-    let path = dump_path(directory, "cfg.txt")?;
+pub fn cfg_dump(module: CfgModule&, directory: Path) -> Result<(), Diagnostic> {
+    let path = directory.join("cfg.txt");
     defer path.drop();
     let output = JsonWriter.with_max_depth(512u64);
     defer output.drop();
@@ -308,11 +308,12 @@ pub fn cfg_dump(module: CfgModule&, directory: str) -> Result<(), Diagnostic> {
         output.write_object(&function);
     }
     output.end_array();
-    write_json_dump(&output, path.as_path())
+    output.finish_to_file(path.as_path())?;
+    Result<(), Diagnostic>.Ok(())
 }
 
-pub fn ir_dump(bytes: Vec<u8>&, directory: str) -> Result<(), Diagnostic> {
-    let path = dump_path(directory, "ir.ll")?;
+pub fn ir_dump(bytes: Vec<u8>&, directory: Path) -> Result<(), Diagnostic> {
+    let path = directory.join("ir.ll");
     defer path.drop();
     match path.write(bytes.as_slice()) {
         Ok(_) => Result<(), Diagnostic>.Ok(()),

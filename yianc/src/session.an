@@ -5,7 +5,7 @@ from yianc.package.source_info import SourceInfo;
 from yianc.telemetry.trace import CompilerTrace;
 
 // The entry point keeps the interner, source info, config and reporter alive while the session owns the trace.
-pub struct CompilationSession {
+pub struct Session {
     pub trace: CompilerTrace,
     pub names: TextPool&,
     pub source_info: SourceInfo&,
@@ -13,7 +13,7 @@ pub struct CompilationSession {
     reporter: DiagnosticReporter&,
 }
 
-impl CompilationSession {
+impl Session {
     static pub fn new(trace: CompilerTrace, names: TextPool&, source_info: SourceInfo&,
         config: Config&, reporter: DiagnosticReporter&) -> Self {
         Self(trace, names, source_info, config, reporter)
@@ -30,11 +30,11 @@ impl CompilationSession {
     }
 }
 
-impl Drop for CompilationSession {
+impl Drop for Session {
     fn drop() { self.trace.drop(); }
 }
 
-impl DiagnosticReporter for CompilationSession {
+impl DiagnosticReporter for Session {
     fn report(diagnostic: UserDiagnostic&) {
         self.reporter.report(diagnostic);
     }

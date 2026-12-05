@@ -12,6 +12,7 @@ from json.parse import parse;
 from json.value import Value;
 from std.core.ops import Index;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.path import Path;
 
 fn field(value: Value&, key: str) -> Value& {
     match value.as_object() { Some(object) => return *object.get(key).unwrap(), None => {}, }
@@ -50,7 +51,7 @@ fn main() {
     defer tokens.drop();
     let token_writer = JsonWriter.new();
     defer token_writer.drop();
-    append_token_file(&token_writer, "memory.an", &tokens);
+    append_token_file(&token_writer, Path.new("memory.an"), &tokens);
     let token_text = *token_writer.finish().unwrap();
     defer token_text.drop();
     let token_json = *parse(token_text.as_str()).unwrap();

@@ -1,5 +1,5 @@
 from yianc.common.ids import UnitId;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.analysis.permissions import SourcePermissions;
 from yianc.analysis.definition.registry import DefinitionRegistry;
 from yianc.analysis.definition.worklist import DefinitionWorklist;
@@ -42,7 +42,7 @@ pub struct MiddleEndDriver {
     definitions: DefinitionRegistry,
     worklist: DefinitionWorklist,
     impls: ImplRegistry,
-    compilation: CompilationSession&,
+    compilation: Session&,
 }
 
 fn start_stage(trace: CompilerTrace&, pass_id: str, stage: AnalysisStage) {
@@ -62,7 +62,7 @@ fn at_stage(result: Result<(), AnalysisError>, pass_id: str, stage: AnalysisStag
 impl MiddleEndDriver {
     static pub fn new(units: UnitTable&,
         types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&,
-        compilation: CompilationSession&) -> Self {
+        compilation: Session&) -> Self {
         Self(units, types, symbols, sizes,
             Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
             ImplRegistry.new(), compilation)

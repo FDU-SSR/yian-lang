@@ -3,9 +3,9 @@ from yianc.analysis.driver import MiddleEndDriver;
 from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
 from yianc.codegen.dump import cfg_dump, ir_dump;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.config import parse_args;
-from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
+from yianc.diagnostics.model import Diagnostic, DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.dump import dump_ast, dump_tokens;
 from yianc.frontend.source import SourceTable;
@@ -17,6 +17,8 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.types.space import TypeSpace;
 from yianc.common.text_pool import TextPool;
 from yianc.analysis.symbol.scope import SymbolSpace;
+from std.core.convert import From;
+from std.core.io import IoError;
 
 const EXIT_FAILURE: i32 = 1;
 
@@ -58,7 +60,7 @@ fn main() {
 
     // Report diagnostics to the user.
     let reporter = CliReporter(&sources);
-    let session = CompilationSession.new(trace, &names, &source_info, &config, &reporter);
+    let session = Session.new(trace, &names, &source_info, &config, &reporter);
 
     // Run the frontend
     session.trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
@@ -72,8 +74,13 @@ fn main() {
         },
     };
     if let Some(directory) = &config.debug.dump {
-        if let Err(problem) = dump_tokens(&units, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
-        if let Err(problem) = dump_ast(&units, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
+        if let Err(problem) = directory.create_dir_all() {
+            let diagnostic = From<IoError>.from<Diagnostic>(problem);
+            session.report(&diagnostic);
+            exit(EXIT_FAILURE);
+        }
+        if let Err(problem) = dump_tokens(&units, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
+        if let Err(problem) = dump_ast(&units, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
     session.trace.finish("frontend");
 
@@ -96,7 +103,7 @@ fn main() {
         },
     };
     if let Some(directory) = &config.debug.dump {
-        if let Err(problem) = hir_dump(&procedures, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
+        if let Err(problem) = hir_dump(&procedures, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
     session.trace.finish("semantic_analysis");
 
@@ -111,10 +118,11 @@ fn main() {
     let backend = BackendDriver.new(&procedures, &symbols, &codegen, &session);
     backend.run();
     if let Some(directory) = &config.debug.dump {
-        if let Err(problem) = cfg_dump(backend.cfg(), directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
+        defer directory.drop();
+        if let Err(problem) = cfg_dump(backend.cfg(), &directory) { session.report(&problem); exit(EXIT_FAILURE); }
         let ir = backend.snapshot();
         defer ir.drop();
-        if let Err(problem) = ir_dump(&ir, directory.as_str()) { session.report(&problem); exit(EXIT_FAILURE); }
+        if let Err(problem) = ir_dump(&ir, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
     session.trace.finish("compiler.total");
     session.publish_profile();

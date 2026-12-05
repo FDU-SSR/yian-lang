@@ -1,6 +1,6 @@
 from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.frontend.prepare import FrontendStageError;
 from yianc.frontend.preparation import FrontendPreparation, PreparationObserver;
 from yianc.frontend.source import SourceTable;
@@ -71,11 +71,11 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
 
 pub struct FrontendDriver {
     preparation: Option<FrontendPreparation>,
-    compilation: CompilationSession&,
+    compilation: Session&,
 }
 
 impl FrontendDriver {
-    static pub fn new(sources: SourceTable&, compilation: CompilationSession&) -> Self {
+    static pub fn new(sources: SourceTable&, compilation: Session&) -> Self {
         Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), compilation)
     }
 

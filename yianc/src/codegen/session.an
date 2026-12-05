@@ -1,6 +1,6 @@
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.compilation import CompilationSession;
+from yianc.session import Session;
 from yianc.common.ids import TypeId;
 from yianc.common.text_pool import TextPool;
 from yianc.types.layout import TypeSizeProvider;
@@ -188,7 +188,7 @@ pub struct CodegenSession {
 }
 
 impl CodegenSession {
-    static pub fn new(store: TypeSpace&, compilation: CompilationSession&) -> Self {
+    static pub fn new(store: TypeSpace&, compilation: Session&) -> Self {
         let trace = &compilation.trace;
         trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
         let value = match Module.try_new("yian", compilation.config.opt.level.number()) {

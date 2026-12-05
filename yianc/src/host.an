@@ -44,6 +44,8 @@ fn find_associated_root() -> Result<Option<PathBuf>, IoError> {
     Result<Option<PathBuf>, IoError>.Ok(installed_root(executable.as_path()))
 }
 
+// Uses nonempty YIAN_ROOT first, then looks for share/yian in the executable's installation prefix.
+// Returns a global input diagnostic if no resource root can be located.
 pub fn associated_root() -> Result<PathBuf, Diagnostic> {
     match find_associated_root() {
         Ok(Some(root)) => Result<PathBuf, Diagnostic>.Ok(root),

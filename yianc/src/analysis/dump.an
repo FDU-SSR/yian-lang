@@ -5,11 +5,11 @@ from yianc.analysis.session.output import ProcedureTable;
 from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError, Diagnostic;
-from yianc.dump import dump_path, write_json_dump;
 from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
+from std.core.path import Path;
 
 struct HirDump { table: ProcedureTable&, output: JsonWriter& }
 struct ProcedureDump { table: ProcedureTable&, index: u64 }
@@ -114,8 +114,8 @@ fn check_walk(result: Result<(), AnalysisError>) {
     if result.is_err() { @panic("invalid HIR while dumping"); }
 }
 
-pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), Diagnostic> {
-    let path = dump_path(directory, "hir.txt")?;
+pub fn hir_dump(table: ProcedureTable&, directory: Path) -> Result<(), Diagnostic> {
+    let path = directory.join("hir.txt");
     defer path.drop();
     let output = JsonWriter.with_max_depth(512u64);
     defer output.drop();
@@ -125,5 +125,6 @@ pub fn hir_dump(table: ProcedureTable&, directory: str) -> Result<(), Diagnostic
         output.write_object(&procedure);
     }
     output.end_array();
-    write_json_dump(&output, path.as_path())
+    output.finish_to_file(path.as_path())?;
+    Result<(), Diagnostic>.Ok(())
 }

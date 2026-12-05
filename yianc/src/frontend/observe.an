@@ -4,6 +4,7 @@ from std.num.f64 import to_bits;
 from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;
 from std.core.ops import Index;
+from std.core.path import Path;
 
 fn token_kind(token: Token&) -> str {
     match token.kind() {
@@ -56,12 +57,12 @@ impl SerializeObject for Token {
     }
 }
 
-struct TokenFile { path: str, tokens: Vec<Token>& }
+struct TokenFile { path: Path, tokens: Vec<Token>& }
 
 impl SerializeObject for TokenFile {
     fn write_json_fields(output: JsonWriter&) {
         output.key("path");
-        output.write_string(self.path);
+        output.write_string(self.path.as_str());
 
         output.key("tokens");
         output.begin_array();
@@ -72,7 +73,7 @@ impl SerializeObject for TokenFile {
     }
 }
 
-pub fn append_token_file(output: JsonWriter&, path: str, tokens: Vec<Token>&) {
+pub fn append_token_file(output: JsonWriter&, path: Path, tokens: Vec<Token>&) {
     let file = TokenFile(path, tokens);
     output.write_object(&file);
 }
