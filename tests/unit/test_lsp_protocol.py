@@ -387,7 +387,7 @@ class LspProtocolTests(unittest.TestCase):
             finally:
                 client.shutdown()
 
-    def test_pure_library_root_reports_missing_entry(self) -> None:
+    def test_pure_library_root_checks_public_body(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest = root / "package.anx"
@@ -397,8 +397,19 @@ class LspProtocolTests(unittest.TestCase):
             )
             source = root / "src" / "helper.an"
             source.parent.mkdir()
-            text = "fn helper() { let value: i32 = 1; value; }\n"
-            source.write_text(text, encoding="utf-8")
+            invalid = (
+                "pub fn helper() -> i32 {\n"
+                "    let value: i32 = 1;\n"
+                '    return "bad";\n'
+                "}\n"
+            )
+            valid = (
+                "pub fn helper() -> i32 {\n"
+                "    let value: i32 = 1;\n"
+                "    return value;\n"
+                "}\n"
+            )
+            source.write_text(invalid, encoding="utf-8")
             uri = source.as_uri()
             client = StdioClient()
             try:
@@ -408,30 +419,46 @@ class LspProtocolTests(unittest.TestCase):
                     "method": "textDocument/didOpen",
                     "params": {
                         "textDocument": {
-                            "uri": uri, "languageId": "yian", "version": 1, "text": text,
+                            "uri": uri, "languageId": "yian", "version": 1, "text": invalid,
                         },
                     },
                 })
                 published = client.until(lambda message: (
                     message.get("method") == "textDocument/publishDiagnostics"
-                    and message.get("params", {}).get("uri") == manifest.as_uri()
+                    and message.get("params", {}).get("uri") == uri
                     and bool(message.get("params", {}).get("diagnostics"))
                 ))
                 diagnostics = published["params"]["diagnostics"]
                 self.assertEqual(len(diagnostics), 1)
-                self.assertEqual(diagnostics[0]["code"], "E599")
-                self.assertEqual(diagnostics[0]["message"], "Package 'example' has no program entry (kind 'lib')")
+                self.assertEqual(diagnostics[0]["code"], "E401")
+                self.assertEqual(diagnostics[0]["message"], "Expected type 'i32' but got 'str'")
+                self.assertEqual(diagnostics[0]["range"], {
+                    "start": {"line": 2, "character": 11},
+                    "end": {"line": 2, "character": 16},
+                })
+                source.write_text(valid, encoding="utf-8")
+                client.send({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didSave",
+                    "params": {"textDocument": {"uri": uri}},
+                })
+                client.until(lambda message: (
+                    message.get("method") == "textDocument/publishDiagnostics"
+                    and message.get("params", {}).get("uri") == uri
+                    and message.get("params", {}).get("diagnostics") == []
+                ))
                 client.send({
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "textDocument/definition",
                     "params": {
                         "textDocument": {"uri": uri},
-                        "position": {"line": 0, "character": text.rfind("value;")},
+                        "position": {"line": 2, "character": valid.splitlines()[2].index("value")},
                     },
                 })
                 response = client.until(lambda message: message.get("id") == 2)
-                self.assertIsNone(response["result"])
+                self.assertEqual(response["result"]["uri"], uri)
+                self.assertEqual(response["result"]["range"]["start"], {"line": 1, "character": 8})
             finally:
                 client.shutdown()
 

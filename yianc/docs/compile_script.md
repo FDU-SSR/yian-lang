@@ -11,7 +11,7 @@ yianc [options] <source.an>
 - `source.an`：唯一的位置参数。Standalone 编译只接受一个 `.an` 文件；目录、普通非 `.an` 文件和不存在的路径报 `E399`。
 - 编译器按配置的资源根自动加入标准库源码，不需要把 `lib/src` 放进参数。
 - 多文件项目使用 `anx build`，或通过 `--packages` 传入显式包图。
-- 编译和检查均要求有效程序入口，并使用相同的入口选择和验证规则。
+- 编译要求有效程序入口。`--check` 对 `lib` 根包不需要入口，并按根包种类选择函数体检查起点（见 2.10 `--check`）。
 - 成功和 `--help` 的退出状态为 `0`。`yianc` 报错并显式退出时，状态统一为 `1`。
 
 ```bash
@@ -150,7 +150,7 @@ yianc --packages pkg.json <source.an|dir>...
 ```
 
 - `packages`：包规范名 → 该包的全部信息，必须包含 `std`。`sourceRoot` 是必填的、存在的源码目录；`kind` 取 `"bin"`/`"lib"`/`"hybrid"`（缺省 `"bin"`）；`entry` 可省略或为 `null`；`dependencies` 是**直接**依赖的规范名列表（缺省为空）。
-- `root`：必填非空字符串，必须命名 `packages` 中的一个包。程序入口只取 `packages[root].entry`，选择入口和链接依赖都以该根为准；其他输入文件中的顶层 `main` 若从入口可达，编译和 `--check` 都会在该声明处报 `E505` 并退出 1。
+- `root`：必填非空字符串，必须命名 `packages` 中的一个包。程序入口只取 `packages[root].entry`，选择入口和链接依赖都以该根为准；`--check` 在根包种类为 `lib`/`hybrid` 时还以根包公开非泛型顶层函数为起点。程序入口存在时，合并检查范围中若出现另一个顶层 `main`（如其他输入文件或根包公开函数），编译和 `--check` 都会在该声明处报 `E505` 并退出 1。
 - `nativeRoots`：可选包名数组，只扩展 native 输入闭包，不授予导入权限；省略等同空集合。
 - 每个包的 `ffi` 是布尔值，只对该包源码生效；未写时按 `false` 处理。有 `[native.llvm]` 的包带 `nativeLLVM`，包含 LLVM 主版本 `22`、组件数组和相对包根的 C shim 路径数组。`nativeC` 可与 `nativeLLVM` 独立出现，其 `sources`、`includeDirs`、`archives` 分别列出包内 `.c` 源、头文件目录和普通 `.a` 归档；声明时必须至少有一个源或归档。两种 native 字段都要求该包 `ffi = true`。编译器会重新校验这些字段。
 - 顶层不再有 `format` 字段；出现该字段会报 `E399` 并提示重新生成当前包图，校验发生在读取源码和准备链接之前。
@@ -206,8 +206,8 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 `0` 表示成功，`1` 表示有错误；只有警告时仍返回 `0`。第一个错误立即终止分析并由 `main`
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
-位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；包模式使用根包声明的入口文件。入口缺失、`main` 泛型或返回类型不是 `void` 都会报错；Standalone 缺少 `main` 报 `E599`。
-全部输入文件（含标准库）都参与解析、受限操作预检、签名解析、常量求值及声明校验。函数体的类型、模式覆盖与确定赋值检查只处理从入口可达的具体过程；standalone 也按使用检查标准库函数体。
+位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`bin` 和 `hybrid` 包模式使用根包声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `void` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
+全部输入文件（含标准库）都参与解析、受限操作预检、签名解析、常量求值及声明校验。函数体的类型、模式覆盖与确定赋值检查按根包种类选择起点：`bin`、standalone 和合成测试根从入口可达的具体过程开始；`lib` 从根包公开非泛型顶层函数开始；`hybrid` 合并两组起点并按具体过程去重。方法、私有函数和泛型实例只在被具体调用时检查；standalone 也按使用检查标准库函数体。程序入口存在时，合并范围遇到另一个顶层 `main` 报 `E505`。
 
 `--check` 接受 `--packages`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump DIR`、
 `--profile`、`--profile-output` 和日志选项。`-o`（`--output`）、`--link-lib` 和 `--link-search` 在检查模式下静默忽略，仍须按命令行语法提供参数值。

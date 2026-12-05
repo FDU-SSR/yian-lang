@@ -69,7 +69,7 @@ demo/
 | 打印依赖图 | `anx graph` / `anx graph --json` |
 | 提高优化级别 | `anx build --release` 或 `anx build -O 3` |
 
-`anx check` 要求根包具有有效程序入口；纯 `lib` 根包报告 `E599`。纯库可以作为依赖，或通过带 `main` 的测试程序检查使用到的代码。
+`anx check` 可以直接检查纯 `lib` 项目，不需要入口文件或测试程序：根包公开的非泛型顶层函数是检查起点。`bin` 和 `hybrid` 需要有效程序入口；`hybrid` 同时检查根包公开函数，两组范围合并后按具体过程去重。
 
 命令可以在项目的任意子目录里执行：`anx` 会向上查找最近的 `package.anx`（找不到报
 `AX001`），也可以显式传项目根目录，例如 `anx build path/to/demo`。

@@ -27,11 +27,11 @@ fn main_in(ctx: ResolutionContext&, unit: UnitId) -> Option<Declaration&> {
     Option<Declaration&>.None
 }
 
-fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<Option<TypeId>, AnalysisError> {
+fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<TypeId, AnalysisError> {
     match &declaration.item.data {
         FuncDef(_, _, generics, _, _, _) => {
             if generics.len() != 0 {
-                return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "The 'main' function cannot have generics"));
+                return Result<TypeId, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "The 'main' function cannot have generics"));
             }
         },
         _ => @panic("entry is not a function"),
@@ -46,15 +46,16 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<Option
                 defer message.drop();
                 message.push_str(name.as_str());
                 message.push_str("; use std.core.env.exit(code) for non-zero exit");
-                return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, message.as_str()));
+                return Result<TypeId, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, message.as_str()));
             }
         },
         _ => @panic("entry signature is not a function"),
     }
-    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(type_id))
+    Result<TypeId, AnalysisError>.Ok(type_id)
 }
 
-pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisError> {
+// The caller selects an entry only for actions that require a program.
+pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
     let info = ctx.source_info;
     let root = info.root_name();
     let spec = info.root_package();
@@ -67,7 +68,7 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
             message.push_str("' has no program entry (kind '");
             message.push_str(spec.kind.as_str());
             message.push_str("')");
-            return Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()));
+            return Result<TypeId, AnalysisError>.Err(failure(message.as_str()));
         },
     };
     let index = 0u64;
@@ -75,18 +76,18 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
         let unit = *ctx.units.get(UnitId(index)).unwrap();
         if ctx.units.file(unit.id).path().as_str() == entry {
             if info.standalone_entry().is_some() && ctx.permissions.get(unit.id.id).unwrap().is_stdlib {
-                return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
+                return Result<TypeId, AnalysisError>.Err(failure("No 'main' function found"));
             }
             return match main_in(ctx, unit.id) {
                 Some(declaration) => register(ctx, declaration),
                 None => {
                     if info.standalone_entry().is_some() {
-                        return Result<Option<TypeId>, AnalysisError>.Err(failure("No 'main' function found"));
+                        return Result<TypeId, AnalysisError>.Err(failure("No 'main' function found"));
                     }
                     let message = String.from("No 'main' function found in the program entry ");
                     defer message.drop();
                     message.push_str(entry);
-                    Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()))
+                    Result<TypeId, AnalysisError>.Err(failure(message.as_str()))
                 },
             };
         }
@@ -96,5 +97,5 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<Option<TypeId>, AnalysisE
     defer message.drop();
     message.push_str(entry);
     message.push_str(" was not passed to the compiler");
-    return Result<Option<TypeId>, AnalysisError>.Err(failure(message.as_str()));
+    return Result<TypeId, AnalysisError>.Err(failure(message.as_str()));
 }

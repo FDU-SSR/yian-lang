@@ -294,7 +294,7 @@ impl Drop for DebugConfig {
 }
 
 pub struct Config {
-    // True if the compiler should only check the program's entry and types without generating an artifact.
+    // True if the compiler should analyze without generating an artifact.
     pub check: bool,
     // True if the compiler should compile in raw-pointer mode
     pub raw_mode: bool,
@@ -354,7 +354,7 @@ pub fn parse_args() -> Result<Config, CliError> {
 
     parser.add_argument("check")
     .long("check").action(Action.StoreTrue)
-    .help("check a program's entry and types without generating an artifact");
+    .help("analyze sources without generating an artifact");
 
     parser.add_argument("compiler-root")
     .long("compiler-root").metavar("PATH")

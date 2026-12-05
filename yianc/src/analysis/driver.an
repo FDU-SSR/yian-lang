@@ -125,7 +125,7 @@ impl MiddleEndDriver {
         start_stage(trace, "analysis.validate_declarations", AnalysisStage.Resolve);
         at_stage(validate_declarations(&context), "analysis.validate_declarations", AnalysisStage.Resolve, trace)?;
         start_stage(trace, "analysis.check_procedures", AnalysisStage.TypeCheck);
-        let checked = check_procedures(&context, trace);
+        let checked = check_procedures(&context, trace, self.compilation.config.check);
         match &checked {
             Ok(_) => finish_stage(trace, "analysis.check_procedures", true),
             Err(_) => finish_stage(trace, "analysis.check_procedures", false),

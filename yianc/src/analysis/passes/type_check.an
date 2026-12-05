@@ -1,11 +1,14 @@
 from yianc.analysis.resolution.context import ResolutionContext;
+from yianc.analysis.resolution.declarations import has_attr;
 from yianc.analysis.definition.registry import DefinitionKind;
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.session.output import drop_procedures, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.analysis.ty.callable import signature, schedule;
 from yianc.analysis.passes.entry import select_entry;
-from yianc.common.ids import TypeId, SymbolId, NameId;
+from yianc.frontend.ast.node import Item;
+from yianc.frontend.ast.atoms import AttrKind;
+from yianc.common.ids import TypeId, SymbolId, NameId, UnitId;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.log import LogLevel;
 from yianc.telemetry.trace import CompilerTrace;
@@ -14,28 +17,83 @@ from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
 from std.core.iter import Iterator, IntoIterator;
 
-pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&) -> Result<Vec<AnalyzedProcedure>, AnalysisError> {
-    trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
-    let entry_result = select_entry(ctx);
-    match &entry_result {
-        Ok(_) => trace.finish("analysis.select_entry"),
-        Err(_) => trace.fail("analysis.select_entry"),
+// Actions that check a library or hybrid project also check the root package's
+// public functions; binaries and artifact builds start from their program entry.
+fn in_root_package(ctx: ResolutionContext&, unit: UnitId) -> bool {
+    let path = ctx.units.file(unit).path().as_str();
+    match ctx.source_info.owner(path) {
+        Some(package) => package.name.as_str() == ctx.source_info.root_name(),
+        None => false,
     }
-    let entry = match entry_result? {
-        Some(value) => value,
-        None => @panic("selected entry is not available"),
-    };
+}
 
-    // Constant initializers can visit call expressions before the entry is selected.
+fn is_entry(entry: Option<TypeId>, type_id: TypeId) -> bool {
+    match entry {
+        Some(value) => type_id == value,
+        None => false,
+    }
+}
+
+// Only a selected program entry makes another top-level 'main' invalid.
+fn is_duplicate_main(entry: Option<TypeId>, type_id: TypeId) -> bool {
+    match entry {
+        Some(value) => type_id != value,
+        None => false,
+    }
+}
+
+fn schedule_library_roots(ctx: ResolutionContext&, entry: Option<TypeId>) -> Result<(), AnalysisError> {
+    let index = 0u64;
+    while index < ctx.len() {
+        let declaration = ctx.declaration(index);
+        index += 1;
+        if in_root_package(ctx, declaration.unit) {
+            match &declaration.item.data {
+                FuncDef(attrs, _, generics, _, _, _) => {
+                    if generics.len() == 0 && has_attr(attrs, AttrKind.Pub) {
+                        let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
+                        if !is_entry(entry, type_id) {
+                            schedule(ctx, type_id)?;
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+
+    Result<(), AnalysisError>.Ok(())
+}
+
+pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: bool) -> Result<Vec<AnalyzedProcedure>, AnalysisError> {
+    let kind = ctx.source_info.root_package().kind.as_str();
+    let library_roots = check && (kind == "lib" || kind == "hybrid");
+    let entry = Option<TypeId>.None;
+    if !(check && kind == "lib") {
+        trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
+        let selected = select_entry(ctx);
+        match &selected {
+            Ok(_) => trace.finish("analysis.select_entry"),
+            Err(_) => trace.fail("analysis.select_entry"),
+        }
+        entry = Option<TypeId>.Some(selected?);
+    }
+
+    // Constant initializers can visit call expressions before the roots are selected.
     ctx.worklist.clear();
-    schedule(ctx, entry)?;
+    if library_roots {
+        schedule_library_roots(ctx, entry)?;
+    }
+    if let Some(value) = entry {
+        schedule(ctx, value)?;
+    }
     let procedures = Vec<AnalyzedProcedure>.new();
     defer drop_procedures(&procedures);
     drain(ctx, trace, &procedures, entry)?;
     Result<Vec<AnalyzedProcedure>, AnalysisError>.Ok(procedures.take())
 }
 
-fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<AnalyzedProcedure>&, entry: TypeId) -> Result<(), AnalysisError> {
+fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<AnalyzedProcedure>&, entry: Option<TypeId>) -> Result<(), AnalysisError> {
     while true {
         let type_id = match ctx.worklist.next() {
             Some(value) => value,
@@ -65,13 +123,13 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<Analyze
 }
 
 // Local lists transfer only after the body and result conversion both succeed.
-fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: TypeId, trace: CompilerTrace&) -> Result<AnalyzedProcedure, AnalysisError> {
+fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>, trace: CompilerTrace&) -> Result<AnalyzedProcedure, AnalysisError> {
     trace.event("type_check", LogLevel.Trace, "checking concrete procedure", Option<str>.None);
     let procedure = match ctx.definitions.get(type_id) {
         Some(value) => value,
         None => @panic("scheduled function has no body"),
     };
-    if type_id != entry && procedure.kind == DefinitionKind.Function {
+    if procedure.kind == DefinitionKind.Function && is_duplicate_main(entry, type_id) {
         let header = ctx.types.definition(procedure.definition).unwrap().header();
         if ctx.names.text(header.name) == "main" {
             let error = AnalysisError.user(DiagnosticCode.MultipleMain, Option<SourceSpan>.Some(header.span), "Multiple 'main' functions found");

@@ -220,7 +220,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer context.drop();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();
-    match check_procedures(&context, &compilation.trace) {
+    match check_procedures(&context, &compilation.trace, compilation.config.check) {
         Ok(output) => output.drop(),
         Err(error) => { error.drop(); @panic("could not check the alias calls"); },
     }
