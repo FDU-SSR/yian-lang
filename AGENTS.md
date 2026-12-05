@@ -14,22 +14,6 @@ recovery; maintain only the compatibility that recovery needs.
 - Complete authorized work through its user-visible boundary and required local acceptance. Follow affected callers and error paths. “Continue” resumes that feature without repeated permission; do not stop at scaffolding or a passing low-level slice.
 - Explain YIAN code in terms of the behavior the user asked about. Discuss ownership or lifetimes only when the user asks or when a specific operation makes them relevant to the answer. In that case, identify the operation and its observable consequence using YIAN semantics.
 - Keep `CLAUDE.md` a relative symbolic link to `AGENTS.md`. Do not modify `bak/` or `.conda/` without explicit authorization. Regenerate `build/` artifacts through tools; do not hand-edit or commit them as source.
-
-## Planning and execution
-
-`.agents/PLANS.md` is inactive unless the user explicitly instructs you to follow
-it. Do not adopt its planning, execution, acceptance, recovery or template
-protocol by default, and do not create or update `.agents/plans/` records merely
-because a task is large or crosses modules. An ordinary implementation, fix,
-migration or verification request is not such an instruction; a request for a
-plan, investigation or design also does not activate the protocol unless the
-user names it or asks to follow it. Rules stated directly in this guide,
-including the local verification policy and reporting statuses, remain in force
-independently of that file.
-
-- Act directly on the user's request within this guide. Simple, self-contained edits need no plan. For larger work, track the steps in the session and proceed; do not stop at a plan unless the user asked for one.
-- If the user explicitly requests the `.agents/PLANS.md` protocol, follow it for that task only. Its rules then take precedence over conflicting repository engineering rules; user instructions and platform permissions retain their precedence. Do not extend that protocol to later tasks without a new explicit request.
-- For changes that add, change or remove public data structures, interfaces or semantic contracts, identify the real paths and symbols, before/after definitions, owners, consumers, compatibility effects and error behavior, then report them with the change. Keep the inventory proportional to the task; it does not require a PLAN document.
 - Changes to confirmed requirements, semantics, core design, public contracts, compatibility or acceptance standards require user confirmation. Make ordinary engineering choices within the established contract autonomously; do not ask again about choices already authorized.
 
 ## Strict Local Verification Policy
@@ -49,13 +33,13 @@ broader operation. Command examples describe capabilities, not authorization.
 
 Record implementation and verification separately:
 
-| Status | Meaning |
-| --- | --- |
-| `IMPLEMENTED` | Implementation is complete. |
-| `LOCALLY_VERIFIED` | The defined local checks passed. |
-| `FULLY_VERIFIED` | Every explicitly user-required acceptance item passed within its stated scope; this does not imply exhaustive coverage. |
-| `UNVERIFIED` | Necessary verification is missing or invalid. |
-| `BLOCKED` | Work cannot proceed; record the cause and release condition. |
+| Status             | Meaning                                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `IMPLEMENTED`      | Implementation is complete.                                                                                             |
+| `LOCALLY_VERIFIED` | The defined local checks passed.                                                                                        |
+| `FULLY_VERIFIED`   | Every explicitly user-required acceptance item passed within its stated scope; this does not imply exhaustive coverage. |
+| `UNVERIFIED`       | Necessary verification is missing or invalid.                                                                           |
+| `BLOCKED`          | Work cannot proceed; record the cause and release condition.                                                            |
 
 Check the user's acceptance conditions before closure and before the final
 commit or report. Report executed checks, static review, required gaps and
@@ -90,14 +74,14 @@ setup, refresh and uninstall are documented in the
 Native pipeline:
 `.an → tokens → AST → desugared AST → HIR → address-storage normalization → CFG → LLVM IR → native output`.
 
-| Path | Responsibility |
-| --- | --- |
-| `yianc/src/` | Native compiler CLI and compilation stages. |
-| `anx/`, `fmt/`, `lsp/`, `ide-support/` | Package manager, formatter, language server and editor integration. |
-| `lib/src/`, `runtime/`, `bootstrap/` | Standard library, C runtime and support packages. |
-| `tests/`, `scripts/`, `bench/`, `cve/` | Compiler fixtures, orchestration, benchmarks and vulnerability witnesses. |
-| `python/` | Explicit cold-recovery toolchain. |
-| `yianc/docs/`, `docs/grammar/`, `docs/manual/`, `docs/anx/` | Compiler, language, toolchain and package-manager documentation. |
+| Path                                                        | Responsibility                                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `yianc/src/`                                                | Native compiler CLI and compilation stages.                               |
+| `anx/`, `fmt/`, `lsp/`, `ide-support/`                      | Package manager, formatter, language server and editor integration.       |
+| `lib/src/`, `runtime/`, `bootstrap/`                        | Standard library, C runtime and support packages.                         |
+| `tests/`, `scripts/`, `bench/`, `cve/`                      | Compiler fixtures, orchestration, benchmarks and vulnerability witnesses. |
+| `python/`                                                   | Explicit cold-recovery toolchain.                                         |
+| `yianc/docs/`, `docs/grammar/`, `docs/manual/`, `docs/anx/` | Compiler, language, toolchain and package-manager documentation.          |
 
 ## Tests and evidence
 
@@ -124,8 +108,8 @@ Native pipeline:
 - Python follows strict Pyright (`python/pyproject.toml`): avoid `Any`, `object` and `hasattr()`, keep imports at file top and preserve handler-map dispatch in type checking/LLVM translation. Private functions, constants, methods, attributes and nested helpers use `__`. A module-level private referenced inside a class uses `_` when name mangling would break lookup; names defined/used within that class still use `__`.
 - User-facing language documentation is Chinese; this guide is English. Code comments/docstrings are English, including tests/examples. Keep user-visible text/test data in their intended language, with this directory rule: **all text in `cve/` and `bench/` is English**, including READMEs, comments, docstrings, messages and JSON notes; do not add Chinese text there.
 - Compiler documentation describes native `yianc` only. Omit the Python recovery compiler's CLI, APIs and implementation from product and developer documentation. Installation guides may describe the cold bootstrap script and its prerequisites.
-- Product/implementation docs, comments, docstrings and commit messages state current facts in a neutral voice. No change history, defect stories, plans, promises or comparisons with an earlier state. Explain hazards as properties of the current design. When the user explicitly requests the `.agents/PLANS.md` protocol, that file and `.agents/plans/` are operational exceptions and may contain history, future work and checkpoints.
-- Product docs/comments must stand alone: no dependency on temporary plans, proposals, TODO/bug/review notes or their rule numbers. State the fact directly; links to persistent documentation are allowed. Protocol/operational documents may link plans, progress and stable IDs but must support independent execution/recovery. Fix existing violations when touching their surrounding text.
+- Product/implementation docs, comments, docstrings and commit messages state current facts in a neutral voice. No change history, defect stories, plans, promises or comparisons with an earlier state. Explain hazards as properties of the current design.
+- Product docs/comments must stand alone: no dependency on temporary plans, proposals, TODO/bug/review notes or their rule numbers. State the fact directly; links to persistent documentation are allowed. Fix existing violations when touching their surrounding text.
 - Verify documentation against source, manifests and command semantics. Documented/planned features are not implementation evidence. There is no repository CI or installed project pre-commit hook.
 
 ## Git delivery
