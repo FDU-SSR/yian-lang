@@ -14,6 +14,7 @@ from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import BOOL_TYPE_ID;
+from std.core.path import Path;
 
 fn truth(arena: AstArena&, span: Span, value: bool) -> Block& {
     let literal = arena.alloc_bool_literal(BoolLiteralData(value), span);
@@ -22,19 +23,21 @@ fn truth(arena: AstArena&, span: Span, value: bool) -> Block& {
 
 // Generated bodies allocate into the declaration's AST arena and borrow its variant names.
 pub fn register_automatic(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
-    let equality = Option<TypeId>.None;
+    let equality = match ctx.source_info.package("std") {
+        Some(package) => match ctx.find_module(package, Path.new("core/ops.an")) {
+            Ok((_, Some(unit))) => {
+                let name = ctx.names.intern("PartialEq");
+                match ctx.symbols.lookup(ctx.scopes[unit.id], name) {
+                    Some(symbol) => Option<TypeId>.Some(ctx.symbols.get(symbol).unwrap().type_id),
+                    None => Option<TypeId>.None,
+                }
+            },
+            Ok((_, None)) => Option<TypeId>.None,
+            Err(problem) => { problem.drop(); Option<TypeId>.None },
+        },
+        None => Option<TypeId>.None,
+    };
     let index = 0u64;
-
-    while index < ctx.len() {
-        let declaration = ctx.declaration(index);
-        let symbol = *ctx.symbols.get(declaration.symbol).unwrap();
-
-        if ctx.permissions.get(declaration.unit.id).unwrap().is_stdlib && ctx.names.text(symbol.name) == "PartialEq" {
-            equality = Option<TypeId>.Some(symbol.type_id);
-        }
-
-        index += 1;
-    }
 
     let trait_definition = match equality {
         Some(type_id) => match ctx.types.require(type_id)? {

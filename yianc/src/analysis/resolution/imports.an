@@ -4,26 +4,8 @@ from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Identifier;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
-from std.core.fs import canonicalize;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.path import Path, PathBuf;
-
-fn find_unit(ctx: ResolutionContext&, path: str) -> Option<UnitId> {
-    let index = 0u64;
-
-    while index < ctx.units.len() {
-        let id = UnitId(index);
-        let source = id;
-
-        if ctx.units.file(source).path().as_str() == path {
-            return Option<UnitId>.Some(id);
-        }
-
-        index += 1;
-    }
-
-    Option<UnitId>.None
-}
+from std.core.path import Path;
 
 // Package visibility and entry restrictions apply before a module can export names.
 fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, span: Span) -> Result<UnitId, AnalysisError> {
@@ -33,69 +15,42 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
 
     let source = *ctx.units.file(unit);
     let first = paths[0].data.name.as_str();
-    let path = PathBuf.new();
-    defer path.drop();
-    let start = 0u64;
-    let artifact = false;
-
-    if first == "std" {
-        path.push(ctx.stdlib_root);
-        start = 1;
-    } else {
-        let info = ctx.source_info;
-        if info.standalone_entry().is_some() {
-            return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import"));
-        }
-        let spec = match info.package(first) {
-            Some(value) => value,
-            None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
-        };
-
-        if !info.imports_allowed(source.path().as_str(), first) {
-            return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
-        }
-
-        artifact = info.library(first).is_some();
-        path.push(spec.source_root.as_str());
-        start = 1;
+    let info = ctx.source_info;
+    let spec = match info.package(first) {
+        Some(value) => value,
+        None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
+    };
+    if !info.imports_allowed(source.path().as_str(), first) {
+        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
     }
-
-    if start >= paths.len() {
+    if paths.len() < 2u64 {
         return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotModule, "import names a package rather than a module"));
     }
 
-    while start < paths.len() {
-        path.push(paths[start].data.name.as_str());
-        start += 1;
+    let relative = String.new();
+    defer relative.drop();
+    let index = 1u64;
+    while index < paths.len() {
+        if index > 1u64 { relative.push('/'); }
+        relative.push_str(paths[index].data.name.as_str());
+        index += 1u64;
     }
+    relative.push_str(".an");
 
-    let filename = String.from(path.as_str());
-    defer filename.drop();
-    filename.push_str(".an");
-    if artifact {
-        if ctx.source_info.is_entry(filename.as_str()) {
-            return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
-        }
-        return match find_unit(ctx, filename.as_str()) {
-            Some(id) => Result<UnitId, AnalysisError>.Ok(id),
-            None => Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
-        };
-    }
-    let canonical = match canonicalize(Path.new(filename.as_str())) {
+    let found = match ctx.find_module(spec, Path.new(relative.as_str())) {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();
             return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist"));
         },
     };
-    defer canonical.drop();
-
-    if ctx.source_info.is_entry(canonical.as_str()) {
+    let (filename, selected) = found;
+    defer filename.drop();
+    if ctx.source_info.is_entry(filename.as_str()) {
         return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
     }
-
-    match find_unit(ctx, canonical.as_str()) {
-        Some(id) => Result<UnitId, AnalysisError>.Ok(id),
+    match selected {
+        Some(value) => Result<UnitId, AnalysisError>.Ok(value),
         None => Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
     }
 }
@@ -168,92 +123,90 @@ pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 }
 
 // Prelude bindings share the exported symbol identity rather than copying its record.
+// The provider package is an ordinary dependency; its own modules import names explicitly.
 fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let entries = [("core/option", "Option"), ("core/result", "Result"), ("core/vec", "Vec"),
         ("core/string", "String"), ("core/range", "Range"), ("core/ops", "Ordering"),
         ("core/clone", "Clone"), ("core/builtin_types", "Ptr"), ("core/builtin_types", "Slice"),
         ("core/builtin_types", "Array"), ("core/builtin_types", "Never"),
         ("core/drop", "Drop"), ("core/env", "exit")];
-    let has_stdlib = false;
+    let provider = match ctx.source_info.package("std") {
+        Some(value) => value,
+        None => return Result<(), AnalysisError>.Ok(()),
+    };
     let index = 0u64;
-
-    while index < ctx.units.len() {
-        if ctx.permissions.get(index).unwrap().is_stdlib {
-            has_stdlib = true;
-        }
-
-        index += 1;
-    }
-
-    if !has_stdlib {
-        return Result<(), AnalysisError>.Ok(());
-    }
-
-    index = 0;
 
     while index < ctx.units.len() {
         let unit = UnitId(index);
         let record = *ctx.units.get(unit).unwrap();
+        let path = ctx.units.file(unit).path().as_str();
+        let provided = match ctx.source_info.owner(path) {
+            Some(package) => package.name.as_str() == "std",
+            None => false,
+        };
+        if provided || !ctx.source_info.imports_allowed(path, "std") {
+            index += 1;
+            continue;
+        }
 
-        if !ctx.permissions.get(unit.id).unwrap().is_stdlib {
-            for entry in entries {
-                let filename = String.from(ctx.stdlib_root);
-                defer filename.drop();
-                filename.push_str("/");
-                filename.push_str(entry[0]);
-                filename.push_str(".an");
-                let destination = match find_unit(ctx, filename.as_str()) {
-                    Some(id) => id,
-                    None => return Result<(), AnalysisError>.Err(ctx.error(unit, record.tree.root.span, DiagnosticCode.Undefined, "prelude module is absent from compilation inputs")),
-                };
-                // Explicit imports, including aliases, suppress the corresponding prelude import.
-                let explicit = false;
+        for entry in entries {
+            let relative = String.from(entry[0]);
+            defer relative.drop();
+            relative.push_str(".an");
+            // Partial analysis inputs may omit the provider modules; language symbols then
+            // resolve through ordinary imports and report their own diagnostics.
+            let found = match ctx.find_module(provider, Path.new(relative.as_str())) {
+                Ok((_, Some(value))) => value,
+                Ok((_, None)) => { continue; },
+                Err(problem) => { problem.drop(); continue; },
+            };
+            // Explicit imports, including aliases, suppress the corresponding prelude import.
+            let explicit = false;
 
+            for item in record.tree.root.data.items {
+                match &item.data {
+                    Import(_, target, alias, _) => {
+                        let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
+                        if binding == entry[1] { explicit = true; }
+                    },
+                    _ => {},
+                }
+            }
+
+            let name = ctx.names.intern(entry[1]);
+            let provided_symbol = ctx.symbols.lookup(ctx.scopes[found.id], name);
+            let bound = ctx.symbols.lookup(ctx.scopes[unit.id], name);
+            let redundant = false;
+
+            match &provided_symbol {
+                Some(value) => match &bound {
+                    Some(local) => if *value == *local { redundant = true; },
+                    None => {},
+                },
+                None => {},
+            }
+
+            if redundant {
                 for item in record.tree.root.data.items {
                     match &item.data {
                         Import(_, target, alias, _) => {
                             let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
-                            if binding == entry[1] { explicit = true; }
+                            if binding == entry[1] {
+                                let message = String.from("unnecessary import of '");
+                                defer message.drop();
+                                message.push_str(entry[1]);
+                                message.push_str("': the prelude already provides it");
+                                ctx.warning(unit, target.span, DiagnosticCode.UnnecessaryPreludeImport, message.as_str());
+                            }
                         },
                         _ => {},
                     }
                 }
+            }
 
-                let name = ctx.names.intern(entry[1]);
-                let provided = ctx.symbols.lookup(ctx.scopes[destination.id], name);
-                let bound = ctx.symbols.lookup(ctx.scopes[unit.id], name);
-                let redundant = false;
-
-                match &provided {
-                    Some(value) => match &bound {
-                        Some(local) => if *value == *local { redundant = true; },
-                        None => {},
-                    },
-                    None => {},
-                }
-
-                if redundant {
-                    for item in record.tree.root.data.items {
-                        match &item.data {
-                            Import(_, target, alias, _) => {
-                                let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
-                                if binding == entry[1] {
-                                    let message = String.from("unnecessary import of '");
-                                    defer message.drop();
-                                    message.push_str(entry[1]);
-                                    message.push_str("': the prelude already provides it");
-                                    ctx.warning(unit, target.span, DiagnosticCode.UnnecessaryPreludeImport, message.as_str());
-                                }
-                            },
-                            _ => {},
-                        }
-                    }
-                }
-
-                if !explicit && bound.is_none() {
-                    if !bind_import(ctx, unit, destination, entry[1], entry[1], record.tree.root.span)? {
-                        return Result<(), AnalysisError>.Err(ctx.error(unit, record.tree.root.span, DiagnosticCode.Undefined, "prelude symbol is missing"));
-                    }
+            if !explicit && bound.is_none() {
+                if !bind_import(ctx, unit, found, entry[1], entry[1], record.tree.root.span)? {
+                    return Result<(), AnalysisError>.Err(ctx.error(unit, record.tree.root.span, DiagnosticCode.Undefined, "prelude symbol is missing"));
                 }
             }
         }

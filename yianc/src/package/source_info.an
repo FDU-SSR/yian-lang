@@ -2,7 +2,6 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.library import LibraryImage;
 from yianc.package.metadata import LibraryInstance, instances, package_key, package_name;
 from yianc.package.model import PackageMap, PackageSpec;
-from yianc.package.provenance import SourceTrust;
 from std.collections.hash_map import HashMap;
 
 struct LibraryRecord {
@@ -25,7 +24,6 @@ impl Drop for LibraryRecord {
 // Callers receive borrowed queries and must not outlive this owner.
 pub struct SourceInfo {
     packages: PackageMap,
-    trust: SourceTrust,
     libraries: Vec<LibraryRecord>,
     // Keys are views into record/instance strings; their heap buffers stay stable when Vec grows.
     library_index: HashMap<str, u64>,
@@ -35,8 +33,8 @@ pub struct SourceInfo {
 }
 
 impl SourceInfo {
-    static pub fn new(packages: PackageMap, trust: SourceTrust) -> Self {
-        Self(packages=packages, trust=trust, libraries=Vec<LibraryRecord>.new(),
+    static pub fn new(packages: PackageMap) -> Self {
+        Self(packages=packages, libraries=Vec<LibraryRecord>.new(),
             library_index=HashMap<str, u64>.new(), instances=Vec<LibraryInstance>.new(),
             instance_index=HashMap<str, u64>.new(), root_key=Option<String>.None)
     }
@@ -164,10 +162,6 @@ impl SourceInfo {
         }
     }
 
-    pub fn stdlib_root() -> str { self.trust.stdlib_root() }
-
-    pub fn is_stdlib(path: str) -> bool { self.trust.is_stdlib(path) }
-
     pub fn allows_restricted(path: str) -> bool {
         match self.packages.package_of(path) {
             Some(package) => package.allows_restricted,
@@ -175,14 +169,11 @@ impl SourceInfo {
         }
     }
 
-    // A source starts with the standard-library FFI flag; its owning package overrides it.
     pub fn allows_ffi(path: str) -> bool {
-        let ffi = self.trust.is_stdlib(path);
         match self.packages.package_of(path) {
-            Some(package) => ffi = package.allows_ffi,
-            None => {},
+            Some(package) => package.allows_ffi,
+            None => false,
         }
-        ffi
     }
 
     pub fn root_name() -> str { self.packages.root_name() }
@@ -210,16 +201,11 @@ impl SourceInfo {
     pub fn package_count() -> u64 { self.packages.len() }
 
     pub fn package_at(index: u64) -> Option<PackageSpec&> { self.packages.at(index) }
-
-    pub fn native_root_count() -> u64 { self.packages.native_root_count() }
-
-    pub fn native_root(index: u64) -> Option<str> { self.packages.native_root(index) }
 }
 
 impl Drop for SourceInfo {
     fn drop() {
         self.packages.drop();
-        self.trust.drop();
         self.library_index.drop();
         self.instance_index.drop();
         for record in self.libraries { record.drop(); }

@@ -14,7 +14,7 @@ from anx.manifest.model import PackageKind;
 from anx.project.graph import graph_json, graph_text;
 from anx.project.load import discover, load;
 from anx.project.model import LoadReport, Project;
-from anx.project.paths import standard_library_root;
+from anx.project.paths import standard_library_package_root;
 
 fn release_args(values: Vec<String>&) {
     let index = 0u64;
@@ -83,7 +83,11 @@ fn build_parser(command: str) -> ArgumentParser {
     name.push_str(command);
     let parser = ArgumentParser.new(name.as_str());
     name.drop();
-    parser.description("Build a package and pass selected options to yianc.");
+    if command == "check" {
+        parser.description("Check a package and pass selected options to yianc.");
+    } else {
+        parser.description("Build a package and pass selected options to yianc.");
+    }
     parser.add_argument("project").nargs(Nargs.Optional).default_value(".").help("Project root directory (default: cwd)");
     parser.add_argument("optimization").short('O').value_type(ValueType.U64).choices(["0", "1", "2", "3"].as_slice()).metavar("{0,1,2,3}").help("Optimization level forwarded to the compiler");
     parser.add_argument("release").long("release").action(Action.StoreTrue).help("Shorthand for -O3");
@@ -94,7 +98,6 @@ fn build_parser(command: str) -> ArgumentParser {
         parser.add_argument("log-file").long("log-file").metavar("PATH").help("Log file (requires --log)");
         parser.add_argument("profile").long("profile").action(Action.StoreTrue).help("Record compiler statistics");
         parser.add_argument("profile-dir").long("profile-dir").metavar("PATH").help("Compile report root (requires --profile)");
-        parser.add_argument("library").long("library").action(Action.Append).metavar("PATH").help("Dependency .ylib artifact (repeatable)");
     }
     parser
 }
@@ -143,38 +146,11 @@ fn build_command(argv: Vec<String>&, command: str, start: u64, end: u64, program
             let options = CompileOptions(level, release, raw, log, log_spec, log_file);
             let kind = project_kind(project.as_str());
             let library = match kind { Some(PackageKind.Lib) => true, _ => false };
-            let raw_libraries = match arg_matches.get_paths("library") {
-                Ok(Some(value)) => value,
-                _ => Vec<PathBuf>.new(),
-            };
-            let libraries = Vec<PathBuf>.new();
-            defer {
-                for path in libraries { path.drop(); }
-                libraries.drop();
-                for path in raw_libraries { path.drop(); }
-                raw_libraries.drop();
-            };
-            let library_index = 0u64;
-            while library_index < raw_libraries.len() {
-                match resolve(raw_libraries[library_index].as_path()) {
-                    Ok(value) => libraries.push(value),
-                    Err(problem) => {
-                        problem.drop();
-                        @eprintln("error: cannot resolve --library path");
-                        return 1i32;
-                    },
-                }
-                library_index += 1u64;
-            }
             if library && command == "run" {
                 @eprintln("error: a library package cannot be run; build it and run an application instead");
                 return 1i32;
             }
-            if !library && libraries.len() != 0 {
-                @eprintln("error: --library is only accepted when building a library package");
-                return 2i32;
-            }
-            let target = if command == "check" { "check" } elif library { "lib" } else { "exe" };
+            let target = if command == "check" { "check" } elif library { "lib" } else { "obj" };
             let profile_command = if command == "check" { "check" } else { "build" };
             let optimization = match level { Some(value) => value, None => if release { 3u8 } else { 0u8 } };
             let mode = if raw { "raw" } else { "fat" };
@@ -184,14 +160,14 @@ fn build_command(argv: Vec<String>&, command: str, start: u64, end: u64, program
             let observer = match &profile { Some(value) => Option<BuildProfile&>.Some(value), None => Option<BuildProfile&>.None };
             let executable = Option<PathBuf>.None;
             let succeeded = compile_project(project.as_str(), command, &options,
-                libraries.as_slice(), &executable, observer);
+                &executable, observer);
             match &profile {
                 Some(value) => {
                     value.finalize(succeeded, if succeeded { 0i32 } else { 1i32 });
                     if value.report_dir() != "" { @eprint("anx "); @eprint(command); @eprint(": compile profile report written to "); @eprintln(value.report_dir()); }
                 },
                 None => {},
-            }
+            };
             if !succeeded { return 1i32; }
             if command == "run" {
                 let path = match executable.take() { Some(value) => value, None => { @eprintln("error: no executable was produced"); return 1i32; }, };
@@ -340,7 +316,7 @@ fn empty_report(start: str) -> LoadReport {
 
 fn render_graph(project_arg: String, json: bool) -> i32 {
     defer project_arg.drop();
-    let std_root = match standard_library_root() {
+    let std_root = match standard_library_package_root() {
         Ok(value) => value,
         Err(message) => {
             @eprint("error: ");
@@ -352,7 +328,7 @@ fn render_graph(project_arg: String, json: bool) -> i32 {
     let root = discover(project_arg.as_str());
     let report = match root {
         Some(path) => {
-            let loaded = load(path.as_str(), std_root.as_str());
+            let loaded = load(path.as_str(), std_root.as_path());
             path.drop();
             loaded
         },

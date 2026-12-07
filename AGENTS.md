@@ -59,13 +59,13 @@ setup, refresh and uninstall are documented in the
 - Native linking and package C-shim compilation select `YIAN_CC`, then `clang`, then `cc`. `runtime/build.py` independently uses `clang` and `llvm-ar` on PATH. LLVM consumer packages validate their native requirements.
 - Installed tools use associated resources and need no Python/source checkout at runtime.
 - `YIAN_ROOT` selects the shared resource root for lib/src and runtime. Native runtime lookup uses `--compiler-root`, nonempty `YIAN_ROOT`, then installation resources. Native `anx` resolves standard-library resources from this resource root or its installation and has no `--compiler-root` flag.
-- Trust and package ownership use canonical roots and path-component boundaries, never a directory merely named `lib`, `std` or `tests`. Restricted-operation and FFI permissions are distinct; raw-pointer mode grants neither.
+- Package ownership uses canonical source roots and path-component boundaries, never a directory merely named `lib`, `std` or `tests`. Restricted-operation and FFI permissions are distinct; raw-pointer mode grants neither.
 
 ## Daily commands and recovery boundary
 
 - Use the installed native `yianc`, `anx` and `yian-fmt`. Compiler, package-manager and formatter options are documented in the [compiler CLI](yianc/docs/compile_script.md), [anx CLI](docs/anx/03.cli.md) and [formatter contracts](docs/manual/28.formatter.md).
-- Use `--compiler-root .` for checkout-local compiler resources. Standalone checks and compilation accept exactly one `.an` file and add the standard library implicitly from the configured resource roots; package mode obtains it through its package map.
-- `anx` selects nonempty `YIANC`, otherwise PATH `yianc`; the canonical file must be an executable ELF. Preserve the single package-map protocol used by cold recovery.
+- Use `--compiler-root .` for checkout-local compiler resources. Standalone checks and compilation accept exactly one `.an` file and add the standard library implicitly from the configured resource roots; `--unit` descriptors select dependency artifacts, including the standard library. `anx` adds std from the resource manifest as an ordinary dependency.
+- `anx` selects nonempty `YIANC`, otherwise PATH `yianc`; the canonical file must be an executable ELF. Preserve the private package-graph protocol used by cold recovery.
 - Use `scripts/bootstrap_toolchain.sh` for explicit cold recovery and `scripts/refresh_toolchain.sh` for normal native refresh. Both are expensive and require authorization.
 - `anx build --profile` records compiler statistics. Do not persist machine-local result files.
 

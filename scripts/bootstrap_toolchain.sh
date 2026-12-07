@@ -18,9 +18,8 @@ Options:
   -h, --help     Show this help.
 
 Requires llvm-config, clang and llvm-ar from LLVM 22. The Python recovery
-compiler builds raw yianc from its fixed five-package closure; staged native
-yianc builds raw anx from its fixed seven-package closure and raw yian-fmt
-from its fixed six-package closure. The workflow does not use installed
+compiler builds raw yianc and anx from their fixed package closures; the seed
+anx then builds raw yian-fmt. The workflow does not use installed
 yianc/anx/yian-fmt commands and does not install the language server.
 EOF
 }

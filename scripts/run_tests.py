@@ -667,6 +667,63 @@ def discover_package_tests() -> list[TestCase]:
 # Test execution
 # ---------------------------------------------------------------------------
 
+_restricted_std_cache: dict[tuple[bool, bool, int], Path] = {}
+
+
+def __restricted_std_artifact(toolchain: "Toolchain", raw: bool, linkable: bool, optimization: int) -> Path:
+    """Build one reusable standard-library artifact for restricted fixtures."""
+    key = (raw, linkable, optimization)
+    cached = _restricted_std_cache.get(key)
+    if cached is not None:
+        return cached
+    directory = BUILD_DIR / "restricted-std"
+    directory.mkdir(parents=True, exist_ok=True)
+    mode = "raw" if raw else "fat"
+    stem = f"std-{mode}-O{optimization}"
+    descriptor = directory / f"{stem}.json"
+    std_root = ROOT_DIR / "lib" / "src"
+    descriptor.write_text(json.dumps({
+        "name": "std",
+        "kind": "lib",
+        "sourceRoot": str(std_root),
+        "dependencies": [],
+        "libraries": [],
+        "ffi": True,
+        "allowRestricted": True,
+    }), encoding="utf-8")
+    sources = [str(path) for path in sorted(std_root.rglob("*.an"))]
+    command = [
+        *toolchain.compiler,
+        "--compiler-root", str(ROOT_DIR),
+        "--unit", str(descriptor),
+        "-O", str(optimization),
+    ]
+    if raw:
+        command.append("--raw-pointers")
+    if linkable:
+        output = directory / f"{stem}.ylib"
+        command.extend(["-t", "lib"])
+    else:
+        output = directory / f"{stem}.yli"
+        command.extend(["--check", "-t", "lib"])
+    command.extend(["-o", str(output), *sources])
+    proc = subprocess.run(
+        command,
+        cwd=ROOT_DIR,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env=toolchain.environment,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"could not build the restricted-mode standard library:\n{proc.stdout}{proc.stderr}"
+        )
+    _restricted_std_cache[key] = output
+    return output
+
+
 def run_test(
     test: TestCase,
     toolchain: Toolchain,
@@ -706,41 +763,84 @@ def run_test(
         cmd += ["--dump", str(BUILD_DIR / "dump")]
 
     start = time.monotonic()
+    extra_output = ""
     with ExitStack() as stack:
         if test.allow_restricted:
-            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="yian-test-package-")))
             (entry,) = test.source_files
-            package_map = directory / "packages.json"
-            std_root = ROOT_DIR / "lib" / "src"
-            package_map.write_text(json.dumps({
-                "root": "fixture",
-                "packages": {
-                    "fixture": {
-                        "sourceRoot": str(entry.parent),
-                        "entry": str(entry),
-                        "allowRestricted": True,
-                    },
-                    "std": {
-                        "sourceRoot": str(std_root),
-                        "kind": "lib",
-                        "ffi": True,
-                        "allowRestricted": True,
-                    },
-                },
+            raw = "--raw-pointers" in cmd
+            optimization = 3
+            for index, argument in enumerate(cmd):
+                if argument in {"-O", "--optimization"} and index + 1 < len(cmd):
+                    optimization = int(cmd[index + 1])
+            needs_link = run and not test.expect_error
+            artifact = __restricted_std_artifact(toolchain, raw, needs_link, optimization)
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="yian-test-package-")))
+            descriptor = directory / "fixture.json"
+            descriptor.write_text(json.dumps({
+                "name": "fixture",
+                "kind": "bin",
+                "sourceRoot": str(entry.parent),
+                "entry": str(entry),
+                "dependencies": ["std"],
+                "libraries": [str(artifact)],
+                "allowRestricted": True,
             }), encoding="utf-8")
-            cmd.extend(["--packages", str(package_map), str(std_root)])
-        proc = subprocess.run(
-            cmd,
-            cwd=ROOT_DIR,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            env=toolchain.environment,
-        )
+            base = [
+                *toolchain.compiler,
+                "--compiler-root", str(ROOT_DIR),
+                "--unit", str(descriptor),
+                "-O", str(optimization),
+                *test.compiler_args,
+            ]
+            if needs_link:
+                assert exe_path is not None
+                object_path = directory / "fixture.o"
+                compiled = subprocess.run(
+                    [*base, "-t", "obj", "-o", str(object_path), str(entry)],
+                    cwd=ROOT_DIR, capture_output=True, encoding="utf-8",
+                    errors="replace", check=False, env=toolchain.environment,
+                )
+                extra_output = compiled.stdout + compiled.stderr
+                if compiled.returncode != 0:
+                    proc = compiled
+                else:
+                    link_descriptor = directory / "link.json"
+                    link_descriptor.write_text(json.dumps({
+                        "object": str(object_path),
+                        "libraries": [str(artifact)],
+                    }), encoding="utf-8")
+                    link_command = [
+                        *toolchain.compiler, "--compiler-root", str(ROOT_DIR),
+                        "--link", str(link_descriptor), "-O", str(optimization),
+                    ]
+                    if raw:
+                        link_command.append("--raw-pointers")
+                    link_command.extend(["-o", str(exe_path)])
+                    proc = subprocess.run(
+                        link_command,
+                        cwd=ROOT_DIR, capture_output=True, encoding="utf-8",
+                        errors="replace", check=False, env=toolchain.environment,
+                    )
+                    extra_output += proc.stdout + proc.stderr
+            else:
+                proc = subprocess.run(
+                    [*base, "--check", str(entry)],
+                    cwd=ROOT_DIR, capture_output=True, encoding="utf-8",
+                    errors="replace", check=False, env=toolchain.environment,
+                )
+        else:
+            proc = subprocess.run(
+                cmd,
+                cwd=ROOT_DIR,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                env=toolchain.environment,
+            )
     compile_elapsed = (time.monotonic() - start) * 1000.0
 
-    compiler_output = proc.stdout + proc.stderr
+    compiler_output = extra_output + proc.stdout + proc.stderr
 
     # If compilation failed, return immediately (for error tests this is expected).
     if proc.returncode != 0 or test.expect_error:

@@ -50,7 +50,7 @@ LLVM 代码生成和原生链接。
 | 章 | 标题 | 对应源文件 |
 |----|------|-----------|
 | [19](dev/19.analysis_interface.md) | 分析接口 | `yianc/src/analysis/session/`、`lsp/src/analysis/` |
-| [20](dev/20.ffi.md) | FFI 编译与链接 | `yianc/src/`、`anx/src/project/package_map.an` |
+| [20](dev/20.ffi.md) | FFI 编译与链接 | `yianc/src/package/`、`yianc/src/codegen/native.an` |
 | [21](dev/21.bootstrap.md) | 自举编译器与原生工具链 | `yianc/`、`anx/`、`bootstrap/` |
 
 ## 规范与参考
@@ -58,7 +58,7 @@ LLVM 代码生成和原生链接。
 | 文档 | 说明 |
 |------|------|
 | [编码规范](coding_style.md) | 编译阶段的模块边界、编译内 ID、诊断、测试与文档同步 |
-| [编译器命令行手册](compile_script.md) | 原生 `yianc` 的参数、编译目标、包图、诊断和检查模式 |
+| [编译器命令行手册](compile_script.md) | 原生 `yianc` 的参数、编译目标、单包/链接描述、诊断和检查模式 |
 
 ## 相关文档
 
@@ -67,5 +67,5 @@ LLVM 代码生成和原生链接。
 - [anx、语言服务器与格式化器开发文档](../../docs/manual/index.md)
 - [语言服务器](../../docs/manual/27.language_server.md)
 - [格式化器](../../docs/manual/28.formatter.md)
-- [依赖图与包图](../../docs/manual/23.anx_graph.md)
+- [依赖图与分包描述](../../docs/manual/23.anx_graph.md)
 - [内存安全机制概述](../../docs/security.md)

@@ -1,8 +1,8 @@
-from std.core.fs import canonicalize;
+from std.core.fs import canonicalize, metadata;
 from std.core.path import Path, PathBuf;
 from yianc.host import associated_root;
 
-fn library_from_root(root: Path) -> Result<PathBuf, String> {
+fn package_from_root(root: Path) -> Result<PathBuf, String> {
     let base = match canonicalize(root) {
         Ok(value) => value,
         Err(problem) => {
@@ -13,24 +13,28 @@ fn library_from_root(root: Path) -> Result<PathBuf, String> {
         },
     };
     defer base.drop();
-    let candidate = base.join("lib/src");
+    let candidate = base.join("lib");
     defer candidate.drop();
-    match canonicalize(candidate.as_path()) {
-        Ok(value) => Result<PathBuf, String>.Ok(val=value),
-        Err(problem) => {
-            let message = String.from("Standard library source root does not exist: ");
-            message.push_str(candidate.as_str());
-            problem.drop();
-            Result<PathBuf, String>.Err(msg=message)
-        },
+    let manifest = candidate.as_path().join("package.anx");
+    defer manifest.drop();
+    let is_file = match metadata(manifest.as_path()) {
+        Ok(value) => value.is_file(),
+        Err(problem) => { problem.drop(); false },
+    };
+    if !is_file {
+        let message = String.from("Standard library package manifest does not exist: ");
+        message.push_str(manifest.as_str());
+        return Result<PathBuf, String>.Err(msg=message);
     }
+    Result<PathBuf, String>.Ok(PathBuf.from(candidate.as_str()))
 }
 
-pub fn standard_library_root() -> Result<PathBuf, String> {
+// The resource package directory holds package.anx and src; callers load the manifest from it.
+pub fn standard_library_package_root() -> Result<PathBuf, String> {
     match associated_root() {
         Ok(root) => {
             defer root.drop();
-            library_from_root(root.as_path())
+            package_from_root(root.as_path())
         },
         Err(problem) => {
             problem.drop();

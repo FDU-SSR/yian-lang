@@ -23,8 +23,11 @@ anx run tests/fixtures/native_c_chain
 anx test tests/fixtures/native_c_chain --pointer-mode fat
 ```
 
-Expected app output is `42`; the test output is `42 and test-only 7`. The test
-package map must carry the app's native shim through `nativeRoots`, while the
-app remains unavailable as an imported package. Normal build must not reach
-the `testkit` archive. These commands are local acceptance probes, not a
-benchmark workload.
+Expected app output is `42`; the test output is `42 and test-only 7`. The
+library packages package their declared C inputs and archives once as native
+members of their `.ylib` artifacts; consumers link those members instead of
+reopening producer sources or headers. Because the root package is a `bin`,
+the app remains unavailable as an imported package, and its own native
+declarations participate only in the synthesized test link. Normal build must
+not reach the `testkit` archive. These commands are local acceptance probes,
+not a benchmark workload.

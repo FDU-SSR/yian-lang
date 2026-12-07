@@ -7,6 +7,7 @@ ffi = true
 [dependencies]
 json = { path = "../bootstrap/json" }
 llvm = { path = "../bootstrap/llvm" }
+toml = { path = "../bootstrap/toml" }
 
 [native.llvm]
 major = 22

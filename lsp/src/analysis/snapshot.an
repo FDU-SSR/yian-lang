@@ -93,7 +93,7 @@ impl Snapshot {
             };
 
             let strict_started = timing_now();
-            match compiler_analyze(sources, names, source_info, raw_pointers) {
+            match compiler_analyze(sources, names, source_info, raw_pointers, std_root) {
                 Err(failure) => {
                     let strict_finished = timing_now();
                     let diagnostics = failure.take_diagnostics();

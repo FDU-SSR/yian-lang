@@ -1,0 +1,255 @@
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.json_fields import non_empty_string, optional_boolean, strings;
+from yianc.package.load import load_native_c, load_native_llvm;
+from yianc.package.model import NativeC, NativeLLVM;
+from yianc.package.provenance import normalize_path;
+from std.core.fs import metadata, read_to_string;
+from std.core.path import Path, PathBuf;
+from json.parse import parse;
+from json.value import Object;
+
+// One explicit link input. Relative paths are resolved against the descriptor file.
+pub struct LinkInput {
+    pub object: PathBuf,
+    pub libraries: Vec<PathBuf>,
+    pub allows_ffi: bool,
+    pub native_c: Option<NativeC>,
+    pub native_llvm: Option<NativeLLVM>,
+}
+
+impl Drop for LinkInput {
+    fn drop() {
+        self.object.drop();
+        for path in self.libraries { path.drop(); }
+        self.libraries.drop();
+        match &self.native_c {
+            Some(value) => value.drop(),
+            None => {},
+        }
+        match &self.native_llvm {
+            Some(value) => value.drop(),
+            None => {},
+        }
+    }
+}
+
+fn invalid(path: str, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+}
+
+fn description_base(path: str) -> Path {
+    match Path.new(path).parent() {
+        Some(value) => value,
+        None => Path.new("."),
+    }
+}
+
+fn resolve(base: Path, value: str) -> PathBuf {
+    if value.starts_with("/") {
+        return PathBuf.from(value);
+    }
+    base.join(value)
+}
+
+fn require_directory(path: str, label: str) -> Result<(), Diagnostic> {
+    let info = match metadata(Path.new(path)) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            return Result<(), Diagnostic>.Err(invalid(path, problem.msg()));
+        },
+    };
+    if !info.is_dir() {
+        let message = String.from(label);
+        message.push_str(" must be a directory");
+        let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
+        message.drop();
+        return Result<(), Diagnostic>.Err(result);
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn require_file(path: str, label: str) -> Result<(), Diagnostic> {
+    let info = match metadata(Path.new(path)) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            return Result<(), Diagnostic>.Err(invalid(path, problem.msg()));
+        },
+    };
+    if !info.is_file() {
+        let message = String.from(label);
+        message.push_str(" must be a file");
+        let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
+        message.drop();
+        return Result<(), Diagnostic>.Err(result);
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn drop_strings(values: Vec<String>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<PathBuf>, Diagnostic> {
+    let raw = strings(data, name, "link descriptor", file)?;
+    defer drop_strings(&raw);
+    let output = Vec<PathBuf>.new();
+    let transferred = false;
+    defer {
+        if !transferred {
+            for path in output { path.drop(); }
+            output.drop();
+        }
+    };
+    for value in raw {
+        if value.as_slice().len() == 0 {
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(file, "link library path must not be empty"));
+        }
+        let joined = resolve(base, value.as_str());
+        defer joined.drop();
+        let path = match normalize_path(joined.as_str()) {
+            Ok(value) => value,
+            Err(problem) => {
+                let message = String.from("link library path is invalid: ");
+                message.push_str(problem.message.as_str());
+                problem.drop();
+                let result = invalid(file, message.as_str());
+                message.drop();
+                return Result<Vec<PathBuf>, Diagnostic>.Err(result);
+            },
+        };
+        if require_file(path.as_str(), "link library").is_err() {
+            path.drop();
+            let message = String.from("link library is not a file: ");
+            defer message.drop();
+            message.push_str(value.as_str());
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(file, message.as_str()));
+        }
+        let index = 0u64;
+        while index < output.len() {
+            if output[index].as_str() == path.as_str() {
+                let message = String.from("duplicate link library path");
+                let result = invalid(file, message.as_str());
+                message.drop();
+                path.drop();
+                return Result<Vec<PathBuf>, Diagnostic>.Err(result);
+            }
+            index += 1u64;
+        }
+        output.push(path);
+    }
+    transferred = true;
+    Result<Vec<PathBuf>, Diagnostic>.Ok(output)
+}
+
+fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
+    let names = ["object", "libraries", "ffi", "nativeRoot", "nativeC", "nativeLLVM"];
+    let members = data.iter();
+    loop {
+        let member = match members.next() {
+            Some(value) => value,
+            None => break
+        };
+        let known = false;
+        for name in names {
+            if *name == member[0] { known = true; }
+        }
+        if !known {
+            let message = String.from("unknown link field '");
+            message.push_str(member[0]);
+            message.push('\'');
+            let result = invalid(file, message.as_str());
+            message.drop();
+            return Result<(), Diagnostic>.Err(result);
+        }
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+impl LinkInput {
+    static pub fn load(path: str) -> Result<Self, Diagnostic> {
+        let content = match read_to_string(Path.new(path)) {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                return Result<Self, Diagnostic>.Err(invalid(path, problem.msg()));
+            },
+        };
+        defer content.drop();
+        let document = match parse(content.as_str()) {
+            Ok(value) => value,
+            Err(problem) => {
+                return Result<Self, Diagnostic>.Err(invalid(path, "link descriptor is not valid JSON"));
+            },
+        };
+        let transferred = false;
+        defer { if !transferred { document.drop(); } };
+        let data = match &document {
+            Object(value) => value,
+            _ => return Result<Self, Diagnostic>.Err(invalid(path, "link descriptor is not an object")),
+        };
+        check_fields(data, path)?;
+        let base = description_base(path);
+
+        let raw_object = non_empty_string(data, "object", "link descriptor", path)?;
+        defer raw_object.drop();
+        let joined = resolve(base, raw_object.as_str());
+        defer joined.drop();
+        let object = normalize_path(joined.as_str())?;
+        if let Err(problem) = require_file(object.as_str(), "link object") {
+            object.drop();
+            return Result<Self, Diagnostic>.Err(problem);
+        }
+        let failed = false;
+        defer { if !failed { object.drop(); } };
+
+        let libraries = path_array(data, "libraries", path, base)?;
+        defer {
+            if !failed {
+                for path in libraries { path.drop(); }
+                libraries.drop();
+            }
+        };
+        let allows_ffi = optional_boolean(data, "ffi", "link descriptor", path)?;
+
+        let native_root = match data.get("nativeRoot") {
+            None => Option<PathBuf>.None,
+            Some(value) => match value {
+                Null => Option<PathBuf>.None,
+                String(text) => {
+                    if text.as_slice().len() == 0 {
+                        return Result<Self, Diagnostic>.Err(invalid(path, "link nativeRoot must not be empty"));
+                    }
+                    let joined = resolve(base, text.as_str());
+                    defer joined.drop();
+                    let resolved = normalize_path(joined.as_str())?;
+                    if let Err(problem) = require_directory(resolved.as_str(), "link nativeRoot") {
+                        resolved.drop();
+                        return Result<Self, Diagnostic>.Err(problem);
+                    }
+                    Option<PathBuf>.Some(resolved)
+                },
+                _ => return Result<Self, Diagnostic>.Err(invalid(path, "link nativeRoot must be a string")),
+            },
+        };
+        defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
+
+        let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
+        if has_native && native_root.is_none() {
+            return Result<Self, Diagnostic>.Err(invalid(path, "link native inputs require nativeRoot"));
+        };
+        let root = match &native_root {
+            Some(value) => value.as_path(),
+            None => Path.new("."),
+        };
+        let native_c = load_native_c(data, root, allows_ffi)?;
+        defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
+        let native_llvm = load_native_llvm(data, root, allows_ffi)?;
+
+        failed = true;
+        transferred = true;
+        Result<Self, Diagnostic>.Ok(Self(object, libraries, allows_ffi, native_c, native_llvm))
+    }
+}

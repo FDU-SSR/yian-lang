@@ -7,9 +7,10 @@ fixtures, or runs package suites.
 
 from __future__ import annotations
 
-import os
 import json
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -71,6 +72,40 @@ class WarningDiagnosticTests(unittest.TestCase):
         cls.environment["YIAN_ROOT"] = str(ROOT)
         cls.environment["YIAN_CC"] = cls.environment.get("YIAN_CC", "/usr/lib/llvm-22/bin/clang")
         cls.environment["PATH"] = str(cls.prefix / "bin") + os.pathsep + cls.environment.get("PATH", "")
+        cls.support = Path(tempfile.mkdtemp(prefix="warning std interface "))
+        cls.std_interface: Path | None = None
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.support, ignore_errors=True)
+
+    @classmethod
+    def check_interface(cls) -> Path:
+        """Build one standard-library interface artifact for package-mode probes."""
+        if cls.std_interface is not None:
+            return cls.std_interface
+        descriptor = cls.support / "std.json"
+        descriptor.write_text(json.dumps({
+            "name": "std",
+            "kind": "lib",
+            "sourceRoot": str(LIB),
+            "dependencies": [],
+            "libraries": [],
+            "ffi": True,
+            "allowRestricted": True,
+        }), encoding="utf-8")
+        output = cls.support / "std.yli"
+        sources = [str(path) for path in sorted(LIB.rglob("*.an"))]
+        completed = subprocess.run(
+            [str(cls.yianc), "--compiler-root", str(ROOT), "--unit", str(descriptor),
+             "-O0", "--check", "-t", "lib", "-o", str(output), *sources],
+            cwd=cls.support, env=cls.environment, text=True, capture_output=True,
+            check=False, timeout=600,
+        )
+        if completed.returncode != 0:
+            raise AssertionError(f"could not build the standard-library interface:\n{completed.stderr}")
+        cls.std_interface = output
+        return output
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="warning diagnostic probe ")
@@ -193,9 +228,10 @@ fn main() {
 """,
             "non_prelude.an": """\
 from std.core.fs import try_exists;
+from std.core.path import Path;
 
 fn main() {
-    let present = try_exists(".");
+    let present = try_exists(Path.new("."));
 }
 """,
         }
@@ -219,16 +255,18 @@ fn main() {
     assert option.value == 7;
 }
 """)
-        mapping = self.work / "packages.json"
-        mapping.write_text(json.dumps({
-            "root": "fixture", "packages": {
-                "fixture": {"sourceRoot": str(self.work), "kind": "bin", "entry": str(main)},
-                "std": {"sourceRoot": str(LIB), "kind": "lib", "ffi": True, "allowRestricted": True},
-            },
+        descriptor = self.work / "unit.json"
+        descriptor.write_text(json.dumps({
+            "name": "fixture",
+            "kind": "bin",
+            "sourceRoot": str(self.work),
+            "entry": str(main),
+            "dependencies": ["std"],
+            "libraries": [str(self.check_interface())],
         }), encoding="utf-8")
         completed = subprocess.run(
-            [str(self.yianc), "--compiler-root", str(ROOT), "--check", "--packages", str(mapping),
-             str(main), str(other), str(LIB)], cwd=self.work, env=self.environment,
+            [str(self.yianc), "--compiler-root", str(ROOT), "--check", "--unit", str(descriptor),
+             str(main), str(other)], cwd=self.work, env=self.environment,
             text=True, capture_output=True, check=False, timeout=600,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)

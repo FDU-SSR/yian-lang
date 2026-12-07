@@ -20,7 +20,7 @@ pub struct CompilerTiming {
 }
 
 fn target_name(target: OutputKind) -> str {
-    match target { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib" }
+    match target { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib", Obj => "obj" }
 }
 
 impl CompilerTiming {
@@ -31,6 +31,8 @@ impl CompilerTiming {
         };
         let target = if config.check {
             String.from("check")
+        } elif config.input.link.is_some() {
+            String.from("link")
         } else {
             String.from(target_name(config.output.kind))
         };

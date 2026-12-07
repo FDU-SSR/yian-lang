@@ -28,26 +28,3 @@ pub fn within(path: str, root: str) -> bool {
 
     path.as_slice()[root.as_slice().len()] == b'/'
 }
-
-pub struct SourceTrust {
-    root: PathBuf,
-}
-
-impl SourceTrust {
-    pub fn stdlib_root() -> str {
-        self.root.as_str()
-    }
-
-    static pub fn new(stdlib_root: str) -> Result<Self, Diagnostic> {
-        Result<Self, Diagnostic>.Ok(Self(normalize_path(stdlib_root)?))
-    }
-
-    pub fn is_stdlib(path: str) -> bool {
-        within(path, self.root.as_str())
-    }
-
-}
-
-impl Drop for SourceTrust {
-    fn drop() { self.root.drop(); }
-}

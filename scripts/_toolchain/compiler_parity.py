@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeAlias, cast
@@ -51,7 +50,6 @@ class Case:
     artifact_patterns: tuple[str, ...] = ("result*",)
     preexisting: tuple[tuple[str, str], ...] = ()
     target_modes: tuple[bool, ...] = (False, True)
-    package_build: bool = False
     expected_exit_code: int | None = None
     expected_output: str = ""
 
@@ -115,7 +113,7 @@ def __cases() -> list[Case]:
         Case("no-input", "cli", (), ("--check",)),
         Case("invalid-option", "cli", (), ("--unknown-option",)),
         Case("invalid-optimization", "cli", (), ("-O4",)),
-        Case("invalid-package-map", "cli", ("tests/basic/array/access.an",), ("--check", "--packages", "packages.json"), preexisting=(("packages.json", '{"format": 1}'),)),
+        Case("invalid-unit", "cli", ("tests/basic/array/access.an",), ("--check", "--unit", "unit.json"), expected_error="unknown unit field", preexisting=(("unit.json", '{"bad": 1}'),)),
         Case("blocked-output-directory", "native", ("tests/basic/array/access.an",), ("-o", "result/app"), preexisting=(("result", "preserved output"),)),
         Case("invalid-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "bad/name")),
         Case("empty-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "")),
@@ -235,94 +233,71 @@ def __run_format(
     }
 
 
-def __package_map(source_root: Path, entry: Path, std_root: Path) -> dict[str, Json]:
-    """Build an explicit package map whose root is a temporary probe package."""
-    return {
-        "root": "probe",
-        "packages": {
-            "probe": {
-                "sourceRoot": str(source_root),
-                "kind": "bin",
-                "entry": str(entry),
-                "dependencies": [],
-                "ffi": False,
-            },
-            "std": {
-                "sourceRoot": str(std_root.resolve()),
-                "kind": "lib",
-                "dependencies": [],
-                "ffi": True,
-                "allowRestricted": True,
-            },
-        },
-    }
-
-
-def __project_package(package_root: Path) -> tuple[str, dict[str, Json], list[Path]]:
-    """Read one project manifest into a package record and its local dependency roots."""
-    with (package_root / "package.anx").open("rb") as stream:
-        document = cast(dict[str, Any], tomllib.load(stream))
-    header = cast(dict[str, Any], document["package"])
-    dependencies = cast(dict[str, dict[str, str]], document.get("dependencies", {}))
+def __write_unit(path: Path, source_root: Path, kind: str, entry: Path | None) -> dict[str, Json]:
+    """Write a minimal single-package descriptor and return its record."""
     record: dict[str, Json] = {
-        "sourceRoot": str(package_root / "src"),
-        "kind": cast(str, header.get("kind", "bin")),
-        "dependencies": sorted(dependencies),
-        "ffi": bool(header.get("ffi", False)),
-        "allowRestricted": bool(header.get("allow_restricted", False)),
-    }
-    native = cast(dict[str, dict[str, Any]], document.get("native", {}))
-    llvm = native.get("llvm")
-    if llvm is not None:
-        record["nativeLLVM"] = {
-            "major": cast(int, llvm["major"]),
-            "components": list(cast(list[str], llvm["components"])),
-            "sources": list(cast(list[str], llvm["sources"])),
-        }
-    native_c = native.get("c")
-    if native_c is not None:
-        record["nativeC"] = {
-            "sources": list(cast(list[str], native_c.get("sources", []))),
-            "includeDirs": list(cast(list[str], native_c.get("include-dirs", []))),
-            "archives": list(cast(list[str], native_c.get("archives", []))),
-        }
-    roots = [
-        (package_root / dependency["path"]).resolve()
-        for dependency in dependencies.values()
-    ]
-    return cast(str, header["name"]), record, roots
-
-
-def __project_package_map(
-    fixture: str, work: Path, entry: str, std_root: Path
-) -> tuple[dict[str, Json], list[str]]:
-    """Load a fixture's local package closure into an explicit package map.
-
-    Manifest dependencies may point outside the fixture, so the map keeps every
-    dependency at its checkout location and only the fixture sources are copied.
-    """
-    name, root_record, pending = __project_package(__ROOT / fixture)
-    root_record["sourceRoot"] = str(work)
-    root_record["entry"] = entry
-    packages: dict[str, Json] = {name: root_record}
-    sources: list[str] = []
-    while pending:
-        package_root = pending.pop(0)
-        package_name, record, children = __project_package(package_root)
-        if package_name in packages:
-            continue
-        packages[package_name] = record
-        sources.append(str(package_root / "src"))
-        pending.extend(children)
-    packages["std"] = {
-        "sourceRoot": str(std_root.resolve()),
-        "kind": "lib",
+        "name": "probe",
+        "kind": kind,
+        "sourceRoot": str(source_root),
         "dependencies": [],
-        "ffi": True,
-        "allowRestricted": True,
+        "libraries": [],
     }
-    sources.append(str(std_root.resolve()))
-    return {"root": name, "packages": packages}, sources
+    if entry is not None:
+        record["entry"] = str(entry)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+def __run_fixture(
+    native: list[str],
+    case: Case,
+    directory: Path,
+    raw: bool,
+    default_library: Path,
+    anx: list[str] | None,
+) -> dict[str, Json]:
+    """Drive one project fixture through anx with the staged native compiler."""
+    if anx is None:
+        raise RuntimeError(f"native anx is required for fixture case {case.name}")
+    project = directory / "project"
+    shutil.copytree(
+        __ROOT / case.fixture,
+        project,
+        ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
+    )
+    optimization = next((flag for flag in case.arguments if flag.startswith("-O")), "")
+    command = [*anx, "build", str(project)]
+    if optimization:
+        command.append(optimization)
+    if raw:
+        command.append("--raw-pointers")
+    environment = os.environ.copy()
+    for name in ("YIAN_LOG_FILE", "YIANC"):
+        environment.pop(name, None)
+    environment["YIAN_ROOT"] = str(default_library.parent.parent.resolve())
+    environment["YIANC"] = native[0]
+    environment["PATH"] = str(Path(native[0]).resolve().parent) + os.pathsep + environment.get("PATH", "")
+    process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
+                             text=True, check=False)
+    run_result: Json = None
+    executable = project / "build" / "app"
+    if process.returncode == 0 and executable.is_file():
+        run = subprocess.run([str(executable)], cwd=directory, env=environment,
+                             capture_output=True, text=True, check=False)
+        run_result = {"status": run.returncode, "stdout": run.stdout, "stderr": run.stderr}
+    observation: dict[str, Json] = {
+        "status": process.returncode,
+        "stdout": process.stdout,
+        "stderr": process.stderr,
+        "run": run_result,
+    }
+    return {
+        "command": [str(value) for value in command],
+        "environment": {"YIANC": environment["YIANC"], "YIAN_ROOT": environment["YIAN_ROOT"]},
+        "observation": __normalize(observation, directory, default_library),
+        "raw_stdout": process.stdout,
+        "raw_stderr": process.stderr,
+    }
 
 
 def __run(
@@ -333,8 +308,8 @@ def __run(
     default_library: Path,
     anx: list[str] | None,
 ) -> dict[str, Json]:
-    if case.package_build:
-        return __run_package_build(native, case, directory, raw, default_library, anx)
+    if case.fixture:
+        return __run_fixture(native, case, directory, raw, default_library, anx)
     if case.group == "format":
         return __run_format(native, case, directory)
 
@@ -356,28 +331,20 @@ def __run(
         source: (directory / case.source_prefix / source).read_bytes().decode("utf-8")
         for source in case.sources
     }
-    mapping: dict[str, Json] | None = None
+    unit: dict[str, Json] | None = None
     arguments = list(case.arguments)
     if case.root_option:
         arguments.extend(("--compiler-root", str(default_library.parent.parent)))
-    if case.fixture:
-        mapping, fixture_sources = __project_package_map(
-            case.fixture, directory, sources[0], default_library)
-        sources.extend(fixture_sources)
-    elif case.package:
+    if case.package:
         entry_root = directory / "entry"
         entry_root.mkdir(parents=True, exist_ok=True)
-        (entry_root / "main.an").write_text("fn main() {}\n", encoding="utf-8")
-        mapping = __package_map(entry_root, entry_root / "main.an", default_library)
+        entry = entry_root / "main.an"
+        entry.write_text("fn main() {}\n", encoding="utf-8")
+        unit = __write_unit(directory / "unit.json", entry_root, "bin", entry)
+        arguments.extend(("--unit", str(directory / "unit.json")))
     elif case.package_sources:
-        mapping = __package_map(directory, Path(sources[0]), default_library)
-    if mapping is not None:
-        (directory / "packages.json").write_text(json.dumps(mapping), encoding="utf-8")
-        arguments.extend(("--packages", str(directory / "packages.json")))
-        if not case.fixture:
-            # An explicit package map collects only the supplied sources, so
-            # the standard library is an explicit input for these cases.
-            sources.append(str(default_library.resolve()))
+        unit = __write_unit(directory / "unit.json", directory, "bin", Path(sources[0]))
+        arguments.extend(("--unit", str(directory / "unit.json")))
     if raw:
         arguments.append("--raw-pointers")
 
@@ -414,8 +381,8 @@ def __run(
         "stderr": process.stderr,
         "artifacts": artifacts,
     }
-    if mapping is not None:
-        result["package_map"] = cast(Json, mapping)
+    if unit is not None:
+        result["unit"] = cast(Json, unit)
     if case.preexisting:
         result["preserved"] = {
             path: (directory / path).read_text(encoding="utf-8") == contents
@@ -505,7 +472,83 @@ def run_case(
     return __run(native, case, directory, raw, default_library, anx)
 
 
-def __run_package_build(
+def __normalize(value: Json, directory: Path, stdlib_root: Path) -> Json:
+    if isinstance(value, str):
+        return value.replace(str(stdlib_root), "<stdlib>").replace(str(directory), "<work>")
+    if isinstance(value, list):
+        return [__normalize(item, directory, stdlib_root) for item in value]
+    if isinstance(value, dict):
+        return {key: __normalize(item, directory, stdlib_root) for key, item in value.items()}
+    return value
+
+
+cases = __cases
+
+
+def __run_format(
+    formatter: list[str],
+    case: Case,
+    directory: Path,
+) -> dict[str, Json]:
+    """Run one format case through the standalone formatter, without compiler inputs."""
+    sources: list[str] = []
+    for path, contents in case.preexisting:
+        destination = directory / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(contents, encoding="utf-8")
+    for source in case.sources:
+        destination = directory / case.source_prefix / source
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(__ROOT / source, destination)
+        if case.newlines:
+            text = destination.read_text(encoding="utf-8")
+            destination.write_bytes(text.replace("\n", case.newlines).encode())
+        sources.append(str(destination))
+
+    source_inputs = {
+        source: (directory / case.source_prefix / source).read_bytes().decode("utf-8")
+        for source in case.sources
+    }
+    command = [*formatter, *case.arguments, *sources]
+    environment = os.environ.copy()
+    for name in ("YIAN_FMT", "YIANC", "YIAN_ROOT", "YIAN_LOG_FILE"):
+        environment.pop(name, None)
+    process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
+                             text=True, check=False)
+    result: dict[str, Json] = {
+        "status": process.returncode,
+        "stdout": process.stdout,
+        "stderr": process.stderr,
+        "source_inputs": cast(Json, source_inputs),
+        "sources": {
+            source: (directory / case.source_prefix / source).read_bytes().decode("utf-8")
+            for source in case.sources
+        },
+    }
+    return {
+        "command": [str(value) for value in command],
+        "observation": __normalize(result, directory, __ROOT / "lib/src"),
+        "raw_stdout": process.stdout,
+        "raw_stderr": process.stderr,
+    }
+
+
+def __write_unit(path: Path, source_root: Path, kind: str, entry: Path | None) -> dict[str, Json]:
+    """Write a minimal single-package descriptor and return its record."""
+    record: dict[str, Json] = {
+        "name": "probe",
+        "kind": kind,
+        "sourceRoot": str(source_root),
+        "dependencies": [],
+        "libraries": [],
+    }
+    if entry is not None:
+        record["entry"] = str(entry)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+def __run_fixture(
     native: list[str],
     case: Case,
     directory: Path,
@@ -513,62 +556,39 @@ def __run_package_build(
     default_library: Path,
     anx: list[str] | None,
 ) -> dict[str, Json]:
-    if not case.fixture:
-        raise RuntimeError(f"package build case {case.name} has no fixture")
+    """Drive one project fixture through anx with the staged native compiler."""
     if anx is None:
-        raise RuntimeError(f"native anx is required for package build case {case.name}")
-
+        raise RuntimeError(f"native anx is required for fixture case {case.name}")
     project = directory / "project"
     shutil.copytree(
         __ROOT / case.fixture,
         project,
         ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
     )
+    optimization = next((flag for flag in case.arguments if flag.startswith("-O")), "")
     command = [*anx, "build", str(project)]
+    if optimization:
+        command.append(optimization)
     if raw:
         command.append("--raw-pointers")
-
     environment = os.environ.copy()
     for name in ("YIAN_LOG_FILE", "YIANC"):
         environment.pop(name, None)
     environment["YIAN_ROOT"] = str(default_library.parent.parent.resolve())
     environment["YIANC"] = native[0]
     environment["PATH"] = str(Path(native[0]).resolve().parent) + os.pathsep + environment.get("PATH", "")
-    process = subprocess.run(
-        command,
-        cwd=directory,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    mapping_path = project / "build" / "pkg.json"
-    package_map: Json = None
-    if mapping_path.is_file():
-        try:
-            package_map = cast(Json, json.loads(mapping_path.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError):
-            package_map = None
-
+    process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
+                             text=True, check=False)
     run_result: Json = None
     executable = project / "build" / "app"
     if process.returncode == 0 and executable.is_file():
-        run = subprocess.run(
-            [str(executable)],
-            cwd=directory,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        run = subprocess.run([str(executable)], cwd=directory, env=environment,
+                             capture_output=True, text=True, check=False)
         run_result = {"status": run.returncode, "stdout": run.stdout, "stderr": run.stderr}
-
     observation: dict[str, Json] = {
         "status": process.returncode,
         "stdout": process.stdout,
         "stderr": process.stderr,
-        "package_map": package_map,
         "run": run_result,
     }
     return {
@@ -580,6 +600,178 @@ def __run_package_build(
     }
 
 
+def __run(
+    native: list[str],
+    case: Case,
+    directory: Path,
+    raw: bool,
+    default_library: Path,
+    anx: list[str] | None,
+) -> dict[str, Json]:
+    if case.fixture:
+        return __run_fixture(native, case, directory, raw, default_library, anx)
+    if case.group == "format":
+        return __run_format(native, case, directory)
+
+    sources: list[str] = []
+    for path, contents in case.preexisting:
+        destination = directory / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(contents, encoding="utf-8")
+    for source in case.sources:
+        destination = directory / case.source_prefix / source
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(__ROOT / source, destination)
+        if case.newlines:
+            text = destination.read_text(encoding="utf-8")
+            destination.write_bytes(text.replace("\n", case.newlines).encode())
+        sources.append(str(destination))
+
+    source_inputs = {
+        source: (directory / case.source_prefix / source).read_bytes().decode("utf-8")
+        for source in case.sources
+    }
+    unit: dict[str, Json] | None = None
+    arguments = list(case.arguments)
+    if case.root_option:
+        arguments.extend(("--compiler-root", str(default_library.parent.parent)))
+    if case.package:
+        entry_root = directory / "entry"
+        entry_root.mkdir(parents=True, exist_ok=True)
+        entry = entry_root / "main.an"
+        entry.write_text("fn main() {}\n", encoding="utf-8")
+        unit = __write_unit(directory / "unit.json", entry_root, "bin", entry)
+        arguments.extend(("--unit", str(directory / "unit.json")))
+    elif case.package_sources:
+        unit = __write_unit(directory / "unit.json", directory, "bin", Path(sources[0]))
+        arguments.extend(("--unit", str(directory / "unit.json")))
+    if raw:
+        arguments.append("--raw-pointers")
+
+    command = [*native, *arguments, *(["--"] if case.separator else []), *sources]
+    if case.interleave:
+        command = [*native, sources[0], *arguments, *sources[1:]]
+    environment = os.environ.copy()
+    for name in ("YIAN_ROOT", "YIAN_LOG_FILE", "YIANC"):
+        environment.pop(name, None)
+    environment["YIAN_ROOT"] = str(default_library.parent.parent.resolve())
+    environment["YIANC"] = native[0]
+    environment.update(dict(case.environment))
+    process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
+                             text=True, check=False)
+
+    stdout: Json = process.stdout
+    if case.json_output:
+        try:
+            stdout = cast(Json, json.loads(process.stdout))
+        except json.JSONDecodeError:
+            pass
+    artifacts: list[Json] = [
+        name
+        for name in sorted({
+            path.relative_to(directory).as_posix()
+            for pattern in case.artifact_patterns
+            for path in directory.glob(pattern)
+            if path.is_file()
+        })
+    ]
+    result: dict[str, Json] = {
+        "status": process.returncode,
+        "stdout": stdout,
+        "stderr": process.stderr,
+        "artifacts": artifacts,
+    }
+    if unit is not None:
+        result["unit"] = cast(Json, unit)
+    if case.preexisting:
+        result["preserved"] = {
+            path: (directory / path).read_text(encoding="utf-8") == contents
+            for path, contents in case.preexisting
+        }
+    expected_error = __expected_error_text(case)
+    if expected_error:
+        if case.json_output:
+            diagnostics = cast(list[dict[str, Json]], stdout.get("diagnostics", [])) if isinstance(stdout, dict) else []
+            errors = [item for item in diagnostics if item.get("severity") == "error"]
+            rendered_errors = "\n".join(
+                " ".join(str(item.get(key, "")) for key in ("code", "message")) for item in errors
+            )
+            result["expected_error"] = (
+                process.returncode == 1
+                and bool(errors)
+                and expected_error in rendered_errors
+            )
+            if case.expected_error_count is not None:
+                result["expected_error"] = result["expected_error"] is True and len(errors) == case.expected_error_count
+            if case.expected_error_code:
+                result["expected_error_code"] = process.returncode == 1 and any(
+                    item.get("code") == case.expected_error_code for item in errors
+                )
+        else:
+            result["expected_error"] = process.returncode != 0 and expected_error in process.stderr
+    if case.group == "format":
+        result["source_inputs"] = cast(Json, source_inputs)
+        result["sources"] = {
+            source: (directory / case.source_prefix / source).read_bytes().decode("utf-8")
+            for source in case.sources
+        }
+    if case.observability == "profile":
+        profile_dir = directory / "build" / "profile"
+        try:
+            report = json.loads((profile_dir / "profile.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            report = {}
+        timings = report.get("timings") if isinstance(report, dict) else None
+        durations = [
+            timing["duration_ns"] for timing in timings
+            if isinstance(timing, dict) and isinstance(timing.get("duration_ns"), int)
+        ] if isinstance(timings, list) else []
+        result["profile_measured"] = (
+            (profile_dir / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
+        )
+    elif case.observability in ("log", "off"):
+        log = directory / "requested.log"
+        result["log_created"] = log.is_file()
+        contents = log.read_text(encoding="utf-8") if log.is_file() else ""
+        result["log_enabled"] = bool(contents)
+        result["stderr_logging"] = bool(process.stderr)
+    elif case.observability == "dump":
+        required = ("tokens.txt", "ast.txt", "hir.txt", "cfg.txt")
+        result["dumps"] = {
+            name: (directory / "build" / name).is_file()
+            and (directory / "build" / name).stat().st_size > 0
+            for name in required
+        }
+        result["llvm_dump"] = (directory / "build/ir.ll").is_file()
+
+    if case.run and process.returncode == 0:
+        executable = directory / case.executable
+        if executable.is_file():
+            run = subprocess.run([str(executable)], cwd=directory, env=environment,
+                                 capture_output=True, text=True, check=False)
+            result["run"] = {"status": run.returncode, "stdout": run.stdout, "stderr": run.stderr}
+        else:
+            result["run"] = "missing executable"
+    return {
+        "command": [str(value) for value in command],
+        "observation": __normalize(result, directory, default_library),
+        "raw_stdout": process.stdout,
+        "raw_stderr": process.stderr,
+    }
+
+
+def run_case(
+    native: list[str],
+    case: Case,
+    directory: Path,
+    raw: bool,
+    default_library: Path,
+    anx: list[str] | None,
+) -> dict[str, Json]:
+    """Run one native compiler or package case in an isolated work directory."""
+    return __run(native, case, directory, raw, default_library, anx)
+
+
 __ANALYSIS_ERRORS = frozenset({
     "nonfinite-cast", "bool-float-cast", "bool-integer-constant-error",
     "bool-integer-casts", "division-by-zero", "negative-shift", "multiple-errors",
@@ -589,7 +781,7 @@ __ANALYSIS_ERRORS = frozenset({
 __CLI_ERRORS = frozenset({
     "strict-entry-first", "missing-package-entry", "log-invalid-spec", "log-empty-path",
     "no-input", "invalid-option", "invalid-optimization",
-    "invalid-package-map", "invalid-library", "empty-library", "unicode-library",
+    "invalid-unit", "invalid-library", "empty-library", "unicode-library",
     "nonalnum-library", "no-main-exe", "no-main-ll", "no-main-bc",
 })
 __NATIVE_ERRORS = frozenset({
@@ -638,27 +830,6 @@ def __output_expectation(source: str) -> tuple[int, str] | None:
         header, _, text = text.partition("\n")
         return (int(header.removeprefix("Exit code ")), text)
     return (0, text)
-
-
-def __package_map_valid(value: Json) -> bool:
-    if not isinstance(value, dict) or "format" in value:
-        return False
-    packages = value.get("packages")
-    if not isinstance(packages, dict) or not isinstance(value.get("root"), str):
-        return False
-    if value["root"] not in packages:
-        return False
-    for entry in packages.values():
-        if not isinstance(entry, dict):
-            return False
-        if not all(key in entry for key in ("sourceRoot", "kind", "dependencies", "ffi")):
-            return False
-        source_root = entry["sourceRoot"]
-        if not isinstance(source_root, str) or not (source_root.startswith("<") or Path(source_root).is_absolute()):
-            return False
-        if not isinstance(entry["dependencies"], list) or not isinstance(entry["ffi"], bool):
-            return False
-    return True
 
 
 def __format_expected(case: Case, source: str) -> str | None:
@@ -719,35 +890,6 @@ def oracle_passes(case: Case, record: dict[str, Json]) -> bool:
                 if status != 0 or observation.get("stdout") != formatted:
                     return False
         return True
-
-    if case.package_build:
-        package_map = observation.get("package_map")
-        run = observation.get("run")
-        if not (
-            status == 0
-            and __package_map_valid(package_map)
-            and isinstance(run, dict)
-            and run.get("status") == 0
-            and run.get("stdout") == ""
-            and run.get("stderr") == ""
-        ):
-            return False
-        if not isinstance(package_map, dict):
-            return False
-        packages = package_map.get("packages")
-        root_package = packages.get("ffi_llvm_test") if isinstance(packages, dict) else None
-        llvm_package = packages.get("llvm") if isinstance(packages, dict) else None
-        if not isinstance(root_package, dict) or "llvm" not in root_package.get("dependencies", []):
-            return False
-        if not isinstance(llvm_package, dict):
-            return False
-        native_llvm = llvm_package.get("nativeLLVM")
-        return (
-            isinstance(native_llvm, dict)
-            and native_llvm.get("major") == 22
-            and "core" in native_llvm.get("components", [])
-            and len(native_llvm.get("sources", [])) == 1
-        )
 
     if case.group == "analyze":
         stderr = observation.get("stderr")
@@ -830,7 +972,7 @@ def oracle_passes(case: Case, record: dict[str, Json]) -> bool:
         return True
     if status != 0:
         return False
-    if case.run or case.package_build:
+    if case.run:
         run = observation.get("run")
         if not isinstance(run, dict):
             return False
@@ -848,7 +990,7 @@ def oracle_passes(case: Case, record: dict[str, Json]) -> bool:
         elif run.get("status") != 0 or run.get("stdout") != "" or run.get("stderr") != "":
             return False
     if case.package:
-        return __package_map_valid(observation.get("package_map"))
+        return status == 0 and isinstance(observation.get("unit"), dict)
     if case.group == "native":
         expected_artifact = {
             "output-exe": "result",
@@ -944,7 +1086,7 @@ def main() -> int:
     if not selected:
         parser.error("no matching cases; an empty native oracle selection is not a verification")
     anx_command: list[str] | None = None
-    if any(case.package_build for case in selected):
+    if any(case.fixture for case in selected):
         if not args.anx:
             parser.error("--anx PATH is required when the selection contains a package build case")
         try:

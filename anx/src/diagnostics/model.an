@@ -6,7 +6,6 @@ pub const AX_DEPENDENCY_NAME_MISMATCH: str = "AX005";
 pub const AX_DEPENDENCY_CYCLE: str = "AX006";
 pub const AX_DUPLICATE_PACKAGE: str = "AX007";
 pub const AX_ENTRY_MISMATCH: str = "AX008";
-pub const AX_RESERVED_PACKAGE_NAME: str = "AX011";
 pub const AX_NESTED_SOURCE_ROOTS: str = "AX013";
 pub const AX_BIN_AS_DEPENDENCY: str = "AX015";
 

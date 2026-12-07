@@ -250,7 +250,7 @@ def run_fingerprint(yianc: Path, timeout: float) -> dict[str, str]:
         "abc": hashlib.sha256(b"abc").hexdigest(),
     }
     program = (
-        "from lsp.analysis.fingerprint import sha256;\n"
+        "from std.core.sha256 import sha256;\n"
         "from std.core.drop import Drop;\n"
         "fn main() {\n"
         '    let empty_bytes = String.from("");\n'
@@ -269,48 +269,13 @@ def run_fingerprint(yianc: Path, timeout: float) -> dict[str, str]:
         temp_root = Path(directory)
         executable = temp_root / "fingerprint"
         probe_source = temp_root / "main.an"
-        package_map = temp_root / "pkg.json"
-        package_map.write_text(json.dumps({
-            "root": "__probe",
-            "packages": {
-                "__probe": {
-                    "sourceRoot": str(temp_root),
-                    "kind": "bin",
-                    "entry": str(probe_source),
-                    "dependencies": ["lsp", "std"],
-                    "ffi": False,
-                },
-                "lsp": {
-                    "sourceRoot": str(ROOT / "lsp" / "src"),
-                    "kind": "lib",
-                    "dependencies": ["std"],
-                    "ffi": False,
-                },
-                "std": {
-                    "sourceRoot": str(ROOT / "lib" / "src"),
-                    "kind": "lib",
-                    "dependencies": [],
-                    "ffi": True,
-                    "allowRestricted": True,
-                },
-            },
-        }, separators=(",", ":")), encoding="utf-8")
         probe_source.write_text(program, encoding="utf-8", newline="")
-        # The native frontend needs the std package's primitive impls and
-        # prelude modules together; this keeps the probe to that 49-file
-        # dependency plus the one LSP module under test and this tiny caller.
-        sources = [
-            *sorted((ROOT / "lib" / "src").rglob("*.an")),
-            ROOT / "lsp" / "src" / "analysis" / "fingerprint.an",
-            probe_source,
-        ]
         compiled = subprocess.run(
             [
                 str(yianc),
                 "--compiler-root", str(ROOT),
-                "--packages", str(package_map),
                 "-o", str(executable),
-                    *(str(source) for source in sources),
+                str(probe_source),
             ],
             cwd=ROOT,
             text=True,

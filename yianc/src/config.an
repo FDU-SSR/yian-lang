@@ -42,12 +42,12 @@ impl Drop for CliError {
 
 pub enum OutputKind {
     Exe, Ll, Bc,
-    Lib,
+    Lib, Obj,
 }
 
 impl OutputKind {
     pub fn extension() -> str {
-        match self { Exe => "", Ll => "ll", Bc => "bc", Lib => "ylib", }
+        match self { Exe => "", Ll => "ll", Bc => "bc", Lib => "ylib", Obj => "o", }
     }
 
     fn default_path() -> PathBuf {
@@ -92,12 +92,12 @@ impl OptConfig {
 }
 
 pub struct InputConfig {
-    // The input files or directories to compile
+    // The YIAN sources of the standalone or single-package action
     pub paths: Vec<PathBuf>,
-    // The JSON package map with a required root package
-    pub packages: Option<PathBuf>,
-    // The JSON descriptor for one package with explicit library dependencies
+    // The JSON descriptor for one package with explicit dependency artifacts
     pub unit: Option<PathBuf>,
+    // The JSON descriptor for linking one program object with artifacts
+    pub link: Option<PathBuf>,
 }
 
 impl InputConfig {
@@ -108,22 +108,31 @@ impl InputConfig {
             paths.drop();
         };
 
-        if paths.is_empty() {
-            return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH"));
-        }
-
-        let packages = *arg_matches.get_path("packages").unwrap();
         let unit = *arg_matches.get_path("unit").unwrap();
-        if packages.is_some() && unit.is_some() {
-            return Result<Self, CliError>.Err(CliError.command_line("--unit cannot be combined with --packages"));
+        let link = *arg_matches.get_path("link").unwrap();
+        if unit.is_some() && link.is_some() {
+            return Result<Self, CliError>.Err(CliError.command_line("--unit cannot be combined with --link"));
         }
-        if packages.is_none() && unit.is_none() && paths.len() != 1 {
-            let message = "standalone compilation requires one .an file; use anx, --packages, or --unit for multiple files";
-            return Result<Self, CliError>.Err(CliError.command_line(message));
+        if link.is_some() {
+            if !paths.is_empty() {
+                return Result<Self, CliError>.Err(CliError.command_line("--link does not accept YIAN source inputs"));
+            }
+        } elif unit.is_some() {
+            if paths.is_empty() {
+                return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH"));
+            }
+        } else {
+            if paths.is_empty() {
+                return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH"));
+            }
+            if paths.len() != 1 {
+                let message = "standalone compilation requires one .an file; use anx or --unit for multiple files";
+                return Result<Self, CliError>.Err(CliError.command_line(message));
+            }
         }
 
         commit;
-        Result<Self, CliError>.Ok(Self(paths, packages, unit))
+        Result<Self, CliError>.Ok(Self(paths, unit, link))
     }
 }
 
@@ -131,8 +140,8 @@ impl Drop for InputConfig {
     fn drop() {
         for path in self.paths { path.drop(); }
         self.paths.drop();
-        if let Some(path) = &self.packages { path.drop(); }
         if let Some(path) = &self.unit { path.drop(); }
+        if let Some(path) = &self.link { path.drop(); }
     }
 }
 
@@ -152,13 +161,14 @@ impl OutputConfig {
         Self(OutputKind.Exe, OutputKind.Exe.default_path(), Vec<String>.new(), Vec<PathBuf>.new())
     }
 
-    static fn from_matches(arg_matches: ArgMatches&, check: bool, unit: bool) -> Result<Self, CliError> {
+    static fn from_matches(arg_matches: ArgMatches&, check: bool, unit: bool, link: bool) -> Result<Self, CliError> {
         let kind = match *arg_matches.get_string("target").unwrap().unwrap() {
             "exe" => OutputKind.Exe,
             "ll" => OutputKind.Ll,
             "bc" => OutputKind.Bc,
             "lib" => OutputKind.Lib,
-            _ => return Result<Self, CliError>.Err(CliError.command_line("invalid --target value, expected exe, ll, bc, or lib")),
+            "obj" => OutputKind.Obj,
+            _ => return Result<Self, CliError>.Err(CliError.command_line("invalid --target value, expected exe, ll, bc, lib, or obj")),
         };
         let explicit = match arg_matches.was_provided("target") {
             Ok(value) => value,
@@ -166,16 +176,43 @@ impl OutputConfig {
                 return Result<Self, CliError>.Err(CliError.command_line("cannot inspect the --target option"));
             },
         };
-        if check && explicit && kind == OutputKind.Lib {
-            return Result<Self, CliError>.Err(CliError.command_line("--check cannot be combined with -t lib; describe the library with --unit"));
+        let output = *arg_matches.get_path("output").unwrap();
+
+        if link {
+            if explicit && kind != OutputKind.Exe {
+                return Result<Self, CliError>.Err(CliError.command_line("--link does not accept --target"));
+            }
+            if check {
+                return Result<Self, CliError>.Err(CliError.command_line("--link cannot be combined with --check"));
+            }
+            let path = match output {
+                Some(path) => path,
+                None => return Result<Self, CliError>.Err(CliError.command_line("--link requires -o PATH")),
+            };
+            return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
         }
+
         if kind == OutputKind.Lib && !unit {
             return Result<Self, CliError>.Err(CliError.command_line("-t lib requires --unit"));
         }
-        if unit && (kind == OutputKind.Ll || kind == OutputKind.Bc) {
-            return Result<Self, CliError>.Err(CliError.command_line("--unit supports the exe, lib, and check actions"));
+        if kind == OutputKind.Obj && !unit {
+            return Result<Self, CliError>.Err(CliError.command_line("-t obj requires --unit"));
+        }
+        if !check && unit && kind == OutputKind.Exe {
+            let message = "program compilation produces an object with -t obj and links with --link";
+            return Result<Self, CliError>.Err(CliError.command_line(message));
         }
         if check {
+            if kind == OutputKind.Obj {
+                return Result<Self, CliError>.Err(CliError.command_line("--check cannot be combined with -t obj"));
+            }
+            if kind == OutputKind.Lib {
+                let path = match output {
+                    Some(path) => path,
+                    None => return Result<Self, CliError>.Err(CliError.command_line("--check -t lib requires -o PATH")),
+                };
+                return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
+            }
             let path = kind.default_path();
             return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
         }
@@ -195,7 +232,7 @@ impl OutputConfig {
             }
         }
 
-        let path = match *arg_matches.get_path("output").unwrap() {
+        let path = match output {
             Some(path) => path,
             None => kind.default_path(),
         };
@@ -281,7 +318,7 @@ impl DebugConfig {
             if path.is_empty() {
                 return Result<Self, CliError>.Err(CliError.command_line("--dump DIR cannot be empty"));
             }
-        }
+        };
 
         commit;
         Result<Self, CliError>.Ok(Self(dump, profile_output, log_file, log_rules))
@@ -348,7 +385,7 @@ impl Config {
         rollback root.drop();
         let input = InputConfig.from_matches(arg_matches)?;
         rollback input.drop();
-        let output = OutputConfig.from_matches(arg_matches, check, input.unit.is_some())?;
+        let output = OutputConfig.from_matches(arg_matches, check, input.unit.is_some(), input.link.is_some())?;
         rollback output.drop();
         let debug = DebugConfig.from_matches(arg_matches)?;
         rollback debug.drop();
@@ -378,26 +415,26 @@ pub fn parse_args() -> Result<Config, CliError> {
 
     parser.add_argument("check")
     .long("check").action(Action.StoreTrue)
-    .help("analyze sources without generating an artifact");
+    .help("analyze sources; with -t lib, write an interface artifact");
 
     parser.add_argument("compiler-root")
     .long("compiler-root").metavar("PATH")
-    .help("checkout root used for standard-library trust");
-
-    parser.add_argument("packages")
-    .long("packages").metavar("PATH")
-    .help("JSON package map with a required root package");
+    .help("compiler resource root holding lib and runtime");
 
     parser.add_argument("unit")
     .long("unit").metavar("FILE")
-    .help("JSON descriptor for one package with library dependencies");
+    .help("JSON descriptor for one package with dependency artifacts");
+
+    parser.add_argument("link")
+    .long("link").metavar("FILE")
+    .help("JSON descriptor for linking one program object");
 
     parser.add_argument("raw-pointers")
     .long("raw-pointers").action(Action.StoreTrue)
     .help("analyze sources for raw-pointer mode");
 
     parser.add_argument("target")
-    .long("target").short('t').choices(["exe", "ll", "bc", "lib"].as_slice()).default_value("exe").metavar("TARGET")
+    .long("target").short('t').choices(["exe", "ll", "bc", "lib", "obj"].as_slice()).default_value("exe").metavar("TARGET")
     .help("output kind");
 
     parser.add_argument("output")
@@ -450,7 +487,7 @@ pub fn parse_args() -> Result<Config, CliError> {
 
     parser.add_argument("inputs")
     .nargs(Nargs.ZeroOrMore).metavar("INPUT")
-    .help("one .an file; with --packages, input files or directories");
+    .help("one .an file; with --unit, the package sources");
 
     match parser.parse_env() {
         Ok(outcome) => match outcome {

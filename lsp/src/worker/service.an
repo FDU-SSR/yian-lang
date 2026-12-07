@@ -1,7 +1,7 @@
+from anx.manifest.model import PackageKind;
 from anx.project.load import discover, load;
-from anx.project.model import LoadReport, Project;
-from anx.project.package_map import package_map_json;
-from anx.project.paths import standard_library_root;
+from anx.project.model import Project;
+from anx.project.paths import standard_library_package_root;
 from json.parse import parse;
 from json.value import Number, Object, Value;
 from json.write import JsonWriter;
@@ -26,12 +26,97 @@ from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.ids import UnitId;
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources;
-from yianc.package.model import PackageMap;
-from yianc.package.provenance import SourceTrust;
+from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
 from yianc.package.source_info import SourceInfo;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
 
 const NANOS_PER_MILLISECOND: u64 = 1000000;
+
+fn package_kind_name(kind: PackageKind) -> str {
+    match kind { Bin => "bin", Lib => "lib", Hybrid => "hybrid" }
+}
+
+// The worker owns the analysis graph; the compiler receives the same records.
+fn package_map_from_project(project: Project&) -> PackageMap {
+    let map = PackageMap.new();
+    map.root = String.from(project.root_package());
+    let index = 0u64;
+    while index < project.package_count() {
+        let package = project.package(index);
+        let dependencies = Vec<String>.new();
+        let dependency_index = 0u64;
+        while dependency_index < package.dependency_count() {
+            dependencies.push(String.from(package.dependency(dependency_index)));
+            dependency_index += 1u64;
+        }
+        let entry = match package.entry() {
+            Some(value) => Option<PathBuf>.Some(PathBuf.from(value)),
+            None => Option<PathBuf>.None,
+        };
+        map.packages.push(PackageSpec(String.from(package.name()),
+            PathBuf.from(package.source_root()), String.from(package_kind_name(package.kind())),
+            entry, dependencies, package.allows_ffi(), package.allows_restricted(),
+            Option<NativeLLVM>.None, Option<NativeC>.None));
+        index += 1u64;
+    }
+    map
+}
+
+fn append_flag(text: String&, enabled: bool) {
+    if enabled { text.push('1'); } else { text.push('0'); }
+}
+
+fn package_identity_text(project: Project&) -> String {
+    let text = String.new();
+    text.push_str(project.root_package());
+    text.push('\n');
+    let index = 0u64;
+    while index < project.package_count() {
+        let package = project.package(index);
+        text.push_str(package.name());
+        text.push('\t');
+        text.push_str(package.source_root());
+        text.push('\t');
+        text.push_str(package_kind_name(package.kind()));
+        match package.entry() {
+            Some(value) => { text.push('\t'); text.push_str(value); },
+            None => {},
+        }
+        text.push_str("\tdeps=");
+        let dependency_index = 0u64;
+        while dependency_index < package.dependency_count() {
+            if dependency_index > 0u64 { text.push(','); }
+            text.push_str(package.dependency(dependency_index));
+            dependency_index += 1u64;
+        }
+        text.push_str("\tffi=");
+        append_flag(&text, package.allows_ffi());
+        text.push_str("\trestricted=");
+        append_flag(&text, package.allows_restricted());
+        text.push('\n');
+        index += 1u64;
+    }
+    text
+}
+
+fn standard_library_package_root_from_source(std_root: str) -> PathBuf {
+    let source = Path.new(std_root);
+    let package = match source.parent() {
+        Some(value) => value,
+        None => source,
+    };
+    PathBuf.from(package.as_str())
+}
+
+fn resource_root_from_source(std_root: str) -> PathBuf {
+    let package = standard_library_package_root_from_source(std_root);
+    let root = match package.as_path().parent() {
+        Some(value) => PathBuf.from(value.as_str()),
+        None => PathBuf.from(package.as_str()),
+    };
+    package.drop();
+    root
+}
 
 struct StandaloneSnapshot {
     path: String,
@@ -619,8 +704,21 @@ fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
                 },
             }
         },
-        None => match standard_library_root() {
-            Ok(path) => Result<PathBuf, String>.Ok(path),
+        None => match standard_library_package_root() {
+            Ok(package) => {
+                defer package.drop();
+                let candidate = package.as_path().join("src");
+                defer candidate.drop();
+                match canonicalize(candidate.as_path()) {
+                    Ok(path) => Result<PathBuf, String>.Ok(path),
+                    Err(problem) => {
+                        let message = String.from("cannot locate standard library: ");
+                        message.push_str(problem.msg());
+                        problem.drop();
+                        Result<PathBuf, String>.Err(message)
+                    },
+                }
+            },
             Err(message) => Result<PathBuf, String>.Err(message),
         },
     }
@@ -1128,7 +1226,9 @@ impl WorkerState {
         fallback_manifests.push(String.from(manifest.as_str()));
         manifest.drop();
         self.routes.set_primary_manifests(fallback_manifests);
-        let report = load(project_root.as_str(), self.std_root.as_str());
+        let std_package_root = standard_library_package_root_from_source(self.std_root.as_str());
+        defer std_package_root.drop();
+        let report = load(project_root.as_str(), std_package_root.as_path());
         let diagnostics = Vec<Value>.new();
         for problem in report.diagnostics() {
             let path = match problem.path() {
@@ -1357,18 +1457,10 @@ impl WorkerState {
                     defer package_identity.drop();
                     let package_map = match &self.project {
                         Some(project) => {
-                            let encoded = package_map_json(project);
-                            defer encoded.drop();
-                            package_identity.push_str(encoded.as_str());
-                            let document = match parse(encoded.as_str()) {
-                                Ok(value) => value,
-                                Err(_) => return Result<Value, String>.Err(failure("could not encode the package map")),
-                            };
-                            defer document.drop();
-                            match PackageMap.from_document(&document) {
-                                Ok(value) => Option<PackageMap>.Some(value),
-                                Err(error) => { error.drop(); return Result<Value, String>.Err(failure("could not load the package map")); },
-                            }
+                            let identity = package_identity_text(project);
+                            defer identity.drop();
+                            package_identity.push_str(identity.as_str());
+                            Option<PackageMap>.Some(package_map_from_project(project))
                         },
                         None => Option<PackageMap>.None,
                     };
@@ -1422,17 +1514,7 @@ impl WorkerState {
                                     configuration_identity.as_str(), &primary_documents, query)
                             },
                             None => {
-                                let trust = match SourceTrust.new(self.std_root.as_str()) {
-                                    Ok(value) => value,
-                                    Err(error) => {
-                                        error.drop();
-                                        match package_map { Some(value) => value.drop(), None => {}, }
-                                        configuration_identity.drop();
-                                        return Result<Value, String>.Err(failure(
-                                            "could not classify standard-library sources"));
-                                    },
-                                };
-                                let source_info = SourceInfo.new(*package_map.unwrap(), trust);
+                                let source_info = SourceInfo.new(*package_map.unwrap());
                                 match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
                                     &primary_documents, &sources, &names, source_info, self.raw_pointers, self.std_root.as_str()) {
                                     Ok(value) => value,
@@ -1591,18 +1673,19 @@ impl WorkerState {
                 }
             } else {
                 match previous { Some(value) => value.drop(), None => {}, }
-                let trust = match SourceTrust.new(self.std_root.as_str()) {
+                let entry = PathBuf.from(input.as_str());
+                let resource_root = resource_root_from_source(self.std_root.as_str());
+                defer resource_root.drop();
+                let packages = match PackageMap.standalone(entry, resource_root.as_path()) {
                     Ok(value) => value,
                     Err(error) => {
+                        let message = String.from(error.message.as_str());
                         error.drop();
                         identity.drop();
-                        return Result<Value, String>.Err(failure(
-                            "could not classify standard-library sources"));
+                        return Result<Value, String>.Err(failure(message.as_str()));
                     },
                 };
-                let entry = PathBuf.from(input.as_str());
-                let packages = PackageMap.standalone(entry, PathBuf.from(self.std_root.as_str()));
-                let source_info = SourceInfo.new(packages, trust);
+                let source_info = SourceInfo.new(packages);
                 match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
                     &documents, &sources, &names, source_info, self.raw_pointers,
                     self.std_root.as_str()) {

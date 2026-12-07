@@ -11,7 +11,7 @@ from json.value import Number, Object, Value;
 from json.write import JsonWriter;
 
 const MAGIC: u8[8] = [b'Y', b'I', b'A', b'N', b'L', b'I', b'B', 0u8];
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const FORMAT_OFFSET: u64 = 8;
 const METADATA_LENGTH_OFFSET: u64 = 12;
 const METADATA_HASH_OFFSET: u64 = 20;

@@ -5,7 +5,7 @@
 
 各章保留其稳定编号，便于 anx、语言服务器和格式化器文档按章号交叉引用。
 
-- **原生 anx 包管理器**（20–25）：YIAN 项目模型、清单与诊断、依赖图与 `build/pkg.json` 契约、CLI，
+- **原生 anx 包管理器**（20–25）：YIAN 项目模型、清单与诊断、依赖图与单包/链接描述、CLI，
   以及项目测试驱动。
 - **语言服务器**（27）：`lsp/` 中的原生协议服务、调度与分发。
 - **格式化器**（28）：独立 `yian-fmt` 命令的源码排版规则、注释与空行的恢复、五条不变式与三个入口。
@@ -17,7 +17,7 @@
 | [20](20.anx_overview.md) | anx 概览 | `anx/src/`：模块地图、build 数据流、compiler 契约 |
 | [21](21.anx_manifest.md) | 清单解析与诊断 | `anx/src/manifest/`、`diagnostics/model.an` |
 | [22](22.anx_project.md) | 项目模型与文件归属 | `anx/src/project/model.an`、`project/load.an` |
-| [23](23.anx_graph.md) | 依赖图与包图 | `anx/src/project/`、native `yianc` 的日常 package-map consumer |
+| [23](23.anx_graph.md) | 依赖图与分包描述 | `anx/src/project/`、native `yianc` 的单包/链接描述 consumer |
 | [24](24.anx_cli.md) | CLI 与标准库定位 | `anx/src/main.an`、`project/paths.an` |
 | [25](25.anx_tests.md) | anx 项目测试与仓库 fixtures | `anx/src/driver/test.an`、`scripts/run_tests.py` |
 

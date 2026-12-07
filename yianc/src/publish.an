@@ -1,6 +1,7 @@
 from yianc.host import NativeTarget;
 from yianc.common.ids import UnitId;
 from yianc.codegen.session import GeneratedArtifact;
+from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from yianc.frontend.artifact import encode_module;
 from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
@@ -9,10 +10,15 @@ from yianc.identity.types import instance_key;
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.types.space import TypeSpace;
 from yianc.package.compat import Compatibility;
-from yianc.package.library import write_library;
+from yianc.package.library import LibraryImage, write_library;
+from yianc.package.link import LinkInput;
+
+from yianc.package.model import NativeC, NativeLLVM, PackageSpec;
 from yianc.package.provenance import normalize_path;
+from yianc.package.source_info import SourceInfo;
 from yianc.types.model import ProcedureLinkage;
-from yianc.codegen.native import NativeDriver, DriverError, prepare_native_inputs;
+from yianc.codegen.native import NativeDriver, DriverError, NativeObjectSet, prepare_native_inputs;
+from yianc.preprocess.unit import release_library, load_libraries, validate_closure;
 from yianc.publish.native import metadata as native_metadata;
 from yianc.session import Session;
 from yianc.telemetry.profile import ProfileKind;
@@ -33,16 +39,123 @@ pub fn publish(target: NativeTarget&, units: UnitTable&, artifact: GeneratedArti
     match artifact {
         Ir(text) => publish_file(text.as_slice(), false, session),
         Bitcode(bytes) => publish_file(bytes.as_slice(), false, session),
-        ExecutableObject(bytes) => publish_file(bytes.as_slice(), true, session),
+        ExecutableObject(bytes) => {
+            let link = session.config.output.kind != OutputKind.Obj;
+            publish_file(bytes.as_slice(), link, session)
+        },
         LibraryObject(bytes) => {
             session.trace.start_pass("library_publish", "main", "library packaging", ProfileKind.Stage);
-            let result = publish_library(target, units, bytes, procedures, types, session);
+            let result = publish_package(target, units, Option<Vec<u8>&>.Some(bytes),
+                Option<ProcedureTable&>.Some(procedures), Option<TypeSpace&>.Some(types), session, false);
             match &result {
                 Ok(_) => session.trace.finish("library_publish"),
                 Err(_) => session.trace.fail("library_publish"),
             }
             result
         },
+    }
+}
+
+// A check artifact keeps the module trees and definition index but no objects or native members.
+pub fn publish_check_library(target: NativeTarget&, units: UnitTable&, session: Session&) -> Result<(), Diagnostic> {
+    session.trace.start_pass("library_publish", "main", "interface packaging", ProfileKind.Stage);
+    let result = publish_package(target, units, Option<Vec<u8>&>.None,
+        Option<ProcedureTable&>.None, Option<TypeSpace&>.None, session, true);
+    match &result {
+        Ok(_) => session.trace.finish("library_publish"),
+        Err(_) => session.trace.fail("library_publish"),
+    }
+    result
+}
+
+fn native_c_of(package: PackageSpec&) -> Option<NativeC&> {
+    match &package.native_c {
+        Some(value) => Option<NativeC&>.Some(value),
+        None => Option<NativeC&>.None,
+    }
+}
+
+fn native_llvm_of(package: PackageSpec&) -> Option<NativeLLVM&> {
+    match &package.native_llvm {
+        Some(value) => Option<NativeLLVM&>.Some(value),
+        None => Option<NativeLLVM&>.None,
+    }
+}
+
+fn artifact_kind_name(interface: bool) -> str {
+    if interface { "interface" } else { "library" }
+}
+
+// Final linking validates the object and the selected artifacts without source inputs.
+pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace&) -> Result<(), Diagnostic> {
+    trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
+    let linked = false;
+    defer {
+        if linked { trace.finish("native_pipeline"); }
+        else { trace.fail("native_pipeline"); }
+    };
+    let descriptor = match &config.input.link {
+        Some(path) => path.as_str(),
+        None => @panic("link action has no descriptor"),
+    };
+    let link = LinkInput.load(descriptor)?;
+    defer link.drop();
+
+    let entries = load_libraries(target, config, link.libraries)?;
+    rollback {
+        for entry in entries { release_library(entry); }
+        entries.drop();
+    };
+    let roots = Vec<String>.new();
+    defer {
+        for name in roots { name.drop(); }
+        roots.drop();
+    };
+    let index = 0u64;
+    while index < entries.len() {
+        roots.push(String.from(entries[index].name.as_str()));
+        index += 1u64;
+    }
+    validate_closure(&roots, &entries, descriptor)?;
+
+    let images = Vec<LibraryImage&>.new();
+    defer images.drop();
+    let image_index = 0u64;
+    while image_index < entries.len() {
+        images.push(&entries[image_index].image);
+        image_index += 1u64;
+    }
+
+    let checkout = normalize_path(config.root.as_str())?;
+    defer checkout.drop();
+    let driver = match NativeDriver.new(checkout.as_path(), native_c_of_optional(&link.native_c),
+        native_llvm_of_optional(&link.native_llvm), images.as_slice()) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool)),
+    };
+    defer driver.drop();
+    match driver.link_observed(link.object.as_str(), config.output.path.as_str(),
+        config.opt.level.number(), config.output.link_libraries.as_slice(),
+        config.output.link_searches.as_slice(), Option<CompilerTrace&>.Some(trace)) {
+        Ok(artifact) => artifact.drop(),
+        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool)),
+    }
+    commit;
+    linked = true;
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn native_c_of_optional(value: Option<NativeC>&) -> Option<NativeC&> {
+    match value {
+        Some(inner) => Option<NativeC&>.Some(inner),
+        None => Option<NativeC&>.None,
+    }
+}
+
+fn native_llvm_of_optional(value: Option<NativeLLVM>&) -> Option<NativeLLVM&> {
+    match value {
+        Some(inner) => Option<NativeLLVM&>.Some(inner),
+        None => Option<NativeLLVM&>.None,
     }
 }
 
@@ -127,7 +240,10 @@ fn link_executable(object: Path, output: Path, session: Session&) -> Result<(), 
         },
     };
     defer root.drop();
-    let driver = match NativeDriver.new(root.as_str(), session.source_info) {
+    let package = session.source_info.root_package();
+    let images = Vec<LibraryImage&>.new();
+    defer images.drop();
+    let driver = match NativeDriver.new(root.as_path(), native_c_of(package), native_llvm_of(package), images.as_slice()) {
         Ok(value) => value,
         Err(problem) => {
             trace.fail("native.prepare");
@@ -179,23 +295,15 @@ fn module_name(relative: str) -> Result<str, Diagnostic> {
     }
 }
 
-fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
-    procedures: ProcedureTable&, types: TypeSpace&, session: Session&) -> Result<(), Diagnostic> {
-    let config = session.config;
-    let info = session.source_info;
-    let root = info.root_name();
-    let package = info.root_package();
-    let source_root = package.source_root.as_str();
-    let package_root = match Path.new(source_root).parent() {
-        Some(value) => value,
-        None => return Result<(), Diagnostic>.Err(failure("package source root has no parent")),
-    };
-
+fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> Result<Vec<PendingModule>, Diagnostic> {
     let modules = Vec<PendingModule>.new();
-    defer {
+    rollback {
         for module in modules { module.drop(); }
         modules.drop();
     };
+    let root = info.root_name();
+    let root_package = info.root_package();
+    let source_root = root_package.source_root.as_str();
     let index: u64 = 0;
     while index < units.len() {
         let unit = UnitId(index);
@@ -215,6 +323,43 @@ fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
     modules.sort_unstable_by(|| (left: PendingModule&, right: PendingModule&) -> bool {
         left.path.as_str() < right.path.as_str()
     });
+    commit;
+    Result<Vec<PendingModule>, Diagnostic>.Ok(modules)
+}
+
+fn release_strings(values: Vec<String>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+fn cleanup_native(directory: Path, files: Vec<String>&) {
+    for file in *files {
+        match remove_file(Path.new(file.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
+    }
+    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
+}
+
+fn driver_failure(problem: DriverError, code: DiagnosticCode) -> Diagnostic {
+    defer problem.drop();
+    Diagnostic(code, DiagnosticLocation.Global, problem.message())
+}
+
+fn publish_package(target: NativeTarget&, units: UnitTable&, object: Option<Vec<u8>&>,
+    procedures: Option<ProcedureTable&>, types: Option<TypeSpace&>, session: Session&,
+    interface: bool) -> Result<(), Diagnostic> {
+    let config = session.config;
+    let info = session.source_info;
+    let root_package = info.root_package();
+    let source_root = root_package.source_root.as_str();
+    let package_root = match Path.new(source_root).parent() {
+        Some(value) => value,
+        None => return Result<(), Diagnostic>.Err(failure("package source root has no parent")),
+    };
+    let modules = collect_modules(info, package_root, units)?;
+    defer {
+        for module in modules { module.drop(); }
+        modules.drop();
+    };
 
     let package_key = String.from(info.root_package_key());
     defer package_key.drop();
@@ -235,20 +380,30 @@ fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
     let native_files = Vec<String>.new();
     defer release_strings(&native_files);
     defer cleanup_native(directory.as_path(), &native_files);
-    let native_driver = match NativeDriver.new(config.root.as_str(), info) {
-        Ok(value) => value,
-        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
+
+    let empty_images = Vec<LibraryImage&>.new();
+    defer empty_images.drop();
+    let driver = match &object {
+        Some(_) => match NativeDriver.new(Path.new(config.root.as_str()), native_c_of(root_package),
+            native_llvm_of(root_package), empty_images.as_slice()) {
+            Ok(value) => Option<NativeDriver>.Some(value),
+            Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
+        },
+        None => Option<NativeDriver>.None,
     };
-    defer native_driver.drop();
-    let native_set = match prepare_native_inputs(&native_driver, directory.as_path(), &native_files) {
-        Ok(value) => value,
-        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
+    defer { match &driver { Some(value) => value.drop(), None => {}, } };
+    let native_set = match &driver {
+        Some(value) => match prepare_native_inputs(value, directory.as_path(), &native_files) {
+            Ok(value) => value,
+            Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
+        },
+        None => NativeObjectSet(Vec<String>.new(), Vec<String>.new()),
     };
     defer native_set.drop();
 
     let definitions = Vec<DefinitionEntry>.new();
     defer release_definitions(&definitions);
-    index = 0;
+    let index: u64 = 0;
     while index < modules.len() {
         describe_into(&definitions, package_key.as_str(), modules[index].path.as_str(),
             &units[modules[index].unit].tree);
@@ -276,14 +431,20 @@ fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
         sections.drop();
     };
     defer metadata.drop();
-    metadata.insert("package", Value.string(root));
+    metadata.insert("package", Value.string(root_package.name.as_str()));
     metadata.insert("packageKey", Value.string(package_key.as_str()));
+    metadata.insert("kind", Value.string(artifact_kind_name(interface)));
+    let entry_value = match &root_package.entry {
+        Some(path) => Value.string(relative_from(package_root.as_str(), path.as_str())?),
+        None => Value.Null,
+    };
+    metadata.insert("entry", entry_value);
     let permissions = Object.new();
-    permissions.insert("ffi", Value.Boolean(package.allows_ffi));
-    permissions.insert("allowRestricted", Value.Boolean(package.allows_restricted));
+    permissions.insert("ffi", Value.Boolean(root_package.allows_ffi));
+    permissions.insert("allowRestricted", Value.Boolean(root_package.allows_restricted));
     metadata.insert("permissions", Value.Object(permissions));
     let dependency_values = Vec<Value>.new();
-    for dependency in package.dependencies {
+    for dependency in root_package.dependencies {
         let key = match info.library_package_key(dependency.as_str()) {
             Some(value) => value,
             None => return Result<(), Diagnostic>.Err(failure("declared dependency has no library")),
@@ -301,63 +462,75 @@ fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
     metadata.insert("dependencies", Value.Array(dependency_values));
     metadata.insert("compat", compatibility.to_value());
     metadata.insert("definitions", Value.Array(definition_values));
-    let objects = Vec<Value>.new();
-    metadata.insert("objects", Value.Array(objects));
 
     let module_values = Vec<Value>.new();
     let section_values = Vec<Value>.new();
-    index = 0;
-    while index < modules.len() {
-        let module = &modules[index];
+    let entry_index: u64 = 0;
+    while entry_index < modules.len() {
+        let module = &modules[entry_index];
         let entry = Object.new();
         entry.insert("path", Value.string(module.path.as_str()));
         entry.insert("source", Value.string(module.source.as_str()));
-        entry.insert("section", Value.Number(Number.Unsigned(index)));
+        entry.insert("section", Value.Number(Number.Unsigned(entry_index)));
         module_values.push(Value.Object(entry));
         let descriptor = Object.new();
         descriptor.insert("kind", Value.string("module-tree"));
         section_values.push(Value.Object(descriptor));
-        sections.push(modules[index].bytes.take());
-        index += 1;
+        sections.push(modules[entry_index].bytes.take());
+        entry_index += 1;
     }
+    metadata.insert("modules", Value.Array(module_values));
+
     let instance_values = Vec<Value>.new();
-    let procedure_index: u64 = 0;
-    while procedure_index < procedures.len() {
-        let type_id = procedures[procedure_index].type_id;
-        let key = instance_key(types, units, info, session.names, type_id);
-        let symbol = match types.procedure_symbol(type_id) {
-            Some(value) => value,
-            None => @panic("compiled procedure has no symbol"),
-        };
-        let entry = Object.new();
-        entry.insert("key", Value.string(key.as_str()));
-        entry.insert("symbol", Value.string(symbol.name.as_str()));
-        entry.insert("signature", Value.string(symbol.signature_key.as_str()));
-        entry.insert("linkage", Value.string(match symbol.linkage {
-            Owned => "owned", Merged => "merged", Imported => "imported",
-        }));
-        entry.insert("object", Value.Number(Number.Unsigned(PRIMARY_OBJECT)));
-        instance_values.push(Value.Object(entry));
-        key.drop();
-        procedure_index += 1;
+    match &procedures {
+        Some(table) => {
+            let space = match &types {
+                Some(value) => value,
+                None => @panic("library procedures require a type space"),
+            };
+            let procedure_index: u64 = 0;
+            while procedure_index < table.len() {
+                let type_id = table[procedure_index].type_id;
+                let key = instance_key(space, units, info, session.names, type_id);
+                let symbol = match space.procedure_symbol(type_id) {
+                    Some(value) => value,
+                    None => @panic("compiled procedure has no symbol"),
+                };
+                let entry = Object.new();
+                entry.insert("key", Value.string(key.as_str()));
+                entry.insert("symbol", Value.string(symbol.name.as_str()));
+                entry.insert("signature", Value.string(symbol.signature_key.as_str()));
+                entry.insert("linkage", Value.string(match symbol.linkage {
+                    Owned => "owned", Merged => "merged", Imported => "imported",
+                }));
+                entry.insert("object", Value.Number(Number.Unsigned(PRIMARY_OBJECT)));
+                instance_values.push(Value.Object(entry));
+                key.drop();
+                procedure_index += 1;
+            }
+        },
+        None => {},
     }
     metadata.insert("instances", Value.Array(instance_values));
-    metadata.insert("modules", Value.Array(module_values));
-    let object_section = sections.len();
-    let object_descriptor = Object.new();
-    object_descriptor.insert("kind", Value.string("yian-object"));
-    section_values.push(Value.Object(object_descriptor));
-    sections.push(object.take());
-    let object_record = Object.new();
-    object_record.insert("section", Value.Number(Number.Unsigned(object_section)));
+
     let object_values = Vec<Value>.new();
-    object_values.push(Value.Object(object_record));
+    match &object {
+        Some(bytes) => {
+            let object_section = sections.len();
+            let descriptor = Object.new();
+            descriptor.insert("kind", Value.string("yian-object"));
+            section_values.push(Value.Object(descriptor));
+            sections.push(bytes.take());
+            let record = Object.new();
+            record.insert("section", Value.Number(Number.Unsigned(object_section)));
+            object_values.push(Value.Object(record));
+        },
+        None => {},
+    }
     metadata.insert("objects", Value.Array(object_values));
 
-    let native = match native_metadata(package, &native_set, &sections, &section_values) {
-        Ok(value) => value,
-        Err(problem) => return Result<(), Diagnostic>.Err(problem),
-    };
+    let llvm = if interface { Option<NativeLLVM&>.None } else { native_llvm_of(root_package) };
+    let native = native_metadata(llvm, &native_set, &sections, &section_values)?;
     metadata.insert("native", Value.Object(native));
     metadata.insert("sections", Value.Array(section_values));
 
@@ -366,21 +539,4 @@ fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
         Err(problem) => return Result<(), Diagnostic>.Err(problem),
     }
     Result<(), Diagnostic>.Ok(())
-}
-
-fn release_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
-fn cleanup_native(directory: Path, files: Vec<String>&) {
-    for file in *files {
-        match remove_file(Path.new(file.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
-    }
-    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
-}
-
-fn driver_failure(problem: DriverError, code: DiagnosticCode) -> Diagnostic {
-    defer problem.drop();
-    Diagnostic(code, DiagnosticLocation.Global, problem.message())
 }

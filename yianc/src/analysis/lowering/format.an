@@ -18,6 +18,7 @@ from yianc.analysis.ty.aggregate import payload_fields;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from std.core.ops import Index;
+from std.core.path import Path;
 from yianc.types.space import NEVER_TYPE_ID, STR_TYPE_ID, VOID_TYPE_ID, BOOL_TYPE_ID, I64_TYPE_ID, U64_TYPE_ID;
 from yianc.common.integer_value import IntegerValue, IntegerWidth;
 
@@ -62,28 +63,31 @@ struct FormatLibrary {
 }
 
 fn standard_unit(checker: ExprChecker&, relative: str) -> Result<UnitId, AnalysisError> {
-    let expected = String.from(checker.ctx.stdlib_root);
-    defer expected.drop();
-    expected.push_str("/");
-    expected.push_str(relative);
-    let index = 0u64;
-
-    while index < checker.ctx.units.len() {
-        let id = UnitId(index);
-        let unit = checker.ctx.units.get(id).unwrap();
-
-        if checker.ctx.permissions.get(unit.id.id).unwrap().is_stdlib && checker.ctx.units.file(unit.id).path().as_str() == expected.as_str() {
-            return Result<UnitId, AnalysisError>.Ok(id);
-        }
-
-        index += 1;
+    let package = match checker.ctx.source_info.package("std") {
+        Some(value) => value,
+        None => {
+            return Result<UnitId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Internal,
+                Option<SourceSpan>.None, "the standard-library package is absent from the compilation inputs"));
+        },
+    };
+    match checker.ctx.find_module(package, Path.new(relative)) {
+        Ok((_, Some(value))) => Result<UnitId, AnalysisError>.Ok(value),
+        Ok((_, None)) => {
+            let message = String.from("standard library module '");
+            defer message.drop();
+            message.push_str(relative);
+            message.push_str("' is absent from the compilation inputs");
+            Result<UnitId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Internal, Option<SourceSpan>.None, message.as_str()))
+        },
+        Err(problem) => {
+            problem.drop();
+            let message = String.from("standard library module '");
+            defer message.drop();
+            message.push_str(relative);
+            message.push_str("' is absent from the compilation inputs");
+            Result<UnitId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Internal, Option<SourceSpan>.None, message.as_str()))
+        },
     }
-
-    let message = String.from("standard library module '");
-    defer message.drop();
-    message.push_str(relative);
-    message.push_str("' is absent from the compilation inputs");
-    Result<UnitId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Internal, Option<SourceSpan>.None, message.as_str()))
 }
 
 fn unit_symbol(checker: ExprChecker&, unit: UnitId, name: str) -> Result<SymbolId, AnalysisError> {

@@ -3,13 +3,13 @@
 `anx` 是 YIAN 的项目与包管理工具：创建项目、按包名解析导入、构建/运行/检查、跑项目测试、
 格式化源码、输出依赖图。
 
-`anx` 是以 YIAN 编写的原生包管理器，源码位于 `anx/`。原生 `yianc` 和 `anx` 使用同一套无版本号的包图契约。安装方式见[安装与环境](06.install.md)。
+`anx` 是以 YIAN 编写的原生包管理器，源码位于 `anx/`。原生 `yianc` 和 `anx` 使用同一套无版本号的单包与链接描述协议。安装方式见[安装与环境](06.install.md)。
 
 - 语言语法与模块系统见[语言参考](../grammar/index.md)（其中 `13.modules.md` 讲 `import` 语法）
 - 编译器内部实现见[yianc 开发文档](../../yianc/docs/index.md)
 - anx 自己的内部实现见[开发手册 · anx 部分](../manual/index.md)（20–25 章：
-  项目模型、清单与诊断、依赖图与包图契约、CLI、测试运行器）
-- 编译器的命令行与 `--packages` 契约见[编译脚本文档](../../yianc/docs/compile_script.md) 2.6 节
+  项目模型、清单与诊断、依赖图与分包描述、CLI、测试运行器）
+- 编译器的命令行与 `--unit`/`--link` 契约见[编译脚本文档](../../yianc/docs/compile_script.md) 2.6、2.7 节
 - FFI 包的权限与 LLVM 原生依赖见[项目与清单](01.project.md)；语言操作见[FFI 参考](../grammar/17.ffi.md)
 
 ## 目录
@@ -50,7 +50,7 @@ demo/
 │   └── output/
 │       └── smoke.an.ans  # 期望 stdout
 ├── .gitignore            # 忽略 build/
-└── build/                # 构建后才出现：pkg.json、app（可执行包）或 <包名>.ylib（纯库）、test/
+└── build/                # 构建后才出现：app（可执行包）、<包名>.ylib 与 <包名>.deps/（纯库）、test/
 ```
 
 ## 常用命令速查
@@ -107,10 +107,10 @@ fn main() {
 }
 ```
 
-要点：`import` 的第一段永远是**包名**；一个包只能导入**自己、自己直接声明的依赖、`std`**；
+要点：`import` 的第一段永远是**包名**；一个包只能导入**自己、自己直接声明的依赖**（`std` 由 anx 自动加入直接依赖）；
 导入必须落在一个存在的 `.an` 文件上。细节见[依赖](02.dependencies.md)与
 [语言参考 · 模块系统](../grammar/13.modules.md)。
 
 
-纯库项目可以 `anx build` 为 `build/<包名>.ylib`；依赖产物通过 `--library` 显式传入，
-构建不访问依赖源码目录。详见 [项目与 kind](01.project.md) 与 [依赖](02.dependencies.md)。
+纯库项目可以 `anx build` 为 `build/<包名>.ylib`，并在 `build/<包名>.deps/<根库SHA-256>/` 下得到本次使用的依赖产物组。
+详见 [项目与 kind](01.project.md) 与 [依赖](02.dependencies.md)。

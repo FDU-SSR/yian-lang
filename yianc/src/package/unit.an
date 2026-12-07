@@ -1,7 +1,7 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import non_empty_string, optional_boolean, strings;
 from yianc.package.load import load_native_c, load_native_llvm;
-from yianc.package.model import NativeC, NativeLLVM, PackageSpec;
+from yianc.package.model import NativeC, NativeLLVM;
 from yianc.package.provenance import normalize_path, within;
 from std.core.fs import metadata, read_to_string;
 from std.core.io import IoError;
@@ -21,7 +21,6 @@ pub struct UnitInput {
     pub allows_restricted: bool,
     pub native_c: Option<NativeC>,
     pub native_llvm: Option<NativeLLVM>,
-    pub native_root: Option<PathBuf>,
 }
 
 impl Drop for UnitInput {
@@ -43,10 +42,6 @@ impl Drop for UnitInput {
         }
         match &self.native_llvm {
             Some(value) => value.drop(),
-            None => {},
-        }
-        match &self.native_root {
-            Some(path) => path.drop(),
             None => {},
         }
     }
@@ -244,10 +239,6 @@ impl UnitInput {
         check_fields(data, path)?;
 
         let name = required_string(data, "name", path)?;
-        if name.as_str() == "std" {
-            name.drop();
-            return Result<Self, Diagnostic>.Err(invalid(path, "a unit cannot occupy the standard-library package name"));
-        }
         let kind = required_string(data, "kind", path)?;
         if kind.as_str() != "lib" && kind.as_str() != "bin" && kind.as_str() != "hybrid" {
             name.drop();
@@ -417,17 +408,14 @@ impl UnitInput {
             Some(value) => value.as_path(),
             None => Path.new("."),
         };
-        let probe = PackageSpec(String.from(name.as_str()), root.join("src"), String.from(kind.as_str()),
-            Option<PathBuf>.None, Vec<String>.new(), allows_ffi, allows_restricted,
-            Option<NativeLLVM>.None, Option<NativeC>.None);
-        defer probe.drop();
-        let native_c = load_native_c(data, &probe)?;
+        let native_c = load_native_c(data, root, allows_ffi)?;
         defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
-        let native_llvm = load_native_llvm(data, &probe)?;
+        let native_llvm = load_native_llvm(data, root, allows_ffi)?;
+        defer { if !failed { if let Some(value) = &native_llvm { value.drop(); } } };
 
         failed = true;
         transferred = true;
         Result<Self, Diagnostic>.Ok(Self(name, kind, source_root, entry, dependencies, libraries,
-            allows_ffi, allows_restricted, native_c, native_llvm, native_root))
+            allows_ffi, allows_restricted, native_c, native_llvm))
     }
 }

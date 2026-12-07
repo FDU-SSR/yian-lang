@@ -18,7 +18,6 @@ from json.write import JsonWriter;
 // files that the native link consumes.
 pub struct Compatibility {
     pub compiler: String,
-    pub std: String,
     pub runtime: String,
     pub target_triple: String,
     pub data_layout: String,
@@ -32,7 +31,6 @@ pub struct Compatibility {
 impl Drop for Compatibility {
     fn drop() {
         self.compiler.drop();
-        self.std.drop();
         self.runtime.drop();
         self.target_triple.drop();
         self.data_layout.drop();
@@ -118,17 +116,6 @@ fn append_domain(output: Vec<u8>&, name: str) {
     output.extend_from_slice(name.as_slice());
 }
 
-// The standard-library digest covers every module path and its exact contents.
-fn std_digest(root: Path) -> Result<String, Diagnostic> {
-    let std_root = root.join("lib/src");
-    defer std_root.drop();
-    let encoded = Vec<u8>.new();
-    defer encoded.drop();
-    append_domain(&encoded, "std");
-    append_tree(std_root.as_path(), ".an", &encoded)?;
-    Result<String, Diagnostic>.Ok(sha256(encoded.as_slice()))
-}
-
 // The runtime digest covers the C sources and headers that the native link compiles.
 fn runtime_digest(root: Path) -> Result<String, Diagnostic> {
     let sources = root.join("runtime/src");
@@ -181,13 +168,10 @@ impl Compatibility {
 
         let compiler = compiler_digest()?;
         rollback compiler.drop();
-        let std = std_digest(root.as_path())?;
-        rollback std.drop();
         let runtime = runtime_digest(root.as_path())?;
         commit;
         Result<Self, Diagnostic>.Ok(Self(
             compiler=compiler,
-            std=std,
             runtime=runtime,
             target_triple=String.from(target.target_triple()),
             data_layout=String.from(target.data_layout()),
@@ -203,9 +187,6 @@ impl Compatibility {
     pub fn difference(current: Compatibility&) -> Option<String> {
         if self.compiler.as_str() != current.compiler.as_str() {
             return Option<String>.Some(String.from("compiler binary differs"));
-        }
-        if self.std.as_str() != current.std.as_str() {
-            return Option<String>.Some(String.from("standard library differs"));
         }
         if self.runtime.as_str() != current.runtime.as_str() {
             return Option<String>.Some(String.from("runtime differs"));
@@ -237,7 +218,6 @@ impl Compatibility {
     pub fn to_value() -> Value {
         let object = Object.new();
         object.insert("compiler", Value.string(self.compiler.as_str()));
-        object.insert("std", Value.string(self.std.as_str()));
         object.insert("runtime", Value.string(self.runtime.as_str()));
         object.insert("targetTriple", Value.string(self.target_triple.as_str()));
         object.insert("dataLayout", Value.string(self.data_layout.as_str()));
@@ -252,7 +232,6 @@ impl Compatibility {
     static pub fn from_object(object: Object&) -> Result<Self, Diagnostic> {
         Result<Self, Diagnostic>.Ok(Self(
             compiler=string_field(object, "compiler")?,
-            std=string_field(object, "std")?,
             runtime=string_field(object, "runtime")?,
             target_triple=string_field(object, "targetTriple")?,
             data_layout=string_field(object, "dataLayout")?,

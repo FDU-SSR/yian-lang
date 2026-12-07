@@ -174,6 +174,45 @@ class NativeProbe(unittest.TestCase):
         cls.environment["YIAN_ROOT"] = str(ROOT)
         cls.environment["YIAN_CC"] = cls.environment.get("YIAN_CC", "/usr/lib/llvm-22/bin/clang")
         cls.environment["PATH"] = str(cls.prefix / "bin") + os.pathsep + cls.environment.get("PATH", "")
+        cls.support = Path(tempfile.mkdtemp(prefix="enum std library "))
+        cls.std_cache: dict[tuple[bool, int], Path] = {}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.support, ignore_errors=True)
+
+    @classmethod
+    def std_library(cls, raw: bool, optimization: int) -> Path:
+        """Build one standard-library artifact matching the probe build settings."""
+        key = (raw, optimization)
+        cached = cls.std_cache.get(key)
+        if cached is not None:
+            return cached
+        source_root = (ROOT / "lib" / "src").resolve()
+        stem = f"std-{'raw' if raw else 'fat'}-O{optimization}"
+        descriptor = cls.support / f"{stem}.json"
+        descriptor.write_text(json.dumps({
+            "name": "std",
+            "kind": "lib",
+            "sourceRoot": str(source_root),
+            "dependencies": [],
+            "libraries": [],
+            "ffi": True,
+            "allowRestricted": True,
+        }), encoding="utf-8")
+        output = cls.support / f"{stem}.ylib"
+        command = [str(cls.yianc), "--compiler-root", str(ROOT), "--unit", str(descriptor),
+                   f"-O{optimization}"]
+        if raw:
+            command.append("--raw-pointers")
+        command.extend(["-t", "lib", "-o", str(output),
+                        *(str(path) for path in sorted(source_root.rglob("*.an")))])
+        completed = subprocess.run(command, cwd=cls.support, env=cls.environment, text=True,
+                                   capture_output=True, check=False, timeout=600)
+        if completed.returncode != 0:
+            raise AssertionError(f"could not build the standard library:\n{completed.stderr}")
+        cls.std_cache[key] = output
+        return output
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="enum storage probe ")
@@ -188,30 +227,58 @@ class NativeProbe(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def package_map(self, source: Path) -> Path:
-        mapping = self.work / "package.json"
-        mapping.write_text(json.dumps({
-            "root": "probe",
-            "packages": {
-                "probe": {"sourceRoot": str(self.work), "kind": "bin", "entry": str(source.resolve()),
-                          "dependencies": [], "ffi": True},
-                "std": {"sourceRoot": str((ROOT / "lib" / "src").resolve()), "kind": "lib",
-                        "dependencies": [], "ffi": True, "allowRestricted": True},
-            },
+    def unit_descriptor(self, source: Path, libraries: list[Path]) -> Path:
+        descriptor = self.work / "unit.json"
+        root = source.resolve().parent
+        descriptor.write_text(json.dumps({
+            "name": "probe",
+            "kind": "bin",
+            "sourceRoot": str(root),
+            "entry": str(source.resolve()),
+            "dependencies": ["std"],
+            "libraries": [str(path) for path in libraries],
+            "ffi": True,
         }), encoding="utf-8")
-        return mapping
+        return descriptor
 
     def compiler(self, source: Path, output: Path, *, target: str, raw: bool = False,
                  optimization: int = 0, dump: bool = False) -> subprocess.CompletedProcess[str]:
-        arguments = [str(self.yianc), "--packages", str(self.package_map(source)),
-                     "--compiler-root", str(ROOT), f"-O{optimization}", "-t", target, "-o", str(output)]
+        library = type(self).std_library(raw, optimization)
+        descriptor = self.unit_descriptor(source, [library])
+        base = [str(self.yianc), "--compiler-root", str(ROOT), "--unit", str(descriptor),
+                f"-O{optimization}"]
         if raw:
-            arguments.append("--raw-pointers")
-        if dump:
-            arguments.extend(["--dump", str(output.parent / "build")])
-        arguments.extend([str(ROOT / "lib" / "src"), str(source)])
-        completed = subprocess.run(arguments, cwd=output.parent, env=self.environment, text=True,
-                                   capture_output=True, check=False, timeout=600)
+            base.append("--raw-pointers")
+        if target in {"ll", "bc"}:
+            command = [*base, "-t", target, "-o", str(output)]
+            if dump:
+                command.extend(["--dump", str(output.parent / "build")])
+            command.append(str(source))
+            completed = subprocess.run(command, cwd=output.parent, env=self.environment, text=True,
+                                       capture_output=True, check=False, timeout=600)
+        else:
+            object_path = output.parent / f"{output.name}.o"
+            compiled = subprocess.run(
+                [*base, "-t", "obj", "-o", str(object_path), str(source)],
+                cwd=output.parent, env=self.environment, text=True, capture_output=True,
+                check=False, timeout=600,
+            )
+            if compiled.returncode != 0:
+                completed = compiled
+            else:
+                link_descriptor = self.work / "link.json"
+                link_descriptor.write_text(json.dumps({
+                    "object": str(object_path),
+                    "libraries": [str(library)],
+                    "ffi": True,
+                }), encoding="utf-8")
+                link_command = [str(self.yianc), "--compiler-root", str(ROOT),
+                                "--link", str(link_descriptor), f"-O{optimization}"]
+                if raw:
+                    link_command.append("--raw-pointers")
+                link_command.extend(["-o", str(output)])
+                completed = subprocess.run(link_command, cwd=output.parent, env=self.environment,
+                                           text=True, capture_output=True, check=False, timeout=600)
         self.assertEqual(completed.returncode, 0,
                          f"compilation failed for {source.name} ({target}):\n{completed.stdout}\n{completed.stderr}")
         self.assertEqual(completed.stderr, "", f"compilation wrote diagnostics for {source.name}:\n{completed.stderr}")

@@ -8,7 +8,7 @@ from yianc.package.compat import Compatibility;
 from json.write import stringify;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.fs import Directory, DirectoryWalk, read;
-from std.core.path import Path;
+from std.core.path import Path, PathBuf;
 
 from yianc.common.ids import DefId, TypeId, UnitId;
 from std.core.sha256 import sha256;
@@ -23,7 +23,7 @@ from yianc.types.space import TypeSpace;
 from json.write import stringify;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.fs import Directory, DirectoryWalk, read;
-from std.core.path import Path;
+from std.core.path import Path, PathBuf;
 
 struct ModuleBytes {
     path: String,
@@ -142,13 +142,11 @@ fn append_file(output: Vec<u8>&, path: str) {
     }
 }
 
-fn append_native_tree(output: Vec<u8>&, root: Path, relative_dir: str) {
-    let path = root.join(relative_dir);
-    defer path.drop();
-    let directory = match Directory.open(path.as_path()) {
+fn append_native_tree(output: Vec<u8>&, root: Path) {
+    let directory = match Directory.open(root) {
         Ok(value) => value,
         Err(problem) => {
-            let message = String.from(f"cannot read native identity directory '{path.as_str()}'");
+            let message = String.from(f"cannot read native identity directory '{root.as_str()}'");
             problem.drop();
             @panic(message.as_str());
         },
@@ -187,24 +185,16 @@ fn append_native_tree(output: Vec<u8>&, root: Path, relative_dir: str) {
 
 fn append_native_identity(output: Vec<u8>&, info: SourceInfo&) {
     let package = info.root_package();
-    let source_root = Path.new(package.source_root.as_str());
-    let parent = source_root.parent();
-    if parent.is_none() { return; }
-    let root = parent.unwrap();
     match &package.native_c {
         Some(native) => {
             for source in native.sources {
-                let path = root.join(source.as_str());
-                defer path.drop();
-                append_file(output, path.as_str());
+                append_file(output, source.as_str());
             }
             for archive in native.archives {
-                let path = root.join(archive.as_str());
-                defer path.drop();
-                append_file(output, path.as_str());
+                append_file(output, archive.as_str());
             }
             for include in native.include_dirs {
-                append_native_tree(output, root, include.as_str());
+                append_native_tree(output, include.as_path());
             }
         },
         None => {},
@@ -212,9 +202,7 @@ fn append_native_identity(output: Vec<u8>&, info: SourceInfo&) {
     match &package.native_llvm {
         Some(native) => {
             for source in native.sources {
-                let path = root.join(source.as_str());
-                defer path.drop();
-                append_file(output, path.as_str());
+                append_file(output, source.as_str());
             }
         },
         None => {},

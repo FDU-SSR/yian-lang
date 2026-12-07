@@ -195,6 +195,7 @@ impl CodegenSession {
                 GeneratedArtifact.Bitcode(self.module.try_bitcode_observed(observer)?)
             },
             Exe => GeneratedArtifact.ExecutableObject(self.module.object_observed(observer)?),
+            Obj => GeneratedArtifact.ExecutableObject(self.module.object_observed(observer)?),
             Lib => GeneratedArtifact.LibraryObject(self.module.object_observed(observer)?),
         };
         Result<GeneratedArtifact, LlvmError>.Ok(artifact)

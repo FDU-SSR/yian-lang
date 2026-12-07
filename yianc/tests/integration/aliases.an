@@ -26,11 +26,17 @@ from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.model import PackageMap;
 from std.core.path import Path, PathBuf;
-from yianc.package.provenance import SourceTrust;
 from yianc.package.source_info import SourceInfo;
 
 struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
+
+fn standalone_packages(entry: PathBuf) -> PackageMap {
+    match PackageMap.standalone(entry, Path.new("../../../")) {
+        Ok(value) => value,
+        Err(error) => { error.drop(); @panic("could not load the resource package graph"); },
+    }
+}
 
 fn load_source(text: str, names: TextPool&) -> SourceTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
@@ -44,12 +50,6 @@ fn load_source(text: str, names: TextPool&) -> SourceTable {
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
 
-fn trust() -> SourceTrust {
-    match SourceTrust.new("../../../lib/src") {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not create source trust"); },
-    }
-}
 
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
@@ -85,10 +85,9 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     let sources = load_source(source, &names);
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
-    let source_trust = trust();
     let path = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(path));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
@@ -117,10 +116,9 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     let sources = load_source(source, &names);
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
-    let source_trust = trust();
     let path = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(path));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
@@ -186,10 +184,9 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     let sources = load_source(source, &names);
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
-    let source_trust = trust();
     let path = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(path), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(path));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
@@ -205,9 +202,9 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer permissions.drop();
     let unit = UnitId(0u64);
     let canonical = units.file(unit).path().as_str();
-    let stdlib = source_info.is_stdlib(canonical);
     let restricted = source_info.allows_restricted(canonical);
-    permissions.push(SourcePermissions(stdlib, restricted, stdlib));
+    let ffi = source_info.allows_ffi(canonical);
+    permissions.push(SourcePermissions(restricted, ffi));
     let definitions = DefinitionRegistry.new();
     defer definitions.drop();
     let worklist = DefinitionWorklist.new();

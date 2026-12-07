@@ -29,12 +29,18 @@ from yianc.frontend.source import Position, SourceTable, Span;
 from yianc.package.model import PackageMap;
 from yianc.package.source_info import SourceInfo;
 from std.core.path import Path, PathBuf;
-from yianc.package.provenance import SourceTrust;
 from llvm.object import Module;
 from std.collections.hash_map import HashMap;
 from std.core.env import args;
 from std.core.fs import remove_dir, remove_file, write_string;
 from std.core.process import Command, ExitStatus, temporary_directory;
+
+fn standalone_packages(entry: PathBuf) -> PackageMap {
+    match PackageMap.standalone(entry, Path.new("../../../../")) {
+        Ok(value) => value,
+        Err(error) => { error.drop(); @panic("could not load the resource package graph"); },
+    }
+}
 
 struct Fixture {
     packet: TypeId,
@@ -45,12 +51,6 @@ struct Fixture {
     nothing: TypeId,
 }
 
-fn trust() -> SourceTrust {
-    match SourceTrust.new("../../../../lib/src") {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not create source trust"); },
-    }
-}
 
 // Analysis probes supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
@@ -368,10 +368,9 @@ fn run_negative(index: u64) {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let source_trust = trust();
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(entry));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
@@ -444,10 +443,9 @@ fn main() {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let source_trust = trust();
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(entry));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();

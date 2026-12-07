@@ -33,6 +33,35 @@ pub fn package_name(metadata: Object&, path: str) -> Result<String, Diagnostic> 
     string_member(metadata, "package", path)
 }
 
+// The artifact kind separates metadata-only check products from linkable libraries.
+pub fn artifact_kind(metadata: Object&, path: str) -> Result<String, Diagnostic> {
+    let kind = string_member(metadata, "kind", path)?;
+    if kind.as_str() != "interface" && kind.as_str() != "library" {
+        kind.drop();
+        return Result<String, Diagnostic>.Err(invalid(path, "library kind is invalid"));
+    }
+    Result<String, Diagnostic>.Ok(kind)
+}
+
+pub fn artifact_entry(metadata: Object&, path: str) -> Result<Option<String>, Diagnostic> {
+    let value = match metadata.get("entry") {
+        Some(value) => value,
+        None => return Result<Option<String>, Diagnostic>.Err(invalid(path, "library entry is missing")),
+    };
+    match value {
+        Null => Result<Option<String>, Diagnostic>.Ok(Option<String>.None),
+        String(text) => {
+            let entry = text.as_str();
+            let valid = entry.starts_with("src/") && entry.ends_with(".an") && !has_component(entry, "..");
+            if !valid {
+                return Result<Option<String>, Diagnostic>.Err(invalid(path, "library entry path is invalid"));
+            }
+            Result<Option<String>, Diagnostic>.Ok(Option<String>.Some(String.from(entry)))
+        },
+        _ => Result<Option<String>, Diagnostic>.Err(invalid(path, "library entry must be a string or null")),
+    }
+}
+
 pub fn package_key(metadata: Object&, path: str) -> Result<String, Diagnostic> {
     string_member(metadata, "packageKey", path)
 }

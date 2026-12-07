@@ -1,14 +1,11 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
-from yianc.package.model import PackageMap, PackageSpec, NativeC, NativeLLVM;
-from yianc.package.provenance import normalize_path, within;
-from std.core.convert import From;
-from std.core.fs import read_to_string, metadata;
+from yianc.package.model import NativeC, NativeLLVM;
+from yianc.package.provenance import within;
+from std.core.fs import metadata;
 from std.core.io import File, OpenMode, Read;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.ops import Index;
-from std.core.path import PathBuf, Path;
-from json.parse import parse;
-from json.value import Value, Object;
+from std.core.path import Path, PathBuf;
+from json.value import Number, Object, Value;
 
 fn invalid(message: str) -> Diagnostic {
     Diagnostic.input(DiagnosticLocation.Global, message)
@@ -20,24 +17,24 @@ fn at_file(error: Diagnostic, path: str) -> Diagnostic {
     error
 }
 
-fn field(table: Object&, name: str) -> Result<Value&, Diagnostic> {
-    match table.get(name) {
-        Some(value) => Result<Value&, Diagnostic>.Ok(value),
-        None => Result<Value&, Diagnostic>.Err(invalid("missing package map field"))
-    }
-}
-
 fn text(value: Value&) -> Result<str, Diagnostic> {
     match value {
         String(value) => Result<str, Diagnostic>.Ok(value.as_str()),
-        _ => Result<str, Diagnostic>.Err(invalid("package map field must be a string"))
+        _ => Result<str, Diagnostic>.Err(invalid("native package field must be a string")),
     }
 }
 
 fn object(value: Value&) -> Result<Object&, Diagnostic> {
     match value {
         Object(value) => Result<Object&, Diagnostic>.Ok(value),
-        _ => Result<Object&, Diagnostic>.Err(invalid("package map field must be an object"))
+        _ => Result<Object&, Diagnostic>.Err(invalid("native package field must be an object")),
+    }
+}
+
+fn field(table: Object&, name: str) -> Result<Value&, Diagnostic> {
+    match table.get(name) {
+        Some(value) => Result<Value&, Diagnostic>.Ok(value),
+        None => Result<Value&, Diagnostic>.Err(invalid("missing native package field")),
     }
 }
 
@@ -49,211 +46,12 @@ fn require_path_kind(path: str, directory: bool) -> Result<(), Diagnostic> {
             return Result<(), Diagnostic>.Err(invalid(error.msg()));
         },
     };
-
     if (directory && !info.is_dir()) || (!directory && !info.is_file()) {
-        return Result<(), Diagnostic>.Err(invalid("package path has an invalid file kind"));
+        return Result<(), Diagnostic>.Err(invalid("native package path has an invalid file kind"));
     }
-
     Result<(), Diagnostic>.Ok(())
 }
 
-impl PackageMap {
-    static pub fn load(path: str) -> Result<Self, Diagnostic> {
-        let content = match read_to_string(Path.new(path)) {
-            Ok(value) => value,
-            Err(error) => {
-                defer error.drop();
-                return Result<Self, Diagnostic>.Err(at_file(invalid(error.msg()), path));
-            }
-        };
-
-        defer content.drop();
-        let document = match parse(content.as_str()) {
-            Ok(value) => value,
-            Err(_) => return Result<Self, Diagnostic>.Err(at_file(invalid("invalid package map JSON"), path))
-        };
-
-        defer document.drop();
-        match Self.from_document(&document) {
-            Ok(value) => Result<Self, Diagnostic>.Ok(value),
-            Err(error) => Result<Self, Diagnostic>.Err(at_file(error, path)),
-        }
-    }
-
-    static pub fn from_document(document: Value&) -> Result<Self, Diagnostic> {
-        let top = object(document)?;
-        if top.get("format").is_some() {
-            return Result<Self, Diagnostic>.Err(invalid("obsolete package map format; regenerate the package map"));
-        }
-
-        let table = object(field(top, "packages")?)?;
-        let result = Self.new();
-        let transferred = false;
-        defer {
-            if !transferred {
-                result.drop();
-            }
-        };
-
-        let members = table.iter();
-
-        loop {
-            let member = match members.next() {
-                Some(value) => value,
-                None => break
-            };
-
-            let package = parse_spec(member[0], member[1])?;
-
-            if result.find(package.name.as_str()).is_some() {
-                package.drop();
-                return Result<Self, Diagnostic>.Err(invalid("duplicate package name"));
-            }
-
-            result.packages.push(package);
-        }
-
-        if result.find("std").is_none() {
-            return Result<Self, Diagnostic>.Err(invalid("package map requires std"));
-        }
-
-        let name = match top.get("root") {
-            Some(value) => match value {
-                String(name) => name.as_str(),
-                _ => return Result<Self, Diagnostic>.Err(invalid("root must name a declared package")),
-            },
-            None => return Result<Self, Diagnostic>.Err(invalid("root must name a declared package")),
-        };
-        if name == "" || result.find(name).is_none() {
-            return Result<Self, Diagnostic>.Err(invalid("unknown root package"));
-        }
-        result.root.drop();
-        result.root = String.from(name);
-
-        match top.get("nativeRoots") {
-            None => {},
-            Some(value) => {
-                let names = string_array(value)?;
-                let transferred_names = false;
-                defer { if !transferred_names { drop_strings(&names); } };
-                for name in names {
-                    if result.find(name.as_str()).is_none() {
-                        return Result<Self, Diagnostic>.Err(invalid("unknown native root package"));
-                    }
-                    for existing in result.native_roots {
-                        if existing.as_str() == name.as_str() {
-                            return Result<Self, Diagnostic>.Err(invalid("duplicate native root package"));
-                        }
-                    }
-                    result.native_roots.push(String.from(name.as_str()));
-                }
-                drop_strings(&names);
-                transferred_names = true;
-            },
-        }
-
-        for package in result.packages {
-            for dependency in package.dependencies {
-                if result.find(dependency.as_str()).is_none() {
-                    return Result<Self, Diagnostic>.Err(invalid("unknown package dependency"));
-                }
-            }
-        }
-
-        transferred = true;
-        Result<Self, Diagnostic>.Ok(result)
-    }
-}
-
-// This aggregate is the sole owner of every successfully parsed field.
-fn parse_spec(name: str, value: Value&) -> Result<PackageSpec, Diagnostic> {
-    if name.as_slice().len() == 0 {
-        return Result<PackageSpec, Diagnostic>.Err(invalid("empty package name"));
-    }
-
-    let data = object(value)?;
-    let root = text(field(data, "sourceRoot")?)?;
-    if root.as_slice().len() == 0 {
-        return Result<PackageSpec, Diagnostic>.Err(invalid("empty package source root"));
-    }
-
-    let source_root = normalize_path(root)?;
-    let package = PackageSpec(String.from(name), source_root, String.new(), Option<PathBuf>.None,
-        Vec<String>.new(), false, false, Option<NativeLLVM>.None, Option<NativeC>.None);
-    let transferred = false;
-    defer { if !transferred { package.drop(); } };
-
-    require_path_kind(package.source_root.as_str(), true)?;
-    package.kind = parse_kind(data)?;
-    package.entry = parse_entry(data)?;
-    package.dependencies = parse_dependencies(data)?;
-    package.allows_ffi = parse_ffi(data)?;
-    package.allows_restricted = parse_allow_restricted(data)?;
-    package.native_llvm = parse_native(data, &package)?;
-    package.native_c = parse_native_c(data, &package)?;
-
-    transferred = true;
-    Result<PackageSpec, Diagnostic>.Ok(package)
-}
-
-fn parse_kind(data: Object&) -> Result<String, Diagnostic> {
-    let kind = match data.get("kind") {
-        None => "bin",
-        Some(value) => text(value)?,
-    };
-    if kind != "bin" && kind != "lib" && kind != "hybrid" {
-        return Result<String, Diagnostic>.Err(invalid("invalid package kind"));
-    }
-    Result<String, Diagnostic>.Ok(String.from(kind))
-}
-
-fn parse_entry(data: Object&) -> Result<Option<PathBuf>, Diagnostic> {
-    let value = match data.get("entry") {
-        None => return Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.None),
-        Some(value) => value,
-    };
-    match value {
-        Null => return Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.None),
-        _ => {},
-    }
-
-    let path = text(value)?;
-    if path.as_slice().len() == 0 {
-        return Result<Option<PathBuf>, Diagnostic>.Err(invalid("empty package entry"));
-    }
-    require_path_kind(path, false)?;
-    Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.Some(normalize_path(path)?))
-}
-
-fn parse_dependencies(data: Object&) -> Result<Vec<String>, Diagnostic> {
-    match data.get("dependencies") {
-        None => Result<Vec<String>, Diagnostic>.Ok(Vec<String>.new()),
-        Some(value) => string_array(value),
-    }
-}
-
-fn parse_allow_restricted(data: Object&) -> Result<bool, Diagnostic> {
-    match data.get("allowRestricted") {
-        None => Result<bool, Diagnostic>.Ok(false),
-        Some(value) => match value {
-            Boolean(enabled) => Result<bool, Diagnostic>.Ok(*enabled),
-            _ => Result<bool, Diagnostic>.Err(invalid("allowRestricted must be boolean")),
-        },
-    }
-}
-
-fn parse_ffi(data: Object&) -> Result<bool, Diagnostic> {
-    let value = match data.get("ffi") {
-        None => return Result<bool, Diagnostic>.Ok(false),
-        Some(value) => value,
-    };
-    match value {
-        Boolean(enabled) => Result<bool, Diagnostic>.Ok(*enabled),
-        _ => Result<bool, Diagnostic>.Err(invalid("ffi must be boolean")),
-    }
-}
-
-// Partial string arrays release each copied string before releasing their buffer.
 fn string_array(value: Value&) -> Result<Vec<String>, Diagnostic> {
     let values = match value {
         Array(values) => values,
@@ -269,14 +67,15 @@ fn string_array(value: Value&) -> Result<Vec<String>, Diagnostic> {
     transferred = true;
     Result<Vec<String>, Diagnostic>.Ok(strings)
 }
+
 fn drop_strings(strings: Vec<String>&) {
     for value in *strings { value.drop(); }
     strings.drop();
 }
 
-fn has_string(values: Vec<String>&, value: str) -> bool {
+fn has_path(values: Vec<PathBuf>&, path: str) -> bool {
     for existing in *values {
-        if existing.as_str() == value { return true; }
+        if existing.as_str() == path { return true; }
     }
     false
 }
@@ -296,59 +95,67 @@ fn normal_archive(path: str) -> bool {
     }
 }
 
-fn parse_native_c_paths(data: Object&, field_name: str, package_root: Path,
-    suffix: str, directory: bool, archive: bool) -> Result<Vec<String>, Diagnostic> {
+// Declared native paths resolve once against the package root and stay absolute.
+fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
+    directory: bool, archive: bool) -> Result<Vec<PathBuf>, Diagnostic> {
     let value = match data.get(field_name) {
-        None => return Result<Vec<String>, Diagnostic>.Ok(Vec<String>.new()),
+        None => return Result<Vec<PathBuf>, Diagnostic>.Ok(Vec<PathBuf>.new()),
         Some(value) => value,
     };
     let raw = string_array(value)?;
     defer drop_strings(&raw);
-    let output = Vec<String>.new();
+    let output = Vec<PathBuf>.new();
     let transferred = false;
-    defer { if !transferred { drop_strings(&output); } };
+    defer { if !transferred { release_paths(&output); } };
     for input in raw {
         let path = input.as_str();
         if path == "" || Path.new(path).is_absolute() || (suffix != "" && !path.ends_with(suffix)) {
-            return Result<Vec<String>, Diagnostic>.Err(invalid("invalid nativeC path"));
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("invalid native package path"));
         }
         let parts = path.split("/");
         loop {
             let part = match parts.next() { Some(value) => value, None => break };
             if part == ".." {
-                return Result<Vec<String>, Diagnostic>.Err(invalid("nativeC path escapes package"));
+                return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native package path escapes the package"));
             }
         }
         let joined = package_root.join(path);
         defer joined.drop();
-        let canonical = normalize_path(joined.as_str())?;
+        let canonical = match joined.as_path().canonicalize() {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(problem.msg()));
+            },
+        };
         defer canonical.drop();
         if !within(canonical.as_str(), package_root.as_str()) {
-            return Result<Vec<String>, Diagnostic>.Err(invalid("nativeC path escapes package"));
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native package path escapes the package"));
         }
         require_path_kind(canonical.as_str(), directory)?;
         if archive && !normal_archive(canonical.as_str()) {
-            return Result<Vec<String>, Diagnostic>.Err(invalid("nativeC archive is not a regular ar archive"));
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native archive is not a regular ar archive"));
         }
-        let relative = if canonical.as_str() == package_root.as_str() { "." } else {
-            let start = package_root.as_str().as_slice().len() + 1u64;
-            str.from_slice_unchecked(canonical.as_str().as_slice()[start..canonical.as_str().as_slice().len()])
-        };
-        if has_string(&output, relative) {
-            return Result<Vec<String>, Diagnostic>.Err(invalid("duplicate nativeC path"));
+        if has_path(&output, canonical.as_str()) {
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("duplicate native package path"));
         }
-        output.push(String.from(relative));
+        output.push(PathBuf.from(canonical.as_str()));
     }
     transferred = true;
-    Result<Vec<String>, Diagnostic>.Ok(output)
+    Result<Vec<PathBuf>, Diagnostic>.Ok(output)
 }
 
-fn parse_native_c(data: Object&, package: PackageSpec&) -> Result<Option<NativeC>, Diagnostic> {
+fn release_paths(values: Vec<PathBuf>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+fn parse_native_c(data: Object&, package_root: Path, allows_ffi: bool) -> Result<Option<NativeC>, Diagnostic> {
     let value = match data.get("nativeC") {
         None => return Result<Option<NativeC>, Diagnostic>.Ok(Option<NativeC>.None),
         Some(value) => value,
     };
-    if !package.allows_ffi {
+    if !allows_ffi {
         return Result<Option<NativeC>, Diagnostic>.Err(invalid("nativeC requires ffi permission"));
     }
     let native_data = object(value)?;
@@ -359,58 +166,17 @@ fn parse_native_c(data: Object&, package: PackageSpec&) -> Result<Option<NativeC
             return Result<Option<NativeC>, Diagnostic>.Err(invalid("unknown nativeC field"));
         }
     }
-    let root = match package.source_root.as_path().parent() {
-        Some(root) => normalize_path(root.as_str())?,
-        None => return Result<Option<NativeC>, Diagnostic>.Err(invalid("package root is unavailable")),
-    };
-    defer root.drop();
-    let native = NativeC(Vec<String>.new(), Vec<String>.new(), Vec<String>.new());
+    let native = NativeC(Vec<PathBuf>.new(), Vec<PathBuf>.new(), Vec<PathBuf>.new());
     let transferred = false;
     defer { if !transferred { native.drop(); } };
-    native.sources = parse_native_c_paths(native_data, "sources", root.as_path(), ".c", false, false)?;
-    native.include_dirs = parse_native_c_paths(native_data, "includeDirs", root.as_path(), "", true, false)?;
-    native.archives = parse_native_c_paths(native_data, "archives", root.as_path(), ".a", false, true)?;
+    native.sources = parse_paths(native_data, "sources", package_root, ".c", false, false)?;
+    native.include_dirs = parse_paths(native_data, "includeDirs", package_root, "", true, false)?;
+    native.archives = parse_paths(native_data, "archives", package_root, ".a", false, true)?;
     if native.sources.is_empty() && native.archives.is_empty() {
         return Result<Option<NativeC>, Diagnostic>.Err(invalid("nativeC requires a source or archive"));
     }
     transferred = true;
     Result<Option<NativeC>, Diagnostic>.Ok(Option<NativeC>.Some(native))
-}
-
-fn parse_native(data: Object&, package: PackageSpec&) -> Result<Option<NativeLLVM>, Diagnostic> {
-    let value = match data.get("nativeLLVM") {
-        None => return Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.None),
-        Some(value) => value,
-    };
-    match value {
-        Null => return Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.None),
-        _ => {},
-    }
-    if !package.allows_ffi {
-        return Result<Option<NativeLLVM>, Diagnostic>.Err(invalid("nativeLLVM requires ffi permission"));
-    }
-
-    let native_data = object(value)?;
-    validate_native_header(native_data)?;
-    let native = NativeLLVM(22, Vec<String>.new(), Vec<String>.new());
-    let transferred = false;
-    defer { if !transferred { native.drop(); } };
-    native.components = string_array(field(native_data, "components")?)?;
-    native.sources = string_array(field(native_data, "sources")?)?;
-
-    if native.components.len() == 0 {
-        return Result<Option<NativeLLVM>, Diagnostic>.Err(invalid("nativeLLVM requires components"));
-    }
-    for component in native.components { validate_component(component.as_str())?; }
-
-    let root = match package.source_root.as_path().parent() {
-        Some(root) => root,
-        None => return Result<Option<NativeLLVM>, Diagnostic>.Err(invalid("package root is unavailable")),
-    };
-    for path in native.sources { validate_native_source(path.as_str(), root)?; }
-
-    transferred = true;
-    Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.Some(native))
 }
 
 fn validate_native_header(data: Object&) -> Result<(), Diagnostic> {
@@ -421,7 +187,6 @@ fn validate_native_header(data: Object&) -> Result<(), Diagnostic> {
             return Result<(), Diagnostic>.Err(invalid("unknown nativeLLVM field"));
         }
     }
-
     let valid = match field(data, "major")? {
         Number(number) => match number {
             Signed(value) => *value == 22,
@@ -437,7 +202,6 @@ fn validate_native_header(data: Object&) -> Result<(), Diagnostic> {
 fn validate_component(name: str) -> Result<(), Diagnostic> {
     let bytes = name.as_slice();
     if bytes.len() == 0 { return Result<(), Diagnostic>.Err(invalid("empty LLVM component")); }
-
     for index in 0u64..bytes.len() {
         let byte = bytes[index];
         let alpha = (byte >= b'A' && byte <= b'Z') || (byte >= b'a' && byte <= b'z');
@@ -448,33 +212,43 @@ fn validate_component(name: str) -> Result<(), Diagnostic> {
     Result<(), Diagnostic>.Ok(())
 }
 
-fn validate_native_source(path: str, root: Path) -> Result<(), Diagnostic> {
-    if path.starts_with("/") || !path.ends_with(".c") {
-        return Result<(), Diagnostic>.Err(invalid("invalid native source"));
+fn parse_native_llvm(data: Object&, package_root: Path, allows_ffi: bool) -> Result<Option<NativeLLVM>, Diagnostic> {
+    let value = match data.get("nativeLLVM") {
+        None => return Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.None),
+        Some(value) => value,
+    };
+    match value {
+        Null => return Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.None),
+        _ => {},
     }
-    let parts = path.split("/");
-    loop {
-        let part = match parts.next() { Some(value) => value, None => break };
-        if part == ".." {
-            return Result<(), Diagnostic>.Err(invalid("native source outside package"));
-        }
+    if !allows_ffi {
+        return Result<Option<NativeLLVM>, Diagnostic>.Err(invalid("nativeLLVM requires ffi permission"));
     }
 
-    let joined = root.join(path);
-    defer joined.drop();
-    let canonical = normalize_path(joined.as_str())?;
-    defer canonical.drop();
-    if !within(canonical.as_str(), root.as_str()) {
-        return Result<(), Diagnostic>.Err(invalid("native source outside package"));
+    let native_data = object(value)?;
+    validate_native_header(native_data)?;
+    let native = NativeLLVM(22, Vec<String>.new(), Vec<PathBuf>.new());
+    let transferred = false;
+    defer { if !transferred { native.drop(); } };
+    let components = string_array(field(native_data, "components")?)?;
+    defer drop_strings(&components);
+    if components.len() == 0 {
+        return Result<Option<NativeLLVM>, Diagnostic>.Err(invalid("nativeLLVM requires components"));
     }
-    require_path_kind(canonical.as_str(), false)
+    for component in components {
+        validate_component(component.as_str())?;
+        native.components.push(String.from(component.as_str()));
+    }
+    native.sources = parse_paths(native_data, "sources", package_root, ".c", false, false)?;
+    transferred = true;
+    Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.Some(native))
 }
 
-// Single-package descriptors parse the same native fields against their declared root.
-pub fn load_native_c(data: Object&, package: PackageSpec&) -> Result<Option<NativeC>, Diagnostic> {
-    parse_native_c(data, package)
+// Single-package and link descriptors parse the same native fields against their declared root.
+pub fn load_native_c(data: Object&, package_root: Path, allows_ffi: bool) -> Result<Option<NativeC>, Diagnostic> {
+    parse_native_c(data, package_root, allows_ffi)
 }
 
-pub fn load_native_llvm(data: Object&, package: PackageSpec&) -> Result<Option<NativeLLVM>, Diagnostic> {
-    parse_native(data, package)
+pub fn load_native_llvm(data: Object&, package_root: Path, allows_ffi: bool) -> Result<Option<NativeLLVM>, Diagnostic> {
+    parse_native_llvm(data, package_root, allows_ffi)
 }

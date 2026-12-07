@@ -1,24 +1,17 @@
 from yianc.host import NativeTarget;
-from std.core.sha256 import sha256;
 from yianc.common.text_pool import TextPool;
 from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
-from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths;
-from yianc.package.compat import Compatibility;
-from yianc.package.library import LibraryImage;
-from yianc.package.metadata import LibraryDependency, allows_ffi, allows_restricted, compatibility,
-definitions, dependencies, drop_dependencies, drop_definitions, package_key, package_name;
-from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
-from yianc.package.provenance import SourceTrust, normalize_path, within;
+from yianc.frontend.source import SourceTable, collect_sources as collect_source_paths;
+from yianc.package.model import PackageMap;
+from yianc.package.provenance import normalize_path;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.unit import UnitInput;
 from yianc.preprocess.common import release_paths;
-from yianc.preprocess.unit import LoadedLibrary, load_libraries as load_unit_libraries, collect_unit_sources, validate_closure, build_unit_packages, release_library;
+from yianc.preprocess.unit import load_libraries as load_unit_libraries, collect_unit_sources, validate_closure, build_unit_packages, release_library;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
-from std.core.convert import From;
-from std.core.fs import read;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -59,139 +52,116 @@ impl Preprocessor {
                 Ok(value) => value,
                 Err(problem) => exit_with_error(self.trace, problem),
             },
-            None => self.run_packages(),
+            None => self.run_standalone(),
         }
     }
 
-    fn run_packages() -> (SourceInfo, SourceTable) {
-        let packages = self.load_packages();
-        let trust = self.build_trust(&packages);
-        let sources = self.collect_sources(&packages);
-        (SourceInfo.new(packages, trust), sources)
+    fn run_standalone() -> (SourceInfo, SourceTable) {
+        let packages = self.load_standalone_packages();
+        let sources = self.collect_standalone_sources(&packages);
+        (SourceInfo.new(packages), sources)
     }
 
-    fn standard_library_root() -> Result<PathBuf, Diagnostic> {
-        let root = normalize_path(self.config.root.as_str())?;
-        defer root.drop();
-        let path = root.join("lib/src");
-        defer path.drop();
-        normalize_path(path.as_str())
-    }
-
-    fn load_packages() -> PackageMap {
+    fn load_standalone_packages() -> PackageMap {
         let config = self.config;
         let trace = self.trace;
-        match &config.input.packages {
-            Some(path) => {
-                start_profile(trace, "input.package_map");
-                match PackageMap.load(path.as_str()) {
-                    Ok(value) => { finish_profile(trace, "input.package_map", true); value },
-                    Err(problem) => {
-                        finish_profile(trace, "input.package_map", false);
-                        exit_with_error(trace, problem)
-                    },
-                }
+        let path = config.input.paths[0].as_str();
+        let is_file = match Path.new(path).is_file() {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
             },
-            None => {
-                let path = config.input.paths[0].as_str();
-                let is_file = match Path.new(path).is_file() {
-                    Ok(value) => value,
-                    Err(problem) => {
-                        defer problem.drop();
-                        exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
-                    },
-                };
-                if !is_file || !path.ends_with(".an") {
-                    exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)),
-                        "standalone input must be an .an file"));
-                }
-                let entry = match normalize_path(path) {
-                    Ok(value) => value,
-                    Err(problem) => exit_with_error(trace, problem),
-                };
-                start_profile(trace, "input.source_roots");
-                let root = match self.standard_library_root() {
-                    Ok(value) => value,
-                    Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
-                };
-                let is_dir = match root.is_dir() {
-                    Ok(value) => value,
-                    Err(problem) => {
-                        defer problem.drop();
-                        finish_profile(trace, "input.source_roots", false);
-                        exit_with_error(trace, Diagnostic.input(
-                            DiagnosticLocation.File(String.from(root.as_str())), problem.msg()))
-                    },
-                };
-                if !is_dir {
-                    finish_profile(trace, "input.source_roots", false);
-                    exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
-                        "standard library root is not a directory"));
-                }
-                finish_profile(trace, "input.source_roots", true);
-                start_profile(trace, "input.package_map");
-                let map = PackageMap.standalone(entry, root);
-                finish_profile(trace, "input.package_map", true);
-                map
-            },
+        };
+        if !is_file || !path.ends_with(".an") {
+            exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)),
+                "standalone input must be an .an file"));
         }
-    }
-
-    fn build_trust(packages: PackageMap&) -> SourceTrust {
-        let trace = self.trace;
-        if packages.standalone_entry().is_none() {
-            start_profile(trace, "input.source_roots");
-            let expected = match self.standard_library_root() {
-                Ok(path) => path,
-                Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
-            };
-            defer expected.drop();
-            let mapped = packages.find("std").unwrap().source_root.as_str();
-            if mapped != expected.as_str() {
-                finish_profile(trace, "input.source_roots", false);
-                exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(mapped)),
-                    "package map std.sourceRoot must match lib/src under the compiler resource root"));
-            }
-            finish_profile(trace, "input.source_roots", true);
-        }
-        match SourceTrust.new(packages.find("std").unwrap().source_root.as_str()) {
+        let entry = match normalize_path(path) {
             Ok(value) => value,
             Err(problem) => exit_with_error(trace, problem),
+        };
+        start_profile(trace, "input.source_roots");
+        let root = match normalize_path(config.root.as_str()) {
+            Ok(value) => value,
+            Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, problem) },
+        };
+        defer root.drop();
+        let is_dir = match Path.new(root.as_str()).is_dir() {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                finish_profile(trace, "input.source_roots", false);
+                exit_with_error(trace, Diagnostic.input(
+                    DiagnosticLocation.File(String.from(root.as_str())), problem.msg()))
+            },
+        };
+        if !is_dir {
+            finish_profile(trace, "input.source_roots", false);
+            exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
+                "compiler resource root is not a directory"));
+        }
+        finish_profile(trace, "input.source_roots", true);
+        start_profile(trace, "input.package_map");
+        match PackageMap.standalone(entry, root.as_path()) {
+            Ok(value) => { finish_profile(trace, "input.package_map", true); value },
+            Err(problem) => { finish_profile(trace, "input.package_map", false); exit_with_error(trace, problem) },
         }
     }
 
-    fn collect_sources(packages: PackageMap&) -> SourceTable {
+    fn collect_standalone_sources(packages: PackageMap&) -> SourceTable {
         let config = self.config;
         let trace = self.trace;
         let names = self.names;
         start_profile(trace, "input.collect_sources");
-        let paths_result = match packages.standalone_entry() {
-            Some(entry) => {
-                let std_roots = [packages.find("std").unwrap().source_root];
-                match collect_source_paths(std_roots.as_slice()) {
-                    Ok(paths) => {
-                        paths.insert(0, PathBuf.from(entry));
-                        Result<Vec<PathBuf>, SourceCollectionError>.Ok(paths)
-                    },
-                    Err(error) => Result<Vec<PathBuf>, SourceCollectionError>.Err(error),
-                }
-            },
-            None => collect_source_paths(config.input.paths.as_slice()),
+        let paths = Vec<PathBuf>.new();
+        rollback {
+            release_paths(&paths);
         };
-        finish_profile(trace, "input.collect_sources", match &paths_result { Ok(_) => true, Err(_) => false });
-        let paths = match paths_result {
-            Ok(value) => value,
-            Err(error) => exit_with_error(trace, Diagnostic.input(
-                DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg())),
+        let entry = match packages.standalone_entry() {
+            Some(value) => value,
+            None => @panic("standalone package map has no entry"),
         };
-        defer release_paths(&paths);
+        paths.push(PathBuf.from(entry));
+        let index = 1u64;
+        while index < packages.len() {
+            let package = match packages.at(index) {
+                Some(value) => value,
+                None => @panic("standalone package is missing"),
+            };
+            let roots = [package.source_root];
+            match collect_source_paths(roots.as_slice()) {
+                Ok(collected) => {
+                    for path in collected { paths.push(path); }
+                    collected.drop();
+                },
+                Err(error) => {
+                    let problem = error.error;
+                    let path = error.path;
+                    finish_profile(trace, "input.collect_sources", false);
+                    let result = Diagnostic.input(DiagnosticLocation.File(String.from(path.as_str())), problem.msg());
+                    problem.drop();
+                    path.drop();
+                    exit_with_error(trace, result);
+                },
+            }
+            index += 1u64;
+        }
+        finish_profile(trace, "input.collect_sources", true);
         start_profile(trace, "input.read_sources");
-        let read_result = SourceTable.from_paths(&paths, names);
+        let read_result = SourceTable.from_paths(paths.as_slice(), names);
         finish_profile(trace, "input.read_sources", match &read_result { Ok(_) => true, Err(_) => false });
+        commit;
         match read_result {
-            Ok(value) => value,
-            Err(error) => exit_with_error(trace, Diagnostic.input(
-                DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg())),
+            Ok(value) => {
+                release_paths(&paths);
+                value
+            },
+            Err(error) => {
+                release_paths(&paths);
+                exit_with_error(trace, Diagnostic.input(
+                    DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()))
+            },
         }
     }
 }
@@ -204,26 +174,25 @@ impl Preprocessor {
     fn run_unit(descriptor: str) -> Result<(SourceInfo, SourceTable), Diagnostic> {
         let unit = UnitInput.load(descriptor)?;
         let target = self.config.output.kind;
-        if !self.config.check && target == OutputKind.Lib && unit.kind.as_str() != "lib" {
+        let kind = unit.kind.as_str();
+        if target == OutputKind.Lib && kind != "lib" && kind != "hybrid" {
             return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
-                "-t lib requires a library unit"));
+                "-t lib requires a lib or hybrid unit"));
         }
-        if !self.config.check && target == OutputKind.Exe && unit.kind.as_str() == "lib" {
+        if (target == OutputKind.Obj || target == OutputKind.Ll || target == OutputKind.Bc) && kind == "lib" {
             return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
-                "-t exe requires a bin or hybrid unit"));
+                "-t obj, ll, and bc require a bin or hybrid unit"));
         }
-        let std_root = self.standard_library_root()?;
-        let entries = load_unit_libraries(self.target, self.config, &unit)?;
+        let entries = load_unit_libraries(self.target, self.config, unit.libraries)?;
         rollback {
             for entry in entries { release_library(entry); }
             entries.drop();
         };
-        validate_closure(&unit, &entries, descriptor)?;
-        let packages = build_unit_packages(&unit, &entries, std_root);
-        let trust = self.build_trust(&packages);
-        let sources = collect_unit_sources(self.config, self.names, &unit, &packages)?;
+        validate_closure(&unit.dependencies, &entries, descriptor)?;
+        let packages = build_unit_packages(&unit, &entries)?;
+        let sources = collect_unit_sources(self.config, self.names, &unit)?;
         rollback sources.drop();
-        let info = SourceInfo.new(packages, trust);
+        let info = SourceInfo.new(packages);
         rollback info.drop();
         let index: u64 = 0;
         while index < entries.len() {

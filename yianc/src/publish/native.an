@@ -1,6 +1,6 @@
 from yianc.codegen.native import NativeObjectSet;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
-from yianc.package.model import PackageSpec;
+from yianc.package.model import NativeLLVM;
 from std.core.fs import read;
 from std.core.path import Path;
 from json.value import Number, Object, Value;
@@ -28,19 +28,19 @@ fn append_sections(paths: Vec<String>&, kind: str, sections: Vec<Vec<u8>>&, sect
 }
 
 // Append native object/archive sections and return the library's native metadata.
-pub fn metadata(package: PackageSpec&, native: NativeObjectSet&, sections: Vec<Vec<u8>>&, section_values: Vec<Value>&) -> Result<Object, Diagnostic> {
+pub fn metadata(native_llvm: Option<NativeLLVM&>, native: NativeObjectSet&, sections: Vec<Vec<u8>>&, section_values: Vec<Value>&) -> Result<Object, Diagnostic> {
     let result = Object.new();
     let objects = append_sections(&native.objects, "native-object", sections, section_values)?;
     let archives = append_sections(&native.archives, "native-archive", sections, section_values)?;
     result.insert("objects", Value.Array(objects));
     result.insert("archives", Value.Array(archives));
-    let major: u64 = match &package.native_llvm {
+    let major: u64 = match &native_llvm {
         Some(value) => u64(value.major),
         None => 22,
     };
     result.insert("llvmMajor", Value.Number(Number.Unsigned(major)));
     let components = Vec<Value>.new();
-    if let Some(value) = &package.native_llvm {
+    if let Some(value) = &native_llvm {
         for component in value.components {
             components.push(Value.string(component.as_str()));
         }

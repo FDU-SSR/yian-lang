@@ -231,8 +231,11 @@ def tool_build_info(
                 "artifact_sha256": file_sha256(formatter),
                 "build_mode": "raw",
                 "optimization": 2,
-                "builder": "staged-yianc",
-                "builder_inputs": {"yianc_sha256": file_sha256(yianc)},
+                "builder": "seed-anx",
+                "builder_inputs": {
+                    "anx_sha256": file_sha256(anx),
+                    "yianc_sha256": file_sha256(yianc),
+                },
             },
         },
         "reference_compiler_source_sha256": python_source_sha256,

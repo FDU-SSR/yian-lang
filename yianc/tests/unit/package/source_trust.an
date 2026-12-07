@@ -1,26 +1,48 @@
-from yianc.package.provenance import SourceTrust, normalize_path;
-from yianc.package.model import PackageMap;
+from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.provenance import normalize_path;
 from yianc.package.source_info import SourceInfo;
 from std.core.path import PathBuf;
 
+fn package(name: str, root: PathBuf, ffi: bool, restricted: bool, dependencies: Vec<String>) -> PackageSpec {
+    return PackageSpec(String.from(name), root, String.from("lib"), Option<PathBuf>.None,
+        dependencies, ffi, restricted, Option<NativeLLVM>.None, Option<NativeC>.None);
+}
+
 fn main() {
-    let trust = SourceTrust.new("../../../../lib/src").unwrap();
-    let std_root = normalize_path("../../../../lib/src").unwrap(); defer std_root.drop();
-    let std_source = normalize_path("../../../../lib/src/core/slice.an").unwrap(); defer std_source.drop();
-    let entry = normalize_path("../../../../tests/basic/std/core/slice_prim.an").unwrap();
-    let fixture_path = PathBuf.from(entry.as_str()); defer fixture_path.drop();
-    let packages = PackageMap.standalone(entry, PathBuf.from(std_root.as_str()));
-    let sources = SourceInfo.new(packages, trust); defer sources.drop();
+    let std_root = normalize_path("../../../../lib/src").unwrap();
+    defer std_root.drop();
+    let std_source = normalize_path("../../../../lib/src/core/slice.an").unwrap();
+    defer std_source.drop();
+    let fixture = normalize_path("../../../../tests/basic/std/core/slice_prim.an").unwrap();
+    defer fixture.drop();
+    let app_root = match fixture.as_path().parent() {
+        Some(value) => PathBuf.from(value.as_str()),
+        None => @panic("fixture path has no parent directory"),
+    };
 
-    assert sources.stdlib_root() == std_root.as_str(): "standard-library trust stores the canonical source root";
-    assert sources.is_stdlib(std_source.as_str()): "standard-library descendants retain standard-library identity";
-    assert sources.allows_restricted(std_source.as_str()): "the synthesized std package has permission";
-    assert !sources.allows_restricted(fixture_path.as_str()): "fixture paths do not grant package permission";
+    let map = PackageMap.new();
+    map.root = String.from("app");
+    let app_dependencies = Vec<String>.new();
+    app_dependencies.push(String.from("std"));
+    map.packages.push(package("app", app_root, false, false, app_dependencies));
+    map.packages.push(package("std", PathBuf.from(std_root.as_str()), true, true, Vec<String>.new()));
+    let sources = SourceInfo.new(map);
+    defer sources.drop();
 
-    let outside = String.from(sources.stdlib_root()); defer outside.drop();
-    outside.push_str("-backup/core/slice.an");
-    assert !sources.is_stdlib(outside.as_str()): "standard-library prefix lookalikes are not standard library";
-    assert !sources.allows_restricted(outside.as_str()): "prefix matching stops at a path-component boundary";
+    match sources.owner(std_source.as_str()) {
+        Some(owner) => assert owner.name.as_str() == "std": "the standard-library source belongs to the resource package",
+        None => @panic("standard-library source has no owning package"),
+    }
+    assert sources.allows_restricted(std_source.as_str()): "the resource package grants restricted operations";
+    assert sources.allows_ffi(std_source.as_str()): "the resource package grants FFI";
+    assert !sources.allows_restricted(fixture.as_str()): "fixture paths do not inherit package permission";
+    assert !sources.allows_ffi(fixture.as_str()): "fixture paths do not receive FFI permission";
+    assert sources.imports_allowed(fixture.as_str(), "std"): "a direct dependency is importable";
+    assert !sources.imports_allowed(fixture.as_str(), "other"): "an undeclared package is not importable";
+
+    let outside = String.from("../../../../lib/src-backup/core/slice.an");
+    defer outside.drop();
+    assert sources.owner(outside.as_str()).is_none(): "prefix lookalikes are not owned";
     assert !sources.allows_restricted("/tmp/lib/src/restricted.an"):
         "a similarly named source directory does not inherit restricted-operation permission";
 }

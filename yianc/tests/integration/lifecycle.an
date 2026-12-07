@@ -24,7 +24,6 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.codegen.session import CodegenSession;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
-from yianc.package.provenance import SourceTrust;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.model import PackageMap;
 from std.core.path import Path, PathBuf;
@@ -128,6 +127,13 @@ fn unfinished_parser() {
     parser.error("owned error", tokens[0].span);
 }
 
+fn standalone_packages(entry: PathBuf) -> PackageMap {
+    match PackageMap.standalone(entry, Path.new("../../../")) {
+        Ok(value) => value,
+        Err(error) => { error.drop(); @panic("could not load the resource package graph"); },
+    }
+}
+
 fn load_source(text: str, names: TextPool&) -> SourceTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
@@ -140,12 +146,6 @@ fn load_source(text: str, names: TextPool&) -> SourceTable {
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
 
-fn trust() -> SourceTrust {
-    match SourceTrust.new("../../../lib/src") {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not create source trust"); },
-    }
-}
 
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
@@ -170,10 +170,9 @@ fn check_strict_lifecycle(raw: bool) {
     let sources = load_source("struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", &names);
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let source_trust = trust();
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(entry));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(raw);
     defer config.drop();
@@ -213,10 +212,9 @@ fn strict_analysis_reports_first_error() {
     let sources = load_source("fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() { bad_one(); bad_two(); }\n", &names);
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let source_trust = trust();
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(entry));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
@@ -264,10 +262,9 @@ fn unit_table_contract() {
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let source_trust = trust();
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = PackageMap.standalone(PathBuf.from(entry), PathBuf.from(source_trust.stdlib_root()));
-    let source_info = SourceInfo.new(packages, source_trust);
+    let packages = standalone_packages(PathBuf.from(entry));
+    let source_info = SourceInfo.new(packages);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();

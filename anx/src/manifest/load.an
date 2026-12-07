@@ -4,7 +4,7 @@ from std.core.io import File, OpenMode, Read, IoError;
 from std.core.fmt import ToString;
 from toml.parse import Document, NodeId, NodeKind, ParseError, parse, array_len;
 from toml.parse import array_child, boolean_value, integer_u64, node_kind, string_value, table_child, table_entry, table_len;
-from anx.diagnostics.model import AX_BAD_MANIFEST, AX_RESERVED_PACKAGE_NAME, Diagnostic;
+from anx.diagnostics.model import AX_BAD_MANIFEST, Diagnostic;
 from anx.diagnostics.model import release_diagnostics;
 from anx.manifest.model import DependencySpec, Manifest, ManifestReport, NativeC, NativeLLVM, PackageKind;
 
@@ -582,10 +582,6 @@ pub fn read_manifest(path: str) -> ManifestReport {
         message.push_str("' is not a valid package name");
         defer message.drop();
         diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(), path, Option<str>.None);
-    } elif name.as_str() == "std" {
-        diagnostic(&diagnostics, AX_RESERVED_PACKAGE_NAME,
-            "Package name 'std' is reserved by the standard library", path,
-            Option<str>.Some("Pick another name; 'std' always refers to the bundled standard library."));
     }
 
     let kind_value = match table_child(&document, package_id, "kind") {

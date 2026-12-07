@@ -58,7 +58,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 默认系统已安装完整的 YIAN 工具链，直接使用 PATH 中的原生 `anx` 和 `yianc`。
 
 - **包项目**：在含 `package.anx` 的项目目录执行 `anx build` 编译可执行包。需要观察运行结果时，执行 `anx run`。`anx check` 要求根包有有效程序入口；纯库可作为依赖，通过带 `main` 的测试程序检查使用到的代码。见 [anx CLI](../../../docs/anx/03.cli.md)。
-- **独立程序**：使用 `yianc` 编译单个 `.an` 文件；标准库按配置的资源根自动加入。多文件程序使用 `anx build` 或显式 `--packages` 包图。下面的示例从 YIAN 仓库根目录编译并运行一个现有程序。见[编译器 CLI](../../../yianc/docs/compile_script.md)。
+- **独立程序**：使用 `yianc` 编译单个 `.an` 文件；标准库按配置的资源根自动加入。多文件程序使用 `anx build`；手工交接使用 `yianc --unit` 单包描述和 `--link`，依赖产物（含 std）由描述列出。下面的示例从 YIAN 仓库根目录编译并运行一个现有程序。见[编译器 CLI](../../../yianc/docs/compile_script.md)。
 
 ```bash
 yianc --compiler-root . -o build/access tests/basic/array/access.an

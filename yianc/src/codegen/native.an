@@ -1,10 +1,9 @@
-from yianc.package.source_info import SourceInfo;
-from yianc.package.metadata import native as library_native, objects;
-from yianc.package.provenance import within;
+from yianc.package.library import LibraryImage;
+from yianc.package.metadata import native as library_native, objects, package_name;
+from yianc.package.model import NativeC, NativeLLVM;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
-from std.collections.hash_set import HashSet;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
 from std.core.fs import Directory, canonicalize, create_dir_all, metadata, remove_file, remove_dir, rename, write;
@@ -274,10 +273,13 @@ fn is_regular_archive(path: str) -> bool {
     }
 }
 
+// The caller owns the native declarations and library images for this driver's lifetime.
 pub struct NativeDriver {
     root: PathBuf,
     compiler: String,
-    source_info: SourceInfo&,
+    native_c: Option<NativeC&>,
+    native_llvm: Option<NativeLLVM&>,
+    libraries: Vec<LibraryImage&>,
 }
 
 pub struct Artifact {
@@ -316,8 +318,9 @@ fn select_compiler() -> Result<String, DriverError> {
 }
 
 impl NativeDriver {
-    static pub fn new(checkout: str, source_info: SourceInfo&) -> Result<Self, DriverError> {
-        let root = match canonicalize(Path.new(checkout)) {
+    static pub fn new(checkout: Path, native_c: Option<NativeC&>, native_llvm: Option<NativeLLVM&>,
+        libraries: LibraryImage&[]) -> Result<Self, DriverError> {
+        let root = match canonicalize(checkout) {
             Ok(value) => value,
             Err(problem) => return Result<Self, DriverError>.Err(io_error("runtime", problem)),
         };
@@ -325,7 +328,9 @@ impl NativeDriver {
         defer { if !accepted { root.drop(); } };
         let compiler = select_compiler()?;
         accepted = true;
-        let driver = Self(root, compiler, source_info);
+        let images = Vec<LibraryImage&>.new();
+        for image in libraries { images.push(image); }
+        let driver = Self(root, compiler, native_c, native_llvm, images);
         let ready = false;
         defer { if !ready { driver.drop(); } };
         driver.validate_compiler()?;
@@ -339,143 +344,73 @@ impl NativeDriver {
         Result<(), DriverError>.Ok(())
     }
 
-    // Package names remain borrowed from the immutable map throughout this traversal.
+    // Declared inputs and packaged library members are already validated and absolute.
     fn native_inputs() -> Result<NativeInputs, DriverError> {
         let inputs = NativeInputs(sources=Vec<String>.new(), components=Vec<String>.new(),
             c_sources=Vec<NativeCSource>.new(), archives=Vec<String>.new());
         let accepted = false;
         defer { if !accepted { inputs.drop(); } };
-        let map = self.source_info;
-        let pending = Vec<str>.new();
-        defer pending.drop();
-        let seen = HashSet<str>.new();
-        defer seen.drop();
 
-        let native_root_index = 0u64;
-        native_root_index = map.native_root_count();
-        while native_root_index > 0u64 {
-            native_root_index -= 1u64;
-            match map.native_root(native_root_index) { Some(name) => pending.push(name), None => {}, }
+        match self.native_llvm {
+            Some(native) => {
+                if native.major != 22u32 {
+                    return Result<NativeInputs, DriverError>.Err(
+                        DriverError.message("llvm-config", "native package requires an unsupported LLVM major"));
+                }
+                for component in native.components {
+                    unique(&inputs.components, component.as_str());
+                }
+                for source in native.sources {
+                    unique(&inputs.sources, source.as_str());
+                }
+            },
+            None => {},
         }
-        pending.push(map.root_name());
-
-        while !pending.is_empty() {
-            let name = *pending.pop().unwrap();
-            if !seen.insert(name) { continue; }
-            let package = match map.package(name) {
-                Some(value) => value,
-                None => return Result<NativeInputs, DriverError>.Err(
-                    DriverError.message("packages", "native dependency has no package record")),
+        match self.native_c {
+            Some(native) => {
+                for source in native.sources {
+                    if !has_native_c_source(&inputs.c_sources, source.as_str()) {
+                        let include_dirs = Vec<String>.new();
+                        let kept = false;
+                        defer { if !kept { release_strings(&include_dirs); } };
+                        for include in native.include_dirs {
+                            unique(&include_dirs, include.as_str());
+                        }
+                        inputs.c_sources.push(NativeCSource(String.from(source.as_str()), include_dirs));
+                        kept = true;
+                    }
+                }
+                for archive in native.archives {
+                    unique(&inputs.archives, archive.as_str());
+                }
+            },
+            None => {},
+        }
+        for image in self.libraries {
+            let name = match package_name(image.metadata(), "library") {
+                Ok(value) => value,
+                Err(problem) => {
+                    problem.drop();
+                    return Result<NativeInputs, DriverError>.Err(
+                        DriverError.message("library", "invalid library package name"));
+                },
             };
-
-            let dependency_index = package.dependencies.len();
-            while dependency_index > 0u64 {
-                dependency_index -= 1u64;
-                pending.push(package.dependencies[dependency_index].as_str());
-            }
-
-            match &package.native_llvm {
-                Some(native) => {
-                    if native.major != 22u32 {
-                        return Result<NativeInputs, DriverError>.Err(
-                            DriverError.message("llvm-config", "native package requires an unsupported LLVM major"));
-                    }
-
-                    for component in native.components {
-                        unique(&inputs.components, component.as_str());
-                    }
-
-                    let root = package.source_root.as_path().parent().unwrap();
-                    for source in native.sources {
-                        let joined = root.join(source.as_str());
-                        defer joined.drop();
-                        let path = match canonicalize(joined.as_path()) {
-                            Ok(value) => value,
-                            Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native source", problem)),
-                        };
-                        defer path.drop();
-                        unique(&inputs.sources, path.as_str());
-                    }
+            defer name.drop();
+            let native = match library_native(image.metadata(), name.as_str()) {
+                Ok(value) => value,
+                Err(problem) => {
+                    problem.drop();
+                    return Result<NativeInputs, DriverError>.Err(
+                        DriverError.message("library", "invalid native input directory"));
                 },
-                None => {},
+            };
+            defer native.drop();
+            if native.llvm_major != 22u64 {
+                return Result<NativeInputs, DriverError>.Err(
+                    DriverError.message("llvm-config", "native package requires an unsupported LLVM major"));
             }
-
-            match &package.native_c {
-                Some(native) => {
-                    let root = package.source_root.as_path().parent().unwrap();
-                    let canonical_root = match canonicalize(*root) {
-                        Ok(value) => value,
-                        Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native package", problem)),
-                    };
-                    defer canonical_root.drop();
-
-                    for source in native.sources {
-                        let joined = root.join(source.as_str());
-                        defer joined.drop();
-                        let path = match canonicalize(joined.as_path()) {
-                            Ok(value) => value,
-                            Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native source", problem)),
-                        };
-                        defer path.drop();
-                        if !within(path.as_str(), canonical_root.as_str()) {
-                            return Result<NativeInputs, DriverError>.Err(
-                                DriverError.message("native source", "native source escapes package"));
-                        }
-                        let source_info = match metadata(path.as_path()) {
-                            Ok(value) => value,
-                            Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native source", problem)),
-                        };
-                        if !source_info.is_file() {
-                            return Result<NativeInputs, DriverError>.Err(
-                                DriverError.message("native source", "native source is not a file"));
-                        }
-                        if !has_native_c_source(&inputs.c_sources, path.as_str()) {
-                            let include_dirs = Vec<String>.new();
-                            let kept = false;
-                            defer { if !kept { release_strings(&include_dirs); } };
-                            for include in native.include_dirs {
-                                let include_joined = root.join(include.as_str());
-                                defer include_joined.drop();
-                                let include_path = match canonicalize(include_joined.as_path()) {
-                                    Ok(value) => value,
-                                    Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native include directory", problem)),
-                                };
-                                defer include_path.drop();
-                                if !within(include_path.as_str(), canonical_root.as_str()) {
-                                    return Result<NativeInputs, DriverError>.Err(
-                                        DriverError.message("native include directory", "include directory escapes package"));
-                                }
-                                let include_info = match metadata(include_path.as_path()) {
-                                    Ok(value) => value,
-                                    Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native include directory", problem)),
-                                };
-                                if !include_info.is_dir() {
-                                    return Result<NativeInputs, DriverError>.Err(
-                                        DriverError.message("native include directory", "include path is not a directory"));
-                                }
-                                unique(&include_dirs, include_path.as_str());
-                            }
-                            inputs.c_sources.push(NativeCSource(String.from(path.as_str()), include_dirs));
-                            kept = true;
-                        }
-                    }
-
-                    for archive in native.archives {
-                        let joined = root.join(archive.as_str());
-                        defer joined.drop();
-                        let path = match canonicalize(joined.as_path()) {
-                            Ok(value) => value,
-                            Err(problem) => return Result<NativeInputs, DriverError>.Err(io_error("native archive", problem)),
-                        };
-                        defer path.drop();
-                        if !within(path.as_str(), canonical_root.as_str()) || !is_regular_archive(path.as_str()) {
-                            return Result<NativeInputs, DriverError>.Err(
-                                DriverError.message("native archive", "archive is outside package or not a regular ar archive"));
-                        }
-                        unique(&inputs.archives, path.as_str());
-                    }
-                },
-                None => {},
+            for component in native.components {
+                unique(&inputs.components, component.as_str());
             }
         }
 
@@ -658,22 +593,23 @@ impl NativeDriver {
     }
 
     // Runtime and C-shim objects belong to one temporary build directory.
-    // Extract validated YIAN and native members from the artifact closure into the link directory.
-    pub fn library_members(directory: Path) -> Result<Vec<PathBuf>, DriverError> {
+    // Extract validated YIAN and native members from the artifact set into the link directory.
+    fn library_members(directory: Path) -> Result<Vec<PathBuf>, DriverError> {
         let members = Vec<PathBuf>.new();
         let transferred = false;
         defer { if !transferred { for member in members { member.drop(); } members.drop(); } };
         let index = 0u64;
-        while index < self.source_info.library_count() {
-            let name = match self.source_info.library_name(index) {
-                Some(value) => value,
-                None => @panic("library package name is missing"),
+        while index < self.libraries.len() {
+            let image = self.libraries[index];
+            let name = match package_name(image.metadata(), "library") {
+                Ok(value) => value,
+                Err(problem) => {
+                    problem.drop();
+                    return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid library package name"));
+                },
             };
-            let image = match self.source_info.library_at(index) {
-                Some(value) => value,
-                None => @panic("library image is missing"),
-            };
-            let declared = match objects(image.metadata(), name) {
+            defer name.drop();
+            let declared = match objects(image.metadata(), name.as_str()) {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid YIAN object directory")); },
             };
@@ -682,7 +618,7 @@ impl NativeDriver {
             }
             let object_index = 0u64;
             while object_index < declared.len() {
-                let path = match write_member(directory, "library-object-", name, object_index, ".o",
+                let path = match write_member(directory, "library-object-", name.as_str(), object_index, ".o",
                     image.section(declared[object_index].section)) {
                     Ok(value) => value,
                     Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
@@ -690,13 +626,13 @@ impl NativeDriver {
                 members.push(path);
                 object_index += 1u64;
             }
-            let native = match library_native(image.metadata(), name) {
+            let native = match library_native(image.metadata(), name.as_str()) {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid native input directory")); },
             };
             let native_index = 0u64;
             while native_index < native.objects.len() {
-                let path = match write_member(directory, "library-native-", name, native_index, ".o",
+                let path = match write_member(directory, "library-native-", name.as_str(), native_index, ".o",
                     image.section(native.objects[native_index])) {
                     Ok(value) => value,
                     Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
@@ -706,7 +642,7 @@ impl NativeDriver {
             }
             native_index = 0u64;
             while native_index < native.archives.len() {
-                let path = match write_member(directory, "library-archive-", name, native_index, ".a",
+                let path = match write_member(directory, "library-archive-", name.as_str(), native_index, ".a",
                     image.section(native.archives[native_index])) {
                     Ok(value) => value,
                     Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
@@ -884,6 +820,7 @@ impl Drop for NativeDriver {
     fn drop() {
         self.root.drop();
         self.compiler.drop();
+        self.libraries.drop();
     }
 }
 

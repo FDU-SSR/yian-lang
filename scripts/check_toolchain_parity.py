@@ -290,13 +290,16 @@ def _observe(
         command = [str(anx), "build", str(project), *raw]
         process = subprocess.run(command, cwd=directory, env=environment, capture_output=True,
                                  text=True, check=False)
-        package_map: Json = None
-        map_path = project / "build/pkg.json"
-        if map_path.is_file():
+        graph: Json = None
+        graph_process = subprocess.run(
+            [str(anx), "graph", str(project), "--json"],
+            cwd=directory, env=environment, capture_output=True, text=True, check=False,
+        )
+        if graph_process.returncode == 0:
             try:
-                package_map = cast(Json, json.loads(map_path.read_text(encoding="utf-8")))
+                graph = cast(Json, json.loads(graph_process.stdout))
             except json.JSONDecodeError:
-                package_map = None
+                graph = None
         run_result: Json = None
         executable = project / "build/app"
         if process.returncode == 0 and executable.is_file():
@@ -309,7 +312,7 @@ def _observe(
             "status": process.returncode,
             "stdout": process.stdout,
             "stderr": process.stderr,
-            "package_map": package_map,
+            "graph": graph,
             "run": run_result,
         }
 
@@ -375,7 +378,7 @@ def oracle_passes(case_id: str, observation: dict[str, Json]) -> bool:
             and run.get("stderr") == ""
         )
     if case_id in ("package/std_usage", "package/external-cwd"):
-        package_map = observation.get("package_map")
+        graph = observation.get("graph")
         run = observation.get("run")
         command = observation.get("command")
         project = (
@@ -385,23 +388,29 @@ def oracle_passes(case_id: str, observation: dict[str, Json]) -> bool:
             and isinstance(command[2], str)
             else None
         )
-        if not isinstance(package_map, dict) or not isinstance(run, dict) or project is None:
+        if not isinstance(graph, dict) or not isinstance(run, dict) or project is None:
             return False
-        packages = package_map.get("packages")
+        packages = graph.get("packages")
         environment = observation.get("environment")
         resource_root = environment.get("YIAN_ROOT") if isinstance(environment, dict) else None
-        root_name = package_map.get("root")
+        root_name = graph.get("root")
         root_package = packages.get(root_name) if isinstance(packages, dict) and isinstance(root_name, str) else None
         std = packages.get("std") if isinstance(packages, dict) else None
+        if not isinstance(root_package, dict) or not isinstance(std, dict):
+            return False
+        root_dependencies = root_package.get("dependencies")
+        std_dependencies = std.get("dependencies")
         return (
             observation.get("status") == 0
-            and "format" not in package_map
             and root_name == "stdtest"
-            and isinstance(root_package, dict)
+            and graph.get("std") == "std"
             and root_package.get("kind") == "bin"
             and root_package.get("sourceRoot") == str((project / "src").resolve())
             and root_package.get("entry") == str((project / "src/main.an").resolve())
-            and isinstance(std, dict)
+            and isinstance(root_dependencies, list)
+            and "std" in root_dependencies
+            and isinstance(std_dependencies, list)
+            and "std" not in std_dependencies
             and isinstance(resource_root, str)
             and std.get("sourceRoot") == str((Path(resource_root) / "lib" / "src").resolve())
             and run.get("status") == 0

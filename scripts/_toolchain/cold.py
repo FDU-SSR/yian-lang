@@ -251,7 +251,6 @@ def _build(args: argparse.Namespace) -> None:
         try:
             yianc_recipe = build_recipe(root, root_package="yianc")
             anx_recipe = build_recipe(root, root_package="anx")
-            fmt_recipe = build_recipe(root, root_package="fmt")
         except BootstrapError as error:
             raise ColdInstallError(str(error)) from None
 
@@ -259,15 +258,11 @@ def _build(args: argparse.Namespace) -> None:
         recipe_dir.mkdir()
         yianc_map = recipe_dir / "yianc.json"
         anx_map = recipe_dir / "anx.json"
-        fmt_map = recipe_dir / "fmt.json"
         yianc_map.write_text(
             json.dumps(yianc_recipe.package_map, indent=2) + "\n", encoding="utf-8"
         )
         anx_map.write_text(
             json.dumps(anx_recipe.package_map, indent=2) + "\n", encoding="utf-8"
-        )
-        fmt_map.write_text(
-            json.dumps(fmt_recipe.package_map, indent=2) + "\n", encoding="utf-8"
         )
 
         initial_sources = _source_snapshot(root)
@@ -309,16 +304,20 @@ def _build(args: argparse.Namespace) -> None:
             raise ColdInstallError(f"native yianc did not create an executable anx: {staged_anx}")
 
         staged_fmt = binaries / "yian-fmt"
-        print("Building raw native yian-fmt with the staged native yianc...", flush=True)
+        print("Building raw native yian-fmt with the seed anx...", flush=True)
+        fmt_environment = build_environment.copy()
+        fmt_environment["YIANC"] = str(staged_yianc)
         _run(
-            [str(staged_yianc), *compiler_arguments(fmt_recipe, fmt_map, staged_fmt)],
+            [str(staged_anx), "build", str(root / "fmt"), "--raw-pointers", "-O2"],
             cwd=root,
-            environment=build_environment,
+            environment=fmt_environment,
             journal=journal,
-            label="build-yian-fmt-staged-yianc",
+            label="build-yian-fmt-seed-anx",
         )
-        if not staged_fmt.is_file() or not os.access(staged_fmt, os.X_OK):
-            raise ColdInstallError(f"native yianc did not create an executable yian-fmt: {staged_fmt}")
+        built_fmt = root / "fmt" / "build" / "app"
+        if not built_fmt.is_file() or not os.access(built_fmt, os.X_OK):
+            raise ColdInstallError(f"seed anx did not create an executable yian-fmt: {built_fmt}")
+        shutil.copy2(built_fmt, staged_fmt)
 
         if _source_snapshot(root) != initial_sources:
             raise ColdInstallError("toolchain source inputs changed during the cold build; refusing publication")

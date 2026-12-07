@@ -75,8 +75,12 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
     while index < ctx.units.len() {
         let unit = *ctx.units.get(UnitId(index)).unwrap();
         if ctx.units.file(unit.id).path().as_str() == entry {
-            if info.standalone_entry().is_some() && ctx.permissions.get(unit.id.id).unwrap().is_stdlib {
-                return Result<TypeId, AnalysisError>.Err(failure("No 'main' function found"));
+            if info.standalone_entry().is_some() {
+                let owned = match info.owner(entry) {
+                    Some(package) => package.name.as_str() != info.root_name(),
+                    None => false,
+                };
+                if owned { return Result<TypeId, AnalysisError>.Err(failure("No 'main' function found")); }
             }
             return match main_in(ctx, unit.id) {
                 Some(declaration) => register(ctx, declaration),

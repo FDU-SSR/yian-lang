@@ -8,13 +8,12 @@ from anx.diagnostics.model import AX_DEPENDENCY_CYCLE, AX_DEPENDENCY_MANIFEST_MI
 from anx.diagnostics.model import AX_DEPENDENCY_NAME_MISMATCH, AX_DEPENDENCY_PATH_MISSING;
 from anx.diagnostics.model import AX_DUPLICATE_PACKAGE, AX_ENTRY_MISMATCH;
 from anx.diagnostics.model import AX_NESTED_SOURCE_ROOTS, AX_NO_PROJECT_ROOT;
-from anx.diagnostics.model import AX_RESERVED_PACKAGE_NAME, Diagnostic, release_diagnostics;
+from anx.diagnostics.model import Diagnostic, release_diagnostics;
 from anx.manifest.load import read_manifest;
 from anx.manifest.model import Manifest, NativeC, NativeLLVM, PackageKind;
 from anx.project.model import LoadReport, Package, Project, SourceFile;
 
 const MANIFEST_NAME: str = "package.anx";
-const STD_PACKAGE: str = "std";
 const DEFAULT_ENTRY: str = "src/main.an";
 
 struct PackageRecord {
@@ -173,12 +172,6 @@ fn merge_dependency_list(target: Vec<String>&, source: Vec<String>&) {
 fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>,
     records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Option<String> {
     let name = String.from(manifest.name());
-    if name.as_str() == "std" {
-        manifest.drop();
-        root.drop();
-        name.drop();
-        return Option<String>.None;
-    }
 
     match dependency_key {
         Some(key) => {
@@ -720,7 +713,7 @@ pub fn discover(start: str) -> Option<PathBuf> {
     }
 }
 
-pub fn load(root: str, std_root: str) -> LoadReport {
+pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
     let diagnostics = Vec<Diagnostic>.new();
     let root_path = match canonicalize(Path.new(root)) {
         Ok(value) => value,
@@ -738,18 +731,19 @@ pub fn load(root: str, std_root: str) -> LoadReport {
             return LoadReport.new(Option<Project>.None, diagnostics);
         },
     };
-    let std_path = match canonicalize(Path.new(std_root)) {
-        Ok(value) => value,
-        Err(problem) => {
-            problem.drop();
-            let message = String.from("Standard library source root does not exist: ");
-            message.push_str(std_root);
-            defer message.drop();
-            add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(), Option<str>.Some(std_root), Option<str>.None);
-            root_path.drop();
-            return LoadReport.new(Option<Project>.None, diagnostics);
-        },
+    let implicit_manifest = manifest_path_for(implicit_package_root.as_str());
+    let implicit_exists = match metadata(Path.new(implicit_manifest.as_str())) {
+        Ok(info) => info.is_file(),
+        Err(problem) => { problem.drop(); false },
     };
+    if !implicit_exists {
+        let message = String.from("Standard library package manifest does not exist: ");
+        message.push_str(implicit_manifest.as_str());
+        defer { message.drop(); implicit_manifest.drop(); root_path.drop(); };
+        add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(),
+            Option<str>.Some(implicit_manifest.as_str()), Option<str>.None);
+        return LoadReport.new(Option<Project>.None, diagnostics);
+    }
 
     let root_manifest_path = manifest_path_for(root_path.as_str());
     let root_exists = match metadata(Path.new(root_manifest_path.as_str())) {
@@ -760,12 +754,11 @@ pub fn load(root: str, std_root: str) -> LoadReport {
         let message = String.from("No package.anx found in ");
         message.push_str(root_path.as_str());
         message.push_str(" or any parent directory");
-        defer message.drop();
+        defer { message.drop(); implicit_manifest.drop(); };
         add_diagnostic(&diagnostics, AX_NO_PROJECT_ROOT, message.as_str(),
             Option<str>.Some(root_path.as_str()), Option<str>.None);
         root_manifest_path.drop();
         root_path.drop();
-        std_path.drop();
         return LoadReport.new(Option<Project>.None, diagnostics);
     }
 
@@ -778,20 +771,12 @@ pub fn load(root: str, std_root: str) -> LoadReport {
         Some(value) => value,
         None => {
             root_manifest_path.drop();
+            implicit_manifest.drop();
             root_path.drop();
-            std_path.drop();
             sort_diagnostics(&diagnostics);
             return LoadReport.new(Option<Project>.None, diagnostics);
         },
     };
-    if manifest.name() == "std" {
-        manifest.drop();
-        root_manifest_path.drop();
-        root_path.drop();
-        std_path.drop();
-        sort_diagnostics(&diagnostics);
-        return LoadReport.new(Option<Project>.None, diagnostics);
-    }
 
     let records = Vec<PackageRecord>.new();
     let root_name = String.from(manifest.name());
@@ -799,72 +784,107 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     let accepted = visit_manifest(manifest, PathBuf.from(root_path.as_str()), Option<str>.None,
         &records, &cycle_order, &diagnostics);
     match accepted { Some(name) => name.drop(), None => {}, }
-    root_manifest_path.drop();
+
+    // The resource package joins the same graph; its manifest supplies identity and permissions.
+    let implicit_report = read_manifest(implicit_manifest.as_str());
+    let implicit_diagnostics = implicit_report.take_diagnostics();
+    append_diagnostics(&diagnostics, &implicit_diagnostics);
+    let implicit_value = implicit_report.take_manifest();
+    implicit_report.drop();
+    let implicit = match implicit_value {
+        Some(value) => value,
+        None => {
+            implicit_manifest.drop();
+            root_manifest_path.drop();
+            root_name.drop();
+            root_path.drop();
+            release_records(&records);
+            release_strings(&cycle_order);
+            sort_diagnostics(&diagnostics);
+            return LoadReport.new(Option<Project>.None, diagnostics);
+        },
+    };
+    let std_name = String.from(implicit.name());
+    let std_root = PathBuf.from(implicit_package_root.as_str());
+    let imported = visit_manifest(implicit, std_root, Option<str>.None, &records, &cycle_order, &diagnostics);
+    let joined = match imported { Some(name) => { name.drop(); true }, None => false };
+    implicit_manifest.drop();
+    if !joined {
+        root_manifest_path.drop();
+        root_name.drop();
+        std_name.drop();
+        root_path.drop();
+        release_records(&records);
+        release_strings(&cycle_order);
+        sort_diagnostics(&diagnostics);
+        return LoadReport.new(Option<Project>.None, diagnostics);
+    }
+
+    // Every package outside the resource closure gains one implicit direct edge.
+    let record_index = 0u64;
+    while record_index < records.len() {
+        if records[record_index].manifest.name() != std_name.as_str() {
+            push_unique(&records[record_index].dependencies, std_name.as_str());
+            sort_unique_names(&records[record_index].dependencies);
+        };
+        record_index += 1u64;
+    }
 
     match find_cycle(&records, &cycle_order) {
         Some(cycle) => {
             release_diagnostics(&diagnostics);
             let cycle_diagnostics = Vec<Diagnostic>.new();
             let hint = String.from("Remove one of the dependency edges in the cycle, or extract the shared code into a third package.");
-            let cycle_path = manifest_path_for(root_path.as_str());
-            defer { hint.drop(); cycle.drop(); cycle_path.drop(); };
+            defer { hint.drop(); cycle.drop(); };
             add_diagnostic(&cycle_diagnostics, AX_DEPENDENCY_CYCLE, cycle.as_str(),
-                Option<str>.Some(cycle_path.as_str()), Option<str>.Some(hint.as_str()));
+                Option<str>.Some(root_manifest_path.as_str()), Option<str>.Some(hint.as_str()));
             release_records(&records);
             release_strings(&cycle_order);
+            root_manifest_path.drop();
+            root_name.drop();
+            std_name.drop();
             root_path.drop();
-            std_path.drop();
             return LoadReport.new(Option<Project>.None, cycle_diagnostics);
         },
         None => {},
     }
     release_strings(&cycle_order);
+    root_manifest_path.drop();
 
     let layouts = Vec<Option<PackageLayout>>.new();
-    let record_index = 0u64;
-    while record_index < records.len() {
-        layouts.push(build_layout(&records[record_index], &diagnostics));
-        record_index += 1u64;
+    let layout_index = 0u64;
+    while layout_index < records.len() {
+        layouts.push(build_layout(&records[layout_index], &diagnostics));
+        layout_index += 1u64;
     }
     if layouts[0].is_none() {
         release_layouts(&layouts);
         release_records(&records);
         root_name.drop();
+        std_name.drop();
         root_path.drop();
-        std_path.drop();
         sort_diagnostics(&diagnostics);
         return LoadReport.new(Option<Project>.None, diagnostics);
     }
 
     let packages = Vec<Package>.new();
-    record_index = 0u64;
-    while record_index < records.len() {
-        match &layouts[record_index] {
-            Some(layout) => packages.push(package_from_record(&records[record_index], layout,
+    layout_index = 0u64;
+    while layout_index < records.len() {
+        match &layouts[layout_index] {
+            Some(layout) => packages.push(package_from_record(&records[layout_index], layout,
                 &records, &layouts, 0u64)),
             None => {},
         }
-        record_index += 1u64;
+        layout_index += 1u64;
     }
-    let std_manifest = Path.new(std_path.as_str()).parent();
-    let std_package_root = match std_manifest {
-        Some(value) => PathBuf.from(value.as_str()),
-        None => PathBuf.from("."),
-    };
-    let std_manifest_path = manifest_path_for(std_package_root.as_str());
-    packages.push(Package.new(STD_PACKAGE, PackageKind.Lib, "", std_package_root,
-        PathBuf.from(std_manifest_path.as_str()), PathBuf.from(std_path.as_str()),
-        Option<PathBuf>.None, Vec<String>.new(), Vec<String>.new(), true, true,
-        Option<NativeLLVM>.None, Option<NativeC>.None));
-    std_manifest_path.drop();
 
     add_nested_source_diagnostics(&packages, &diagnostics);
     let file_paths = Vec<IndexedPath>.new();
     let package_index = 0u64;
     while package_index < packages.len() {
-        let root = PathBuf.from(packages[package_index].source_root());
-        defer root.drop();
-        let input = [root];
+        let package_root = PathBuf.from(packages[package_index].source_root());
+        defer package_root.drop();
+        let input = [package_root];
         let collected = match collect_sources(input.as_slice()) {
             Ok(value) => value,
             Err(problem) => {
@@ -892,12 +912,12 @@ pub fn load(root: str, std_root: str) -> LoadReport {
     while file_index < file_paths.len() { file_paths[file_index].drop(); file_index += 1u64; }
     file_paths.drop();
 
-    let project = Project.new(root_name.as_str(), packages, files, STD_PACKAGE);
+    let project = Project.new(root_name.as_str(), packages, files, std_name.as_str());
     release_layouts(&layouts);
     release_records(&records);
     root_name.drop();
+    std_name.drop();
     root_path.drop();
-    std_path.drop();
     sort_diagnostics(&diagnostics);
     LoadReport.new(Option<Project>.Some(project), diagnostics)
 }
@@ -914,10 +934,9 @@ fn release_layouts(layouts: Vec<Option<PackageLayout>>&) {
 fn add_nested_source_diagnostics(packages: Vec<Package>&, diagnostics: Vec<Diagnostic>&) {
     let outer = 0u64;
     while outer < packages.len() {
-        if packages[outer].name() == STD_PACKAGE { outer += 1u64; continue; }
         let inner = 0u64;
         while inner < packages.len() {
-            if outer == inner || packages[inner].name() == STD_PACKAGE { inner += 1u64; continue; }
+            if outer == inner { inner += 1u64; continue; }
             if packages[outer].source_root() != packages[inner].source_root() &&
             within_directory(packages[outer].source_root(), packages[inner].source_root()) {
                 let message = String.from("Package '");
@@ -933,7 +952,7 @@ fn add_nested_source_diagnostics(packages: Vec<Package>&, diagnostics: Vec<Diagn
                 defer hint.drop();
                 add_diagnostic(diagnostics, AX_NESTED_SOURCE_ROOTS, message.as_str(),
                     Option<str>.Some(packages[inner].source_root()), Option<str>.Some(hint.as_str()));
-            }
+            };
             inner += 1u64;
         }
         outer += 1u64;

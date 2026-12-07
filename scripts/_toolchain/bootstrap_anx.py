@@ -31,19 +31,15 @@ class PackageRecipe:
 # Each tuple is a fixed root-first traversal. Source files within each package
 # are sorted before being passed to yianc.
 PACKAGE_ORDERS = {
-    "yianc": ("yianc", "json", "llvm", "ffi", "std"),
+    "yianc": ("yianc", "json", "llvm", "toml", "ffi", "std"),
     "anx": ("anx", "yianc", "json", "llvm", "ffi", "toml", "std"),
-    "fmt": ("fmt", "yianc", "json", "llvm", "ffi", "std"),
 }
 PACKAGES = {
     "anx": PackageRecipe(
         "anx", "anx", "hybrid", ("json", "toml", "yianc"), entry="src/main.an"
     ),
-    "fmt": PackageRecipe(
-        "fmt", "fmt", "hybrid", ("yianc",), entry="src/main.an"
-    ),
     "yianc": PackageRecipe(
-        "yianc", "yianc", "hybrid", ("json", "llvm"), ffi=True,
+        "yianc", "yianc", "hybrid", ("json", "llvm", "toml"), ffi=True,
         entry="src/main.an", llvm_major=22, llvm_components=("core",),
         llvm_sources=("native/host.c",),
     ),

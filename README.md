@@ -59,7 +59,8 @@ scripts/refresh_toolchain.sh --anx "$HOME/.local/bin/anx" --yianc "$HOME/.local/
 ## Compile YIAN programs
 
 `yianc` compiles one `.an` file and adds the standard library from the configured resource roots. Use
-`anx build` for multi-file projects, or pass an explicit package map with `--packages`:
+`anx build` for multi-file projects. For manual handoff, `--unit` describes one package's sources and dependency
+artifacts, and `--link` links a program object against the selected artifacts:
 
 ```bash
 yianc tests/basic/array/assign.an
@@ -67,11 +68,12 @@ yianc -t ll tests/basic/array/assign.an -o build/assign.ll
 yianc --log --log-spec "main=DEBUG" tests/basic/array/assign.an
 ```
 
-See the [compiler CLI guide](yianc/docs/compile_script.md) for targets, package maps, analysis, and diagnostics.
+See the [compiler CLI guide](yianc/docs/compile_script.md) for targets, single-package and link descriptors,
+analysis, and diagnostics.
 
 ## Format sources
 
-`yian-fmt` formats `.an` sources with the native frontend and needs no standard-library or package-map input:
+`yian-fmt` formats `.an` sources with the native frontend and needs no standard-library or package-descriptor input:
 
 ```bash
 yian-fmt src/main.an              # Print one formatted file.

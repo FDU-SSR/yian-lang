@@ -1,12 +1,13 @@
-from std.core.fs import create_dir_all, read_to_string, try_exists, write_string;
+from std.core.fs import create_dir_all, read_to_string;
 from std.core.io import IoError, IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.process import Command, ExitStatus, ProcessOutput;
 from yianc.frontend.source import collect_sources;
+from anx.driver.build import compile_test;
 from anx.driver.compiler import compiler_program;
+from anx.driver.options import CompileOptions;
 from anx.manifest.model import PackageKind;
 from anx.project.model import Project;
-from anx.project.package_map import test_package_map_json;
 
 pub enum PointerMode { Both, Fat, Raw }
 
@@ -370,38 +371,6 @@ fn executable_name(name: str) -> String {
     output
 }
 
-fn compiler_args(command: Command&, project: Project&, test: ProjectTest&, map_path: str,
-    executable: Option<PathBuf>, raw_pointers: bool, optimization: Option<u8>, release: bool) {
-    command.arg("--packages");
-    command.arg(map_path);
-    match optimization {
-        Some(level) => {
-            command.arg("-O");
-            let value = u64(level).to_string();
-            command.arg(value.as_str());
-            value.drop();
-        },
-        None => if release { command.arg("-O"); command.arg("3"); },
-    }
-    if raw_pointers { command.arg("--raw-pointers"); }
-    command.arg(test.source.as_str());
-    let index = 0u64;
-    while index < project.file_count() {
-        command.arg(project.file(index).path());
-        index += 1u64;
-    }
-    if test.expect_error {
-        command.arg("--check");
-    } else {
-        command.arg("-t");
-        command.arg("exe");
-        match executable {
-            Some(path) => { command.arg("-o"); command.arg(path.as_str()); path.drop(); },
-            None => {},
-        }
-    }
-}
-
 fn append_bin_root_hint(detail: String&, project: Project&, output: str) {
     let root_index = match project.package_index(project.root_package()) {
         Some(value) => value,
@@ -419,66 +388,34 @@ fn append_bin_root_hint(detail: String&, project: Project&, output: str) {
     detail.push_str("' has kind 'bin', so its modules are not visible to tests.\n      Declare kind = \"hybrid\" to expose a library interface, or move the\n      reusable code into a lib dependency.\n");
 }
 
-fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, map_path: str,
+fn run_one(project: Project&, test: ProjectTest&, build_dir: str, compiler: str,
     raw_pointers: bool, optimization: Option<u8>, release: bool) -> Option<String> {
     if !test.load_error.is_empty() { return Option<String>.Some(String.from(test.load_error.as_str())); }
 
     let executable_leaf = executable_name(test.name.as_str());
     defer executable_leaf.drop();
     let executable = Path.new(build_dir).join(executable_leaf.as_str());
-    let root_index = match project.package_index(project.root_package()) {
-        Some(value) => value,
-        None => {
-            executable.drop();
-            return Option<String>.Some(String.from("project root package is missing"));
-        },
+    defer executable.drop();
+    let options = CompileOptions(optimization, release, raw_pointers, false, Option<str>.None, Option<str>.None);
+    let target = if test.expect_error {
+        Option<Path>.None
+    } else {
+        Option<Path>.Some(executable.as_path())
     };
-    let test_root = Path.new(project.package(root_index).root()).join("tests");
-    let map = test_package_map_json(project, test_root.as_str(), test.source.as_str());
-    test_root.drop();
-    defer map.drop();
-    match write_string(Path.new(map_path), map.as_str()) {
-        Ok(_) => {},
-        Err(problem) => {
-            let detail = String.from("could not write test package map: ");
-            detail.push_str(problem.msg());
-            problem.drop();
-            executable.drop();
-            return Option<String>.Some(detail);
-        },
-    }
-
-    let command = Command.new(Path.new(program));
-    defer command.drop();
-    command.current_dir(Path.new(project.package(root_index).root()));
-    command.interruptible(true);
-    let output_path = if test.expect_error { Option<PathBuf>.None } else { Option<PathBuf>.Some(PathBuf.from(executable.as_str())) };
-    compiler_args(&command, project, test, map_path, output_path, raw_pointers, optimization, release);
-    let compiled_result = command.output();
-    let compiled = match compiled_result {
+    let compiled = match compile_test(project, Path.new(compiler), test.source.as_path(), target, &options) {
         Ok(value) => value,
-        Err(problem) => {
-            let detail = String.from("could not start YIAN compiler: ");
-            detail.push_str(problem.msg());
-            problem.drop();
-            executable.drop();
-            return Option<String>.Some(detail);
-        },
+        Err(message) => return Option<String>.Some(message),
     };
     let compiler_output = combine_output(&compiled);
     let compile_succeeded = compiled.status.success();
     compiled.drop();
     let output = match compiler_output {
         Some(value) => value,
-        None => {
-            executable.drop();
-            return Option<String>.Some(String.from("compiler output was not valid UTF-8"));
-        },
+        None => return Option<String>.Some(String.from("compiler output was not valid UTF-8")),
     };
     defer output.drop();
 
     if test.expect_error {
-        executable.drop();
         if compile_succeeded { return Option<String>.Some(String.from("expected a compile error, but compilation succeeded")); }
         if !test.expected_substring.is_empty() && !output.as_str().contains(test.expected_substring.as_str()) {
             let detail = String.from("expected the diagnostic substring:\n  ");
@@ -495,12 +432,10 @@ fn run_one(program: str, project: Project&, test: ProjectTest&, build_dir: str, 
         let detail = String.from("compilation failed:\n");
         detail.push_str(output.as_str());
         append_bin_root_hint(&detail, project, output.as_str());
-        executable.drop();
         return Option<String>.Some(detail);
     }
 
     let runtime = Command.new(executable.as_path());
-    executable.drop();
     defer runtime.drop();
     let parent = match test.source.as_path().parent() {
         Some(value) => value,
@@ -584,9 +519,6 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
             return 1i32;
         },
     }
-    let map_path = Path.new(build_dir.as_str()).join("pkg.json");
-    defer map_path.drop();
-
     @println("");
     @print("Pointer mode: ");
     @println(f"{mode_name}");
@@ -594,7 +526,7 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
     let index = 0u64;
     while index < tests.len() {
         let test = &tests[index];
-        let detail = run_one(compiler, project, test, build_dir.as_str(), map_path.as_str(), raw_pointers,
+        let detail = run_one(project, test, build_dir.as_str(), compiler, raw_pointers,
             optimization, release);
         match detail {
             Some(problem) => {
@@ -630,7 +562,7 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
         @println(" ---");
         @println(f"{failures[failure_index].detail.as_str()}");
         failure_index += 1u64;
-    }
+    };
     let failed = failures.len() != 0u64;
     release_failures(&failures);
     if failed { 1i32 } else { 0i32 }

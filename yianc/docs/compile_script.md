@@ -8,11 +8,11 @@
 yianc [options] <source.an>
 ```
 
-- `source.an`：唯一的位置参数。Standalone 编译只接受一个 `.an` 文件；目录、普通非 `.an` 文件和不存在的路径报 `E399`。
-- 编译器按配置的资源根自动加入标准库源码，不需要把 `lib/src` 放进参数。
-- 多文件项目使用 `anx build`，通过 `--packages` 传入显式包图，或通过 `--unit` 传入单包描述和依赖 `.ylib`。
-- 程序目标要求有效入口；`-t lib` 构建纯库且不需要入口。`--check` 对 `lib` 根包不需要入口，并按根包种类选择函数体检查起点（见 2.11 `--check`）。
-- 成功和 `--help` 的退出状态为 `0`。`yianc` 报错并显式退出时，状态统一为 `1`。
+- `source.an`：Standalone 的唯一位置参数。Standalone 编译只接受一个 `.an` 文件；目录、普通非 `.an` 文件和不存在的路径报 `E399`。
+- Standalone 按配置的资源根自动加入标准库源码，不需要把 `lib/src` 放进参数；源文件只能导入该标准库包下的模块，其他首段报未知包 `E308`。
+- 多文件项目使用 `anx build`。手工交接时，`--unit` 描述一个包的源码与依赖产物，程序对象再由 `--link` 与选定产物链接；`-t ll|bc` 也接受单包描述（见 2.6、2.7）。
+- 程序目标要求有效入口；`-t lib` 构建库且不需要入口。`--check` 对 `lib` 不需要入口，并按动作和包种类选择函数体检查起点（见 2.11 `--check`）。
+- 成功和 `--help` 的退出状态为 `0`。命令形状错误报 `E601`；描述文件、产物和依赖错误报 `E399`；编译诊断保留自己的码。`yianc` 显式报错退出时状态为 `1`。
 
 ```bash
 # Compile one test file; the standard library is added implicitly.
@@ -47,22 +47,28 @@ export YIAN_CC=/usr/lib/llvm-22/bin/clang
 yianc [options] <source.an>
 ```
 
-唯一位置参数必须是以 `.an` 结尾的普通文件。不传 `--packages` 时，位置参数数量错误报 `E601`，传入目录、普通非 `.an` 文件或不存在的路径时报 `E399`。这两类错误均以状态 `1` 退出。显式 `--packages` 模式接受多个源码文件或目录，收集完成后将全部源码路径按完整路径的 UTF-8 字节字典序统一排序。
+Standalone 的唯一位置参数必须是以 `.an` 结尾的普通文件。位置参数数量错误报 `E601`，传入目录、普通非 `.an` 文件或不存在的路径时报 `E399`。这两类错误均以状态 `1` 退出。
+
+`--unit FILE` 的位置参数是本包自己的源码：必须是 `sourceRoot` 下的普通 `.an` 文件，去重后按完整路径的 UTF-8 字节字典序统一排序。程序包（`bin`/`hybrid`）的 `entry` 必须出现在这些参数中，否则报错。`--link` 不接受 YIAN 源码参数。
 
 ### 2.2 `-t` / `--target` — 输出目标类型
 
 | 值     | 说明                     |
 | ------ | ------------------------ |
-| `exe`  | 可执行文件（默认）       |
+| `exe`  | Standalone 可执行文件（默认） |
 | `ll`   | LLVM IR 文本 (.ll)       |
 | `bc`   | LLVM bitcode (.bc)       |
-| `lib`  | 单文件库产物 (.ylib)     |
+| `lib`  | 单包库产物 (.ylib)；`--check -t lib` 写检查产物 (.yli) |
+| `obj`  | 单包程序对象 (.o)，由 `--link` 链接 |
 
-`-t lib` 只能与 `--unit` 一起使用，且单包描述的 `kind` 必须是 `lib`。库构建把本包去糖模块树、
-可重定位 YIAN 对象、C/LLVM shim 对象和静态归档写入一个 `.ylib`；程序入口为 `None`，
-因此库内普通 `pub fn main` 不生成 `__yian_main`。
+动作与目标必须匹配：
 
-`--check` 可以与 `-t` 一起使用。该模式按真实 LLVM 布局求编译期 `sizeof`，在语义检查结束后退出。所选产物类型只在生成产物时生效。
+- `-t lib` 只能与 `--unit` 一起使用，且单包描述的 `kind` 必须是 `lib` 或 `hybrid`。库构建把本包去糖模块树、可重定位 YIAN 对象、C/LLVM shim 对象和静态归档写入一个 `.ylib`；纯库入口为 `None`；hybrid 依赖产物保留入口身份以维持入口模块的导入限制。库内普通 `pub fn main` 不生成 `__yian_main`。
+- `--check -t lib` 写一个接口产物（约定扩展名 `.yli`），内容为模块树、定义、源码位置、权限和依赖身份，不含对象、实例或原生成员。它要求 `-o PATH`。
+- `-t obj` 只能与 `--unit` 一起使用，且描述的 `kind` 必须是 `bin` 或 `hybrid`。它只生成一个含 YIAN 代码的可重定位程序对象；本包的 C/LLVM 原生输入推迟到 `--link`。
+- `-t ll` 与 `-t bc` 用于 Standalone，或在 `--unit`（`bin`/`hybrid`）下输出多文件程序的中间产物。它们不生成可执行文件。
+- 单包描述不提供程序可执行文件目标：`--unit -t exe` 是命令形状错误。程序对象由 `-t obj` 生成，最终由 `--link` 链接（见 2.7）。
+- `--check` 可以与 `-t lib` 一起使用写接口产物；`--check -t obj` 被拒绝。普通 `--check` 不生成产物，它按真实 LLVM 布局求编译期 `sizeof`，在语义检查结束后退出。
 
 ```bash
 yianc -t ll tests/basic/array/assign.an
@@ -76,7 +82,7 @@ yianc -t ll tests/basic/array/assign.an
 yianc -o my_prog tests/basic/array/assign.an
 ```
 
-默认路径为 `build/a.out`（exe）、`build/a.ll`（ll）、`build/a.bc`（bc）和 `build/a.ylib`（lib）。显式指定 `-o` 时，产物使用给定路径，文件名和后缀原样保留。`-t` 决定文件内容的格式。例如，`-t ll -o report.txt` 将 LLVM IR 写入 `report.txt`。
+默认路径为 `build/a.out`（exe）、`build/a.ll`（ll）、`build/a.bc`（bc）、`build/a.ylib`（lib）和 `build/a.o`（obj）。`--check -t lib` 与 `--link` 要求显式 `-o`。显式指定 `-o` 时，产物使用给定路径，文件名和后缀原样保留。`-t` 决定文件内容的格式。例如，`-t ll -o report.txt` 将 LLVM IR 写入 `report.txt`。
 
 ### 2.4 `-O` — 优化等级
 
@@ -112,18 +118,20 @@ yianc --profile-output build/profile tests/basic/array/assign.an
 
 计时覆盖输入收集/读取、词法/解析/desugar、语义解析与检查、地址存储归一化、HIR 类型确定、模式覆盖与确定赋值检查、CFG
 lower/验证/清理/check insertion、LLVM lowering/优化前后验证/优化/native emission 或 IR/bitcode 序列化，
-以及 runtime、C shim、链接参数、最终链接和产物发布。优化等级 `-O0` 不运行 LLVM 优化；`--check` 在语义分析后结束，报告只列出实际执行的 pass，不合成未运行项。原生链接阶段仅在 `exe` 目标运行。
+以及 runtime、C shim、链接参数、最终链接和产物发布。优化等级 `-O0` 不运行 LLVM 优化；`--check` 在语义分析后结束，报告只列出实际执行的 pass，不合成未运行项。原生链接阶段仅在 Standalone `exe` 和 `--link` 运行；`-t obj` 只发射对象，`-t lib` 只打包本包原生成员。
 `--check` 和编译模式都将 `input.source_roots`、`input.collect_sources` 等输入预处理计时归入 `preprocessing` 阶段，前端 lex/parse/desugar 与转储归入 `frontend` 阶段；`analysis.classify_sources` 归入 `semantic_analysis`，并在 `analysis.restricted` 之前执行。
 
-`--profile-output` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"`、`"bc"` 或 `"lib"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见
+`--profile-output` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"`、`"bc"`、`"lib"` 或 `"obj"`，`--link` 报告的目标为 `"link"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见
 [anx CLI](../../docs/anx/03.cli.md)。`anx run --profile` 在启动产物前发布编译报告。
 
-### 2.6 `--unit` — 单包描述与库依赖
+### 2.6 `--unit` — 单包描述与依赖产物
 
 ```bash
-yianc --unit app.unit.json -t exe -o build/app src
+yianc --unit app.unit.json -t obj -o build/app.o src
+yianc --unit app.unit.json --check src
 yianc --unit math.unit.json -t lib -o build/math.ylib src
-yianc --unit math.unit.json --check src
+yianc --unit math.unit.json --check -t lib -o build/math.yli src
+yianc --unit app.unit.json -t ll -o build/app.ll src
 ```
 
 `--unit FILE` 读取一个 JSON 对象，完整顶层字段为：
@@ -135,7 +143,7 @@ yianc --unit math.unit.json --check src
   "sourceRoot": "/path/to/app/src",
   "entry": "/path/to/app/src/main.an",
   "dependencies": ["math"],
-  "libraries": ["/path/to/math.ylib"],
+  "libraries": ["/path/to/math.ylib", "/path/to/std.ylib"],
   "ffi": false,
   "allowRestricted": false,
   "nativeC": { "sources": ["native/shim.c"], "includeDirs": ["include"], "archives": ["lib/libdep.a"] },
@@ -144,67 +152,44 @@ yianc --unit math.unit.json --check src
 }
 ```
 
-`kind` 为 `lib`、`bin` 或 `hybrid`；`entry` 对 `lib` 省略，对程序和 hybrid 必需。`dependencies`
-是直接依赖包名，`libraries` 是直接依赖和传递闭包的 `.ylib` 路径。相对路径按描述文件目录解析，
-命令行位置参数按调用工作目录解析。`nativeC` / `nativeLLVM` 复用包清单字段，路径相对 `nativeRoot`；
-声明原生输入时必须提供 `nativeRoot`。`--unit` 与 `--packages` 互斥；位置参数是本包自己的 `.an`
-文件，不能混入依赖包文件。
+- `name`、`kind` 和 `sourceRoot` 必填；`kind` 为 `lib`、`bin` 或 `hybrid`。
+- `sourceRoot` 是存在的源码目录；位置参数中的源码必须是其下普通 `.an` 文件，去重并按全路径排序。
+- `entry` 对 `lib` 必须省略或为 `null`，对 `bin`/`hybrid` 必填且位于 `sourceRoot` 内。程序包的 `entry` 必须作为源码参数传入。
+- `dependencies` 是**直接可导入**的包名。`libraries` 是本次编译可读取的全部产物路径，包含直接和传递依赖；编译器按每个产物的直接依赖身份校验闭包。`--unit` 不自动加入标准库源码，因此依赖产物必须包含标准库包，否则没有 prelude 可用。
+- `ffi`、`allowRestricted` 缺省为 `false`，只作用于本包源码。
+- `nativeC` / `nativeLLVM` 复用包清单字段；声明原生输入时必须提供 `nativeRoot`。原生子路径相对 `nativeRoot` 解析为规范绝对路径，且必须留在该目录内。`nativeLLVM.major` 必须为 `22`。
+- 所有相对路径按描述文件所在目录解析；命令行位置参数按调用工作目录解析。未知字段被拒绝。
 
-编译器读取每个 `.ylib` 的格式、成员摘要、兼容记录、依赖闭包、模块树和实例索引；不完整、不匹配、
-混搭或不可达的依赖在输入阶段报 `E399` 并指出文件或包名。产物单元的诊断路径为
-`<包名>/<原始相对源文件>`，不读取生产者源码。`-t lib` 要求 `kind=lib`；`-t exe` 要求 `bin` 或
-`hybrid`；`--check` 三者都接受，且与显式 `-t lib` 互斥。
+编译器读取每个产物容器的格式、成员摘要、兼容记录、依赖闭包、模块树和实例索引；不完整、不匹配、混搭或不可达的依赖在输入阶段报 `E399` 并指出文件或包名。产物单元的诊断路径为 `<包名>/<原始相对源文件>`，不读取生产者源码。
 
-### 2.7 `--packages` — 显式包图
+各动作的产物与包种类限制见 2.2。库构建（`-t lib`）和库检查（`--check -t lib`）接受 `lib`/`hybrid`；程序对象与 IR/bitcode 接受 `bin`/`hybrid`。普通 `--check` 接受三种种类，且可以消费 `.yli` 接口产物或 `.ylib` 库产物。代码生成与链接只接受带 YIAN 对象的库产物；仅接口产物用于代码生成时报 `E399`。
+
+### 2.7 `--link` — 链接程序对象
 
 ```bash
-yianc --packages pkg.json <source.an|dir>...
+yianc --link app.link.json -o build/app
 ```
 
-接受由 `anx build` 生成的当前包图 JSON：
+`--link FILE` 读取一个 JSON 对象：
 
 ```json
 {
-  "root": "app",
-  "packages": {
-    "app": {
-      "sourceRoot": "/path/to/app/src",
-      "kind": "bin",
-      "entry": "/path/to/app/src/main.an",
-      "dependencies": ["mathlib"],
-      "ffi": false
-    },
-    "mathlib": {
-      "sourceRoot": "/path/to/lib/src",
-      "kind": "lib",
-      "dependencies": [],
-      "ffi": false
-    },
-    "std": {
-      "sourceRoot": "/path/to/yian/lib/src",
-      "kind": "lib",
-      "dependencies": [],
-      "ffi": true,
-      "allowRestricted": true
-    }
-  }
+  "object": "/path/to/build/app.o",
+  "libraries": ["/path/to/math.ylib", "/path/to/std.ylib"],
+  "ffi": false,
+  "nativeRoot": "/path/to/app",
+  "nativeC": { "sources": ["native/shim.c"], "includeDirs": ["include"], "archives": ["lib/libdep.a"] },
+  "nativeLLVM": { "major": 22, "components": ["core"], "sources": ["native/host.c"] }
 }
 ```
 
-- `packages`：包规范名 → 该包的全部信息，必须包含 `std`。`sourceRoot` 是必填的、存在的源码目录；`kind` 取 `"bin"`/`"lib"`/`"hybrid"`（缺省 `"bin"`）；`entry` 可省略或为 `null`；`dependencies` 是**直接**依赖的规范名列表（缺省为空）。
-- `root`：必填非空字符串，必须命名 `packages` 中的一个包。程序入口只取 `packages[root].entry`，选择入口和链接依赖都以该根为准；`--check` 在根包种类为 `lib`/`hybrid` 时还以根包公开非泛型顶层函数为起点。程序入口存在时，合并检查范围中若出现另一个顶层 `main`（如其他输入文件或根包公开函数），编译和 `--check` 都会在该声明处报 `E505` 并退出 1。
-- `nativeRoots`：可选包名数组，只扩展 native 输入闭包，不授予导入权限；省略等同空集合。
-- 每个包的 `ffi` 是布尔值，只对该包源码生效；未写时按 `false` 处理。有 `[native.llvm]` 的包带 `nativeLLVM`，包含 LLVM 主版本 `22`、组件数组和相对包根的 C shim 路径数组。`nativeC` 可与 `nativeLLVM` 独立出现，其 `sources`、`includeDirs`、`archives` 分别列出包内 `.c` 源、头文件目录和普通 `.a` 归档；声明时必须至少有一个源或归档。两种 native 字段都要求该包 `ffi = true`。编译器会重新校验这些字段。
-- 顶层不再有 `format` 字段；出现该字段会报 `E399` 并提示重新生成当前包图，校验发生在读取源码和准备链接之前。
-- 包 `P` 的可见集合 = `{P} ∪ packages[P].dependencies ∪ {"std"}`；导入第一段不在集合内报「未声明依赖」，完全不在 `packages` 中报「未知包」。
-- 每个包的 `allowRestricted` 都是布尔值，缺省为 `false`。源码按所属包取得受限内建权限。anx 为标准库的包记录写入 `allowRestricted: true`。
-- 导入方所属的包由「文件落在哪个 `sourceRoot` 之下」确定，命中多个时取最长前缀。
-- 导入路径必须解析到一个存在的 `.an` 文件（`from pkg import x` 中的 `pkg` 是目录，会报错），且任何包的 `entry` 都不可被导入。
-- 目标模块必须公开声明导入的符号。导入项在当前模块内绑定名称，供该模块的代码引用。
+- `object` 和 `libraries` 必填；`object` 是 `--unit -t obj` 生成的程序对象，`libraries` 是本次链接选定的全部库产物。`-o PATH` 必填。
+- `--link` 不接受 YIAN 源码参数，也不能与 `--unit` 或 `--check` 组合。它不读取资源清单来获得标准库包，标准库身份来自选定的产物。
+- `ffi`、`nativeRoot`、`nativeC`、`nativeLLVM` 描述**本程序自己的**原生输入；库包的原生成员已在编库时打包进对应产物，链接不从生产者源码树重新发现头文件、C 源或归档。声明原生输入时必须提供 `nativeRoot`。
+- 链接验证每个产物的包身份、依赖键和内容摘要，以及产物中记录的编译器与配置兼容条件。任一失败报 `E399` 并指出文件或包名；平台链接器失败保留其输出。
+- `--link-lib` / `--link-search` 在这里与 Standalone 可执行文件一样作用于实际链接（见 2.14）。
 
-不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_ROOT` 或安装关联资源定位，包模式下校验 `packages.std.sourceRoot` 与该根一致。Standalone 中合成的 `std` 包拥有受限内建权限，输入文件的虚拟包权限为 `false`。
-
-通常不直接使用，由 `anx build` / `anx check` 自动生成并传入。
+不传 `--unit`、`--link` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入标准库包下的模块；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或单包描述。Standalone 虚拟根包只拥有唯一显式输入；若入口被资源包拥有，按入口缺失退出。资源包的身份、种类和权限由 `<资源根>/lib/package.anx` 提供，`--compiler-root` 或 `YIAN_ROOT` 定位该资源根。
 
 ### 2.8 `--dump DIR` — 写出中间产物
 
@@ -224,10 +209,9 @@ yianc --dump build tests/basic/array/assign.an
 yianc --check --compiler-root /path/to/yian main.an
 ```
 
-Standalone 的标准库取资源根下的 `lib/src`。资源根按 `--compiler-root` → 非空 `YIAN_ROOT` → 运行中的可执行文件所在安装前缀下的 `share/yian` 的顺序选取。
-显式包模式要求 `packages.std.sourceRoot` 与该标准库根一致。运行检出目录内的构建产物时，通过 `--compiler-root` 或 `YIAN_ROOT` 指定资源根。
+资源根包含 `lib/`（标准库包及其 `package.anx` 清单）和 `runtime/`。它按 `--compiler-root` → 非空 `YIAN_ROOT` → 运行中的可执行文件所在安装前缀下的 `share/yian` 的顺序选取。Standalone 从该根的 `lib/package.anx` 取得标准库包名、种类和权限，并读取其源码；`--unit`/`--link` 不读取资源清单，而是通过依赖产物取得标准库。运行检出目录内的构建产物时，通过 `--compiler-root` 或 `YIAN_ROOT` 指定资源根。
 
-原生运行时使用 `--compiler-root`、非空 `YIAN_ROOT` 或可执行文件关联的资源根，按此顺序选取。CLI 在构造编译配置时选定该根目录。
+原生运行时和原生链接也使用同一个资源根；`--link` 和 Standalone `exe` 需要该根。CLI 在构造编译配置时选定该根目录。
 
 ### 2.10 `--raw-pointers` — 裸指针表示
 
@@ -249,11 +233,11 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 `0` 表示成功，`1` 表示有错误；只有警告时仍返回 `0`。第一个错误立即终止分析并由 `main`
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
-位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`bin` 和 `hybrid` 包模式使用根包声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `void` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
-全部输入文件（含标准库）都参与解析、受限操作预检、签名解析、常量求值及声明校验。函数体的类型、模式覆盖与确定赋值检查按根包种类选择起点：`bin`、standalone 和合成测试根从入口可达的具体过程开始；`lib` 从根包公开非泛型顶层函数开始；`hybrid` 合并两组起点并按具体过程去重。方法、私有函数和泛型实例只在被具体调用时检查；standalone 也按使用检查标准库函数体。程序入口存在时，合并范围遇到另一个顶层 `main` 报 `E505`。
+位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`--unit` 的 `bin`/`hybrid` 使用描述声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `void` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
+全部输入（含依赖产物中的模块）都参与声明校验、受限操作预检、签名解析和常量求值；本包源码另经完整前端。函数体的类型、模式覆盖与确定赋值检查按根包种类选择起点：`bin`、standalone 和合成测试根从入口可达的具体过程开始；`lib` 从根包公开非泛型顶层函数开始；`hybrid` 合并两组起点并按具体过程去重。方法、私有函数和泛型实例只在被具体调用时检查；standalone 也按使用检查标准库函数体。程序入口存在时，合并范围遇到另一个顶层 `main` 报 `E505`。
 
-`--check` 接受 `--packages`、`--unit`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump DIR`、
-`--profile`、`--profile-output` 和日志选项；显式 `-t lib` 与 `--check` 互斥。`-o`（`--output`）、`--link-lib` 和 `--link-search` 在检查模式下静默忽略，仍须按命令行语法提供参数值。
+`--check` 接受 `--unit`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump DIR`、
+`--profile`、`--profile-output` 和日志选项；`--check -t lib` 写接口产物并需要 `-o PATH`，`--check -t obj` 被拒绝。`-o`（`--output`）在普通检查模式下静默忽略，`--link-lib` 和 `--link-search` 也静默忽略，仍须按命令行语法提供参数值。
 `--dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
 
 ### 2.12 `--no-cfg-inline` 与 `--no-fat-check-elimination` — 关闭 CFG 优化
@@ -291,9 +275,9 @@ yian-fmt --stdin --stdin-filepath label.an < main.an
 yianc --link-lib m --link-search /path/to/libs main.an
 ```
 
-FFI 权限由包清单的 `ffi` 字段授予；Standalone 的虚拟单文件包 `ffi` 为 `false`，因此独立编译不能声明或调用 C 接口。`--link-lib NAME` 和 `--link-search DIR` 可重复，分别向生成可执行文件时的链接命令加入 `-lNAME` 和 `-LDIR`。编译模式校验库名，在 `-t exe` 的最终链接步骤使用这些选项；`-t ll` 与 `-t bc` 保留外部符号。检查模式静默忽略这两个选项。
+FFI 权限由源码所属包的 `ffi` 字段授予；Standalone 的虚拟单文件包 `ffi` 为 `false`，因此独立编译不能声明或调用 C 接口。`--link-lib NAME` 和 `--link-search DIR` 可重复，分别向实际链接命令加入 `-lNAME` 和 `-LDIR`。它们在 Standalone `exe` 与 `--link` 生效；`-t obj`、`-t lib`、`-t ll` 和 `-t bc` 不链接。检查模式静默忽略这两个选项。
 
-声明 `[native.llvm]` 的包使用 LLVM 22 的 `llvm-config` 确定组件及系统库参数，要求 Linux x86-64 LP64 环境和 x86-64 Linux C 链接器。`[native.c]` 的 shim 使用 `-O2 -fPIC -std=c11` 和所属包的 include dirs；所有程序、运行时和 shim 对象先链接，之后按可达包顺序将显式归档放入一个 linker group。没有 LLVM 声明时不查询 `llvm-config`。`-t exe` 编译并链接包内 native 输入、YIAN 运行时及所需系统库。语言层的 C ABI 限制与封送操作见 [FFI 参考](../../docs/grammar/17.ffi.md)。
+声明 `nativeLLVM` 的包使用 LLVM 22 的 `llvm-config` 确定组件及系统库参数，要求 Linux x86-64 LP64 环境和 x86-64 Linux C 链接器。`nativeC` 的 shim 使用 `-O2 -fPIC -std=c11` 和所属包的 include dirs。库构建把本包 shim 对象和静态归档打包进 `.ylib`；最终链接使用这些已打包成员，不再读取生产者源码或头文件。程序自己的原生输入在 `--link`（或 Standalone `exe`）准备。所有程序对象、运行时和 shim 对象先链接，之后按可达产物顺序将显式归档放入一个 linker group。没有 LLVM 声明时不查询 `llvm-config`。语言层的 C ABI 限制与封送操作见 [FFI 参考](../../docs/grammar/17.ffi.md)。
 
 ### 2.15 前端观察
 
@@ -398,7 +382,7 @@ yianc -t ll -o output.ll tests/basic/array/assign.an
 
 ## 5. 运行时库与链接
 
-`-t exe` 的产物需要运行时库（`runtime/`）：进程级对象（参数、锁槽、键计数器、帧锁影子栈）、失败路径、C 入口包装 `main`，以及堆分配器。
+Standalone `exe` 和 `--link` 的产物需要运行时库（`runtime/`）：进程级对象（参数、锁槽、键计数器、帧锁影子栈）、失败路径、C 入口包装 `main`，以及堆分配器。`-t obj` 只发射程序对象，`-t lib` 把本包对象和原生成员打包，二者都不链接运行时。
 
 ```text
 yianc/src/codegen/abi/runtime.an 共享帧锁/块头常量与运行时消息
@@ -411,7 +395,9 @@ build/runtime/libyian_rt.{o,a}   产物（首次使用时构建并缓存）
 
 | 目标 | 处理 |
 | --- | --- |
-| `exe` | `clang <user>.o build/runtime/libyian_rt.a -o <out>` |
+| `exe` / `--link` | `clang <user>.o <libraries> build/runtime/libyian_rt.a -o <out>` |
+| `lib` | 本包对象与原生成员打包进 `.ylib`；不链接运行时 |
+| `obj` | 只发射含 YIAN 代码的重定位对象；不链接运行时或本包原生输入 |
 | `ll` / `bc` | 运行时不并入：运行时符号是外部声明/未定义符号，需要自行链接运行时库 |
 
 原生 `yianc` 对模块内普通生成函数（`yian.fn.<TypeId>`，含方法、泛型实例与闭包生成函数）使用
@@ -430,7 +416,7 @@ build/runtime/libyian_rt.{o,a}   产物（首次使用时构建并缓存）
 
 堆分配器是单线程尺寸类 arena：64 KiB、64 KiB 对齐的 slab，每个尺寸类一条空闲块链加一个正在填充的 slab；大于最大类的请求走独占尺寸块，并按额度缓存、按 `madvise` 归还物理页。用户程序不直接调用它：尺寸在编译期已知的分配点由编译器直接传尺寸类号（`YIAN_CLASS_BYTES` 的下标），否则传字节数。
 
-尺寸类表是 C 分配器的唯一来源。`runtime/build.py --check-consistency-only` 将 native `runtime.an` 中的帧锁槽数、槽宽、块头字节数和 S002/R002/R003 消息与 C 头文件核对；Clang 静态断言检查整数表达式、尺寸类数量、正数和递增顺序。该入口不构建运行时库或运行自测。`--check` 仍会构建运行时库、执行 ABI 核对并运行普通自测，`--asan` 保留 ASan/UBSan 流程。
+尺寸类表是 C 分配器的唯一来源。`runtime/build.py --check-consistency-only` 将 native `runtime.an` 中的帧锁槽数、槽宽、块头字节数和 S002/R002/R003 消息与 C 头文件核对；Clang 静态断言检查整数表达式、尺寸类数量、正数和递增顺序。该入口不构建运行时库或运行自测。`runtime/build.py --check` 仍会构建运行时库、执行 ABI 核对并运行普通自测，`--asan` 保留 ASan/UBSan 流程。编译器自己的 `--check` 不编译 C、不链接，也不写可执行文件。
 
 手动构建与校验：
 

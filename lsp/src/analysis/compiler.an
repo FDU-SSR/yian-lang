@@ -13,6 +13,8 @@ from yianc.diagnostics.model import UserDiagnostic, DiagnosticReporter;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.source_info import SourceInfo;
+from yianc.package.provenance import within;
+from yianc.common.ids import UnitId;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
@@ -109,7 +111,7 @@ fn analysis_config(raw_mode: bool) -> Config {
 
 // Convert diagnostics against the worker's captured source table.
 pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
-    raw_pointers: bool) -> Result<CompilerAnalysis, CompilerFailure> {
+    raw_pointers: bool, std_root: str) -> Result<CompilerAnalysis, CompilerFailure> {
     let source_info_transferred = false;
     defer { if !source_info_transferred { source_info.drop(); } };
     let analysis_transferred = false;
@@ -167,7 +169,8 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
     let stdlib = Vec<bool>.with_capacity(units.len());
     let source_cursor = 0u64;
     while source_cursor < units.len() {
-        stdlib.push(middle.permissions[source_cursor].is_stdlib);
+        let path = units.file(UnitId(source_cursor)).path().as_str();
+        stdlib.push(within(path, std_root));
         source_cursor += 1u64;
     }
     middle.drop();

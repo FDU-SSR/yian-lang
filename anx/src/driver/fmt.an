@@ -5,7 +5,7 @@ from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic;
 from anx.driver.formatter import formatter_program;
 from anx.project.load import discover, load;
 from anx.project.model import LoadReport, Project;
-from anx.project.paths import standard_library_root;
+from anx.project.paths import standard_library_package_root;
 
 fn print_diagnostic(item: Diagnostic&) {
     @eprint("error[");
@@ -17,7 +17,7 @@ fn print_diagnostic(item: Diagnostic&) {
 }
 
 fn load_project(start: str) -> Option<Project> {
-    let std_root = match standard_library_root() {
+    let std_root = match standard_library_package_root() {
         Ok(value) => value,
         Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return Option<Project>.None; },
     };
@@ -42,7 +42,7 @@ fn load_project(start: str) -> Option<Project> {
         },
     };
     defer root_path.drop();
-    let report = load(root_path.as_str(), std_root.as_str());
+    let report = load(root_path.as_str(), std_root.as_path());
     defer report.drop();
     let diagnostics = report.diagnostics();
     let index = 0u64;
