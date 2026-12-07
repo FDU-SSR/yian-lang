@@ -5,7 +5,7 @@ from yianc.common.text_pool import TextPool;
 from yianc.frontend.unit import UnitTable;
 from yianc.package.source_info import SourceInfo;
 from yianc.identity.package import module_path, package_identity;
-from yianc.types.model import TypeData, DefinitionBody, NominalKind, Parameter;
+from yianc.types.model import TypeData, DefinitionBody, NominalKind, Parameter, CallableDefinition;
 from yianc.types.space import TypeSpace;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -177,19 +177,41 @@ pub fn definition_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, n
     append_tagged(&output, "name", names.text(header.name));
     if header.kind == NominalKind.Method {
         match record.body() {
-            Ok(Method(value)) => match value.receiver {
-                Some(receiver) => {
-                    let key = type_key(types, units, info, names, receiver);
-                    defer key.drop();
-                    append_tagged(&output, "receiver", key.as_str());
-                },
-                None => {},
-            },
+            Ok(Method(value)) => append_callable_identity(&output, types, units, info, names, &value),
             Ok(_) => @panic("method definition has a non-method body"),
             Err(_) => @panic("method definition is incomplete"),
         }
+    } elif header.kind == NominalKind.Function {
+        match record.body() {
+            Ok(Function(value)) => append_callable_identity(&output, types, units, info, names, &value),
+            Ok(_) => @panic("function definition has a non-function body"),
+            Err(_) => @panic("function definition is incomplete"),
+        }
     }
     sha256(output.as_slice())
+}
+
+// A method's receiver alone does not identify it: overloads can differ in static-ness,
+// parameters, or result. The declared signature completes the definition identity.
+fn append_callable_identity(output: Vec<u8>&, types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, value: CallableDefinition&) {
+    append_tagged(output, "static", if value.is_static { "1" } else { "0" });
+    match value.receiver {
+        Some(receiver) => {
+            let key = type_key(types, units, info, names, receiver);
+            defer key.drop();
+            append_tagged(output, "receiver", key.as_str());
+        },
+        None => {},
+    }
+    append_u64(output, value.parameters.len());
+    for parameter in value.parameters {
+        let key = type_key(types, units, info, names, parameter.type_id);
+        defer key.drop();
+        append_tagged(output, "parameter", key.as_str());
+    }
+    let result = type_key(types, units, info, names, value.result);
+    defer result.drop();
+    append_tagged(output, "result", result.as_str());
 }
 
 pub fn instance_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, type_id: TypeId) -> String {

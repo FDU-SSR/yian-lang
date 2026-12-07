@@ -16,6 +16,22 @@ from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import VOID_TYPE_ID;
 
+// Synthetic closure definitions need names unique within their module; the closure's source
+// position distinguishes independent closures with identical capture and parameter types.
+fn closure_name(span: Span, role: str) -> String {
+    let name = String.from("%");
+    name.push_str(role);
+    name.push('_');
+    let row = span.start.row.to_string();
+    defer row.drop();
+    name.push_str(row.as_str());
+    name.push('_');
+    let column = span.start.column.to_string();
+    defer column.drop();
+    name.push_str(column.as_str());
+    name
+}
+
 impl ExprChecker {
     pub fn closure(span: Span, captures: Vec<CaptureItem&>&, syntax_parameters: Vec<SyntaxParameter>&, return_type: Option<TypeSyntax&>&, body: Block&) -> Result<HirId, AnalysisError> {
         let parameter_types = parameters(self.ctx, self.unit, self.scope, syntax_parameters)?;
@@ -71,13 +87,17 @@ impl ExprChecker {
 
         let empty = Vec<TypeId>.new();
         defer empty.drop();
-        let environment_name = self.ctx.names.intern("%closure_environment");
+        let environment_text = closure_name(span, "closure_environment");
+        defer environment_text.drop();
+        let environment_name = self.ctx.names.intern(environment_text.as_str());
         let location = self.ctx.span(self.unit, span);
         let environment_definition = self.ctx.types.register(DefinitionHeader(NominalKind.Struct, environment_name, location, self.unit), empty.clone());
         fields_moved = true;
         self.ctx.types.finish_definition(environment_definition, DefinitionBody.Struct(AggregateDefinition(fields, HashMap<NameId, TypeId>.new())))?;
         let environment = self.ctx.types.instance(environment_definition, &empty)?;
-        let call_name = self.ctx.names.intern("%closure_call");
+        let call_text = closure_name(span, "closure_call");
+        defer call_text.drop();
+        let call_name = self.ctx.names.intern(call_text.as_str());
         let definition = self.ctx.types.register(DefinitionHeader(NominalKind.Function, call_name, location, self.unit), empty.clone());
         self.ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(parameter_types.clone(), result, Option<TypeId>.None, false, false, false, false, false, false, 0)))?;
         let call_type = self.ctx.types.instance(definition, &empty)?;
