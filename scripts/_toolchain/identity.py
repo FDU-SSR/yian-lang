@@ -223,8 +223,12 @@ def tool_build_info(
                 "artifact_sha256": file_sha256(anx),
                 "build_mode": "raw",
                 "optimization": 2,
-                "builder": "staged-yianc",
-                "builder_inputs": {"yianc_sha256": file_sha256(yianc)},
+                "builder": "python-recovery",
+                "builder_inputs": {
+                    "python_path": str(python),
+                    "python_sha256": python_sha256,
+                    "python_compiler_source_sha256": python_source_sha256,
+                },
             },
             "yian-fmt": {
                 "source_sha256": component_source_sha256(root, "yian-fmt"),

@@ -292,16 +292,21 @@ def _build(args: argparse.Namespace) -> None:
             raise ColdInstallError(f"Python yianc did not create an executable compiler: {staged_yianc}")
 
         staged_anx = binaries / "anx"
-        print("Building raw native anx with the staged native yianc...", flush=True)
+        print("Building raw native anx with the Python recovery compiler...", flush=True)
         _run(
-            [str(staged_yianc), *compiler_arguments(anx_recipe, anx_map, staged_anx)],
+            [
+                str(python),
+                "-m",
+                "yianc.main",
+                *compiler_arguments(anx_recipe, anx_map, staged_anx),
+            ],
             cwd=root,
-            environment=build_environment,
+            environment=python_environment,
             journal=journal,
-            label="build-anx-staged-yianc",
+            label="build-anx-python-recovery",
         )
         if not staged_anx.is_file() or not os.access(staged_anx, os.X_OK):
-            raise ColdInstallError(f"native yianc did not create an executable anx: {staged_anx}")
+            raise ColdInstallError(f"Python recovery compiler did not create an executable anx: {staged_anx}")
 
         staged_fmt = binaries / "yian-fmt"
         print("Building raw native yian-fmt with the seed anx...", flush=True)
