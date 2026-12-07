@@ -17,6 +17,8 @@ pub struct UnitInput {
     pub entry: Option<PathBuf>,
     pub dependencies: Vec<String>,
     pub libraries: Vec<PathBuf>,
+    // Project packages that exist but are not importable from this unit.
+    pub known_packages: Vec<String>,
     pub allows_ffi: bool,
     pub allows_restricted: bool,
     pub native_c: Option<NativeC>,
@@ -36,6 +38,8 @@ impl Drop for UnitInput {
         self.dependencies.drop();
         for path in self.libraries { path.drop(); }
         self.libraries.drop();
+        for name in self.known_packages { name.drop(); }
+        self.known_packages.drop();
         match &self.native_c {
             Some(value) => value.drop(),
             None => {},
@@ -191,7 +195,7 @@ fn unique_paths(values: Vec<PathBuf>&, file: str) -> Result<(), Diagnostic> {
 
 fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
     let names = ["name", "kind", "sourceRoot", "entry", "dependencies", "libraries",
-        "ffi", "allowRestricted", "nativeC", "nativeLLVM", "nativeRoot"];
+        "knownPackages", "ffi", "allowRestricted", "nativeC", "nativeLLVM", "nativeRoot"];
     let members = data.iter();
     loop {
         let member = match members.next() {
@@ -367,6 +371,9 @@ impl UnitInput {
         };
         unique_paths(&libraries, path)?;
 
+        let known_packages = string_array(data, "knownPackages", path)?;
+        defer { if !failed { drop_strings(&known_packages); } };
+
         let allows_ffi = optional_bool(data, "ffi", path)?;
         let allows_restricted = optional_bool(data, "allowRestricted", path)?;
 
@@ -416,6 +423,6 @@ impl UnitInput {
         failed = true;
         transferred = true;
         Result<Self, Diagnostic>.Ok(Self(name, kind, source_root, entry, dependencies, libraries,
-            allows_ffi, allows_restricted, native_c, native_llvm))
+            known_packages, allows_ffi, allows_restricted, native_c, native_llvm))
     }
 }

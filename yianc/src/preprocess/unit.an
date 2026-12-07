@@ -255,6 +255,16 @@ pub fn build_unit_packages(unit: UnitInput&, entries: Vec<LoadedLibrary>&) -> Re
         index += 1;
     }
 
+    // Known names are project packages without an artifact in this unit. They resolve as
+    // declared-but-not-importable so an import reports a visibility error, not an unknown package.
+    for known in unit.known_packages {
+        if packages.find(known.as_str()).is_some() { continue; }
+        let source_root = virtual_source_root(known.as_str());
+        packages.packages.push(PackageSpec(String.from(known.as_str()), source_root,
+            String.from("lib"), Option<PathBuf>.None, Vec<String>.new(), false, false,
+            Option<NativeLLVM>.None, Option<NativeC>.None));
+    }
+
     Result<PackageMap, Diagnostic>.Ok(packages)
 }
 

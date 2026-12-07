@@ -132,6 +132,31 @@ fn build_order(project: Project&, roots: String[]) -> Vec<String> {
     order
 }
 
+fn project_package_names(project: Project&) -> Vec<String> {
+    let names = Vec<String>.new();
+    let index = 0u64;
+    while index < project.package_count() {
+        names.push(String.from(project.package(index).name()));
+        index += 1u64;
+    }
+    names
+}
+
+// Project packages outside one unit's own closure: visible as names, not importable.
+fn unit_known_packages(project: Project&, unit: str) -> Vec<String> {
+    let roots = [String.from(unit)];
+    let order = build_order(project, roots.as_slice());
+    defer release_names(&order);
+    let names = Vec<String>.new();
+    let index = 0u64;
+    while index < project.package_count() {
+        let name = project.package(index).name();
+        if !contains_name(&order, name) { names.push(String.from(name)); }
+        index += 1u64;
+    }
+    names
+}
+
 struct Artifact {
     name: String,
     path: PathBuf,
@@ -289,7 +314,7 @@ fn write_libraries(writer: JsonWriter&, libraries: Vec<PathBuf>&) {
 }
 
 fn write_unit(package: Package&, dependencies: Vec<String>&, libraries: Vec<PathBuf>&,
-    include_native: bool, path: Path) -> Result<(), String> {
+    known: Vec<String>&, include_native: bool, path: Path) -> Result<(), String> {
     let writer = JsonWriter.new();
     defer writer.drop();
     writer.begin_object();
@@ -307,6 +332,10 @@ fn write_unit(package: Package&, dependencies: Vec<String>&, libraries: Vec<Path
     write_dependencies(&writer, dependencies);
     writer.key("libraries");
     write_libraries(&writer, libraries);
+    if known.len() != 0u64 {
+        writer.key("knownPackages");
+        write_dependencies(&writer, known);
+    }
     writer.key("ffi");
     writer.write_bool(package.allows_ffi());
     writer.key("allowRestricted");
@@ -710,10 +739,12 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
         defer descriptor.drop();
         let sources = package_sources(&project, name);
         defer release_paths(&sources);
+        let known = unit_known_packages(&project, name);
+        defer release_names(&known);
 
         if check {
             let action = if name == root.name() { "check" } else { "check-library" };
-            match write_unit(package, &dependencies, &libraries, false, descriptor.as_path()) {
+            match write_unit(package, &dependencies, &libraries, &known, false, descriptor.as_path()) {
                 Ok(_) => {},
                 Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
             }
@@ -737,7 +768,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                 artifacts.push(Artifact(name=String.from(name), path=stored));
             }
         } elif name == root.name() && !library {
-            match write_unit(package, &dependencies, &libraries, false, descriptor.as_path()) {
+            match write_unit(package, &dependencies, &libraries, &known, false, descriptor.as_path()) {
                 Ok(_) => {},
                 Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
             }
@@ -793,7 +824,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
             *executable_out = Option<PathBuf>.Some(published_executable);
             return true;
         } else {
-            match write_unit(package, &dependencies, &libraries, true, descriptor.as_path()) {
+            match write_unit(package, &dependencies, &libraries, &known, true, descriptor.as_path()) {
                 Ok(_) => {},
                 Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
             }
@@ -838,7 +869,7 @@ fn test_dependencies(root: Package&, roots: Vec<String>&) {
 }
 
 fn write_test_unit(root: Package&, dependencies: Vec<String>&, libraries: Vec<PathBuf>&,
-    source_root: Path, entry: str, path: Path) -> Result<(), String> {
+    known: Vec<String>&, source_root: Path, entry: str, path: Path) -> Result<(), String> {
     let writer = JsonWriter.new();
     defer writer.drop();
     writer.begin_object();
@@ -854,6 +885,10 @@ fn write_test_unit(root: Package&, dependencies: Vec<String>&, libraries: Vec<Pa
     write_dependencies(&writer, dependencies);
     writer.key("libraries");
     write_libraries(&writer, libraries);
+    if known.len() != 0u64 {
+        writer.key("knownPackages");
+        write_dependencies(&writer, known);
+    }
     writer.key("ffi");
     writer.write_bool(root.allows_ffi());
     writer.key("allowRestricted");
@@ -901,175 +936,238 @@ fn test_work_directory(root: str) -> Result<PathBuf, String> {
     Result<PathBuf, String>.Ok(temp)
 }
 
-pub fn compile_test(project: Project&, compiler: Path, source: Path,
-    executable: Option<Path>, options: CompileOptions&) -> Result<ProcessOutput, String> {
-    let root_index = match project.package_index(project.root_package()) {
-        Some(value) => value,
-        None => return Result<ProcessOutput, String>.Err(String.from("project root package is missing")),
-    };
-    let root = project.package(root_index);
-    let roots = Vec<String>.new();
-    defer release_names(&roots);
-    test_dependencies(root, &roots);
-    let temp = match test_work_directory(root.root()) {
-        Ok(value) => value,
-        Err(message) => return Result<ProcessOutput, String>.Err(message),
-    };
-    defer temp.drop();
-    defer remove_tree(temp.as_path());
+// The libraries that every test file compiled for one pointer mode shares.
+pub struct TestLibraries {
+    directory: PathBuf,
+    dependencies: Vec<String>,
+    libraries: Vec<PathBuf>,
+}
 
-    let order = build_order(project, roots.as_slice());
-    defer release_names(&order);
-    let artifacts = Vec<Artifact>.new();
-    defer release_artifacts(&artifacts);
-
-    let index = 0u64;
-    while index < order.len() {
-        let name = order[index].as_str();
-        let package = match project.package_by_name(name) {
+impl TestLibraries {
+    // Build each dependency artifact once and hand the complete set to the test files of a mode.
+    static pub fn prepare(project: Project&, compiler: Path,
+        options: CompileOptions&) -> Result<Self, String> {
+        let root_index = match project.package_index(project.root_package()) {
             Some(value) => value,
-            None => {
-                let message = String.from("test dependency has no project record: ");
-                message.push_str(name);
-                return Result<ProcessOutput, String>.Err(message);
-            },
+            None => return Result<Self, String>.Err(String.from("project root package is missing")),
         };
+        let root = project.package(root_index);
         let dependencies = Vec<String>.new();
-        defer release_names(&dependencies);
-        let dependency_index = 0u64;
-        while dependency_index < package.dependency_count() {
-            dependencies.push(String.from(package.dependency(dependency_index)));
-            dependency_index += 1u64;
-        }
-        let libraries = match closure_libraries(project, &dependencies, &artifacts) {
+        test_dependencies(root, &dependencies);
+        let directory = match test_work_directory(root.root()) {
             Ok(value) => value,
-            Err(message) => return Result<ProcessOutput, String>.Err(message),
-        };
-        defer release_paths(&libraries);
-        let number = index.to_string();
-        defer number.drop();
-        let descriptor_name = String.new();
-        defer descriptor_name.drop();
-        descriptor_name.push_str("dep-");
-        descriptor_name.push_str(number.as_str());
-        descriptor_name.push_str(".json");
-        let descriptor = temp.as_path().join(descriptor_name.as_str());
-        defer descriptor.drop();
-        let sources = package_sources(project, name);
-        defer release_paths(&sources);
-        match write_unit(package, &dependencies, &libraries, true, descriptor.as_path()) {
-            Ok(_) => {},
-            Err(message) => return Result<ProcessOutput, String>.Err(message),
-        }
-        let output_name = String.new();
-        defer output_name.drop();
-        output_name.push_str("dep-");
-        output_name.push_str(number.as_str());
-        output_name.push_str(".ylib");
-        let output = temp.as_path().join(output_name.as_str());
-        defer output.drop();
-        match invoke(compiler.as_str(), root.root(), descriptor.as_path(), "lib",
-            Option<PathBuf>.Some(PathBuf.from(output.as_str())), &sources, options,
-            Option<BuildProfile&>.None, false) {
-            Ok(_) => {},
             Err(message) => {
-                if message.is_empty() {
-                    let failure = String.from("test dependency '");
-                    failure.push_str(name);
-                    failure.push_str("' failed to build");
-                    return Result<ProcessOutput, String>.Err(failure);
-                }
+                release_names(&dependencies);
+                return Result<Self, String>.Err(message);
+            },
+        };
+        let ready = false;
+        defer {
+            if !ready {
+                remove_tree(directory.as_path());
+                directory.drop();
+                release_names(&dependencies);
+            }
+        };
+
+        let order = build_order(project, dependencies.as_slice());
+        defer release_names(&order);
+        let artifacts = Vec<Artifact>.new();
+        defer release_artifacts(&artifacts);
+
+        let index = 0u64;
+        while index < order.len() {
+            let name = order[index].as_str();
+            let package = match project.package_by_name(name) {
+                Some(value) => value,
+                None => {
+                    let message = String.from("test dependency has no project record: ");
+                    message.push_str(name);
+                    return Result<Self, String>.Err(message);
+                },
+            };
+            let package_dependencies = Vec<String>.new();
+            defer release_names(&package_dependencies);
+            let dependency_index = 0u64;
+            while dependency_index < package.dependency_count() {
+                package_dependencies.push(String.from(package.dependency(dependency_index)));
+                dependency_index += 1u64;
+            }
+            let libraries = match closure_libraries(project, &package_dependencies, &artifacts) {
+                Ok(value) => value,
+                Err(message) => return Result<Self, String>.Err(message),
+            };
+            defer release_paths(&libraries);
+            let number = index.to_string();
+            defer number.drop();
+            let descriptor_name = String.new();
+            defer descriptor_name.drop();
+            descriptor_name.push_str("dep-");
+            descriptor_name.push_str(number.as_str());
+            descriptor_name.push_str(".json");
+            let descriptor = directory.as_path().join(descriptor_name.as_str());
+            defer descriptor.drop();
+            let sources = package_sources(project, name);
+            defer release_paths(&sources);
+            let known = unit_known_packages(project, name);
+            defer release_names(&known);
+            match write_unit(package, &package_dependencies, &libraries, &known, true, descriptor.as_path()) {
+                Ok(_) => {},
+                Err(message) => return Result<Self, String>.Err(message),
+            }
+            let output_name = String.new();
+            defer output_name.drop();
+            output_name.push_str("dep-");
+            output_name.push_str(number.as_str());
+            output_name.push_str(".ylib");
+            let output = directory.as_path().join(output_name.as_str());
+            defer output.drop();
+            match invoke(compiler.as_str(), root.root(), descriptor.as_path(), "lib",
+                Option<PathBuf>.Some(PathBuf.from(output.as_str())), &sources, options,
+                Option<BuildProfile&>.None, false) {
+                Ok(_) => {},
+                Err(message) => {
+                    if message.is_empty() {
+                        let failure = String.from("test dependency '");
+                        failure.push_str(name);
+                        failure.push_str("' failed to build");
+                        return Result<Self, String>.Err(failure);
+                    }
+                    return Result<Self, String>.Err(message);
+                },
+            }
+            artifacts.push(Artifact(name=String.from(name), path=PathBuf.from(output.as_str())));
+            index += 1u64;
+        }
+
+        let libraries = Vec<PathBuf>.new();
+        for artifact in artifacts { libraries.push(PathBuf.from(artifact.path.as_str())); }
+        ready = true;
+        Result<Self, String>.Ok(TestLibraries(directory=directory, dependencies=dependencies, libraries=libraries))
+    }
+
+    // Compile one test file in its own work directory against the prepared libraries.
+    pub fn compile(project: Project&, compiler: Path, source: Path,
+        executable: Option<Path>, options: CompileOptions&) -> Result<ProcessOutput, String> {
+        let root_index = match project.package_index(project.root_package()) {
+            Some(value) => value,
+            None => return Result<ProcessOutput, String>.Err(String.from("project root package is missing")),
+        };
+        let root = project.package(root_index);
+        let work = match temporary_directory(self.directory.as_path()) {
+            Ok(value) => value,
+            Err(problem) => {
+                let message = String.from("cannot create a test work directory: ");
+                message.push_str(problem.msg());
+                problem.drop();
                 return Result<ProcessOutput, String>.Err(message);
             },
+        };
+        defer work.drop();
+        defer remove_tree(work.as_path());
+
+        let test_root = Path.new(root.root()).join("tests");
+        defer test_root.drop();
+        let source_root = match canonicalize(test_root.as_path()) {
+            Ok(value) => value,
+            Err(problem) => {
+                let message = String.from("cannot resolve the test source root: ");
+                message.push_str(problem.msg());
+                problem.drop();
+                return Result<ProcessOutput, String>.Err(message);
+            },
+        };
+        defer source_root.drop();
+        let descriptor = work.as_path().join("test.json");
+        defer descriptor.drop();
+        let known = project_package_names(project);
+        defer release_names(&known);
+        match write_test_unit(root, &self.dependencies, &self.libraries, &known, source_root.as_path(),
+            source.as_str(), descriptor.as_path()) {
+            Ok(_) => {},
+            Err(message) => return Result<ProcessOutput, String>.Err(message),
         }
-        artifacts.push(Artifact(name=String.from(name), path=PathBuf.from(output.as_str())));
-        index += 1u64;
-    }
+        let sources = Vec<PathBuf>.new();
+        defer release_paths(&sources);
+        sources.push(PathBuf.from(source.as_str()));
 
-    let libraries = Vec<PathBuf>.new();
-    defer release_paths(&libraries);
-    for artifact in artifacts { libraries.push(PathBuf.from(artifact.path.as_str())); }
-
-    let test_root = Path.new(root.root()).join("tests");
-    defer test_root.drop();
-    let source_root = match canonicalize(test_root.as_path()) {
-        Ok(value) => value,
-        Err(problem) => {
-            let message = String.from("cannot resolve the test source root: ");
-            message.push_str(problem.msg());
-            problem.drop();
-            return Result<ProcessOutput, String>.Err(message);
-        },
-    };
-    defer source_root.drop();
-    let descriptor = temp.as_path().join("test.json");
-    defer descriptor.drop();
-    match write_test_unit(root, &roots, &libraries, source_root.as_path(), source.as_str(), descriptor.as_path()) {
-        Ok(_) => {},
-        Err(message) => return Result<ProcessOutput, String>.Err(message),
-    }
-    let sources = Vec<PathBuf>.new();
-    defer release_paths(&sources);
-    sources.push(PathBuf.from(source.as_str()));
-
-    match &executable {
-        None => {
-            let executed = invoke(compiler.as_str(), root.root(), descriptor.as_path(), "check",
-                Option<PathBuf>.None, &sources, options, Option<BuildProfile&>.None, true)?;
-            match executed {
-                Some(value) => Result<ProcessOutput, String>.Ok(value),
-                None => Result<ProcessOutput, String>.Err(String.from("compiler produced no result")),
-            }
-        },
-        Some(path) => {
-            let object = temp.as_path().join("test.o");
-            defer object.drop();
-            let compiled = invoke(compiler.as_str(), root.root(), descriptor.as_path(), "obj",
-                Option<PathBuf>.Some(PathBuf.from(object.as_str())), &sources, options,
-                Option<BuildProfile&>.None, true)?;
-            let result = match compiled {
-                Some(value) => value,
-                None => return Result<ProcessOutput, String>.Err(String.from("compiler produced no result")),
-            };
-            if !result.status.success() {
-                return Result<ProcessOutput, String>.Ok(result);
-            }
-            let link = temp.as_path().join("link.json");
-            defer link.drop();
-            let include_native = root.kind() == PackageKind.Bin;
-            match write_link(root, PathBuf.from(object.as_str()), &libraries, include_native, link.as_path()) {
-                Ok(_) => {},
-                Err(message) => { result.drop(); return Result<ProcessOutput, String>.Err(message); },
-            }
-            let no_sources = Vec<PathBuf>.new();
-            defer release_paths(&no_sources);
-            let linked = invoke(compiler.as_str(), root.root(), link.as_path(), "link",
-                Option<PathBuf>.Some(PathBuf.from(path.as_str())), &no_sources, options,
-                Option<BuildProfile&>.None, true);
-            match linked {
-                Ok(value) => match value {
-                    Some(output) => {
-                        if output.status.success() {
-                            output.drop();
-                            Result<ProcessOutput, String>.Ok(result)
-                        } else {
-                            let detail = String.from("test link failed:\n");
-                            let text = match str.from_slice(output.stderr.as_slice()) {
-                                Some(value) => String.from(value),
-                                None => String.new(),
-                            };
-                            detail.push_str(text.as_str());
-                            text.drop();
-                            output.drop();
-                            result.drop();
-                            Result<ProcessOutput, String>.Err(detail)
-                        }
+        match &executable {
+            None => {
+                let executed = invoke(compiler.as_str(), root.root(), descriptor.as_path(), "check",
+                    Option<PathBuf>.None, &sources, options, Option<BuildProfile&>.None, true)?;
+                match executed {
+                    Some(value) => Result<ProcessOutput, String>.Ok(value),
+                    None => Result<ProcessOutput, String>.Err(String.from("compiler produced no result")),
+                }
+            },
+            Some(path) => {
+                let object = work.as_path().join("test.o");
+                defer object.drop();
+                let compiled = invoke(compiler.as_str(), root.root(), descriptor.as_path(), "obj",
+                    Option<PathBuf>.Some(PathBuf.from(object.as_str())), &sources, options,
+                    Option<BuildProfile&>.None, true)?;
+                let result = match compiled {
+                    Some(value) => value,
+                    None => return Result<ProcessOutput, String>.Err(String.from("compiler produced no result")),
+                };
+                if !result.status.success() {
+                    return Result<ProcessOutput, String>.Ok(result);
+                }
+                let link = work.as_path().join("link.json");
+                defer link.drop();
+                let include_native = root.kind() == PackageKind.Bin;
+                match write_link(root, PathBuf.from(object.as_str()), &self.libraries, include_native, link.as_path()) {
+                    Ok(_) => {},
+                    Err(message) => {
+                        result.drop();
+                        return Result<ProcessOutput, String>.Err(message);
                     },
-                    None => { result.drop(); Result<ProcessOutput, String>.Err(String.from("compiler produced no result")) },
-                },
-                Err(message) => { result.drop(); Result<ProcessOutput, String>.Err(message) },
-            }
-        },
+                }
+                let no_sources = Vec<PathBuf>.new();
+                defer release_paths(&no_sources);
+                let linked = invoke(compiler.as_str(), root.root(), link.as_path(), "link",
+                    Option<PathBuf>.Some(PathBuf.from(path.as_str())), &no_sources, options,
+                    Option<BuildProfile&>.None, true);
+                match linked {
+                    Ok(value) => match value {
+                        Some(output) => {
+                            if output.status.success() {
+                                output.drop();
+                                Result<ProcessOutput, String>.Ok(result)
+                            } else {
+                                let detail = String.from("test link failed:\n");
+                                let text = match str.from_slice(output.stderr.as_slice()) {
+                                    Some(value) => String.from(value),
+                                    None => String.new(),
+                                };
+                                detail.push_str(text.as_str());
+                                text.drop();
+                                output.drop();
+                                result.drop();
+                                Result<ProcessOutput, String>.Err(detail)
+                            }
+                        },
+                        None => {
+                            result.drop();
+                            Result<ProcessOutput, String>.Err(String.from("compiler produced no result"))
+                        },
+                    },
+                    Err(message) => {
+                        result.drop();
+                        Result<ProcessOutput, String>.Err(message)
+                    },
+                }
+            },
+        }
+    }
+}
+
+impl Drop for TestLibraries {
+    fn drop() {
+        remove_tree(self.directory.as_path());
+        self.directory.drop();
+        release_names(&self.dependencies);
+        release_paths(&self.libraries);
     }
 }
 

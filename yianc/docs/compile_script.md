@@ -144,6 +144,7 @@ yianc --unit app.unit.json -t ll -o build/app.ll src
   "entry": "/path/to/app/src/main.an",
   "dependencies": ["math"],
   "libraries": ["/path/to/math.ylib", "/path/to/std.ylib"],
+  "knownPackages": ["testkit"],
   "ffi": false,
   "allowRestricted": false,
   "nativeC": { "sources": ["native/shim.c"], "includeDirs": ["include"], "archives": ["lib/libdep.a"] },
@@ -156,6 +157,7 @@ yianc --unit app.unit.json -t ll -o build/app.ll src
 - `sourceRoot` 是存在的源码目录；位置参数中的源码必须是其下普通 `.an` 文件，去重并按全路径排序。
 - `entry` 对 `lib` 必须省略或为 `null`，对 `bin`/`hybrid` 必填且位于 `sourceRoot` 内。程序包的 `entry` 必须作为源码参数传入。
 - `dependencies` 是**直接可导入**的包名。`libraries` 是本次编译可读取的全部产物路径，包含直接和传递依赖；编译器按每个产物的直接依赖身份校验闭包。`--unit` 不自动加入标准库源码，因此依赖产物必须包含标准库包，否则没有 prelude 可用。
+- `knownPackages` 可选，列出项目内存在、但不是本单元依赖的包名。编译器为每个名字建立没有源码和产物的包记录，导入报 `E309`；名字已由本单元或 `libraries` 提供时忽略，未列出的未知首段仍报 `E308`。`anx` 用它区分 dev 依赖或无关包与拼错的名字。
 - `ffi`、`allowRestricted` 缺省为 `false`，只作用于本包源码。
 - `nativeC` / `nativeLLVM` 复用包清单字段；声明原生输入时必须提供 `nativeRoot`。原生子路径相对 `nativeRoot` 解析为规范绝对路径，且必须留在该目录内。`nativeLLVM.major` 必须为 `22`。
 - 所有相对路径按描述文件所在目录解析；命令行位置参数按调用工作目录解析。未知字段被拒绝。

@@ -3,7 +3,7 @@ from std.core.io import IoError, IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.process import Command, ExitStatus, ProcessOutput;
 from yianc.frontend.source import collect_sources;
-from anx.driver.build import compile_test;
+from anx.driver.build import TestLibraries;
 from anx.driver.compiler import compiler_program;
 from anx.driver.options import CompileOptions;
 from anx.manifest.model import PackageKind;
@@ -388,21 +388,29 @@ fn append_bin_root_hint(detail: String&, project: Project&, output: str) {
     detail.push_str("' has kind 'bin', so its modules are not visible to tests.\n      Declare kind = \"hybrid\" to expose a library interface, or move the\n      reusable code into a lib dependency.\n");
 }
 
-fn run_one(project: Project&, test: ProjectTest&, build_dir: str, compiler: str,
-    raw_pointers: bool, optimization: Option<u8>, release: bool) -> Option<String> {
+fn needs_libraries(tests: Vec<ProjectTest>&) -> bool {
+    let index = 0u64;
+    while index < tests.len() {
+        if tests[index].load_error.is_empty() { return true; }
+        index += 1u64;
+    }
+    false
+}
+
+fn run_one(project: Project&, test: ProjectTest&, libraries: TestLibraries&, build_dir: str,
+    compiler: str, options: CompileOptions&) -> Option<String> {
     if !test.load_error.is_empty() { return Option<String>.Some(String.from(test.load_error.as_str())); }
 
     let executable_leaf = executable_name(test.name.as_str());
     defer executable_leaf.drop();
     let executable = Path.new(build_dir).join(executable_leaf.as_str());
     defer executable.drop();
-    let options = CompileOptions(optimization, release, raw_pointers, false, Option<str>.None, Option<str>.None);
     let target = if test.expect_error {
         Option<Path>.None
     } else {
         Option<Path>.Some(executable.as_path())
     };
-    let compiled = match compile_test(project, Path.new(compiler), test.source.as_path(), target, &options) {
+    let compiled = match libraries.compile(project, Path.new(compiler), test.source.as_path(), target, options) {
         Ok(value) => value,
         Err(message) => return Option<String>.Some(message),
     };
@@ -522,12 +530,32 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
     @println("");
     @print("Pointer mode: ");
     @println(f"{mode_name}");
+    let options = CompileOptions(optimization, release, raw_pointers, false, Option<str>.None, Option<str>.None);
+    let prepared = Option<TestLibraries>.None;
+    let prepare_error = String.new();
+    if needs_libraries(&tests) {
+        match TestLibraries.prepare(project, Path.new(compiler), &options) {
+            Ok(value) => prepared = Option<TestLibraries>.Some(value),
+            Err(message) => prepare_error = message,
+        }
+    }
+    defer { match prepared.take() { Some(value) => value.drop(), None => {} } };
+    defer prepare_error.drop();
+
     let failures = Vec<TestFailure>.new();
     let index = 0u64;
     while index < tests.len() {
         let test = &tests[index];
-        let detail = run_one(project, test, build_dir.as_str(), compiler, raw_pointers,
-            optimization, release);
+        let detail = if !test.load_error.is_empty() {
+            Option<String>.Some(String.from(test.load_error.as_str()))
+        } elif !prepare_error.is_empty() {
+            Option<String>.Some(String.from(prepare_error.as_str()))
+        } else {
+            match &prepared {
+                Some(value) => run_one(project, test, value, build_dir.as_str(), compiler, &options),
+                None => Option<String>.Some(String.from("test libraries were not prepared")),
+            }
+        };
         match detail {
             Some(problem) => {
                 @print("  [FAIL] ");
