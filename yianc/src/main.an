@@ -150,9 +150,7 @@ fn main() {
         Ok(value) => value,
         Err(error) => {
             session.trace.fail("compiler.total");
-            if let VerificationFailed(_) = &error {
-                @panic(&error.message());
-            }
+            if error matches VerificationFailed(_) { @panic(error.message()); }
             let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
             session.report(&diagnostic);
             exit(EXIT_FAILURE);
@@ -166,9 +164,7 @@ fn main() {
             Ok(value) => value,
             Err(error) => {
                 session.trace.fail("compiler.total");
-                if let VerificationFailed(_) = &error {
-                    @panic(&error.message());
-                }
+                if error matches VerificationFailed(_) { @panic(error.message()); }
                 let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
                 session.report(&diagnostic);
                 exit(EXIT_FAILURE);

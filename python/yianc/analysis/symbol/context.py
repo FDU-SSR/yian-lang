@@ -130,20 +130,25 @@ class SymbolCtx:
     def add_symbol(self, name: str, kind: SymbolKind, type_id: int,
                    attributes: set[SymbolAttribute] = set(),
                    span: SrcSpan | None = None,
-                   const_origin: tuple[int, int] | None = None) -> int | None:
+                   const_origin: tuple[int, int] | None = None, *,
+                   replace: bool = False) -> int | None:
         """
         Adds a new symbol to the current scope and returns its symbol ID.
 
         ``span`` is the declaration's name span, kept so editors can jump to it.
-        returns None if the symbol already exists in the current scope.
+        Returns None if the symbol already exists in the current scope, unless
+        ``replace`` selects a fresh declaration that shadows the old name; the
+        replaced symbol keeps its ID and record for earlier references.
         """
-        if name in self.__current_scope.symbols:
+        if not replace and name in self.__current_scope.symbols:
             return None  # Symbol already exists in the current scope
 
         self.__ensure_all_owned()
         self.__ensure_scope_owned()
         symbol_id = self.__next_symbol_id()
         self.__current_scope.symbols[name] = symbol_id
+        # A successful declaration makes the name visible again after recovery blocked it.
+        self.__current_scope.unavailable.pop(name, None)
         symbol = Symbol(
             symbol_id=symbol_id,
             name=name,

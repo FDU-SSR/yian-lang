@@ -28,7 +28,7 @@ fn bind_self(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, type_id: Typ
     let name = ctx.names.intern("Self");
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, type_id, unit, Option<SourceSpan>.None,
         false, false, false, Option<SymbolId>.None, Option<DefId>.None));
-    ctx.symbols.bind(scope, name, symbol)?;
+    ctx.symbols.bind(scope, name, symbol, false)?;
     Result<(), AnalysisError>.Ok(())
 }
 

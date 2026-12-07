@@ -490,6 +490,31 @@ class FormatLowering:
         return self.__block(span, statements, TypeCtx.void_id)
 
     # ------------------------------------------------------------------
+    # panic messages
+    # ------------------------------------------------------------------
+
+    def __panic(self, span: SrcSpan, value: AST.Expr) -> HIR.Expr:
+        """A message is one template, one raw string literal, or a single formatted value."""
+        if isinstance(value, AST.FormatTemplate):
+            return self.__panic_message(span, value.parts)
+        if isinstance(value, AST.Literal) and isinstance(value.literal, Tok.StrLiteral):
+            literal = self.__str_literal(span, value.literal.value)
+            return HIR.Builtin(span=span, kind=BuiltinKind.Panic, type_args=[], args=[literal],
+                               type_id=TypeCtx.never_id, is_place=False)
+        parts: list[AST.FormatPart] = [AST.FormatValuePart(span=value.span, expr=value)]
+        return self.__panic_message(span, parts)
+
+    def __panic_message(self, span: SrcSpan, parts: list[AST.FormatPart]) -> HIR.Expr:
+        message = self.__owned_string(span, parts)
+        statements: list[HIR.Expr] = []
+        declared = self.__declare(span, "panic_message", message)
+        statements.append(declared[0])
+        view = self.__expr.call_method(self.__var(span, declared[1], message.type_id), "as_str", None, [])
+        statements.append(HIR.Builtin(span=span, kind=BuiltinKind.Panic, type_args=[], args=[view],
+                                      type_id=TypeCtx.never_id, is_place=False))
+        return self.__block(span, statements, TypeCtx.never_id)
+
+    # ------------------------------------------------------------------
     # public entry points
     # ------------------------------------------------------------------
 
@@ -508,6 +533,8 @@ class FormatLowering:
             raise AnalysisError(f"'{kind.spelling}' expects exactly {expected} {label}, got {len(node.args)}", node.span)
         if any(argument.name is not None for argument in node.args):
             raise AnalysisError(f"named arguments are not supported for '{kind.spelling}'", node.span)
+        if kind is BuiltinKind.Panic:
+            return self.__panic(node.span, node.args[0].value)
         if kind.is_print_entry:
             template = node.args[0].value
             standard_output = kind in (BuiltinKind.Print, BuiltinKind.Println)

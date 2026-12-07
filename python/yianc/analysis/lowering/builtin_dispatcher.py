@@ -40,7 +40,6 @@ class BuiltinDispatcher:
             BuiltinKind.BitCast: _BuiltinSpec(1, 1, self.__lower_bit_cast),
             BuiltinKind.Alloc: _BuiltinSpec(1, 1, self.__lower_alloc),
             BuiltinKind.Realloc: _BuiltinSpec(1, 2, self.__lower_realloc),
-            BuiltinKind.Panic: _BuiltinSpec(0, 1, self.__lower_panic),
             BuiltinKind.RuntimeFail: _BuiltinSpec(0, 1, self.__lower_runtime_fail),
             BuiltinKind.AssumeInit: _BuiltinSpec(0, 1, self.__lower_assume_init),
             BuiltinKind.MemCopy: _BuiltinSpec(0, 3, self.__lower_mem_copy),
@@ -172,10 +171,6 @@ class BuiltinDispatcher:
             )
         count = self.__coerced_arg(node, 1, self.__ctx.type_ctx.u64_id)
         return self.__builtin(node, types, [pointer, count], expected)
-
-    def __lower_panic(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
-        message = self.__coerced_arg(node, 0, self.__ctx.type_ctx.str_id)
-        return self.__builtin(node, types, [message], self.__ctx.type_ctx.never_id)
 
     def __lower_runtime_fail(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
         arg = node.args[0].value

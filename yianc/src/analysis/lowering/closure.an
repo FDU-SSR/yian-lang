@@ -59,7 +59,7 @@ impl ExprChecker {
             let symbol = self.ctx.symbols.add(Symbol(name, SymbolKind.Parameter, type_id, self.unit,
                 Option<SourceSpan>.Some(self.ctx.span(self.unit, capture.span)), false, false, false, Option<SymbolId>.None, Option<DefId>.None));
 
-            if !self.ctx.symbols.bind(scope, name, symbol)? {
+            if !self.ctx.symbols.bind(scope, name, symbol, false)? {
                 return Result<HirId, AnalysisError>.Err(self.error(capture.span, "duplicate closure capture"));
             }
 

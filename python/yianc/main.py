@@ -251,7 +251,11 @@ def __analyze(args: argparse.Namespace) -> int:
         raw_pointers=args.raw_pointers,
         type_size_factory=type_size_provider,
     )
-    result = session.analyze(args.paths)
+    paths = list(args.paths)
+    if packages is None:
+        # Standalone analysis adds the standard library implicitly, matching the native compiler.
+        paths.append(stdlib_root_of(compiler_root))
+    result = session.analyze(paths)
 
     if args.json:
         print(json.dumps(__analyze_payload(result), ensure_ascii=False, indent=2))

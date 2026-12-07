@@ -1,0 +1,4 @@
+fn main() {
+    let (a, a) = (1i32, 2i32);
+    assert a == 1;
+}

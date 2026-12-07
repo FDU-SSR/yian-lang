@@ -3,8 +3,7 @@ from yianc.analysis.resolution.types import resolve_type;
 from yianc.analysis.hir.node import HirKind, Builtin;
 from yianc.types.model import TypeData;
 from yianc.common.ids import TypeId, HirId;
-from yianc.frontend.ast.node import TypeSyntax, Argument, ExprData, Literal, FormatPart;
-from yianc.analysis.lowering.format import FormatDestination, lower_format;
+from yianc.frontend.ast.node import TypeSyntax, Argument, Literal;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
@@ -77,7 +76,7 @@ impl ExprChecker {
             return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, span, code, message.as_str()));
         }
 
-        if kind == BuiltinKind.Append || kind == BuiltinKind.Write || kind == BuiltinKind.Print || kind == BuiltinKind.Println || kind == BuiltinKind.Eprint || kind == BuiltinKind.Eprintln {
+        if kind == BuiltinKind.Append || kind == BuiltinKind.Write || kind == BuiltinKind.Print || kind == BuiltinKind.Println || kind == BuiltinKind.Eprint || kind == BuiltinKind.Eprintln || kind == BuiltinKind.Panic {
             return self.format_builtin(span, kind, args);
         }
 
@@ -114,7 +113,7 @@ impl ExprChecker {
             }
 
             let contextual = match &kind {
-                Alloc | Realloc | Panic | StrFromParts | StrGetPtr | StrGetLen | ArgBytes => true,
+                Alloc | Realloc | StrFromParts | StrGetPtr | StrGetLen | ArgBytes => true,
                 MemCopy => index == 2,
                 SliceFromParts => index == 1,
                 _ => false,
@@ -160,10 +159,6 @@ impl ExprChecker {
                 }
 
                 types[0]
-            },
-            Panic => {
-                values[0] = self.coerce(values[0], TypeId(STR_TYPE_ID))?;
-                TypeId(NEVER_TYPE_ID)
             },
             RuntimeFail => {
                 let code = match &args[0].data.value.data {
@@ -275,47 +270,11 @@ impl ExprChecker {
                 self.c_element(span, types[0], true)?;
                 self.ctx.types.c_pointer(types[0])
             },
-            Append | Write | Print | Println | Eprint | Eprintln => {
+            Append | Write | Print | Println | Eprint | Eprintln | Panic => {
                 @panic("formatting builtins lower through lower_format");
             },
         };
         accepted = true;
         Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Builtin(Builtin(kind, types, values))))
-    }
-
-    // Desugar normalizes print arguments to templates; append/write already require templates.
-    pub fn format_builtin(span: Span, kind: BuiltinKind, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
-        for argument in *args {
-            if argument.data.name.is_some() {
-                return Result<HirId, AnalysisError>.Err(self.error(argument.span, "formatting arguments cannot be named"));
-            }
-        }
-
-        let print_entry = kind.is_print_entry();
-        let destination = match &kind {
-            Append => FormatDestination.Append(target=args[0].data.value),
-            Write => FormatDestination.Writer(target=args[0].data.value),
-            Print => FormatDestination.Stdout(newline=false),
-            Println => FormatDestination.Stdout(newline=true),
-            Eprint => FormatDestination.Stderr(newline=false),
-            Eprintln => FormatDestination.Stderr(newline=true),
-            _ => @panic("not a formatting builtin"),
-        };
-        let template = if print_entry { args[0] } else { args[1] };
-
-        return match &template.data.value.data {
-            FormatTemplate(parts) => lower_format(self, span, destination, parts),
-            Literal(value) => match value {
-                StringLiteral(text) => {
-                    let temporary = Vec<FormatPart>.new();
-                    temporary.push(FormatPart.Literal(text=text.data.value, span=template.span));
-                    let result = lower_format(self, span, destination, &temporary);
-                    temporary.drop();
-                    result
-                },
-                _ => Result<HirId, AnalysisError>.Err(self.error(template.span, "format template must be an f-string or string literal")),
-            },
-            _ => Result<HirId, AnalysisError>.Err(self.error(template.span, "format template must be an f-string or string literal")),
-        };
     }
 }

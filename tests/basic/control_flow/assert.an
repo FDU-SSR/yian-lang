@@ -2,6 +2,12 @@
 //
 // Expected output: 0
 
+// A successful assertion evaluates its condition only; the message stays in the failure branch.
+fn count_message(count: i32*) -> str {
+    *count += 1;
+    return "assertion message";
+}
+
 fn main() {
     assert true: "This should ! fail";
     assert 1 + 1 == 2: "Math is broken";
@@ -14,4 +20,7 @@ fn main() {
     assert *p == 10: "Dereferencing pointer failed";
     assert *p == *q: "Pointer dereference comparison failed";
 
+    let evaluations = 0i32;
+    assert 1 + 1 == 2: f"{count_message(&evaluations)}";
+    assert evaluations == 0;
 }

@@ -35,6 +35,13 @@ fn choose(value: (i32, i32)) -> i32 {
     number
 }
 
+// The else branch of a pattern declaration still sees the name declared before it.
+fn shadow_else(value: Option<i32>) -> i32 {
+    let a = 7i32;
+    let Some(a) = value else { return a; };
+    a
+}
+
 fn case_pattern_binding_positions() {
     let (a, b) = (2i32, 3i32);
     assert a + b == 5;
@@ -99,6 +106,27 @@ fn case_pattern_binding_positions() {
 
     let closure = || ((x, y): (i32, i32)) -> i32 { x + y };
     assert closure((5i32, 6i32)) == 11;
+
+    // A later declaration in the same block takes over the name; earlier references keep their target.
+    let a: i32 = 1;
+    assert a == 1;
+    let a: i32 = a + 1;
+    let old: i32* = &a;
+    defer assert a == 2;
+    assert *old == 2;
+    assert a == 2;
+    let a: char = '1';
+    assert a == '1';
+    let (a, b) = (a, 3i32);
+    assert a == '1';
+    assert b == 3;
+    {
+        let a: i32 = 4;
+        assert a == 4;
+    }
+    assert a == '1';
+    assert shadow_else(Option<i32>.Some(5)) == 5;
+    assert shadow_else(Option<i32>.None) == 7;
 }
 
 struct Node {

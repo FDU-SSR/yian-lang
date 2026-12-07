@@ -186,7 +186,7 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>, tr
                     SelfType(_) => ctx.names.intern("Self"),
                     _ => @panic("invalid generic identity"),
                 };
-                checker.bind(ctx.names.text(name), arguments[index], procedure.body.span, SymbolKind.Type)?;
+                checker.bind(ctx.names.text(name), arguments[index], procedure.body.span, SymbolKind.Type, false)?;
                 index += 1;
             }
         },
@@ -198,12 +198,12 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>, tr
             let name = ctx.names.intern("Self");
 
             if ctx.symbols.scope(scope).unwrap().get(name).is_none() {
-                checker.bind("Self", *receiver, procedure.body.span, SymbolKind.Type)?;
+                checker.bind("Self", *receiver, procedure.body.span, SymbolKind.Type, false)?;
             }
 
             if !callable.is_static {
                 let reference = ctx.types.reference(*receiver);
-                parameters.push(checker.bind("self", reference, procedure.body.span, SymbolKind.Parameter)?);
+                parameters.push(checker.bind("self", reference, procedure.body.span, SymbolKind.Parameter, false)?);
             }
         },
         None => {},
@@ -214,7 +214,7 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>, tr
             Some(location) => location.span,
             None => procedure.body.span,
         };
-        parameters.push(checker.bind(ctx.names.text(parameter.name), parameter.type_id, span, SymbolKind.Parameter)?);
+        parameters.push(checker.bind(ctx.names.text(parameter.name), parameter.type_id, span, SymbolKind.Parameter, false)?);
     }
 
     let root = match checker.block_expected(procedure.body, Option<TypeId>.Some(callable.result)) {

@@ -228,11 +228,12 @@ class DefinitionState:
     def push_local(self, symbol_id: int) -> None:
         self.__locals.append(symbol_id)
 
-    def declare_local(self, name: AST.Identifier, type_id: int) -> int:
+    def declare_local(self, name: AST.Identifier, type_id: int, *, replace: bool = False) -> int:
         symbol_ctx = self.symbol_ctx
         if symbol_ctx is None:
             raise CompilerError("Cannot declare a local outside a definition")
-        symbol_id = symbol_ctx.add_symbol(name.name, SymbolKind.Variable, type_id, span=name.span)
+        symbol_id = symbol_ctx.add_symbol(name.name, SymbolKind.Variable, type_id, span=name.span,
+                                          replace=replace)
         if symbol_id is None:
             raise AnalysisError(f"Variable '{name.name}' is already defined in the current scope", name.span)
         self.push_local(symbol_id)

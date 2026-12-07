@@ -35,8 +35,8 @@ impl Scope {
         }
     }
 
-    fn bind(name: NameId, symbol: SymbolId) -> bool {
-        if self.names.contains(&name) {
+    fn bind(name: NameId, symbol: SymbolId, replace: bool) -> bool {
+        if !replace && self.names.contains(&name) {
             return false;
         }
 
@@ -132,13 +132,14 @@ impl SymbolSpace {
         Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
     }
 
-    pub fn bind(scope: ScopeId, name: NameId, symbol: SymbolId) -> Result<bool, AnalysisError> {
+    // A fresh declaration replaces the scope's current name mapping when the caller allows shadowing.
+    pub fn bind(scope: ScopeId, name: NameId, symbol: SymbolId, replace: bool) -> Result<bool, AnalysisError> {
         if self.get(symbol).is_none() {
             @panic("invalid symbol ID");
         }
 
         match self.scope(scope) {
-            Some(target) => Result<bool, AnalysisError>.Ok(target.bind(name, symbol)),
+            Some(target) => Result<bool, AnalysisError>.Ok(target.bind(name, symbol, replace)),
             None => @panic("invalid scope ID"),
         }
     }
@@ -197,7 +198,7 @@ impl SymbolSpace {
                 let symbol = *self.get(symbol_id).unwrap();
 
                 if symbol.kind == SymbolKind.Type || symbol.kind == SymbolKind.Alias {
-                    self.bind(target, name, symbol_id)?;
+                    self.bind(target, name, symbol_id, false)?;
                 }
             }
 

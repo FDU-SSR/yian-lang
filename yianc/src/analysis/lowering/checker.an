@@ -220,7 +220,9 @@ impl ExprChecker {
         self.call_values(span, method, &arguments, Option<HirId>.Some(receiver), Option<Span>.None)
     }
 
-    pub fn bind(name: str, type_id: TypeId, span: Span, kind: SymbolKind) -> Result<SymbolId, AnalysisError> {
+    // A local declaration replaces its scope's current name mapping when the caller allows shadowing.
+    // Parameters, captures, pattern-internal bindings and synthesized locals keep duplicate rejection.
+    pub fn bind(name: str, type_id: TypeId, span: Span, kind: SymbolKind, replace: bool) -> Result<SymbolId, AnalysisError> {
         let interned = self.ctx.names.intern(name);
 
         if name == "IS_RAW_MODE" {
@@ -243,7 +245,7 @@ impl ExprChecker {
             Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), false, false, false,
             Option<SymbolId>.None, Option<DefId>.None));
 
-        if !self.ctx.symbols.bind(self.scope, interned, symbol)? {
+        if !self.ctx.symbols.bind(self.scope, interned, symbol, replace)? {
             return Result<SymbolId, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Duplicate, "duplicate local binding"));
         }
 

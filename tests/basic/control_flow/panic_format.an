@@ -1,0 +1,4 @@
+fn main() {
+    let count = 3i32;
+    @panic(f"count is {count:>3}");
+}

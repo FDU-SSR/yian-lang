@@ -82,7 +82,7 @@ pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, g
             Option<SourceSpan>.Some(ctx.span(unit, name.span)), false, false, false,
             Option<SymbolId>.None, Option<DefId>.None));
 
-        if !ctx.symbols.bind(scope, interned, symbol)? {
+        if !ctx.symbols.bind(scope, interned, symbol, false)? {
             return Result<Vec<TypeId>, AnalysisError>.Err(ctx.error(unit, name.span, DiagnosticCode.Duplicate, "duplicate generic parameter"));
         }
 
@@ -138,7 +138,7 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
         has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubFfi), false,
         has_attr(attrs, AttrKind.PubFfi), Option<SymbolId>.None, definition));
 
-    if !ctx.symbols.bind(parent, name_id, symbol)? {
+    if !ctx.symbols.bind(parent, name_id, symbol, false)? {
         return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Duplicate,
             Option<SourceSpan>.Some(ctx.span(unit, name.span)), "Duplicate symbol name: ", name.data.name.as_str(), ""));
     }

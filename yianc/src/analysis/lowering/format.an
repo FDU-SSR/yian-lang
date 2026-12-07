@@ -5,7 +5,7 @@ from yianc.types.model import EnumVariant;
 from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.analysis.hir.node import HirKind, Block as HirBlock, Let as HirLet, Match as HirMatch, MatchArm as HirMatchArm, Unary as HirUnary, VariantConstruct, Builtin as HirBuiltin, Tuple as HirTuple, Binary as HirBinary;
 from yianc.analysis.symbol.model import SymbolKind;
-from yianc.frontend.ast.node import Expr, FormatPart, FormatSpec, FormatAlignment, FormatCount, IdentifierData, PatternData, PatternArguments, Pattern, TypeSyntax;
+from yianc.frontend.ast.node import Expr, ExprData, FormatPart, FormatSpec, FormatAlignment, FormatCount, IdentifierData, PatternData, PatternArguments, Pattern, TypeSyntax, Argument, Literal;
 from yianc.frontend.ast.atoms import BuiltinKind, MatchArmOrigin;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
@@ -184,7 +184,7 @@ fn declare(checker: ExprChecker&, span: Span, role: str, init: HirId) -> Result<
     let name = hidden_name(span, role);
     defer name.drop();
     let type_id = checker.type_of(init);
-    let symbol = checker.bind(name.as_str(), type_id, span, SymbolKind.Variable)?;
+    let symbol = checker.bind(name.as_str(), type_id, span, SymbolKind.Variable, false)?;
     let statement = checker.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Let(HirLet(Option<HirId>.Some(init), Option<SymbolId>.Some(symbol))));
     Result<(HirId, SymbolId), AnalysisError>.Ok((statement, symbol))
 }
@@ -873,6 +873,49 @@ fn printer(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: Ve
     Result<HirId, AnalysisError>.Ok(block(checker, span, statements, TypeId(VOID_TYPE_ID)))
 }
 
+impl ExprChecker {
+    // Formatting builtins share template parsing and ordered evaluation. Declarations reach this
+    // entry only after their arity is checked.
+    pub fn format_builtin(span: Span, kind: BuiltinKind, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
+        for argument in *args {
+            if argument.data.name.is_some() {
+                return Result<HirId, AnalysisError>.Err(self.error(argument.span, "formatting arguments cannot be named"));
+            }
+        }
+
+        if kind == BuiltinKind.Panic {
+            return panic_argument(self, span, args[0]);
+        }
+
+        let print_entry = kind.is_print_entry();
+        let destination = match &kind {
+            Append => FormatDestination.Append(target=args[0].data.value),
+            Write => FormatDestination.Writer(target=args[0].data.value),
+            Print => FormatDestination.Stdout(newline=false),
+            Println => FormatDestination.Stdout(newline=true),
+            Eprint => FormatDestination.Stderr(newline=false),
+            Eprintln => FormatDestination.Stderr(newline=true),
+            _ => @panic("not a formatting builtin"),
+        };
+        let template = if print_entry { args[0] } else { args[1] };
+
+        return match &template.data.value.data {
+            FormatTemplate(parts) => lower_format(self, span, destination, parts),
+            Literal(value) => match value {
+                StringLiteral(text) => {
+                    let temporary = Vec<FormatPart>.new();
+                    temporary.push(FormatPart.Literal(text=text.data.value, span=template.span));
+                    let result = lower_format(self, span, destination, &temporary);
+                    temporary.drop();
+                    result
+                },
+                _ => Result<HirId, AnalysisError>.Err(self.error(template.span, "format template must be an f-string or string literal")),
+            },
+            _ => Result<HirId, AnalysisError>.Err(self.error(template.span, "format template must be an f-string or string literal")),
+        };
+    }
+}
+
 pub fn lower_format(checker: ExprChecker&, span: Span, destination: FormatDestination, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
     let library = load_library(checker)?;
     match &destination {
@@ -882,4 +925,54 @@ pub fn lower_format(checker: ExprChecker&, span: Span, destination: FormatDestin
         Stdout(newline) => printer(checker, span, &library, parts, true, *newline),
         Stderr(newline) => printer(checker, span, &library, parts, false, *newline),
     }
+}
+
+// A panic message stays owned by its local; the terminating call consumes a borrowed text view.
+fn panic_template(checker: ExprChecker&, span: Span, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
+    let library = load_library(checker)?;
+    let message = owned_string(checker, span, &library, parts)?;
+    let statements = Vec<HirId>.new();
+    let (declaration, symbol) = declare(checker, span, "panic_message", message)?;
+    statements.push(declaration);
+    let text = string_view(checker, span, &library, symbol)?;
+    statements.push(panic_call(checker, span, text));
+    Result<HirId, AnalysisError>.Ok(block(checker, span, statements, TypeId(NEVER_TYPE_ID)))
+}
+
+fn string_view(checker: ExprChecker&, span: Span, library: FormatLibrary&, symbol: SymbolId) -> Result<HirId, AnalysisError> {
+    let arguments = Vec<TypeId>.new();
+    defer arguments.drop();
+    let name = checker.ctx.names.intern("as_str");
+    let method = lookup_method_args(checker.ctx, library.string_type, name, Option<TypeId>.None,
+        Option<Vec<TypeId>&>.Some(&arguments), checker.ctx.span(checker.unit, span))?;
+    let empty = Vec<HirId>.new();
+    defer empty.drop();
+    let receiver = reference_of(checker, span, variable(checker, span, symbol, true));
+    checker.call_values(span, method, &empty, Option<HirId>.Some(receiver), Option<Span>.None)
+}
+
+// An ordinary expression is one default-format interpolation; a string literal keeps its raw bytes.
+fn panic_argument(checker: ExprChecker&, span: Span, argument: Argument&) -> Result<HirId, AnalysisError> {
+    let value = argument.data.value;
+
+    match &value.data {
+        FormatTemplate(parts) => panic_template(checker, span, parts),
+        Literal(literal) => match literal {
+            StringLiteral(text) => {
+                let interned = checker.ctx.names.intern(text.data.value.as_str());
+                Result<HirId, AnalysisError>.Ok(panic_call(checker, span,
+                    checker.node(value.span, TypeId(STR_TYPE_ID), false, HirKind.StrLiteral(interned))))
+            },
+            _ => panic_value(checker, span, value),
+        },
+        _ => panic_value(checker, span, value),
+    }
+}
+
+fn panic_value(checker: ExprChecker&, span: Span, value: Expr&) -> Result<HirId, AnalysisError> {
+    let parts = Vec<FormatPart>.new();
+    parts.push(FormatPart.Value(expr=value, span=value.span, spec=Option<FormatSpec>.None));
+    let result = panic_template(checker, span, &parts);
+    parts.drop();
+    result
 }

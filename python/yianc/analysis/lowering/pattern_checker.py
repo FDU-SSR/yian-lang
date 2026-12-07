@@ -35,14 +35,15 @@ class PatternChecker:
 
     def check(
         self, pattern: AST.Pattern, type_id: int, *, root_mode: PatternRoot, by_ref: bool,
+        replace: bool = False,
     ) -> HIR.Pattern:
         ty = self.__ctx.type_ctx[type_id]
         root_enum = root_mode is PatternRoot.TEST and isinstance(ty, Type.EnumType)
-        return self.__check_pattern(pattern, type_id, root_enum, by_ref, {}, set(), False)
+        return self.__check_pattern(pattern, type_id, root_enum, by_ref, {}, set(), False, replace)
 
     def __check_pattern(
         self, pat: AST.Pattern, type_id: int, root_enum: bool, by_ref: bool,
-        bindings: dict[str, int], seen: set[str], reuse: bool,
+        bindings: dict[str, int], seen: set[str], reuse: bool, replace: bool,
     ) -> HIR.Pattern:
         ctx = self.__ctx.type_ctx
         ty = ctx[type_id]
@@ -51,7 +52,7 @@ class PatternChecker:
             AST.TuplePattern, AST.SequencePattern,
         )):
             inner = self.__check_pattern(
-                pat, ty.pointee_type, False, True, bindings, seen, reuse,
+                pat, ty.pointee_type, False, True, bindings, seen, reuse, replace,
             )
             return HIR.RefPattern(pat.span, type_id, inner)
         match pat:
@@ -59,19 +60,19 @@ class PatternChecker:
                 return HIR.WildcardPattern(pat.span, type_id)
             case AST.NamePattern():
                 if root_enum:
-                    return self.__check_variant(pat.span, pat.name, None, None, False, type_id, by_ref, bindings, seen, reuse)
-                return self.__bind_pattern(pat.name, HIR.WildcardPattern(pat.span, type_id), type_id, by_ref, bindings, seen, reuse)
+                    return self.__check_variant(pat.span, pat.name, None, None, False, type_id, by_ref, bindings, seen, reuse, replace)
+                return self.__bind_pattern(pat.name, HIR.WildcardPattern(pat.span, type_id), type_id, by_ref, bindings, seen, reuse, replace)
             case AST.BindPattern():
-                inner = self.__check_pattern(pat.inner, type_id, root_enum, by_ref, bindings, seen, reuse)
-                return self.__bind_pattern(pat.name, inner, type_id, by_ref, bindings, seen, reuse)
+                inner = self.__check_pattern(pat.inner, type_id, root_enum, by_ref, bindings, seen, reuse, replace)
+                return self.__bind_pattern(pat.name, inner, type_id, by_ref, bindings, seen, reuse, replace)
             case AST.OrPattern():
                 original = set(seen)
                 first_seen = set(seen)
-                alternatives = [self.__check_pattern(pat.alternatives[0], type_id, root_enum, by_ref, bindings, first_seen, reuse)]
+                alternatives = [self.__check_pattern(pat.alternatives[0], type_id, root_enum, by_ref, bindings, first_seen, reuse, replace)]
                 expected = first_seen - original
                 for alternative in pat.alternatives[1:]:
                     branch_seen = set(original)
-                    alternatives.append(self.__check_pattern(alternative, type_id, root_enum, by_ref, bindings, branch_seen, True))
+                    alternatives.append(self.__check_pattern(alternative, type_id, root_enum, by_ref, bindings, branch_seen, True, replace))
                     if branch_seen - original != expected:
                         raise AnalysisError("OR alternatives must bind the same names", alternative.span)
                 seen.update(expected)
@@ -90,35 +91,35 @@ class PatternChecker:
                 if isinstance(ty, Type.EnumType):
                     if pat.qualifier is not None and not ctx.is_same_type(self.__ctx.resolve_type(pat.qualifier), type_id):
                         raise AnalysisError("Enum pattern qualifier does not match the scrutinee type", pat.span)
-                    return self.__check_variant(pat.span, pat.name, pat.positional, pat.named, pat.rest, type_id, by_ref, bindings, seen, reuse)
+                    return self.__check_variant(pat.span, pat.name, pat.positional, pat.named, pat.rest, type_id, by_ref, bindings, seen, reuse, replace)
                 if isinstance(ty, Type.StructType):
                     named_type = pat.qualifier if pat.qualifier is not None else ASTTy.NamedType(span=pat.name.span, name=pat.name)
                     if not ctx.is_same_type(self.__ctx.resolve_type(named_type), type_id):
                         raise AnalysisError("Struct pattern type does not match the scrutinee type", pat.span)
                     if pat.positional is not None and pat.positional:
                         raise AnalysisError("Struct patterns use named fields", pat.span)
-                    fields = self.__check_named_fields(pat.named or [], ty, pat.rest, by_ref, bindings, seen, reuse, pat.span)
+                    fields = self.__check_named_fields(pat.named or [], ty, pat.rest, by_ref, bindings, seen, reuse, replace, pat.span)
                     return HIR.StructPattern(pat.span, type_id, fields)
                 raise AnalysisError("Constructor pattern requires a struct or enum", pat.span)
             case AST.TuplePattern():
                 if not isinstance(ty, Type.TupleType) or len(ty.element_types) != len(pat.elements):
                     raise AnalysisError("Tuple pattern has the wrong type or arity", pat.span)
-                elements = [self.__check_pattern(sub, sub_type, False, by_ref, bindings, seen, reuse)
+                elements = [self.__check_pattern(sub, sub_type, False, by_ref, bindings, seen, reuse, replace)
                             for sub, sub_type in zip(pat.elements, ty.element_types)]
                 return HIR.TuplePattern(pat.span, type_id, elements)
             case AST.SequencePattern():
                 if not isinstance(ty, (Type.ArrayType, Type.SliceType)):
                     raise AnalysisError("Sequence pattern requires an array or slice", pat.span)
                 element_type = ty.element_type
-                prefix = [self.__check_pattern(sub, element_type, False, by_ref, bindings, seen, reuse) for sub in pat.prefix]
-                suffix = [self.__check_pattern(sub, element_type, False, by_ref, bindings, seen, reuse) for sub in pat.suffix]
+                prefix = [self.__check_pattern(sub, element_type, False, by_ref, bindings, seen, reuse, replace) for sub in pat.prefix]
+                suffix = [self.__check_pattern(sub, element_type, False, by_ref, bindings, seen, reuse, replace) for sub in pat.suffix]
                 return HIR.SequencePattern(pat.span, type_id, prefix, suffix, pat.rest)
             case _:
                 raise AnalysisError(f"Unsupported pattern type {type(pat).__name__}", pat.span)
 
     def __bind_pattern(
         self, name: AST.Identifier, inner: HIR.Pattern, type_id: int, by_ref: bool,
-        bindings: dict[str, int], seen: set[str], reuse: bool,
+        bindings: dict[str, int], seen: set[str], reuse: bool, replace: bool,
     ) -> HIR.BindPattern:
         if name.name in seen:
             raise AnalysisError(f"Duplicate pattern binding '{name.name}'", name.span)
@@ -129,7 +130,7 @@ class PatternChecker:
             if symbol_id is None or self.__ctx.symbol_ctx is None or not self.__ctx.type_ctx.is_same_type(self.__ctx.symbol_ctx.get_typed(symbol_id).type_id, binding_type):
                 raise AnalysisError(f"OR binding '{name.name}' has a different type or mode", name.span)
         else:
-            symbol_id = self.__ctx.declare_local(name, binding_type)
+            symbol_id = self.__ctx.declare_local(name, binding_type, replace=replace)
             bindings[name.name] = symbol_id
         return HIR.BindPattern(name.span, type_id, symbol_id, inner)
 
@@ -183,7 +184,7 @@ class PatternChecker:
     def __check_variant(
         self, span: SrcSpan, name: AST.Identifier, positional: list[AST.Pattern] | None,
         named: list[AST.FieldPattern] | None, rest: bool, type_id: int, by_ref: bool,
-        bindings: dict[str, int], seen: set[str], reuse: bool,
+        bindings: dict[str, int], seen: set[str], reuse: bool, replace: bool,
     ) -> HIR.EnumPattern:
         ctx = self.__ctx.type_ctx
         enum_ty = ctx[type_id]
@@ -205,14 +206,15 @@ class PatternChecker:
             checked: list[tuple[int, HIR.Pattern]] = []
             for sub, field in zip(positional, fields):
                 self.__op_builder.check_field_visible(payload, field, sub.span)
-                checked.append((field.index, self.__check_pattern(sub, field.type_id, False, by_ref, bindings, seen, reuse)))
+                checked.append((field.index, self.__check_pattern(sub, field.type_id, False, by_ref, bindings, seen, reuse, replace)))
             return HIR.EnumPattern(span, variant, type_id, checked)
-        checked = self.__check_named_fields(named or [], payload, rest, by_ref, bindings, seen, reuse, span)
+        checked = self.__check_named_fields(named or [], payload, rest, by_ref, bindings, seen, reuse, replace, span)
         return HIR.EnumPattern(span, variant, type_id, checked)
 
     def __check_named_fields(
         self, fields: list[AST.FieldPattern], ty: Type.StructType, rest: bool,
-        by_ref: bool, bindings: dict[str, int], seen: set[str], reuse: bool, span: SrcSpan,
+        by_ref: bool, bindings: dict[str, int], seen: set[str], reuse: bool, replace: bool,
+        span: SrcSpan,
     ) -> list[tuple[int, HIR.Pattern]]:
         all_fields = ty.get_fields(self.__ctx.type_ctx)
         used: set[str] = set()
@@ -226,7 +228,7 @@ class PatternChecker:
                 raise AnalysisError(f"Unknown field '{entry.name.name}' in pattern", entry.span)
             self.__op_builder.check_field_visible(ty, field, entry.span)
             self.__ctx.names.record(entry.name.span, field, field.type_id)
-            checked.append((field.index, self.__check_pattern(entry.pattern, field.type_id, False, by_ref, bindings, seen, reuse)))
+            checked.append((field.index, self.__check_pattern(entry.pattern, field.type_id, False, by_ref, bindings, seen, reuse, replace)))
         if not rest and len(used) != len(all_fields):
             raise AnalysisError("Field pattern must list every field or end with '..'", span)
         return checked

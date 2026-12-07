@@ -131,7 +131,7 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str,
         None => {},
     }
 
-    ctx.symbols.bind(scope, alias_id, symbol)?;
+    ctx.symbols.bind(scope, alias_id, symbol, false)?;
     Result<bool, AnalysisError>.Ok(true)
 }
 

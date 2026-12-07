@@ -142,7 +142,26 @@ impl ExprChecker {
         let previous_binding = self.parameter_binding;
         self.parameter_binding = binding.data.is_parameter;
         defer self.parameter_binding = previous_binding;
-        let pattern = self.pattern(binding.data.pattern, expected, false)?;
+
+        // A user declaration checks the whole pattern in a temporary scope so duplicates inside the
+        // pattern still fail, then publishes the finished bindings over names declared earlier.
+        let pattern = if binding.data.is_parameter {
+            self.pattern(binding.data.pattern, expected, false)?
+        } else {
+            let previous_scope = self.scope;
+            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous_scope))?;
+            defer self.scope = previous_scope;
+            let pattern = self.pattern(binding.data.pattern, expected, false)?;
+            let names = HashMap<NameId, SymbolId>.new();
+            defer names.drop();
+            self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None)?;
+
+            for entry in names.entries() {
+                self.ctx.symbols.bind(previous_scope, *entry[0], *entry[1], true)?;
+            }
+
+            pattern
+        };
         Result<HirId, AnalysisError>.Ok(self.node(binding.span, TypeId(VOID_TYPE_ID), false,
             HirKind.PatternLet(PatternLet(value, pattern, otherwise, binding.data.is_parameter))))
     }
@@ -236,7 +255,7 @@ impl ExprChecker {
                 } else {
                     expected
                 };
-                let symbol = self.bind(name.data.name.as_str(), type_id, name.span, SymbolKind.Variable)?;
+                let symbol = self.bind(name.data.name.as_str(), type_id, name.span, SymbolKind.Variable, false)?;
                 let inner = self.pattern_node(span, expected, PatternKind.WildcardPattern);
                 PatternKind.BindPattern(BindPattern(symbol, inner))
             },
@@ -247,7 +266,7 @@ impl ExprChecker {
                 } else {
                     expected
                 };
-                let symbol = self.bind(name.data.name.as_str(), type_id, name.span, SymbolKind.Variable)?;
+                let symbol = self.bind(name.data.name.as_str(), type_id, name.span, SymbolKind.Variable, false)?;
                 PatternKind.BindPattern(BindPattern(symbol, inner))
             },
             LiteralPattern(literal) => {
@@ -532,7 +551,7 @@ impl ExprChecker {
                 self.scope = previous;
 
                 for entry in first.entries() {
-                    if !self.ctx.symbols.bind(previous, *entry[0], *entry[1])? {
+                    if !self.ctx.symbols.bind(previous, *entry[0], *entry[1], false)? {
                         return Result<PatternId, AnalysisError>.Err(self.error(span, "pattern binding conflicts with a local name"));
                     }
                 }

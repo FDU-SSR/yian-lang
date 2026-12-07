@@ -138,7 +138,8 @@ class ExprChecker:
                 return self.__call_dispatcher.handle_call(expr)
             case AST.Builtin():
                 if expr.kind in (BuiltinKind.Append, BuiltinKind.Write, BuiltinKind.Print,
-                                 BuiltinKind.Println, BuiltinKind.Eprint, BuiltinKind.Eprintln):
+                                 BuiltinKind.Println, BuiltinKind.Eprint, BuiltinKind.Eprintln,
+                                 BuiltinKind.Panic):
                     return self.__format_lowering.lower_builtin(expr)
                 return self.__builtin_dispatcher.handle(expr)
             case AST.MethodCall():
@@ -798,7 +799,7 @@ class ExprChecker:
                 raise AnalysisError("trait types are unsized; use 'Trait&' for a trait object", stmt.span)
             init_expr = self.coerce(self.value(stmt.init_expr), var_type_id) if stmt.init_expr is not None else None
 
-        symbol_id = self.__ctx.declare_local(stmt.name, var_type_id)
+        symbol_id = self.__ctx.declare_local(stmt.name, var_type_id, replace=True)
 
         init_hir: HIR.Expr | None = None
         if init_expr is not None:
@@ -827,6 +828,7 @@ class ExprChecker:
 
         pattern = self.__pattern_checker.check(
             stmt.pattern, value.type_id, root_mode=PatternRoot.BINDING, by_ref=False,
+            replace=not stmt.is_parameter,
         )
         if isinstance(pattern, HIR.WildcardPattern) and else_block is None:
             return HIR.Semi(stmt.span, value, TypeCtx.void_id, False)
