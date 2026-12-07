@@ -496,6 +496,13 @@ fn publish_package(target: NativeTarget&, units: UnitTable&, object: Option<Vec<
                     Some(value) => value,
                     None => @panic("compiled procedure has no symbol"),
                 };
+                // Link-once copies belong to this object; consumers emit their own copy and
+                // must not bind to a definition that object optimization may discard.
+                if symbol.linkage == ProcedureLinkage.Merged {
+                    key.drop();
+                    procedure_index += 1u64;
+                    continue;
+                }
                 let entry = Object.new();
                 entry.insert("key", Value.string(key.as_str()));
                 entry.insert("symbol", Value.string(symbol.name.as_str()));
