@@ -469,3 +469,12 @@ fn validate_native_source(path: str, root: Path) -> Result<(), Diagnostic> {
     }
     require_path_kind(canonical.as_str(), false)
 }
+
+// Single-package descriptors parse the same native fields against their declared root.
+pub fn load_native_c(data: Object&, package: PackageSpec&) -> Result<Option<NativeC>, Diagnostic> {
+    parse_native_c(data, package)
+}
+
+pub fn load_native_llvm(data: Object&, package: PackageSpec&) -> Result<Option<NativeLLVM>, Diagnostic> {
+    parse_native(data, package)
+}

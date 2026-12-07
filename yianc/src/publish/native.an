@@ -1,0 +1,50 @@
+from yianc.codegen.native import NativeObjectSet;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.model import PackageSpec;
+from std.core.fs import read;
+from std.core.path import Path;
+from json.value import Number, Object, Value;
+
+fn append_sections(paths: Vec<String>&, kind: str, sections: Vec<Vec<u8>>&, section_values: Vec<Value>&) -> Result<Vec<Value>, Diagnostic> {
+    let result = Vec<Value>.new();
+    for path_text in *paths {
+        let path = Path.new(path_text.as_str());
+        let bytes = match read(path) {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                return Result<Vec<Value>, Diagnostic>.Err(Diagnostic.input(
+                    DiagnosticLocation.File(String.from(path.as_str())), problem.msg()));
+            },
+        };
+        let section = sections.len();
+        sections.push(bytes);
+        let descriptor = Object.new();
+        descriptor.insert("kind", Value.string(kind));
+        section_values.push(Value.Object(descriptor));
+        result.push(Value.Number(Number.Unsigned(section)));
+    }
+    Result<Vec<Value>, Diagnostic>.Ok(result)
+}
+
+// Append native object/archive sections and return the library's native metadata.
+pub fn metadata(package: PackageSpec&, native: NativeObjectSet&, sections: Vec<Vec<u8>>&, section_values: Vec<Value>&) -> Result<Object, Diagnostic> {
+    let result = Object.new();
+    let objects = append_sections(&native.objects, "native-object", sections, section_values)?;
+    let archives = append_sections(&native.archives, "native-archive", sections, section_values)?;
+    result.insert("objects", Value.Array(objects));
+    result.insert("archives", Value.Array(archives));
+    let major: u64 = match &package.native_llvm {
+        Some(value) => u64(value.major),
+        None => 22,
+    };
+    result.insert("llvmMajor", Value.Number(Number.Unsigned(major)));
+    let components = Vec<Value>.new();
+    if let Some(value) = &package.native_llvm {
+        for component in value.components {
+            components.push(Value.string(component.as_str()));
+        }
+    }
+    result.insert("llvmComponents", Value.Array(components));
+    Result<Object, Diagnostic>.Ok(result)
+}

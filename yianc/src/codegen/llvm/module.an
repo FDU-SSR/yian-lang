@@ -5,7 +5,7 @@ from yianc.codegen.types import BackendTypes;
 from yianc.codegen.llvm.scalar import binary, unary, cast;
 from yianc.codegen.abi.runtime import LITERAL_WORD;
 from yianc.common.text_pool import TextPool;
-from yianc.types.model import NominalKind;
+from yianc.types.model import NominalKind, ProcedureLinkage;
 from yianc.codegen.llvm.dynamic import ThunkKey;
 from yianc.common.ids import TypeId, NameId;
 from llvm.object import Module, Function, Builder, Global;
@@ -46,7 +46,7 @@ impl LlvmLowering {
         }
         let function = match self.module.declare_function(name, signature) {
             Ok(value) => value,
-            Err(message) => CodegenError.llvm_error(message),
+            Err(error) => @panic(error.message().as_str()),
         };
         self.runtime.insert(name, function);
         Result<Function, CodegenError>.Ok(function)
@@ -78,6 +78,11 @@ impl LlvmLowering {
         let name = String.new();
         defer name.drop();
         let is_entry = match self.entry { Some(value) => value == type_id, None => false, };
+        let symbol = self.types.semantic_store().procedure_symbol(type_id);
+        let merged = match symbol {
+            Some(value) => value.linkage == ProcedureLinkage.Merged,
+            None => false,
+        };
         if external {
             match self.externs.get(&record.header().name) {
                 Some(existing) => {
@@ -93,6 +98,8 @@ impl LlvmLowering {
         } else {
             if is_entry {
                 name.push_str("__yian_main");
+            } elif symbol.is_some() {
+                name.push_str(symbol.unwrap().name.as_str());
             } else {
                 name.push_str("yian.fn.");
                 let number = type_id.index.to_string();
@@ -102,12 +109,20 @@ impl LlvmLowering {
         }
         let function = match self.module.declare_function(name.as_str(), signature) {
             Ok(value) => value,
-            Err(message) => CodegenError.llvm_error(message),
+            Err(error) => @panic(error.message().as_str()),
         };
         // Generated functions stay in one module, so their symbols need no external linkage.
         // Extern declarations, header declarations without a body, and the runtime entry
         // keep names that a separate object or the runtime must resolve.
-        if !external && !header && !is_entry { function.set_internal_linkage(); }
+        if merged {
+            function.set_linkonce_odr(name.as_str());
+            let section = String.from(".text.");
+            section.push_str(name.as_str());
+            function.set_section(section.as_str());
+            section.drop();
+        } elif !external && !header && !is_entry && symbol.is_none() {
+            function.set_internal_linkage();
+        }
         self.functions.insert(type_id, function);
         Result<Function, CodegenError>.Ok(function)
     }
@@ -158,7 +173,7 @@ impl LlvmLowering {
         }
         match self.module.verify() {
             Ok(_) => Result<(), CodegenError>.Ok(()),
-            Err(message) => CodegenError.llvm_error(message),
+            Err(error) => @panic(error.message().as_str()),
         }
     }
 }

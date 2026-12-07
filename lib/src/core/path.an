@@ -57,6 +57,25 @@ impl Path {
         }
         PathBuf(value=output)
     }
+    // Removes a path-component prefix. The equal path yields an empty relative path.
+    pub fn strip_prefix(prefix: Path) -> Option<Path> {
+        let root = prefix.as_str();
+        if self.value == root { return Option<Path>.Some(Path.new("")); }
+        if root == "" { return Option<Path>.Some(*self); }
+        if root == "/" {
+            if !self.value.starts_with("/") || self.value.as_slice().len() <= 1u64 {
+                return Option<Path>.None;
+            }
+            return Option<Path>.Some(Path.new(str.from_slice_unchecked(self.value.as_slice()[1u64..self.value.as_slice().len()])));
+        }
+        if !self.value.starts_with(root) || self.value.as_slice().len() <= root.as_slice().len() {
+            return Option<Path>.None;
+        }
+        if self.value.as_slice()[root.as_slice().len()] != b'/' { return Option<Path>.None; }
+        Option<Path>.Some(Path.new(str.from_slice_unchecked(
+            self.value.as_slice()[(root.as_slice().len() + 1u64)..self.value.as_slice().len()])))
+    }
+
     pub fn with_extension(extension: str) -> PathBuf {
         if self.file_name().is_none() { return PathBuf.from(self.value); }
         let end = self.end();

@@ -35,11 +35,13 @@ pub fn drop_procedures(procedures: Vec<AnalyzedProcedure>&) {
 pub struct ProcedureTable {
     procedures: Vec<AnalyzedProcedure>,
     hir: HirStore,
+    // The selected program entry; a library or a check without a program leaves it empty.
+    pub entry: Option<TypeId>,
 }
 
 impl ProcedureTable {
-    static pub fn new(procedures: Vec<AnalyzedProcedure>, hir: HirStore) -> Self {
-        Self(procedures, hir)
+    static pub fn new(procedures: Vec<AnalyzedProcedure>, hir: HirStore, entry: Option<TypeId>) -> Self {
+        Self(procedures, hir, entry)
     }
 
     pub fn len() -> u64 { self.procedures.len() }

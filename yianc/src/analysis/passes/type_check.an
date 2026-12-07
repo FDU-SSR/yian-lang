@@ -15,6 +15,7 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
+from yianc.config import OutputKind;
 from std.core.iter import Iterator, IntoIterator;
 
 // Actions that check a library or hybrid project also check the root package's
@@ -65,11 +66,13 @@ fn schedule_library_roots(ctx: ResolutionContext&, entry: Option<TypeId>) -> Res
     Result<(), AnalysisError>.Ok(())
 }
 
-pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: bool) -> Result<Vec<AnalyzedProcedure>, AnalysisError> {
+pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: bool,
+    target: OutputKind) -> Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError> {
     let kind = ctx.source_info.root_package().kind.as_str();
-    let library_roots = check && (kind == "lib" || kind == "hybrid");
+    let library_target = target == OutputKind.Lib;
+    let library_roots = library_target || (check && (kind == "lib" || kind == "hybrid"));
     let entry = Option<TypeId>.None;
-    if !(check && kind == "lib") {
+    if !library_target && !(check && kind == "lib") {
         trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
         let selected = select_entry(ctx);
         match &selected {
@@ -90,7 +93,7 @@ pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: b
     let procedures = Vec<AnalyzedProcedure>.new();
     defer drop_procedures(&procedures);
     drain(ctx, trace, &procedures, entry)?;
-    Result<Vec<AnalyzedProcedure>, AnalysisError>.Ok(procedures.take())
+    Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError>.Ok((procedures.take(), entry))
 }
 
 fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<AnalyzedProcedure>&, entry: Option<TypeId>) -> Result<(), AnalysisError> {

@@ -1,0 +1,196 @@
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from json.value import Number, Object, Value;
+
+fn invalid(path: str, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+}
+
+fn field_message(context: str, name: str, suffix: str) -> String {
+    String.from(f"{context} field '{name}' {suffix}")
+}
+
+pub fn string(object: Object&, name: str, context: str, path: str) -> Result<String, Diagnostic> {
+    match object.get(name) {
+        Some(value) => match value {
+            String(text) => Result<String, Diagnostic>.Ok(String.from(text.as_str())),
+            _ => {
+                let message = field_message(context, name, "must be a string");
+                defer message.drop();
+                Result<String, Diagnostic>.Err(invalid(path, message.as_str()))
+            },
+        },
+        None => {
+            let message = field_message(context, name, "is missing");
+            defer message.drop();
+            Result<String, Diagnostic>.Err(invalid(path, message.as_str()))
+        },
+    }
+}
+
+pub fn non_empty_string(object: Object&, name: str, context: str, path: str) -> Result<String, Diagnostic> {
+    let value = string(object, name, context, path)?;
+    if value.as_slice().len() == 0 {
+        value.drop();
+        let message = field_message(context, name, "must not be empty");
+        defer message.drop();
+        return Result<String, Diagnostic>.Err(invalid(path, message.as_str()));
+    }
+    Result<String, Diagnostic>.Ok(value)
+}
+
+pub fn boolean(object: Object&, name: str, context: str, path: str) -> Result<bool, Diagnostic> {
+    match object.get(name) {
+        Some(value) => match value {
+            Boolean(enabled) => Result<bool, Diagnostic>.Ok(*enabled),
+            _ => {
+                let message = field_message(context, name, "must be boolean");
+                defer message.drop();
+                Result<bool, Diagnostic>.Err(invalid(path, message.as_str()))
+            },
+        },
+        None => {
+            let message = field_message(context, name, "is missing");
+            defer message.drop();
+            Result<bool, Diagnostic>.Err(invalid(path, message.as_str()))
+        },
+    }
+}
+
+pub fn optional_boolean(object: Object&, name: str, context: str, path: str) -> Result<bool, Diagnostic> {
+    match object.get(name) {
+        None => Result<bool, Diagnostic>.Ok(false),
+        Some(_) => boolean(object, name, context, path),
+    }
+}
+
+pub fn unsigned(object: Object&, name: str, context: str, path: str) -> Result<u64, Diagnostic> {
+    match object.get(name) {
+        Some(value) => match value {
+            Number(number) => match number {
+                Unsigned(raw) => Result<u64, Diagnostic>.Ok(*raw),
+                Signed(raw) => if *raw >= 0i64 {
+                    Result<u64, Diagnostic>.Ok(u64(*raw))
+                } else {
+                    let message = field_message(context, name, "must be nonnegative");
+                    defer message.drop();
+                    Result<u64, Diagnostic>.Err(invalid(path, message.as_str()))
+                },
+                Float(_) => {
+                    let message = field_message(context, name, "must be an integer");
+                    defer message.drop();
+                    Result<u64, Diagnostic>.Err(invalid(path, message.as_str()))
+                },
+            },
+            _ => {
+                let message = field_message(context, name, "must be an integer");
+                defer message.drop();
+                Result<u64, Diagnostic>.Err(invalid(path, message.as_str()))
+            },
+        },
+        None => {
+            let message = field_message(context, name, "is missing");
+            defer message.drop();
+            Result<u64, Diagnostic>.Err(invalid(path, message.as_str()))
+        },
+    }
+}
+
+pub fn strings(object: Object&, name: str, context: str, path: str) -> Result<Vec<String>, Diagnostic> {
+    let values = match object.get(name) {
+        None => return Result<Vec<String>, Diagnostic>.Ok(Vec<String>.new()),
+        Some(value) => match value {
+            Array(items) => items,
+            _ => {
+                let message = field_message(context, name, "must be an array");
+                defer message.drop();
+                return Result<Vec<String>, Diagnostic>.Err(invalid(path, message.as_str()));
+            },
+        },
+    };
+    let result = Vec<String>.new();
+    for item in *values {
+        match item {
+            String(text) => result.push(String.from(text.as_str())),
+            _ => {
+                for item in result { item.drop(); }
+                result.drop();
+                let message = field_message(context, name, "must contain only strings");
+                defer message.drop();
+                return Result<Vec<String>, Diagnostic>.Err(invalid(path, message.as_str()));
+            },
+        }
+    }
+    Result<Vec<String>, Diagnostic>.Ok(result)
+}
+
+fn global_failure(message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.Global, message)
+}
+
+pub fn string_global(object: Object&, name: str, context: str) -> Result<String, Diagnostic> {
+    match object.get(name) {
+        Some(value) => match value {
+            String(text) => Result<String, Diagnostic>.Ok(String.from(text.as_str())),
+            _ => {
+                let message = field_message(context, name, "must be a string");
+                defer message.drop();
+                Result<String, Diagnostic>.Err(global_failure(message.as_str()))
+            },
+        },
+        None => {
+            let message = field_message(context, name, "is missing");
+            defer message.drop();
+            Result<String, Diagnostic>.Err(global_failure(message.as_str()))
+        },
+    }
+}
+
+pub fn boolean_global(object: Object&, name: str, context: str) -> Result<bool, Diagnostic> {
+    match object.get(name) {
+        Some(value) => match value {
+            Boolean(enabled) => Result<bool, Diagnostic>.Ok(*enabled),
+            _ => {
+                let message = field_message(context, name, "must be boolean");
+                defer message.drop();
+                Result<bool, Diagnostic>.Err(global_failure(message.as_str()))
+            },
+        },
+        None => {
+            let message = field_message(context, name, "is missing");
+            defer message.drop();
+            Result<bool, Diagnostic>.Err(global_failure(message.as_str()))
+        },
+    }
+}
+
+pub fn unsigned_global(object: Object&, name: str, context: str) -> Result<u64, Diagnostic> {
+    match object.get(name) {
+        Some(value) => match value {
+            Number(number) => match number {
+                Unsigned(raw) => Result<u64, Diagnostic>.Ok(*raw),
+                Signed(raw) => if *raw >= 0i64 {
+                    Result<u64, Diagnostic>.Ok(u64(*raw))
+                } else {
+                    let message = field_message(context, name, "must be nonnegative");
+                    defer message.drop();
+                    Result<u64, Diagnostic>.Err(global_failure(message.as_str()))
+                },
+                Float(_) => {
+                    let message = field_message(context, name, "must be an integer");
+                    defer message.drop();
+                    Result<u64, Diagnostic>.Err(global_failure(message.as_str()))
+                },
+            },
+            _ => {
+                let message = field_message(context, name, "must be an integer");
+                defer message.drop();
+                Result<u64, Diagnostic>.Err(global_failure(message.as_str()))
+            },
+        },
+        None => {
+            let message = field_message(context, name, "is missing");
+            defer message.drop();
+            Result<u64, Diagnostic>.Err(global_failure(message.as_str()))
+        },
+    }
+}

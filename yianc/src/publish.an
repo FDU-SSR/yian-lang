@@ -1,0 +1,386 @@
+from yianc.host import NativeTarget;
+from yianc.common.ids import UnitId;
+from yianc.codegen.session import GeneratedArtifact;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
+from yianc.frontend.artifact import encode_module;
+from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
+from yianc.frontend.unit import UnitTable;
+from yianc.identity import instance_key;
+from yianc.analysis.session.output import ProcedureTable;
+from yianc.types.space import TypeSpace;
+from yianc.package.compat import Compatibility;
+from yianc.package.library import write_library;
+from yianc.package.provenance import normalize_path;
+from yianc.types.model import ProcedureLinkage;
+from yianc.codegen.native import NativeDriver, DriverError, prepare_native_inputs;
+from yianc.publish.native import metadata as native_metadata;
+from yianc.session import Session;
+from yianc.telemetry.profile import ProfileKind;
+from yianc.telemetry.trace import CompilerTrace;
+from std.core.io import IoError;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.ops import Index;
+from std.core.path import Path;
+from std.core.fs import create_dir_all, remove_dir, remove_file, rename, write;
+from std.core.process import temporary_directory;
+from json.value import Number, Object, Value;
+
+const PRIMARY_OBJECT: u64 = 0;
+
+// Library packaging takes the object bytes when it adds them to the container.
+pub fn publish(target: NativeTarget&, units: UnitTable&, artifact: GeneratedArtifact&,
+    procedures: ProcedureTable&, types: TypeSpace&, session: Session&) -> Result<(), Diagnostic> {
+    match artifact {
+        Ir(text) => publish_file(text.as_slice(), false, session),
+        Bitcode(bytes) => publish_file(bytes.as_slice(), false, session),
+        ExecutableObject(bytes) => publish_file(bytes.as_slice(), true, session),
+        LibraryObject(bytes) => {
+            session.trace.start_pass("library_publish", "main", "library packaging", ProfileKind.Stage);
+            let result = publish_library(target, units, bytes, procedures, types, session);
+            match &result {
+                Ok(_) => session.trace.finish("library_publish"),
+                Err(_) => session.trace.fail("library_publish"),
+            }
+            result
+        },
+    }
+}
+
+fn output_parent(output: Path) -> Path {
+    match output.parent() {
+        Some(value) => if value.is_empty() { Path.new(".") } else { value },
+        None => Path.new("."),
+    }
+}
+
+fn output_failure(output: Path, problem: IoError) -> Diagnostic {
+    defer problem.drop();
+    Diagnostic.output(output, problem.msg())
+}
+
+fn publish_file(bytes: u8[], link: bool, session: Session&) -> Result<(), Diagnostic> {
+    let trace = &session.trace;
+    let output = session.config.output.path.as_path();
+    let parent = output_parent(output);
+    trace.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool);
+    if let Err(problem) = create_dir_all(parent) {
+        trace.fail("io.artifact_publish");
+        return Result<(), Diagnostic>.Err(output_failure(output, problem));
+    }
+    let directory = match temporary_directory(parent) {
+        Ok(value) => value,
+        Err(problem) => {
+            trace.fail("io.artifact_publish");
+            return Result<(), Diagnostic>.Err(output_failure(output, problem));
+        },
+    };
+    trace.finish("io.artifact_publish");
+    defer directory.drop();
+    let input = directory.join(if link { "input.o" } else { "output" });
+    defer input.drop();
+    let executable = directory.join("linked");
+    defer executable.drop();
+    defer {
+        match remove_file(input.as_path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
+        match remove_file(executable.as_path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
+        match remove_dir(directory.as_path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
+    };
+
+    trace.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool);
+    if let Err(problem) = write(input.as_path(), bytes) {
+        trace.fail("io.artifact_publish");
+        return Result<(), Diagnostic>.Err(output_failure(output, problem));
+    }
+    trace.finish("io.artifact_publish");
+
+    let artifact = if link {
+        link_executable(input.as_path(), executable.as_path(), session)?;
+        executable.as_path()
+    } else {
+        input.as_path()
+    };
+    let label = if link { "publish native artifact" } else { "publish compiler artifact" };
+    trace.start_pass("io.artifact_publish", "io", label, ProfileKind.Tool);
+    if let Err(problem) = rename(artifact, output) {
+        trace.fail("io.artifact_publish");
+        return Result<(), Diagnostic>.Err(output_failure(output, problem));
+    }
+    trace.finish("io.artifact_publish");
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn link_executable(object: Path, output: Path, session: Session&) -> Result<(), Diagnostic> {
+    let config = session.config;
+    let trace = &session.trace;
+    trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
+    let linked = false;
+    defer {
+        if linked { trace.finish("native_pipeline"); }
+        else { trace.fail("native_pipeline"); }
+    };
+    trace.start_pass("native.prepare", "native", "native configuration", ProfileKind.Pass);
+    let root = match normalize_path(config.root.as_str()) {
+        Ok(value) => value,
+        Err(problem) => {
+            trace.fail("native.prepare");
+            return Result<(), Diagnostic>.Err(problem);
+        },
+    };
+    defer root.drop();
+    let driver = match NativeDriver.new(root.as_str(), session.source_info) {
+        Ok(value) => value,
+        Err(problem) => {
+            trace.fail("native.prepare");
+            return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool));
+        },
+    };
+    trace.finish("native.prepare");
+    defer driver.drop();
+    match driver.link_observed(object.as_str(), output.as_str(), config.opt.level.number(),
+        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(),
+        Option<CompilerTrace&>.Some(trace)) {
+        Ok(artifact) => artifact.drop(),
+        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool)),
+    }
+    linked = true;
+    Result<(), Diagnostic>.Ok(())
+}
+
+struct PendingModule {
+    path: String,
+    source: String,
+    bytes: Vec<u8>,
+    unit: UnitId,
+}
+
+impl Drop for PendingModule {
+    fn drop() {
+        self.path.drop();
+        self.source.drop();
+        self.bytes.drop();
+    }
+}
+
+fn failure(message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.Global, message)
+}
+
+fn relative_from(root: str, path: str) -> Result<str, Diagnostic> {
+    match Path.new(path).strip_prefix(Path.new(root)) {
+        Some(value) => Result<str, Diagnostic>.Ok(value.as_str()),
+        None => Result<str, Diagnostic>.Err(failure("unit source is outside its package")),
+    }
+}
+
+fn module_name(relative: str) -> Result<str, Diagnostic> {
+    match relative.strip_suffix(".an") {
+        Some(value) => Result<str, Diagnostic>.Ok(value),
+        None => Result<str, Diagnostic>.Err(failure("unit source is not an .an file")),
+    }
+}
+
+fn publish_library(target: NativeTarget&, units: UnitTable&, object: Vec<u8>&,
+    procedures: ProcedureTable&, types: TypeSpace&, session: Session&) -> Result<(), Diagnostic> {
+    let config = session.config;
+    let info = session.source_info;
+    let root = info.root_name();
+    let package = info.root_package();
+    let source_root = package.source_root.as_str();
+    let package_root = match Path.new(source_root).parent() {
+        Some(value) => value,
+        None => return Result<(), Diagnostic>.Err(failure("package source root has no parent")),
+    };
+
+    let modules = Vec<PendingModule>.new();
+    defer {
+        for module in modules { module.drop(); }
+        modules.drop();
+    };
+    let index: u64 = 0;
+    while index < units.len() {
+        let unit = UnitId(index);
+        let path = units.file(unit).path().as_str();
+        match info.owner(path) {
+            Some(owner) => if owner.name.as_str() == root {
+                let source = relative_from(package_root.as_str(), path)?;
+                let relative_in_sources = relative_from(source_root, path)?;
+                let module_path = module_name(relative_in_sources)?;
+                let bytes = encode_module(&units[unit].tree);
+                modules.push(PendingModule(String.from(module_path), String.from(source), bytes, unit));
+            },
+            None => {},
+        }
+        index += 1;
+    }
+    modules.sort_unstable_by(|| (left: PendingModule&, right: PendingModule&) -> bool {
+        left.path.as_str() < right.path.as_str()
+    });
+
+    let package_key = String.from(info.root_package_key());
+    defer package_key.drop();
+
+    let compatibility = Compatibility.compute(target, config)?;
+    defer compatibility.drop();
+
+    let output = config.output.path.as_path();
+    let parent = output_parent(output);
+    if let Err(problem) = create_dir_all(parent) {
+        return Result<(), Diagnostic>.Err(output_failure(output, problem));
+    }
+    let directory = match temporary_directory(parent) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(output_failure(output, problem)),
+    };
+    defer directory.drop();
+    let native_files = Vec<String>.new();
+    defer release_strings(&native_files);
+    defer cleanup_native(directory.as_path(), &native_files);
+    let native_driver = match NativeDriver.new(config.root.as_str(), info) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
+    };
+    defer native_driver.drop();
+    let native_set = match prepare_native_inputs(&native_driver, directory.as_path(), &native_files) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
+    };
+    defer native_set.drop();
+
+    let definitions = Vec<DefinitionEntry>.new();
+    defer release_definitions(&definitions);
+    index = 0;
+    while index < modules.len() {
+        describe_into(&definitions, package_key.as_str(), modules[index].path.as_str(),
+            &units[modules[index].unit].tree);
+        index += 1;
+    }
+    definitions.sort_unstable_by(|| (left: DefinitionEntry&, right: DefinitionEntry&) -> bool {
+        left.key.as_str() < right.key.as_str()
+    });
+    let definition_values = Vec<Value>.new();
+    for entry in definitions {
+        let value = Object.new();
+        value.insert("key", Value.string(entry.key.as_str()));
+        value.insert("kind", Value.string(entry.kind.as_str()));
+        value.insert("visibility", Value.Boolean(entry.visibility));
+        value.insert("module", Value.string(entry.module.as_str()));
+        value.insert("node", Value.Number(Number.Unsigned(entry.node)));
+        value.insert("member", Value.Number(Number.Unsigned(entry.member)));
+        definition_values.push(Value.Object(value));
+    }
+
+    let metadata = Object.new();
+    let sections = Vec<Vec<u8>>.new();
+    defer {
+        for section in sections { section.drop(); }
+        sections.drop();
+    };
+    defer metadata.drop();
+    metadata.insert("package", Value.string(root));
+    metadata.insert("packageKey", Value.string(package_key.as_str()));
+    let permissions = Object.new();
+    permissions.insert("ffi", Value.Boolean(package.allows_ffi));
+    permissions.insert("allowRestricted", Value.Boolean(package.allows_restricted));
+    metadata.insert("permissions", Value.Object(permissions));
+    let dependency_values = Vec<Value>.new();
+    for dependency in package.dependencies {
+        let key = match info.library_package_key(dependency.as_str()) {
+            Some(value) => value,
+            None => return Result<(), Diagnostic>.Err(failure("declared dependency has no library")),
+        };
+        let content = match info.library_content(dependency.as_str()) {
+            Some(value) => value,
+            None => return Result<(), Diagnostic>.Err(failure("declared dependency has no content digest")),
+        };
+        let entry = Object.new();
+        entry.insert("name", Value.string(dependency.as_str()));
+        entry.insert("packageKey", Value.string(key));
+        entry.insert("sha256", Value.string(content));
+        dependency_values.push(Value.Object(entry));
+    }
+    metadata.insert("dependencies", Value.Array(dependency_values));
+    metadata.insert("compat", compatibility.to_value());
+    metadata.insert("definitions", Value.Array(definition_values));
+    let objects = Vec<Value>.new();
+    metadata.insert("objects", Value.Array(objects));
+
+    let module_values = Vec<Value>.new();
+    let section_values = Vec<Value>.new();
+    index = 0;
+    while index < modules.len() {
+        let module = &modules[index];
+        let entry = Object.new();
+        entry.insert("path", Value.string(module.path.as_str()));
+        entry.insert("source", Value.string(module.source.as_str()));
+        entry.insert("section", Value.Number(Number.Unsigned(index)));
+        module_values.push(Value.Object(entry));
+        let descriptor = Object.new();
+        descriptor.insert("kind", Value.string("module-tree"));
+        section_values.push(Value.Object(descriptor));
+        sections.push(modules[index].bytes.take());
+        index += 1;
+    }
+    let instance_values = Vec<Value>.new();
+    let procedure_index: u64 = 0;
+    while procedure_index < procedures.len() {
+        let type_id = procedures[procedure_index].type_id;
+        let key = instance_key(types, units, info, session.names, type_id);
+        let symbol = match types.procedure_symbol(type_id) {
+            Some(value) => value,
+            None => @panic("compiled procedure has no symbol"),
+        };
+        let entry = Object.new();
+        entry.insert("key", Value.string(key.as_str()));
+        entry.insert("symbol", Value.string(symbol.name.as_str()));
+        entry.insert("signature", Value.string(symbol.signature_key.as_str()));
+        entry.insert("linkage", Value.string(match symbol.linkage {
+            Owned => "owned", Merged => "merged", Imported => "imported",
+        }));
+        entry.insert("object", Value.Number(Number.Unsigned(PRIMARY_OBJECT)));
+        instance_values.push(Value.Object(entry));
+        key.drop();
+        procedure_index += 1;
+    }
+    metadata.insert("instances", Value.Array(instance_values));
+    metadata.insert("modules", Value.Array(module_values));
+    let object_section = sections.len();
+    let object_descriptor = Object.new();
+    object_descriptor.insert("kind", Value.string("yian-object"));
+    section_values.push(Value.Object(object_descriptor));
+    sections.push(object.take());
+    let object_record = Object.new();
+    object_record.insert("section", Value.Number(Number.Unsigned(object_section)));
+    let object_values = Vec<Value>.new();
+    object_values.push(Value.Object(object_record));
+    metadata.insert("objects", Value.Array(object_values));
+
+    let native = match native_metadata(package, &native_set, &sections, &section_values) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(problem),
+    };
+    metadata.insert("native", Value.Object(native));
+    metadata.insert("sections", Value.Array(section_values));
+
+    match write_library(output, &metadata, sections.as_slice()) {
+        Ok(_) => {},
+        Err(problem) => return Result<(), Diagnostic>.Err(problem),
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn release_strings(values: Vec<String>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+fn cleanup_native(directory: Path, files: Vec<String>&) {
+    for file in *files {
+        match remove_file(Path.new(file.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
+    }
+    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
+}
+
+fn driver_failure(problem: DriverError, code: DiagnosticCode) -> Diagnostic {
+    defer problem.drop();
+    Diagnostic(code, DiagnosticLocation.Global, problem.message())
+}

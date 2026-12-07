@@ -1,28 +1,15 @@
-from yianc.config import OutputKind;
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.session import Session;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.codegen.session import CodegenSession;
+from yianc.codegen.session import CodegenSession, GeneratedArtifact;
 from yianc.codegen.cfg.model import CfgModule;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.error import CodegenError;
-from yianc.codegen.native import NativeDriver;
-from yianc.package.provenance import normalize_path;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
-from std.core.convert import From;
-from std.core.fs import create_dir_all, write, rename, remove_dir, remove_file;
-from std.core.iter import Iterator, IntoIterator;
-from std.core.path import Path;
-from std.core.process import temporary_directory;
+from llvm.error import LlvmError;
 
-fn cleanup_directory(directory: Path, object: Path, output: Path) {
-    match remove_file(object) { Ok(_) => {}, Err(error) => error.drop(), }
-    match remove_file(output) { Ok(_) => {}, Err(error) => error.drop(), }
-    match remove_dir(directory) { Ok(_) => {}, Err(error) => error.drop(), }
-}
-
-// The backend driver owns the CFG and publishes the selected artifact.
+// The backend driver owns the CFG used to generate the artifact.
 pub struct BackendDriver {
     // The orchestrator owns these inputs for the driver's lifetime.
     table: ProcedureTable&,
@@ -61,18 +48,13 @@ impl BackendDriver {
         self.session.generate_llvm(self.compilation.names, cfg, trace)
     }
 
-    fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Vec<u8> {
-        self.session.emit(target, trace)
-    }
-
     // Serializes the generated module for an external observer without recording trace time.
-    pub fn snapshot() -> Vec<u8> {
-        self.session.emit(OutputKind.Ll, Option<CompilerTrace&>.None)
+    pub fn snapshot() -> Result<String, LlvmError> {
+        self.session.ir_text(Option<CompilerTrace&>.None)
     }
 
-    pub fn run() {
-        let config = self.compilation.config;
-        let target = config.output.kind;
+    pub fn run() -> Result<GeneratedArtifact, LlvmError> {
+        let target = self.compilation.config.output.kind;
         let trace = Option<CompilerTrace&>.Some(&self.compilation.trace);
         match trace { Some(value) => value.start_pass("cfg_pipeline", "cfg", "HIR to CFG", ProfileKind.Stage), None => {}, };
         match self.lower(trace) {
@@ -90,113 +72,12 @@ impl BackendDriver {
                 @panic(problem.message.as_str())
             },
         }
-        let bytes = self.emit(target, trace);
-        match trace { Some(observer) => observer.finish("llvm_pipeline"), None => {}, }
-        defer bytes.drop();
-        let path = &config.output.path;
-        match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool), None => {}, };
-        let parent = match path.parent() {
-            Some(value) => if value.is_empty() { Path.new(".") } else { value },
-            None => Path.new("."),
-        };
-        match create_dir_all(parent) {
-            Ok(_) => {},
-            Err(problem) => {
-                let message = String.from("create output directory ");
-                message.push_str(parent.as_str());
-                message.push_str(": ");
-                message.push_str(problem.msg());
-                @panic(message.as_str())
-            },
+        let artifact = self.session.emit(target, trace);
+        match &artifact {
+            Ok(_) => self.compilation.trace.finish("llvm_pipeline"),
+            Err(_) => self.compilation.trace.fail("llvm_pipeline"),
         }
-        let directory = match temporary_directory(parent) {
-            Ok(value) => value,
-            Err(problem) => {
-                let message = String.from("create temporary directory in ");
-                message.push_str(parent.as_str());
-                message.push_str(": ");
-                message.push_str(problem.msg());
-                @panic(message.as_str())
-            },
-        };
-        match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, }
-        defer directory.drop();
-        let object = directory.join("input.o");
-        defer object.drop();
-        let temporary = directory.join("output");
-        defer temporary.drop();
-        defer cleanup_directory(directory.as_path(), object.as_path(), temporary.as_path());
-        match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool), None => {}, };
-        match write(object.as_path(), bytes.as_slice()) {
-            Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
-            Err(problem) => {
-                match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
-                let message = String.from("write compiler artifact ");
-                message.push_str(object.as_str());
-                message.push_str(": ");
-                message.push_str(problem.msg());
-                @panic(message.as_str())
-            },
-        }
-        if target == OutputKind.Exe {
-            match trace { Some(value) => value.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage), None => {}, };
-            match trace { Some(value) => value.start_pass("native.prepare", "native", "native configuration", ProfileKind.Pass), None => {}, };
-            let root = match normalize_path(config.root.as_str()) {
-                Ok(value) => value,
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("native.prepare"), None => {}, }
-                    match trace { Some(observer) => observer.fail("native_pipeline"), None => {}, }
-                    @panic(problem.message.as_str())
-                },
-            };
-            defer root.drop();
-            let driver = match NativeDriver.new(root.as_str(), self.compilation.source_info) {
-                Ok(value) => value,
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("native.prepare"), None => {}, }
-                    match trace { Some(observer) => observer.fail("native_pipeline"), None => {}, }
-                    let text = problem.message();
-                    @panic(text.as_str())
-                },
-            };
-            match trace { Some(observer) => observer.finish("native.prepare"), None => {}, }
-            defer driver.drop();
-            match driver.link_observed(object.as_str(), temporary.as_str(), config.opt.level.number(),
-                config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(), trace) {
-                Ok(artifact) => artifact.drop(),
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("native_pipeline"), None => {}, }
-                    let text = problem.message();
-                    @panic(text.as_str())
-                },
-            }
-            match trace { Some(observer) => observer.finish("native_pipeline"), None => {}, }
-            match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "publish native artifact", ProfileKind.Tool), None => {}, };
-            match rename(temporary.as_path(), path.as_path()) {
-                Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
-                    let message = String.from("publish native artifact ");
-                    message.push_str(path.as_str());
-                    message.push_str(": ");
-                    message.push_str(problem.msg());
-                    @panic(message.as_str())
-                },
-            }
-        } else {
-            match trace { Some(value) => value.start_pass("io.artifact_publish", "io", "publish compiler artifact", ProfileKind.Tool), None => {}, };
-            match rename(object.as_path(), path.as_path()) {
-                Ok(_) => match trace { Some(observer) => observer.finish("io.artifact_publish"), None => {}, },
-                Err(problem) => {
-                    match trace { Some(observer) => observer.fail("io.artifact_publish"), None => {}, }
-                    let message = String.from("publish compiler artifact ");
-                    message.push_str(path.as_str());
-                    message.push_str(": ");
-                    message.push_str(problem.msg());
-                    @panic(message.as_str())
-                },
-            }
-        }
+        artifact
     }
 }
 

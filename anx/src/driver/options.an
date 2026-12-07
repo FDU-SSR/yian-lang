@@ -1,0 +1,42 @@
+from std.core.path import PathBuf;
+from std.core.process import ExitStatus;
+from anx.diagnostics.model import Diagnostic;
+from anx.driver.profile import BuildProfile;
+
+pub struct CompileOptions {
+    pub level: Option<u8>,
+    pub release: bool,
+    pub raw_pointers: bool,
+    pub log: bool,
+    pub log_spec: Option<str>,
+    pub log_file: Option<str>,
+}
+
+pub fn release_paths(values: Vec<PathBuf>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+pub fn write_diagnostic(item: Diagnostic&) {
+    @eprint("error[");
+    @eprint(f"{item.code()}");
+    @eprint("]: ");
+    match item.path() { Some(path) => { @eprint(f"{path}"); @eprint(": "); }, None => {}, }
+    @eprintln(f"{item.message()}");
+    match item.hint() {
+        Some(hint) => { @eprint("  hint: "); @eprintln(f"{hint}"); },
+        None => {},
+    }
+}
+
+pub fn profile_begin(profile: Option<BuildProfile&>, pass_id: str) -> u64 {
+    match profile { Some(value) => value.begin(pass_id), None => 0 }
+}
+
+pub fn profile_finish(profile: Option<BuildProfile&>, token: u64, success: bool) {
+    match profile { Some(value) => value.finish(token, success), None => {}, }
+}
+
+pub fn status_code(status: ExitStatus) -> i32 {
+    match status { Exited(code) => code, Signaled(signal) => -signal }
+}

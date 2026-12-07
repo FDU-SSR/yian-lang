@@ -5,38 +5,19 @@ from std.core.process import Command, ExitStatus;
 from anx.diagnostics.model import Diagnostic;
 from anx.driver.compiler import compiler_program;
 from anx.project.load import discover, load;
+from anx.manifest.load import read_manifest;
 from anx.manifest.model import PackageKind;
 from anx.project.model import LoadReport, Project;
 from anx.project.package_map import package_map_json;
 from anx.project.paths import standard_library_root;
 from anx.driver.profile import BuildProfile, InvocationHandle;
-
-fn release_paths(values: Vec<PathBuf>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn write_diagnostic(item: Diagnostic&) {
-    @eprint("error[");
-    @eprint(f"{item.code()}");
-    @eprint("]: ");
-    match item.path() { Some(path) => { @eprint(f"{path}"); @eprint(": "); }, None => {}, }
-    @eprintln(f"{item.message()}");
-    match item.hint() {
-        Some(hint) => { @eprint("  hint: "); @eprintln(f"{hint}"); },
-        None => {},
-    }
-}
+from anx.driver.options import CompileOptions, release_paths, write_diagnostic, profile_begin, profile_finish, status_code;
+from anx.driver.library import compile_library;
 
 fn report_diagnostics(report: LoadReport&) -> bool {
     let diagnostics = report.diagnostics();
-    let index = 0u64;
-    while index < diagnostics.len() {
-        write_diagnostic(&diagnostics[index]);
-        index += 1u64;
-    }
-    diagnostics.len() != 0u64
+    for item in diagnostics { write_diagnostic(item); }
+    diagnostics.len() != 0
 }
 
 fn package_map_path(project: Project&) -> Result<PathBuf, String> {
@@ -136,127 +117,145 @@ fn load_project_for_build(start: str, profile: Option<BuildProfile&>) -> Option<
     Option<Project>.Some(project)
 }
 
-fn profile_begin(profile: Option<BuildProfile&>, pass_id: str) -> u64 {
-    match profile { Some(value) => value.begin(pass_id), None => 0u64 }
-}
-
-fn profile_finish(profile: Option<BuildProfile&>, token: u64, success: bool) {
-    match profile { Some(value) => value.finish(token, success), None => {}, }
-}
-
-fn status_code(status: ExitStatus) -> i32 {
-    match status { Exited(code) => code, Signaled(signal) => -signal }
-}
-
-pub struct CompileOptions { pub level: Option<u8>, pub release: bool, pub raw_pointers: bool, pub log: bool, pub log_spec: Option<str>, pub log_file: Option<str> }
-
 fn compiler_command(program: str, project: Project&, target: str, options: CompileOptions&,
     map_path: str, executable: Option<PathBuf>,
     profile: Option<BuildProfile&>) -> bool {
-    let command = Command.new(Path.new(program));
-    defer command.drop();
-    command.interruptible(true);
-    let root_index = match project.package_index(project.root_package()) {
-        Some(value) => value,
-        None => { @eprintln("error: project root package is missing"); return false; },
-    };
-    command.current_dir(Path.new(project.package(root_index).root()));
-    command.arg("--packages");
-    command.arg(map_path);
-    if target == "check" {
-        command.arg("--check");
-    } else {
-        command.arg("-t");
-        command.arg(target);
-    }
-    match executable {
-        Some(path) => { command.arg("-o"); command.arg(path.as_str()); path.drop(); },
-        None => {},
-    }
-    match options.level {
-        Some(value) => {
-            command.arg("-O");
-            let text = u64(value).to_string();
-            command.arg(text.as_str());
-            text.drop();
-        },
-        None => if options.release { command.arg("-O"); command.arg("3"); },
-    }
-    if options.raw_pointers { command.arg("--raw-pointers"); }
-    if options.log {
-        command.arg("--log");
-        match options.log_spec { Some(value) => { command.arg("--log-spec"); command.arg(value); }, None => {}, }
-        match options.log_file { Some(value) => { command.arg("--log-file"); command.arg(value); }, None => {}, }
-    }
-    let optimization = match options.level { Some(value) => value, None => if options.release { 3u8 } else { 0u8 } };
-    let mode = if options.raw_pointers { "raw" } else { "fat" };
-    let invocation = match profile {
-        Some(value) => Option<InvocationHandle>.Some(value.begin_invocation(Option<str>.None, mode, target, optimization, program)),
-        None => Option<InvocationHandle>.None,
-    };
-    match &invocation {
-        Some(value) => if !value.profile_path.is_empty() {
-            let directory = Path.new(value.profile_path.as_str()).parent().unwrap();
-            command.arg("--profile-output");
-            command.arg(directory.as_str());
-        },
-        None => {},
-    }
-    let files = project.build_files();
-    defer release_paths(&files);
-    let index = 0u64;
-    while index < files.len() {
-        command.arg(files[index].as_str());
-        index += 1u64;
-    }
-    let wait_token = profile_begin(profile, "anx.compiler_wait");
-    let status_result = command.status();
-    let status = match status_result {
-        Ok(value) => value,
-        Err(problem) => {
-            profile_finish(profile, wait_token, false);
-            match invocation.take() {
-                Some(handle) => match profile {
-                    Some(observer) => observer.finish_invocation(handle, Option<i32>.None),
-                    None => { handle.drop(); Option<i64>.None },
-                },
-                None => Option<i64>.None,
-            }
-            @eprint("error: could not start YIAN compiler: ");
-            @eprintln(f"{problem.msg()}");
-            problem.drop();
-            return false;
-        },
-    };
-    let report_requested = match &invocation { Some(handle) => !handle.profile_path.is_empty(), None => false };
-    let work_finished_at_ns = match invocation.take() {
-        Some(handle) => match profile {
-            Some(observer) => observer.finish_invocation(handle, Option<i32>.Some(status_code(status))),
-            None => { handle.drop(); Option<i64>.None },
-        },
-        None => Option<i64>.None,
-    };
-    match profile {
-        Some(observer) => if report_requested {
-            observer.finish_at(wait_token, status.success(), work_finished_at_ns);
+        let command = Command.new(Path.new(program));
+        defer command.drop();
+        command.interruptible(true);
+        let root_index = match project.package_index(project.root_package()) {
+            Some(value) => value,
+            None => { @eprintln("error: project root package is missing"); return false; },
+        };
+        command.current_dir(Path.new(project.package(root_index).root()));
+        command.arg("--packages");
+        command.arg(map_path);
+        if target == "check" {
+            command.arg("--check");
         } else {
-            observer.finish(wait_token, status.success())
-        },
-        None => {},
+            command.arg("-t");
+            command.arg(target);
+        }
+        match executable {
+            Some(path) => { command.arg("-o"); command.arg(path.as_str()); path.drop(); },
+            None => {},
+        }
+        match options.level {
+            Some(value) => {
+                command.arg("-O");
+                let text = u64(value).to_string();
+                command.arg(text.as_str());
+                text.drop();
+            },
+            None => if options.release { command.arg("-O"); command.arg("3"); },
+        }
+        if options.raw_pointers { command.arg("--raw-pointers"); }
+        if options.log {
+            command.arg("--log");
+            match options.log_spec { Some(value) => { command.arg("--log-spec"); command.arg(value); }, None => {}, }
+            match options.log_file { Some(value) => { command.arg("--log-file"); command.arg(value); }, None => {}, }
+        }
+        let optimization: u8 = match options.level { Some(value) => value, None => if options.release { 3 } else { 0 } };
+        let mode = if options.raw_pointers { "raw" } else { "fat" };
+        let invocation = match profile {
+            Some(value) => Option<InvocationHandle>.Some(value.begin_invocation(Option<str>.None, mode, target, optimization, program)),
+            None => Option<InvocationHandle>.None,
+        };
+        match &invocation {
+            Some(value) => if !value.profile_path.is_empty() {
+                let directory = Path.new(value.profile_path.as_str()).parent().unwrap();
+                command.arg("--profile-output");
+                command.arg(directory.as_str());
+            },
+            None => {},
+        }
+        let files = project.build_files();
+        defer release_paths(&files);
+        let index = 0u64;
+        while index < files.len() {
+            command.arg(files[index].as_str());
+            index += 1u64;
+        }
+        let wait_token = profile_begin(profile, "anx.compiler_wait");
+        let status_result = command.status();
+        let status = match status_result {
+            Ok(value) => value,
+            Err(problem) => {
+                profile_finish(profile, wait_token, false);
+                match invocation.take() {
+                    Some(handle) => match profile {
+                        Some(observer) => observer.finish_invocation(handle, Option<i32>.None),
+                        None => { handle.drop(); Option<i64>.None },
+                    },
+                    None => Option<i64>.None,
+                }
+                @eprint("error: could not start YIAN compiler: ");
+                @eprintln(f"{problem.msg()}");
+                problem.drop();
+                return false;
+            },
+        };
+        let report_requested = match &invocation { Some(handle) => !handle.profile_path.is_empty(), None => false };
+        let work_finished_at_ns = match invocation.take() {
+            Some(handle) => match profile {
+                Some(observer) => observer.finish_invocation(handle, Option<i32>.Some(status_code(status))),
+                None => { handle.drop(); Option<i64>.None },
+            },
+            None => Option<i64>.None,
+        };
+        match profile {
+            Some(observer) => if report_requested {
+                observer.finish_at(wait_token, status.success(), work_finished_at_ns);
+            } else {
+                observer.finish(wait_token, status.success())
+            },
+            None => {},
+        }
+        status.success()
     }
-    status.success()
+
+// Read only the root manifest to decide whether the project is a pure library.
+pub fn project_kind(start: str) -> Option<PackageKind> {
+    let root = match discover(start) {
+        Some(value) => value,
+        None => return Option<PackageKind>.None,
+    };
+    defer root.drop();
+    let manifest_path = Path.new(root.as_str()).join("package.anx");
+    defer manifest_path.drop();
+    let report = read_manifest(manifest_path.as_str());
+    defer report.drop();
+    if report.diagnostics().len() != 0 { return Option<PackageKind>.None; }
+    let manifest = match report.take_manifest() {
+        Some(value) => value,
+        None => return Option<PackageKind>.None,
+    };
+    defer manifest.drop();
+    Option<PackageKind>.Some(manifest.kind())
 }
 
-pub fn compile_project(start: str, target: str, options: CompileOptions&,
-    executable_out: Option<PathBuf>&, profile: Option<BuildProfile&>) -> bool {
-    let loaded = load_project_for_build(start, profile);
-    let project = match loaded { Some(value) => value, None => return false };
-    defer project.drop();
-    compile_loaded(&project, target, options, executable_out, profile)
-}
+pub fn compile_project(start: str, command: str, options: CompileOptions&,
+    libraries: PathBuf[], executable_out: Option<PathBuf>&,
+    profile: Option<BuildProfile&>) -> bool {
+        let library = match project_kind(start) {
+            Some(PackageKind.Lib) => command != "check",
+            _ => false,
+        };
+        let target = if command == "check" { "check" } elif library { "lib" } else { "exe" };
+        if target == "lib" {
+            return compile_library(start, options, libraries, profile);
+        }
+        if libraries.len() != 0 {
+            @eprintln("error: --library is only accepted when building a library package");
+            return false;
+        }
+        let loaded = load_project_for_build(start, profile);
+        let project = match loaded { Some(value) => value, None => return false };
+        defer project.drop();
+        compile_loaded(&project, target, options, executable_out, profile)
+    }
 
-fn compile_loaded(project: Project&, target: str, options: CompileOptions&,
-    executable_out: Option<PathBuf>&, profile: Option<BuildProfile&>) -> bool {
+fn compile_loaded(project: Project&, target: str, options: CompileOptions&, executable_out: Option<PathBuf>&, profile: Option<BuildProfile&>) -> bool {
     let compiler = match compiler_program() {
         Ok(value) => value,
         Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },

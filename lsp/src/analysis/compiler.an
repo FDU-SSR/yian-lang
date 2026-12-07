@@ -1,3 +1,4 @@
+from yianc.host import NativeTarget;
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.text_pool import TextPool;
@@ -102,7 +103,7 @@ impl DiagnosticReporter for LspReporter {
 // input paths, compiler resource root or artifact target.
 fn analysis_config(raw_mode: bool) -> Config {
     Config(check=true, raw_mode=raw_mode, root=PathBuf.new(),
-        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
@@ -140,7 +141,15 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
         }
     };
 
-    let codegen = CodegenSession.new(&*types, &compilation);
+    let target = match NativeTarget.new(compilation.config.opt.level.number()) {
+        Ok(value) => value,
+        Err(error) => {
+            defer error.drop();
+            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
+        },
+    };
+    defer target.drop();
+    let codegen = CodegenSession.new(&*types, &compilation, &target);
     let codegen_live = true;
     defer { if codegen_live { codegen.drop(); } };
 

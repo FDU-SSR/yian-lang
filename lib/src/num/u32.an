@@ -1,3 +1,4 @@
+from std.core.option import Option;
 from std.core.hash import Murmur3Hasher, Hash;
 
 impl Hash<Murmur3Hasher> for u32 {
@@ -6,5 +7,24 @@ impl Hash<Murmur3Hasher> for u32 {
         let bytes: u8[4] = [0, 0, 0, 0];
         @memcpy(&bytes, &value, 4);
         hasher.write(bytes.as_slice());
+    }
+}
+
+impl u32 {
+    pub fn to_le_bytes() -> u8[4] {
+        let value = *self;
+        let bytes: u8[4] = [0u8; 4];
+        bytes[0u64] = u8(value);
+        bytes[1u64] = u8(value >> 8u32);
+        bytes[2u64] = u8(value >> 16u32);
+        bytes[3u64] = u8(value >> 24u32);
+        bytes
+    }
+
+    static pub fn from_le_bytes(bytes: u8[]) -> Option<u32> {
+        if bytes.len() != 4u64 { return Option<u32>.None; }
+        let value = u32(bytes[0u64]) | (u32(bytes[1u64]) << 8u32) |
+        (u32(bytes[2u64]) << 16u32) | (u32(bytes[3u64]) << 24u32);
+        Option<u32>.Some(value)
     }
 }

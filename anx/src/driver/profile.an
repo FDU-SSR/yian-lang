@@ -199,7 +199,7 @@ fn valid_compiler_profile(text: str) -> Result<(Vec<CompilerTiming>, String, Opt
         None => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile outcome is invalid")),
     }
     match string_field(&document, "target") {
-        Some(value) if value == "check" || value == "exe" || value == "ll" || value == "bc" => {},
+        Some(value) if value == "check" || value == "exe" || value == "ll" || value == "bc" || value == "lib" => {},
         _ => return Result<(Vec<CompilerTiming>, String, Option<i64>), String>.Err(String.from("compiler profile target is invalid")),
     }
     match number_field(&document, "optimization") {

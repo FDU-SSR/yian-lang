@@ -144,6 +144,13 @@ impl SourceTable {
 
     pub fn len() -> u64 { self.files.len() }
 
+    // Completed frontend units append here in the same order as UnitTable.
+    pub fn add(file: SourceFile) -> UnitId {
+        let id = UnitId(self.files.len());
+        self.files.push(file);
+        id
+    }
+
     pub fn file(unit: UnitId) -> SourceFile& {
         &self.files[unit.id]
     }

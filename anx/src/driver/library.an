@@ -1,0 +1,278 @@
+from std.core.fs import create_dir_all, resolve, write_string;
+from std.core.path import Path, PathBuf;
+from std.core.process import Command;
+from anx.driver.compiler import compiler_program;
+from anx.driver.options import CompileOptions, release_paths, write_diagnostic, profile_begin, profile_finish, status_code;
+from anx.driver.profile import BuildProfile, InvocationHandle;
+from anx.manifest.load import read_manifest;
+from anx.manifest.model import Manifest, NativeC, NativeLLVM, PackageKind;
+from anx.project.load import discover;
+from json.write import JsonWriter;
+from yianc.frontend.source import collect_sources;
+
+fn relative_to(root: str, path: str) -> Option<str> {
+    match Path.new(path).strip_prefix(Path.new(root)) {
+        Some(value) => Option<str>.Some(value.as_str()),
+        None => Option<str>.None,
+    }
+}
+
+fn write_native_c(writer: JsonWriter&, native: NativeC&, root: str) {
+    writer.key("nativeC");
+    writer.begin_object();
+    writer.key("sources");
+    writer.begin_array();
+    let index: u64 = 0;
+    while index < native.sources_len() {
+        match relative_to(root, native.source(index)) {
+            Some(value) => writer.write_string(value),
+            None => @panic("native source is outside the package"),
+        }
+        index += 1;
+    }
+    writer.end_array();
+    writer.key("includeDirs");
+    writer.begin_array();
+    index = 0;
+    while index < native.include_dirs_len() {
+        match relative_to(root, native.include_dir(index)) {
+            Some(value) => writer.write_string(value),
+            None => @panic("native include directory is outside the package"),
+        }
+        index += 1;
+    }
+    writer.end_array();
+    writer.key("archives");
+    writer.begin_array();
+    index = 0;
+    while index < native.archives_len() {
+        match relative_to(root, native.archive(index)) {
+            Some(value) => writer.write_string(value),
+            None => @panic("native archive is outside the package"),
+        }
+        index += 1;
+    }
+    writer.end_array();
+    writer.end_object();
+}
+
+fn write_native_llvm(writer: JsonWriter&, native: NativeLLVM&, root: str) {
+    writer.key("nativeLLVM");
+    writer.begin_object();
+    writer.key("major");
+    writer.write_u64(native.major());
+    writer.key("components");
+    writer.begin_array();
+    let index: u64 = 0;
+    while index < native.components_len() {
+        writer.write_string(native.component(index));
+        index += 1;
+    }
+    writer.end_array();
+    writer.key("sources");
+    writer.begin_array();
+    index = 0;
+    while index < native.sources_len() {
+        match relative_to(root, native.source(index)) {
+            Some(value) => writer.write_string(value),
+            None => @panic("native LLVM source is outside the package"),
+        }
+        index += 1;
+    }
+    writer.end_array();
+    writer.end_object();
+}
+
+fn library_unit_json(manifest: Manifest&, root: str, libraries: PathBuf[]) -> Result<String, String> {
+    let writer = JsonWriter.new();
+    defer writer.drop();
+    writer.begin_object();
+    writer.key("name");
+    writer.write_string(manifest.name());
+    writer.key("kind");
+    writer.write_string("lib");
+    writer.key("sourceRoot");
+    let source_root = Path.new(root).join("src");
+    defer source_root.drop();
+    writer.write_string(source_root.as_str());
+    writer.key("dependencies");
+    writer.begin_array();
+    let index: u64 = 0;
+    while index < manifest.dependency_count() {
+        writer.write_string(manifest.dependency(index).key());
+        index += 1;
+    }
+    writer.end_array();
+    writer.key("libraries");
+    writer.begin_array();
+    index = 0;
+    while index < libraries.len() {
+        writer.write_string(libraries[index].as_str());
+        index += 1;
+    }
+    writer.end_array();
+    writer.key("ffi");
+    writer.write_bool(manifest.allows_ffi());
+    writer.key("allowRestricted");
+    writer.write_bool(manifest.allows_restricted());
+    let has_native_c = manifest.native_c().is_some();
+    let has_native_llvm = manifest.native_llvm().is_some();
+    match manifest.native_c() {
+        Some(value) => write_native_c(&writer, value, root),
+        None => {},
+    }
+    match manifest.native_llvm() {
+        Some(value) => write_native_llvm(&writer, value, root),
+        None => {},
+    }
+    if has_native_c || has_native_llvm {
+        writer.key("nativeRoot");
+        writer.write_string(root);
+    }
+    writer.end_object();
+    match writer.finish() {
+        Ok(value) => Result<String, String>.Ok(value),
+        Err(_) => Result<String, String>.Err(String.from("cannot serialize unit descriptor")),
+    }
+}
+
+// A library build reads only the root package and passes explicit artifacts to yianc.
+pub fn compile_library(start: str, options: CompileOptions&, libraries: PathBuf[], profile: Option<BuildProfile&>) -> bool {
+    let discovered = match discover(start) {
+        Some(value) => value,
+        None => { @eprintln("error: no package.anx found"); return false; },
+    };
+    defer discovered.drop();
+    let root = match resolve(discovered.as_path()) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @eprintln("error: cannot resolve project root"); return false; },
+    };
+    defer root.drop();
+    match profile { Some(value) => value.set_project_root(root.as_str()), None => {}, }
+    let manifest_path = Path.new(root.as_str()).join("package.anx");
+    defer manifest_path.drop();
+    let report = read_manifest(manifest_path.as_str());
+    defer report.drop();
+    let diagnostics = report.diagnostics();
+    if diagnostics.len() != 0 {
+        for item in diagnostics { write_diagnostic(item); }
+        return false;
+    }
+    let manifest = match report.take_manifest() {
+        Some(value) => value,
+        None => { @eprintln("error: could not load package"); return false; },
+    };
+    defer manifest.drop();
+    if manifest.kind() != PackageKind.Lib {
+        @eprintln("error: library build requires a package of kind 'lib'");
+        return false;
+    }
+    let build = Path.new(root.as_str()).join("build");
+    defer build.drop();
+    match create_dir_all(build.as_path()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); @eprintln("error: cannot create build directory"); return false; },
+    }
+    let descriptor = build.join("unit.json");
+    defer descriptor.drop();
+    let text = match library_unit_json(&manifest, root.as_str(), libraries) {
+        Ok(value) => value,
+        Err(message) => {
+            message.drop();
+            @eprintln("error: cannot serialize unit descriptor");
+            return false;
+        },
+    };
+    defer text.drop();
+    match write_string(descriptor.as_path(), text.as_str()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); @eprintln("error: cannot write unit descriptor"); return false; },
+    }
+    let output_name = String.from(manifest.name());
+    defer output_name.drop();
+    output_name.push_str(".ylib");
+    let output = build.join(output_name.as_str());
+    defer output.drop();
+    let source_root = Path.new(root.as_str()).join("src");
+    defer source_root.drop();
+    let roots = [source_root];
+    let files = match collect_sources(roots.as_slice()) {
+        Ok(value) => value,
+        Err(problem) => {
+            let message = String.from(problem.error.msg());
+            problem.drop();
+            @eprint("error: ");
+            @eprintln(f"{message.as_str()}");
+            message.drop();
+            return false;
+        },
+    };
+    defer release_paths(&files);
+    let compiler = match compiler_program() {
+        Ok(value) => value,
+        Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
+    };
+    defer compiler.drop();
+    let command = Command.new(Path.new(compiler.as_str()));
+    defer command.drop();
+    command.current_dir(root.as_path());
+    command.arg("--unit");
+    command.arg(descriptor.as_str());
+    command.arg("-t");
+    command.arg("lib");
+    command.arg("-o");
+    command.arg(output.as_str());
+    match options.level {
+        Some(value) => {
+            command.arg("-O");
+            let text = u64(value).to_string();
+            command.arg(text.as_str());
+            text.drop();
+        },
+        None => if options.release { command.arg("-O"); command.arg("3"); },
+    }
+    if options.raw_pointers { command.arg("--raw-pointers"); }
+    if options.log {
+        command.arg("--log");
+        match options.log_spec { Some(value) => { command.arg("--log-spec"); command.arg(value); }, None => {}, }
+        match options.log_file { Some(value) => { command.arg("--log-file"); command.arg(value); }, None => {}, }
+    }
+    let optimization: u8 = match options.level { Some(value) => value, None => if options.release { 3 } else { 0 } };
+    let mode = if options.raw_pointers { "raw" } else { "fat" };
+    let invocation = match profile {
+        Some(value) => Option<InvocationHandle>.Some(value.begin_invocation(Option<str>.None, mode, "lib", optimization, compiler.as_str())),
+        None => Option<InvocationHandle>.None,
+    };
+    match &invocation {
+        Some(value) => if !value.profile_path.is_empty() {
+            let directory = Path.new(value.profile_path.as_str()).parent().unwrap();
+            command.arg("--profile-output");
+            command.arg(directory.as_str());
+        },
+        None => {},
+    }
+    let index: u64 = 0;
+    while index < files.len() {
+        command.arg(files[index].as_str());
+        index += 1;
+    }
+    let token = profile_begin(profile, "anx.compiler_wait");
+    let status = match command.status() {
+        Ok(value) => { profile_finish(profile, token, value.success()); value },
+        Err(problem) => {
+            profile_finish(profile, token, false);
+            problem.drop();
+            @eprintln("error: could not start YIAN compiler");
+            return false;
+        },
+    };
+    let code = status_code(status);
+    match invocation.take() {
+        Some(handle) => match profile {
+            Some(observer) => { observer.finish_invocation(handle, Option<i32>.Some(code)); },
+            None => handle.drop(),
+        },
+        None => {},
+    }
+    status.success()
+}

@@ -1,8 +1,10 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.definition.registry import Procedure;
 from yianc.types.callable import CallableSignature, store_signature, store_substitutions;
+from yianc.types.model import ProcedureLinkage, ProcedureSymbol;
 from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
+from yianc.identity import instance_key, signature_key, symbol_name;
 from std.collections.hash_map import HashMap;
 
 pub fn instance_substitutions(ctx: ResolutionContext&, type_id: TypeId) -> Result<HashMap<TypeId, TypeId>, AnalysisError> {
@@ -15,6 +17,40 @@ pub fn signature(ctx: ResolutionContext&, type_id: TypeId) -> Result<CallableSig
 
 // An instance borrows the template's AST body; registration does not duplicate syntax ownership.
 pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), AnalysisError> {
+    if let Some(symbol) = ctx.types.procedure_symbol(type_id) {
+        let imported = symbol.linkage == ProcedureLinkage.Imported;
+        if !imported { ctx.worklist.enqueue(type_id); }
+        return Result<(), AnalysisError>.Ok(());
+    }
+
+    let scheduled = match ctx.types.require(type_id)? {
+        Nominal(value, _) => *value,
+        _ => @panic("invalid scheduled type"),
+    };
+    let header = *ctx.types.definition(scheduled).unwrap();
+    let definition_header = header.header();
+    let key = instance_key(ctx.types, ctx.units, ctx.source_info, ctx.names, type_id);
+    defer key.drop();
+    if let Some(imported) = ctx.source_info.imported_symbol(key.as_str()) {
+        ctx.types.bind_procedure_symbol(type_id, ProcedureSymbol(
+            String.from(imported.symbol.as_str()), String.from(imported.signature.as_str()),
+            ProcedureLinkage.Imported))?;
+        return Result<(), AnalysisError>.Ok(());
+    }
+
+    let path = ctx.units.file(definition_header.unit).path().as_str();
+    let owned = match ctx.source_info.owner(path) {
+        Some(package) => package.name.as_str() == ctx.source_info.root_name(),
+        None => false,
+    };
+    let name = symbol_name(key.as_str());
+    defer name.drop();
+    let signature = signature_key(ctx.types, ctx.units, ctx.source_info, ctx.names, type_id);
+    defer signature.drop();
+    ctx.types.bind_procedure_symbol(type_id, ProcedureSymbol(
+        String.from(name.as_str()), String.from(signature.as_str()),
+        if owned { ProcedureLinkage.Owned } else { ProcedureLinkage.Merged }))?;
+
     if ctx.definitions.get(type_id).is_none() {
         let definition = match ctx.types.require(type_id)? {
             Nominal(id, _) => *id,

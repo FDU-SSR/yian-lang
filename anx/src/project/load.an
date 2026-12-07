@@ -297,6 +297,24 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
 
 fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
     records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Option<String> {
+    let resolved = match resolve(root.as_path()) {
+        Ok(value) => value,
+        Err(problem) => {
+            problem.drop();
+            let message = String.from("Dependency '");
+            message.push_str(key);
+            message.push_str("': path ");
+            message.push_str(root.as_str());
+            message.push_str(" does not exist");
+            defer message.drop();
+            add_diagnostic(diagnostics, AX_DEPENDENCY_PATH_MISSING, message.as_str(),
+                Option<str>.Some(parent_manifest), Option<str>.None);
+            root.drop();
+            return Option<String>.None;
+        },
+    };
+    root.drop();
+    root = resolved;
     let directory = match metadata(root.as_path()) {
         Ok(value) => value.is_dir(),
         Err(problem) => { problem.drop(); false },

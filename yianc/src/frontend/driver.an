@@ -3,10 +3,15 @@ from yianc.common.ids import UnitId;
 from yianc.session import Session;
 from yianc.frontend.prepare import FrontendStageError;
 from yianc.frontend.preparation import FrontendPreparation, PreparationObserver;
-from yianc.frontend.source import SourceTable;
+from yianc.frontend.source import SourceFile, SourceTable;
 from yianc.frontend.unit import UnitTable;
+from yianc.frontend.lex.token import Token;
+from yianc.frontend.artifact import decode_module;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.metadata import modules, drop_modules;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
+from std.core.path import Path;
 
 struct FrontendTrace {
     trace: CompilerTrace&,
@@ -71,12 +76,58 @@ fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObser
 
 pub struct FrontendDriver {
     preparation: Option<FrontendPreparation>,
+    sources: SourceTable&,
     compilation: Session&,
 }
 
 impl FrontendDriver {
     static pub fn new(sources: SourceTable&, compilation: Session&) -> Self {
-        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), compilation)
+        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), sources, compilation)
+    }
+
+    // Artifact units append after local sources so both tables share one unit order.
+    fn append_artifacts(units: UnitTable&) -> Result<(), FrontendStageError> {
+        let info = self.compilation.source_info;
+        let names = self.compilation.names;
+        let count = info.library_count();
+        let index = 0u64;
+        while index < count {
+            let name = match info.library_name(index) {
+                Some(value) => value,
+                None => @panic("library package name is missing"),
+            };
+            let image = match info.library_at(index) {
+                Some(value) => value,
+                None => @panic("library image is missing"),
+            };
+            let declared = match modules(image.metadata(), name) {
+                Ok(value) => value,
+                Err(problem) => return Result<(), FrontendStageError>.Err(FrontendStageError.Input(problem)),
+            };
+            for module in declared {
+                let path = String.from(name);
+                path.push('/');
+                path.push_str(module.source.as_str());
+                let file = SourceFile.new(Path.new(path.as_str()), "", names);
+                let id = self.sources.add(file);
+                if id.id != units.len() { @panic("artifact unit order is invalid"); }
+                let tree = match decode_module(image.section(module.section), names) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        let message = String.from("library module tree is invalid: ");
+                        message.push_str(problem.message.as_str());
+                        problem.drop();
+                        let diagnostic = Diagnostic.input(DiagnosticLocation.File(String.from(path.as_str())), message.as_str());
+                        message.drop();
+                        return Result<(), FrontendStageError>.Err(FrontendStageError.Input(diagnostic));
+                    },
+                };
+                units.add(id, *self.sources.file(id), Vec<Token>.new(), tree);
+            }
+            drop_modules(&declared);
+            index += 1u64;
+        }
+        Result<(), FrontendStageError>.Ok(())
     }
 
     // A failed run leaves staged units available for cleanup by drop().
@@ -89,14 +140,16 @@ impl FrontendDriver {
             };
             prepare_session(preparation, &observer, self.compilation.names)?;
         }
-        match self.preparation.take() {
+        let units = match self.preparation.take() {
             Some(value) => {
-                let units = value.finish();
+                let completed = value.finish();
                 value.drop();
-                Result<UnitTable, FrontendStageError>.Ok(units)
+                completed
             },
             None => @panic("prepared frontend preparation is not available"),
-        }
+        };
+        self.append_artifacts(&units)?;
+        Result<UnitTable, FrontendStageError>.Ok(units)
     }
 }
 

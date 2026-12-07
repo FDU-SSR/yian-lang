@@ -1,0 +1,433 @@
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.json_fields import non_empty_string, optional_boolean, strings;
+from yianc.package.load import load_native_c, load_native_llvm;
+from yianc.package.model import NativeC, NativeLLVM, PackageSpec;
+from yianc.package.provenance import normalize_path, within;
+from std.core.fs import metadata, read_to_string;
+from std.core.io import IoError;
+from std.core.path import Path, PathBuf;
+from json.parse import parse;
+from json.value import Object, Value;
+
+// One explicit single-package input. Relative paths are resolved against the descriptor file.
+pub struct UnitInput {
+    pub name: String,
+    pub kind: String,
+    pub source_root: PathBuf,
+    pub entry: Option<PathBuf>,
+    pub dependencies: Vec<String>,
+    pub libraries: Vec<PathBuf>,
+    pub allows_ffi: bool,
+    pub allows_restricted: bool,
+    pub native_c: Option<NativeC>,
+    pub native_llvm: Option<NativeLLVM>,
+    pub native_root: Option<PathBuf>,
+}
+
+impl Drop for UnitInput {
+    fn drop() {
+        self.name.drop();
+        self.kind.drop();
+        self.source_root.drop();
+        match &self.entry {
+            Some(path) => path.drop(),
+            None => {},
+        }
+        for dependency in self.dependencies { dependency.drop(); }
+        self.dependencies.drop();
+        for path in self.libraries { path.drop(); }
+        self.libraries.drop();
+        match &self.native_c {
+            Some(value) => value.drop(),
+            None => {},
+        }
+        match &self.native_llvm {
+            Some(value) => value.drop(),
+            None => {},
+        }
+        match &self.native_root {
+            Some(path) => path.drop(),
+            None => {},
+        }
+    }
+}
+
+fn invalid(path: str, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+}
+
+fn drop_strings(values: Vec<String>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+fn description_base(path: str) -> Path {
+    match Path.new(path).parent() {
+        Some(value) => value,
+        None => Path.new("."),
+    }
+}
+
+fn resolve(base: Path, value: str) -> PathBuf {
+    if value.starts_with("/") {
+        return PathBuf.from(value);
+    }
+    base.join(value)
+}
+
+fn require_directory(path: str, label: str) -> Result<(), Diagnostic> {
+    let info = match metadata(Path.new(path)) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            return Result<(), Diagnostic>.Err(invalid(path, problem.msg()));
+        },
+    };
+    if !info.is_dir() {
+        let message = String.from(label);
+        message.push_str(" must be a directory");
+        let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
+        message.drop();
+        return Result<(), Diagnostic>.Err(result);
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn require_file(path: str, label: str) -> Result<(), Diagnostic> {
+    let info = match metadata(Path.new(path)) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            return Result<(), Diagnostic>.Err(invalid(path, problem.msg()));
+        },
+    };
+    if !info.is_file() {
+        let message = String.from(label);
+        message.push_str(" must be a file");
+        let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
+        message.drop();
+        return Result<(), Diagnostic>.Err(result);
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn required_string(data: Object&, name: str, file: str) -> Result<String, Diagnostic> {
+    non_empty_string(data, name, "unit", file)
+}
+
+fn optional_bool(data: Object&, name: str, file: str) -> Result<bool, Diagnostic> {
+    optional_boolean(data, name, "unit", file)
+}
+
+fn string_array(data: Object&, name: str, file: str) -> Result<Vec<String>, Diagnostic> {
+    strings(data, name, "unit", file)
+}
+
+fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<PathBuf>, Diagnostic> {
+    let raw = string_array(data, name, file)?;
+    defer drop_strings(&raw);
+    let output = Vec<PathBuf>.new();
+    let transferred = false;
+    defer {
+        if !transferred {
+            for path in output { path.drop(); }
+            output.drop();
+        }
+    };
+    for value in raw {
+        if value.as_slice().len() == 0 {
+            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(file, "unit library path must not be empty"));
+        }
+        let joined = resolve(base, value.as_str());
+        defer joined.drop();
+        let path = match normalize_path(joined.as_str()) {
+            Ok(value) => value,
+            Err(problem) => {
+                let message = String.from("unit library path is invalid: ");
+                message.push_str(problem.message.as_str());
+                problem.drop();
+                let result = invalid(file, message.as_str());
+                message.drop();
+                return Result<Vec<PathBuf>, Diagnostic>.Err(result);
+            },
+        };
+        output.push(path);
+    }
+    transferred = true;
+    Result<Vec<PathBuf>, Diagnostic>.Ok(output)
+}
+
+fn unique_names(values: Vec<String>&, file: str, label: str) -> Result<(), Diagnostic> {
+    let index = 0u64;
+    while index < values.len() {
+        let current = values[index].as_str();
+        let next = index + 1u64;
+        while next < values.len() {
+            if values[next].as_str() == current {
+                let message = String.from("duplicate unit ");
+                message.push_str(label);
+                message.push_str(" name");
+                let result = invalid(file, message.as_str());
+                message.drop();
+                return Result<(), Diagnostic>.Err(result);
+            }
+            next += 1u64;
+        }
+        index += 1u64;
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn unique_paths(values: Vec<PathBuf>&, file: str) -> Result<(), Diagnostic> {
+    let index = 0u64;
+    while index < values.len() {
+        let current = values[index].as_str();
+        let next = index + 1u64;
+        while next < values.len() {
+            if values[next].as_str() == current {
+                return Result<(), Diagnostic>.Err(invalid(file, "duplicate unit library path"));
+            }
+            next += 1u64;
+        }
+        index += 1u64;
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
+    let names = ["name", "kind", "sourceRoot", "entry", "dependencies", "libraries",
+        "ffi", "allowRestricted", "nativeC", "nativeLLVM", "nativeRoot"];
+    let members = data.iter();
+    loop {
+        let member = match members.next() {
+            Some(value) => value,
+            None => break
+        };
+        let known = false;
+        for name in names {
+            if *name == member[0] { known = true; }
+        }
+        if !known {
+            let message = String.from("unknown unit field '");
+            message.push_str(member[0]);
+            message.push('\'');
+            let result = invalid(file, message.as_str());
+            message.drop();
+            return Result<(), Diagnostic>.Err(result);
+        }
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+impl UnitInput {
+    static pub fn load(path: str) -> Result<Self, Diagnostic> {
+        let content = match read_to_string(Path.new(path)) {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                return Result<Self, Diagnostic>.Err(invalid(path, problem.msg()));
+            },
+        };
+        defer content.drop();
+        let document = match parse(content.as_str()) {
+            Ok(value) => value,
+            Err(problem) => {
+                return Result<Self, Diagnostic>.Err(invalid(path, "unit descriptor is not valid JSON"));
+            },
+        };
+        let transferred = false;
+        defer { if !transferred { document.drop(); } };
+        let data = match &document {
+            Object(value) => value,
+            _ => return Result<Self, Diagnostic>.Err(invalid(path, "unit descriptor is not an object")),
+        };
+        check_fields(data, path)?;
+
+        let name = required_string(data, "name", path)?;
+        if name.as_str() == "std" {
+            name.drop();
+            return Result<Self, Diagnostic>.Err(invalid(path, "a unit cannot occupy the standard-library package name"));
+        }
+        let kind = required_string(data, "kind", path)?;
+        if kind.as_str() != "lib" && kind.as_str() != "bin" && kind.as_str() != "hybrid" {
+            name.drop();
+            kind.drop();
+            return Result<Self, Diagnostic>.Err(invalid(path, "unit kind must be lib, bin, or hybrid"));
+        }
+        let base = description_base(path);
+
+        let raw_root = required_string(data, "sourceRoot", path)?;
+        defer raw_root.drop();
+        let joined_root = resolve(base, raw_root.as_str());
+        defer joined_root.drop();
+        let source_root = match normalize_path(joined_root.as_str()) {
+            Ok(value) => value,
+            Err(problem) => {
+                let message = String.from("unit sourceRoot is invalid: ");
+                message.push_str(problem.message.as_str());
+                problem.drop();
+                name.drop();
+                kind.drop();
+                let result = invalid(path, message.as_str());
+                message.drop();
+                return Result<Self, Diagnostic>.Err(result);
+            },
+        };
+        if let Err(problem) = require_directory(source_root.as_str(), "unit sourceRoot") {
+            name.drop();
+            kind.drop();
+            source_root.drop();
+            return Result<Self, Diagnostic>.Err(problem);
+        }
+
+        let entry = match data.get("entry") {
+            None => Option<PathBuf>.None,
+            Some(value) => match value {
+                Null => Option<PathBuf>.None,
+                String(text) => {
+                    if text.as_slice().len() == 0 {
+                        name.drop();
+                        kind.drop();
+                        source_root.drop();
+                        return Result<Self, Diagnostic>.Err(invalid(path, "unit entry must not be empty"));
+                    }
+                    let joined = resolve(base, text.as_str());
+                    defer joined.drop();
+                    let resolved = match normalize_path(joined.as_str()) {
+                        Ok(value) => value,
+                        Err(problem) => {
+                            let message = String.from("unit entry is invalid: ");
+                            message.push_str(problem.message.as_str());
+                            problem.drop();
+                            name.drop();
+                            kind.drop();
+                            source_root.drop();
+                            let result = invalid(path, message.as_str());
+                            message.drop();
+                            return Result<Self, Diagnostic>.Err(result);
+                        },
+                    };
+                    if !within(resolved.as_str(), source_root.as_str()) {
+                        resolved.drop();
+                        name.drop();
+                        kind.drop();
+                        source_root.drop();
+                        return Result<Self, Diagnostic>.Err(invalid(path, "unit entry must be under sourceRoot"));
+                    }
+                    if let Err(problem) = require_file(resolved.as_str(), "unit entry") {
+                        resolved.drop();
+                        name.drop();
+                        kind.drop();
+                        source_root.drop();
+                        return Result<Self, Diagnostic>.Err(problem);
+                    }
+                    Option<PathBuf>.Some(resolved)
+                },
+                _ => {
+                    name.drop();
+                    kind.drop();
+                    source_root.drop();
+                    return Result<Self, Diagnostic>.Err(invalid(path, "unit entry must be a string"));
+                },
+            },
+        };
+        if kind.as_str() != "lib" && entry.is_none() {
+            name.drop();
+            kind.drop();
+            source_root.drop();
+            return Result<Self, Diagnostic>.Err(invalid(path, "unit program target requires an entry"));
+        }
+        if kind.as_str() == "lib" && entry.is_some() {
+            name.drop();
+            kind.drop();
+            source_root.drop();
+            if let Some(value) = &entry { value.drop(); }
+            return Result<Self, Diagnostic>.Err(invalid(path, "library unit must omit entry"));
+        }
+
+        let dependencies = match string_array(data, "dependencies", path) {
+            Ok(value) => value,
+            Err(problem) => {
+                name.drop();
+                kind.drop();
+                source_root.drop();
+                if let Some(value) = &entry { value.drop(); }
+                return Result<Self, Diagnostic>.Err(problem);
+            },
+        };
+        let failed = false;
+        defer {
+            if !failed {
+                name.drop();
+                kind.drop();
+                source_root.drop();
+                if let Some(value) = &entry { value.drop(); }
+                drop_strings(&dependencies);
+            }
+        };
+        unique_names(&dependencies, path, "dependency")?;
+
+        let libraries = path_array(data, "libraries", path, base)?;
+        defer {
+            if !failed {
+                for value in libraries { value.drop(); }
+                libraries.drop();
+            }
+        };
+        unique_paths(&libraries, path)?;
+
+        let allows_ffi = optional_bool(data, "ffi", path)?;
+        let allows_restricted = optional_bool(data, "allowRestricted", path)?;
+
+        let native_root = match data.get("nativeRoot") {
+            None => Option<PathBuf>.None,
+            Some(value) => match value {
+                Null => Option<PathBuf>.None,
+                String(text) => {
+                    if text.as_slice().len() == 0 {
+                        return Result<Self, Diagnostic>.Err(invalid(path, "unit nativeRoot must not be empty"));
+                    }
+                    let joined = resolve(base, text.as_str());
+                    defer joined.drop();
+                    let resolved = match normalize_path(joined.as_str()) {
+                        Ok(value) => value,
+                        Err(problem) => {
+                            let message = String.from("unit nativeRoot is invalid: ");
+                            message.push_str(problem.message.as_str());
+                            problem.drop();
+                            return Result<Self, Diagnostic>.Err(invalid(path, message.as_str()));
+                        },
+                    };
+                    if let Err(problem) = require_directory(resolved.as_str(), "unit nativeRoot") {
+                        resolved.drop();
+                        return Result<Self, Diagnostic>.Err(problem);
+                    }
+                    Option<PathBuf>.Some(resolved)
+                },
+                _ => return Result<Self, Diagnostic>.Err(invalid(path, "unit nativeRoot must be a string")),
+            },
+        };
+        defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
+
+        let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
+        if has_native && native_root.is_none() {
+            return Result<Self, Diagnostic>.Err(invalid(path, "unit native inputs require nativeRoot"));
+        }
+        let root = match &native_root {
+            Some(value) => value.as_path(),
+            None => Path.new("."),
+        };
+        let probe = PackageSpec(String.from(name.as_str()), root.join("src"), String.from(kind.as_str()),
+            Option<PathBuf>.None, Vec<String>.new(), allows_ffi, allows_restricted,
+            Option<NativeLLVM>.None, Option<NativeC>.None);
+        defer probe.drop();
+        let native_c = load_native_c(data, &probe)?;
+        defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
+        let native_llvm = load_native_llvm(data, &probe)?;
+
+        failed = true;
+        transferred = true;
+        Result<Self, Diagnostic>.Ok(Self(name, kind, source_root, entry, dependencies, libraries,
+            allows_ffi, allows_restricted, native_c, native_llvm, native_root))
+    }
+}

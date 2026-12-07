@@ -50,7 +50,7 @@ demo/
 │   └── output/
 │       └── smoke.an.ans  # 期望 stdout
 ├── .gitignore            # 忽略 build/
-└── build/                # 构建后才出现：pkg.json、app、test/
+└── build/                # 构建后才出现：pkg.json、app（可执行包）或 <包名>.ylib（纯库）、test/
 ```
 
 ## 常用命令速查
@@ -59,7 +59,7 @@ demo/
 | --- | --- |
 | 新建可执行项目 | `anx new demo` |
 | 新建库 / 库+CLI | `anx new mylib --kind lib` / `anx new tool --kind hybrid` |
-| 构建到 `build/app` | `anx build` |
+| 构建可执行包到 `build/app`，纯库到 `build/<包名>.ylib` | `anx build` |
 | 构建并运行（转发参数与 stdin） | `anx run -- alpha beta` |
 | 分析项目、不生成可执行文件或 LLVM 目标 | `anx check` |
 | 跑项目自己的测试 | `anx test` |
@@ -110,3 +110,7 @@ fn main() {
 要点：`import` 的第一段永远是**包名**；一个包只能导入**自己、自己直接声明的依赖、`std`**；
 导入必须落在一个存在的 `.an` 文件上。细节见[依赖](02.dependencies.md)与
 [语言参考 · 模块系统](../grammar/13.modules.md)。
+
+
+纯库项目可以 `anx build` 为 `build/<包名>.ylib`；依赖产物通过 `--library` 显式传入，
+构建不访问依赖源码目录。详见 [项目与 kind](01.project.md) 与 [依赖](02.dependencies.md)。

@@ -198,6 +198,18 @@ impl str {
         true
     }
 
+    // Removes a byte prefix that starts the text; the result borrows this value.
+    pub fn strip_prefix(prefix: str) -> Option<str> {
+        if !self.starts_with(prefix) { return Option<str>.None; }
+        Option<str>.Some(str.from_slice_unchecked(self.as_slice()[prefix.as_slice().len()..self.as_slice().len()]))
+    }
+
+    // Removes a byte suffix that ends the text; the result borrows this value.
+    pub fn strip_suffix(suffix: str) -> Option<str> {
+        if !self.ends_with(suffix) { return Option<str>.None; }
+        Option<str>.Some(str.from_slice_unchecked(self.as_slice()[0u64.. (self.as_slice().len() - suffix.as_slice().len())]))
+    }
+
     // Check if the str ends with the given character
     pub fn ends_with_char(c: char) -> bool {
         let last = self.chars().rev().next();

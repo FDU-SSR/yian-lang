@@ -1,0 +1,21 @@
+from std.core.sha256 import sha256;
+
+// Canonical identity encodings use little-endian lengths and UTF-8 byte values.
+pub fn append_u64(output: Vec<u8>&, value: u64) {
+    let shift = 0u64;
+    while shift < 64u64 {
+        output.push(u8(value >> shift));
+        shift += 8u64;
+    }
+}
+
+pub fn append_tagged(output: Vec<u8>&, tag: str, value: str) {
+    append_u64(output, u64(tag.as_slice().len()));
+    output.extend_from_slice(tag.as_slice());
+    append_u64(output, u64(value.as_slice().len()));
+    output.extend_from_slice(value.as_slice());
+}
+
+pub fn digest(output: Vec<u8>&) -> String {
+    sha256(output.as_slice())
+}

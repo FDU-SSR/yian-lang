@@ -1,7 +1,7 @@
 from std.ffi.c_string import c_string_bytes;
 from ffi.bytes import copy_c_bytes, copy_c_string;
 from llvm.raw_types import LLVMOpaqueContext, LLVMOpaqueModule, LLVMOpaqueBuilder;
-from llvm.raw_types import LLVMOpaqueType, LLVMOpaqueValue, LLVMOpaqueBasicBlock;
+from llvm.raw_types import LLVMOpaqueType, LLVMOpaqueValue, LLVMOpaqueBasicBlock, LLVMOpaqueComdat;
 from llvm.raw_types import LLVMOpaqueMemoryBuffer, LLVMOpaqueTarget, LLVMOpaqueTargetMachine;
 from llvm.raw_types import LLVMOpaqueTargetData, LLVMOpaquePassBuilderOptions, LLVMOpaqueError;
 from llvm.raw_types import LLVMOpaqueAttribute;
@@ -12,6 +12,7 @@ from llvm.target_raw import LLVMABISizeOfType, LLVMABIAlignmentOfType;
 from llvm.target_raw import LLVMSetTarget, LLVMCreatePassBuilderOptions, LLVMDisposePassBuilderOptions;
 from llvm.target_raw import LLVMRunPasses, LLVMGetErrorMessage, LLVMDisposeErrorMessage;
 from llvm.target_raw import LLVMTargetMachineEmitToMemoryBuffer;
+from llvm.error import LlvmError, LlvmTextKind, InitializationStep;
 from llvm.observation import OperationKind, OperationObserver;
 
 // LLVM C API enum values used by verifier, target creation and native emission.
@@ -20,6 +21,8 @@ const LLVM_ASSEMBLY_FILE: c_int = 0;
 const LLVM_OBJECT_FILE: c_int = 1;
 const LLVM_RELOC_PIC: c_int = 2;
 const LLVM_CODE_MODEL_SMALL: c_int = 3;
+const TARGET_TEXT_LIMIT: u64 = 4096;
+const LLVM_TEXT_LIMIT: u64 = 1073741824;
 
 // Handles are for trusted FFI code only. Copying a handle does not copy LLVM resources; the session must outlive all child-handle uses.
 pub struct IrSession {
@@ -109,6 +112,9 @@ extern "C" {
     fn LLVMSetInitializer(global: cptr<LLVMOpaqueValue>, value: cptr<LLVMOpaqueValue>);
     fn LLVMSetGlobalConstant(global: cptr<LLVMOpaqueValue>, is_constant: c_int);
     fn LLVMSetLinkage(value: cptr<LLVMOpaqueValue>, linkage: c_int);
+    fn LLVMSetSection(value: cptr<LLVMOpaqueValue>, name: cptr<c_char>);
+    fn LLVMGetOrInsertComdat(module: cptr<LLVMOpaqueModule>, name: cptr<c_char>) -> cptr<LLVMOpaqueComdat>;
+    fn LLVMSetComdat(value: cptr<LLVMOpaqueValue>, comdat: cptr<LLVMOpaqueComdat>);
     fn LLVMSetAlignment(value: cptr<LLVMOpaqueValue>, alignment: c_uint);
     fn LLVMSetVolatile(instruction: cptr<LLVMOpaqueValue>, is_volatile: c_int);
     fn LLVMGetEnumAttributeKindForName(name: cptr<c_char>, length: c_size) -> c_uint;
@@ -244,49 +250,43 @@ ffi fn wrap_value(session: IrSession&, native: cptr<LLVMOpaqueValue>) -> IrValue
     return IrValue(native=native, owner=session.module);
 }
 
-// The fallible constructor owns cleanup of every successfully created parent resource.
-ffi fn error_bytes(message: str) -> Vec<u8> {
-    message.as_slice().to_vec()
+fn initialization_failure(step: InitializationStep) -> LlvmError {
+    LlvmError.InitializationFailed(step, Option<String>.None)
 }
 
 pub(ffi) ffi fn new_session(name: str, optimization_level: u8) -> IrSession {
     match try_new_session(name, optimization_level) {
         Ok(value) => value,
-        Err(message) => {
-            message.drop();
-            @panic("LLVM session creation failed");
-        },
+        Err(_) => @panic("LLVM session creation failed"),
     }
 }
 
-pub(ffi) ffi fn try_new_session(name: str, optimization_level: u8) -> Result<IrSession, Vec<u8>> {
+// The fallible constructor owns cleanup of every successfully created parent resource.
+pub(ffi) ffi fn try_new_session(name: str, optimization_level: u8) -> Result<IrSession, LlvmError> {
     if optimization_level > 3u8 {
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM optimization level must be 0 through 3"));
+        return Result<IrSession, LlvmError>.Err(LlvmError.InvalidOptimizationLevel(optimization_level));
     }
     if YIANLLVMInitializeNativeTarget() != c_int(0) {
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM native target is unavailable"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.NativeTarget));
     }
     let c_name = match c_string_bytes(name) {
         Ok(bytes) => bytes,
-        Err(_) => return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM name contains NUL")),
+        Err(_) => return Result<IrSession, LlvmError>.Err(LlvmError.NameContainsNul),
     };
     defer c_name.drop();
     let name_data = @ffi_parts(c_name.as_slice())[0];
     let triple = LLVMGetDefaultTargetTriple();
     if triple == @ffi_null<c_char>() {
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM host target triple is unavailable"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.HostTriple));
     }
+    rollback LLVMDisposeMessage(triple);
     let target = @ffi_null<LLVMOpaqueTarget>();
     let target_message = @ffi_null<c_char>();
     let target_status = LLVMGetTargetFromTriple(triple, @ffi_addr(&target), @ffi_addr(&target_message));
+    defer { if target_message != @ffi_null<c_char>() { LLVMDisposeMessage(target_message); } };
     if target_status != c_int(0) || target == @ffi_null<LLVMOpaqueTarget>() {
-        let error = if target_message == @ffi_null<c_char>() { error_bytes("LLVM host target lookup failed") } else { copy_llvm_message(target_message) };
-        if target_message != @ffi_null<c_char>() { LLVMDisposeMessage(target_message); }
-        LLVMDisposeMessage(triple);
-        return Result<IrSession, Vec<u8>>.Err(msg=error);
-    }
-    if target_message != @ffi_null<c_char>() {
-        LLVMDisposeMessage(target_message);
+        return Result<IrSession, LlvmError>.Err(
+            LlvmError.InitializationFailed(InitializationStep.TargetLookup, copy_llvm_detail(target_message)));
     }
     let cpu = checked_c_string("generic");
     defer cpu.drop();
@@ -300,42 +300,32 @@ pub(ffi) ffi fn try_new_session(name: str, optimization_level: u8) -> Result<IrS
         c_int(optimization_level), LLVM_RELOC_PIC, LLVM_CODE_MODEL_SMALL
     );
     if machine == @ffi_null<LLVMOpaqueTargetMachine>() {
-        LLVMDisposeMessage(triple);
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM target machine creation failed"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.TargetMachine));
     }
+    rollback LLVMDisposeTargetMachine(machine);
     let layout = LLVMCreateTargetDataLayout(machine);
     if layout == @ffi_null<LLVMOpaqueTargetData>() {
-        LLVMDisposeTargetMachine(machine);
-        LLVMDisposeMessage(triple);
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM target data layout creation failed"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.DataLayout));
     }
+    rollback LLVMDisposeTargetData(layout);
     let context = LLVMContextCreate();
     if context == @ffi_null<LLVMOpaqueContext>() {
-        LLVMDisposeTargetData(layout);
-        LLVMDisposeTargetMachine(machine);
-        LLVMDisposeMessage(triple);
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM context creation failed"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.Context));
     }
+    rollback LLVMContextDispose(context);
     let module = LLVMModuleCreateWithNameInContext(@ffi_ptr_cast<c_char>(name_data), context);
     if module == @ffi_null<LLVMOpaqueModule>() {
-        LLVMContextDispose(context);
-        LLVMDisposeTargetData(layout);
-        LLVMDisposeTargetMachine(machine);
-        LLVMDisposeMessage(triple);
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM module creation failed"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.Module));
     }
+    rollback LLVMDisposeModule(module);
     LLVMSetTarget(module, triple);
     LLVMSetModuleDataLayout(module, layout);
     let builder = LLVMCreateBuilderInContext(context);
     if builder == @ffi_null<LLVMOpaqueBuilder>() {
-        LLVMDisposeModule(module);
-        LLVMContextDispose(context);
-        LLVMDisposeTargetData(layout);
-        LLVMDisposeTargetMachine(machine);
-        LLVMDisposeMessage(triple);
-        return Result<IrSession, Vec<u8>>.Err(msg=error_bytes("LLVM builder creation failed"));
+        return Result<IrSession, LlvmError>.Err(initialization_failure(InitializationStep.Builder));
     }
-    return Result<IrSession, Vec<u8>>.Ok(val=IrSession(
+    commit;
+    return Result<IrSession, LlvmError>.Ok(val=IrSession(
         context=context, module=module, builder=builder,
         target_machine=machine, target_layout=layout,
         target_triple=triple, optimization_level=optimization_level
@@ -358,26 +348,15 @@ pub(ffi) ffi fn close_session(session: IrSession&) {
     session.target_triple = @ffi_null<c_char>();
 }
 
-// The target text is copied; the LLVM-owned message remains session-owned.
-pub(ffi) ffi fn session_target(session: IrSession&) -> Vec<u8> {
+// LLVM retains the original text. Each returned string owns its copy.
+pub(ffi) ffi fn session_target(session: IrSession&) -> Result<String, LlvmError> {
     checked_session(session);
-    let bytes_parts = copy_c_string(session.target_triple, 4096u64);
-    let bytes = bytes_parts[0];
-    let truncated = bytes_parts[1];
-    if truncated { bytes.drop(); return error_bytes("invalid LLVM target triple"); }
-    bytes
+    copy_llvm_text(session.target_triple, TARGET_TEXT_LIMIT, LlvmTextKind.TargetTriple)
 }
 
-// The module data layout is copied; LLVM retains ownership of the returned string.
-pub(ffi) ffi fn session_data_layout(session: IrSession&) -> Vec<u8> {
+pub(ffi) ffi fn session_data_layout(session: IrSession&) -> Result<String, LlvmError> {
     checked_session(session);
-    let native = LLVMGetDataLayoutStr(session.module);
-    if native == @ffi_null<c_char>() { return error_bytes("invalid LLVM data layout"); }
-    let bytes_parts = copy_c_string(native, 4096u64);
-    let bytes = bytes_parts[0];
-    let truncated = bytes_parts[1];
-    if truncated { bytes.drop(); return error_bytes("invalid LLVM data layout"); }
-    bytes
+    copy_llvm_text(LLVMGetDataLayoutStr(session.module), TARGET_TEXT_LIMIT, LlvmTextKind.DataLayout)
 }
 
 pub(ffi) ffi fn abi_size_of(session: IrSession&, ty: IrType) -> u64 {
@@ -552,22 +531,22 @@ pub(ffi) ffi fn function_param(session: IrSession&, function: IrValue, index: u3
 }
 
 // Repeated declarations share a symbol only when their complete LLVM signature agrees.
-pub(ffi) ffi fn declare_function(session: IrSession&, name: str, ty: IrType) -> Result<IrValue, Vec<u8>> {
+pub(ffi) ffi fn declare_function(session: IrSession&, name: str, ty: IrType) -> Result<IrValue, LlvmError> {
     let native_type = checked_type(session, ty);
     let c_name = match c_string_bytes(name) {
         Ok(value) => value,
-        Err(_) => return Result<IrValue, Vec<u8>>.Err(error_bytes("function name contains NUL")),
+        Err(_) => return Result<IrValue, LlvmError>.Err(LlvmError.NameContainsNul),
     };
     defer c_name.drop();
     let data = @ffi_parts(c_name.as_slice())[0];
     let existing = LLVMGetNamedFunction(session.module, @ffi_ptr_cast<c_char>(data));
     if existing != @ffi_null<LLVMOpaqueValue>() {
         if LLVMGlobalGetValueType(existing) != native_type {
-            return Result<IrValue, Vec<u8>>.Err(error_bytes("external function signatures disagree"));
+            return Result<IrValue, LlvmError>.Err(LlvmError.ConflictingFunctionSignature);
         }
-        return Result<IrValue, Vec<u8>>.Ok(wrap_value(session, existing));
+        return Result<IrValue, LlvmError>.Ok(wrap_value(session, existing));
     }
-    Result<IrValue, Vec<u8>>.Ok(add_function(session, name, ty))
+    Result<IrValue, LlvmError>.Ok(add_function(session, name, ty))
 }
 
 pub(ffi) ffi fn append_block(session: IrSession&, function: IrValue, name: str) -> IrBlock {
@@ -608,6 +587,21 @@ pub(ffi) ffi fn set_global_constant(session: IrSession&, global: IrValue, is_con
 
 pub(ffi) ffi fn set_internal_linkage(session: IrSession&, value: IrValue) {
     LLVMSetLinkage(checked_value(session, value), c_int(8));
+}
+
+pub(ffi) ffi fn set_linkonce_odr(session: IrSession&, value: IrValue, name: str) {
+    LLVMSetLinkage(checked_value(session, value), c_int(3));
+    let c_name = checked_c_string(name);
+    defer c_name.drop();
+    let comdat = LLVMGetOrInsertComdat(session.module,
+        @ffi_ptr_cast<c_char>(@ffi_parts(c_name.as_slice())[0]));
+    LLVMSetComdat(checked_value(session, value), comdat);
+}
+
+pub(ffi) ffi fn set_section(session: IrSession&, value: IrValue, name: str) {
+    let c_name = checked_c_string(name);
+    defer c_name.drop();
+    LLVMSetSection(checked_value(session, value), @ffi_ptr_cast<c_char>(@ffi_parts(c_name.as_slice())[0]));
 }
 
 pub(ffi) ffi fn set_private_linkage(session: IrSession&, value: IrValue) {
@@ -943,93 +937,105 @@ pub(ffi) ffi fn build_cast(session: IrSession&, op: CastOp, value: IrValue, ty: 
     return wrap_value(session, result);
 }
 
-ffi fn copy_llvm_message(message: cptr<c_char>) -> Vec<u8> {
-    if message == @ffi_null<c_char>() {
-        return Vec<u8>.new();
+fn decode_llvm_text(bytes: u8[], kind: LlvmTextKind) -> Result<String, LlvmError> {
+    match str.from_slice(bytes) {
+        Some(value) => Result<String, LlvmError>.Ok(String.from(value)),
+        None => Result<String, LlvmError>.Err(LlvmError.InvalidUtf8(kind)),
     }
-    let bytes_parts = copy_c_string(message, 1073741824u64);
-    let bytes = bytes_parts[0];
-    let truncated = bytes_parts[1];
-    if truncated {
-        @panic("LLVM diagnostic exceeds the copy limit");
-    }
-    return bytes;
 }
 
-pub(ffi) ffi fn verify_module(session: IrSession&) -> Result<bool, Vec<u8>> {
+ffi fn copy_llvm_text(text: cptr<c_char>, limit: u64, kind: LlvmTextKind) -> Result<String, LlvmError> {
+    if text == @ffi_null<c_char>() {
+        return Result<String, LlvmError>.Err(LlvmError.TextUnavailable(kind));
+    }
+    let (bytes, truncated) = copy_c_string(text, limit);
+    defer bytes.drop();
+    if truncated {
+        return Result<String, LlvmError>.Err(LlvmError.TextTooLong(kind));
+    }
+    decode_llvm_text(bytes.as_slice(), kind)
+}
+
+ffi fn copy_llvm_detail(message: cptr<c_char>) -> Option<String> {
+    if message == @ffi_null<c_char>() {
+        return Option<String>.None;
+    }
+    let (bytes, truncated) = copy_c_string(message, LLVM_TEXT_LIMIT);
+    defer bytes.drop();
+    if truncated || bytes.is_empty() {
+        return Option<String>.None;
+    }
+    match str.from_slice(bytes.as_slice()) {
+        Some(value) => Option<String>.Some(String.from(value)),
+        None => Option<String>.None,
+    }
+}
+
+pub(ffi) ffi fn verify_module(session: IrSession&) -> Result<bool, LlvmError> {
     checked_session(session);
     let message = @ffi_null<c_char>();
     let status = LLVMVerifyModule(session.module, LLVM_RETURN_STATUS_ACTION, @ffi_addr(&message));
+    defer { if message != @ffi_null<c_char>() { LLVMDisposeMessage(message); } };
     if status != c_int(0) {
-        let error = copy_llvm_message(message);
-        if message != @ffi_null<c_char>() {
-            LLVMDisposeMessage(message);
-        }
-        return Result<bool, Vec<u8>>.Err(msg=error);
+        return Result<bool, LlvmError>.Err(LlvmError.VerificationFailed(copy_llvm_detail(message)));
     }
-    if message != @ffi_null<c_char>() {
-        LLVMDisposeMessage(message);
-    }
-    return Result<bool, Vec<u8>>.Ok(val=true);
+    Result<bool, LlvmError>.Ok(true)
 }
 
-pub(ffi) ffi fn module_ir(session: IrSession&) -> Vec<u8> {
+pub(ffi) ffi fn module_ir(session: IrSession&) -> String {
     match try_module_ir(session) {
         Ok(value) => value,
-        Err(message) => { message.drop(); @panic("LLVM module printing failed") },
+        Err(_) => @panic("LLVM module printing failed"),
     }
 }
 
-pub(ffi) ffi fn try_module_ir(session: IrSession&) -> Result<Vec<u8>, Vec<u8>> {
+pub(ffi) ffi fn try_module_ir(session: IrSession&) -> Result<String, LlvmError> {
     try_module_ir_observed(session, Option<OperationObserver&>.None)
 }
 
-pub(ffi) ffi fn try_module_ir_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+pub(ffi) ffi fn try_module_ir_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<String, LlvmError> {
     checked_session(session);
     operation_begin(observer, OperationKind.SerializeIr);
     let success = false;
     defer operation_end(observer, OperationKind.SerializeIr, success);
     let message = LLVMPrintModuleToString(session.module);
-    if message == @ffi_null<c_char>() {
-        return Result<Vec<u8>, Vec<u8>>.Err(msg=error_bytes("LLVM module printing failed"));
-    }
-    defer LLVMDisposeMessage(message);
-    let bytes = copy_llvm_message(message);
+    defer { if message != @ffi_null<c_char>() { LLVMDisposeMessage(message); } };
+    let text = copy_llvm_text(message, LLVM_TEXT_LIMIT, LlvmTextKind.Ir)?;
     success = true;
-    return Result<Vec<u8>, Vec<u8>>.Ok(val=bytes);
+    Result<String, LlvmError>.Ok(text)
 }
 
 pub(ffi) ffi fn module_bitcode(session: IrSession&) -> Vec<u8> {
     match try_module_bitcode(session) {
         Ok(value) => value,
-        Err(message) => { message.drop(); @panic("LLVM bitcode emission failed") },
+        Err(_) => @panic("LLVM bitcode emission failed"),
     }
 }
 
-pub(ffi) ffi fn try_module_bitcode(session: IrSession&) -> Result<Vec<u8>, Vec<u8>> {
+pub(ffi) ffi fn try_module_bitcode(session: IrSession&) -> Result<Vec<u8>, LlvmError> {
     try_module_bitcode_observed(session, Option<OperationObserver&>.None)
 }
 
-pub(ffi) ffi fn try_module_bitcode_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+pub(ffi) ffi fn try_module_bitcode_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<Vec<u8>, LlvmError> {
     checked_session(session);
     operation_begin(observer, OperationKind.SerializeBitcode);
     let success = false;
     defer operation_end(observer, OperationKind.SerializeBitcode, success);
     let buffer = LLVMWriteBitcodeToMemoryBuffer(session.module);
     if buffer == @ffi_null<LLVMOpaqueMemoryBuffer>() {
-        return Result<Vec<u8>, Vec<u8>>.Err(msg=error_bytes("LLVM bitcode emission failed"));
+        return Result<Vec<u8>, LlvmError>.Err(LlvmError.BitcodeEmissionFailed);
     }
     defer LLVMDisposeMemoryBuffer(buffer);
     let bytes = copy_c_bytes(@ffi_ptr_cast<u8>(LLVMGetBufferStart(buffer)), u64(LLVMGetBufferSize(buffer)));
     success = true;
-    return Result<Vec<u8>, Vec<u8>>.Ok(val=bytes);
+    return Result<Vec<u8>, LlvmError>.Ok(val=bytes);
 }
 
-pub(ffi) ffi fn optimize_session(session: IrSession&) -> Result<bool, Vec<u8>> {
+pub(ffi) ffi fn optimize_session(session: IrSession&) -> Result<bool, LlvmError> {
     optimize_session_observed(session, Option<OperationObserver&>.None)
 }
 
-pub(ffi) ffi fn optimize_session_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<bool, Vec<u8>> {
+pub(ffi) ffi fn optimize_session_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<bool, LlvmError> {
     checked_session(session);
     verify_observed(session, observer, OperationKind.VerifyBeforeOptimization)?;
     if session.optimization_level != 0u8 {
@@ -1046,16 +1052,16 @@ fn operation_end(observer: Option<OperationObserver&>, operation: OperationKind,
     match observer { Some(value) => value.end(operation, success), None => {}, }
 }
 
-ffi fn verify_observed(session: IrSession&, observer: Option<OperationObserver&>, operation: OperationKind) -> Result<bool, Vec<u8>> {
+ffi fn verify_observed(session: IrSession&, observer: Option<OperationObserver&>, operation: OperationKind) -> Result<bool, LlvmError> {
     operation_begin(observer, operation);
     let success = false;
     defer operation_end(observer, operation, success);
     let result = verify_module(session)?;
     success = true;
-    Result<bool, Vec<u8>>.Ok(val=result)
+    Result<bool, LlvmError>.Ok(val=result)
 }
 
-ffi fn optimize_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<(), Vec<u8>> {
+ffi fn optimize_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<(), LlvmError> {
     operation_begin(observer, OperationKind.Optimize);
     let success = false;
     defer operation_end(observer, OperationKind.Optimize, success);
@@ -1068,66 +1074,70 @@ ffi fn optimize_observed(session: IrSession&, observer: Option<OperationObserver
     let pipeline_data = @ffi_parts(pipeline.as_slice())[0];
     let options = LLVMCreatePassBuilderOptions();
     if options == @ffi_null<LLVMOpaquePassBuilderOptions>() {
-        return Result<(), Vec<u8>>.Err(msg=error_bytes("LLVM pass builder creation failed"));
+        return Result<(), LlvmError>.Err(LlvmError.PassBuilderUnavailable);
     }
     defer LLVMDisposePassBuilderOptions(options);
     let error = LLVMRunPasses(session.module, @ffi_ptr_cast<c_char>(pipeline_data), session.target_machine, options);
     if error != @ffi_null<LLVMOpaqueError>() {
         let message = LLVMGetErrorMessage(error);
-        let bytes = copy_llvm_message(message);
-        if message != @ffi_null<c_char>() {
-            LLVMDisposeErrorMessage(message);
-        }
-        return Result<(), Vec<u8>>.Err(msg=bytes);
+        defer { if message != @ffi_null<c_char>() { LLVMDisposeErrorMessage(message); } };
+        return Result<(), LlvmError>.Err(LlvmError.OptimizationFailed(copy_llvm_detail(message)));
     }
     success = true;
-    Result<(), Vec<u8>>.Ok(val= ())
+    Result<(), LlvmError>.Ok(val= ())
 }
 
-pub(ffi) ffi fn module_object(session: IrSession&) -> Result<Vec<u8>, Vec<u8>> {
+pub(ffi) ffi fn module_object(session: IrSession&) -> Result<Vec<u8>, LlvmError> {
     module_object_observed(session, Option<OperationObserver&>.None)
 }
 
-pub(ffi) ffi fn module_object_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
-    module_native_observed(session, false, observer)
-}
-
-pub(ffi) ffi fn module_assembly(session: IrSession&) -> Result<Vec<u8>, Vec<u8>> {
-    module_assembly_observed(session, Option<OperationObserver&>.None)
-}
-
-pub(ffi) ffi fn module_assembly_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
-    module_native_observed(session, true, observer)
-}
-
-ffi fn module_native_observed(session: IrSession&, assembly: bool, observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+pub(ffi) ffi fn module_object_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<Vec<u8>, LlvmError> {
     optimize_session_observed(session, observer)?;
     operation_begin(observer, OperationKind.EmitNative);
     let success = false;
     defer operation_end(observer, OperationKind.EmitNative, success);
-    let output = @ffi_null<LLVMOpaqueMemoryBuffer>();
-    let emit_message = @ffi_null<c_char>();
-    let emit_status = LLVMTargetMachineEmitToMemoryBuffer(
-        session.target_machine, session.module, if assembly { LLVM_ASSEMBLY_FILE } else { LLVM_OBJECT_FILE }, @ffi_addr(&emit_message), @ffi_addr(&output)
-    );
-    if emit_status != c_int(0) {
-        let error = copy_llvm_message(emit_message);
-        if emit_message != @ffi_null<c_char>() {
-            LLVMDisposeMessage(emit_message);
-        }
-        if output != @ffi_null<LLVMOpaqueMemoryBuffer>() {
-            LLVMDisposeMemoryBuffer(output);
-        }
-        return Result<Vec<u8>, Vec<u8>>.Err(msg=error);
-    }
-    if emit_message != @ffi_null<c_char>() {
-        LLVMDisposeMessage(emit_message);
-    }
-    if output == @ffi_null<LLVMOpaqueMemoryBuffer>() {
-        return Result<Vec<u8>, Vec<u8>>.Err(msg=error_bytes("LLVM native emission returned no buffer"));
-    }
-    defer LLVMDisposeMemoryBuffer(output);
-    let bytes = copy_c_bytes(@ffi_ptr_cast<u8>(LLVMGetBufferStart(output)), u64(LLVMGetBufferSize(output)));
+    let buffer = native_buffer(session, false)?;
+    defer LLVMDisposeMemoryBuffer(buffer);
+    let bytes = copy_c_bytes(@ffi_ptr_cast<u8>(LLVMGetBufferStart(buffer)), u64(LLVMGetBufferSize(buffer)));
     success = true;
-    return Result<Vec<u8>, Vec<u8>>.Ok(val=bytes);
+    Result<Vec<u8>, LlvmError>.Ok(bytes)
+}
+
+pub(ffi) ffi fn module_assembly(session: IrSession&) -> Result<String, LlvmError> {
+    module_assembly_observed(session, Option<OperationObserver&>.None)
+}
+
+pub(ffi) ffi fn module_assembly_observed(session: IrSession&, observer: Option<OperationObserver&>) -> Result<String, LlvmError> {
+    optimize_session_observed(session, observer)?;
+    operation_begin(observer, OperationKind.EmitNative);
+    let success = false;
+    defer operation_end(observer, OperationKind.EmitNative, success);
+    let buffer = native_buffer(session, true)?;
+    defer LLVMDisposeMemoryBuffer(buffer);
+    let length = u64(LLVMGetBufferSize(buffer));
+    if length > LLVM_TEXT_LIMIT {
+        return Result<String, LlvmError>.Err(LlvmError.TextTooLong(LlvmTextKind.Assembly));
+    }
+    let bytes = copy_c_bytes(@ffi_ptr_cast<u8>(LLVMGetBufferStart(buffer)), length);
+    defer bytes.drop();
+    let text = decode_llvm_text(bytes.as_slice(), LlvmTextKind.Assembly)?;
+    success = true;
+    Result<String, LlvmError>.Ok(text)
+}
+
+ffi fn native_buffer(session: IrSession&, assembly: bool) -> Result<cptr<LLVMOpaqueMemoryBuffer>, LlvmError> {
+    let output = @ffi_null<LLVMOpaqueMemoryBuffer>();
+    let message = @ffi_null<c_char>();
+    let format = if assembly { LLVM_ASSEMBLY_FILE } else { LLVM_OBJECT_FILE };
+    let status = LLVMTargetMachineEmitToMemoryBuffer(session.target_machine, session.module,
+        format, @ffi_addr(&message), @ffi_addr(&output));
+    defer { if message != @ffi_null<c_char>() { LLVMDisposeMessage(message); } };
+    if status != c_int(0) || output == @ffi_null<LLVMOpaqueMemoryBuffer>() {
+        if output != @ffi_null<LLVMOpaqueMemoryBuffer>() { LLVMDisposeMemoryBuffer(output); }
+        let detail = copy_llvm_detail(message);
+        let error = if assembly { LlvmError.AssemblyEmissionFailed(detail) }
+            else { LlvmError.ObjectEmissionFailed(detail) };
+        return Result<cptr<LLVMOpaqueMemoryBuffer>, LlvmError>.Err(error);
+    }
+    Result<cptr<LLVMOpaqueMemoryBuffer>, LlvmError>.Ok(output)
 }

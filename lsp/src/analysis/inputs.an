@@ -1,4 +1,4 @@
-from lsp.analysis.fingerprint import sha256;
+from std.core.sha256 import sha256;
 
 // A canonical path and its captured disk text.
 pub struct SourceDocument {

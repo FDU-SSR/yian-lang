@@ -1,0 +1,263 @@
+from yianc.frontend.artifact.format import ByteReader, ByteWriter, invalid, ATTR_PUB, ATTR_PUB_FFI, ATTR_FFI, ATTR_STATIC, ORIGIN_USER, ORIGIN_CONDITION, ORIGIN_FOR_ITEM, ORIGIN_SYNTHETIC, BUILTIN_SIZE_OF, BUILTIN_UNDEF, BUILTIN_DANGLING, BUILTIN_BIT_CAST, BUILTIN_ALLOC, BUILTIN_REALLOC, BUILTIN_PANIC, BUILTIN_RUNTIME_FAIL, BUILTIN_ASSUME_INIT, BUILTIN_MEM_COPY, BUILTIN_SLICE_FROM_PARTS, BUILTIN_SLICE_RANGE, BUILTIN_SLICE_GET_PTR, BUILTIN_SLICE_GET_LEN, BUILTIN_STR_FROM_PARTS, BUILTIN_STR_GET_PTR, BUILTIN_STR_GET_LEN, BUILTIN_ARG_BYTES, BUILTIN_FFI_ADDR, BUILTIN_FFI_PARTS, BUILTIN_FFI_NULL, BUILTIN_FFI_PTR_CAST, BUILTIN_APPEND, BUILTIN_WRITE, BUILTIN_PRINT, BUILTIN_PRINTLN, BUILTIN_EPRINT, BUILTIN_EPRINTLN, BINARY_ADD, BINARY_SUB, BINARY_MUL, BINARY_DIV, BINARY_MOD, BINARY_BIT_AND, BINARY_BIT_OR, BINARY_BIT_XOR, BINARY_SHL, BINARY_SHR, BINARY_EQ, BINARY_NEQ, BINARY_LT, BINARY_GT, BINARY_LEQ, BINARY_GEQ, BINARY_LOGICAL_AND, BINARY_LOGICAL_OR, BINARY_ASSIGN, BINARY_ADD_ASSIGN, BINARY_SUB_ASSIGN, BINARY_MUL_ASSIGN, BINARY_DIV_ASSIGN, BINARY_MOD_ASSIGN, BINARY_BIT_AND_ASSIGN, BINARY_BIT_OR_ASSIGN, BINARY_BIT_XOR_ASSIGN, BINARY_SHL_ASSIGN, BINARY_SHR_ASSIGN, BINARY_INDEX, BINARY_IN, BINARY_RANGE, UNARY_NEG, UNARY_BIT_NOT, UNARY_LOGICAL_NOT, UNARY_DEREF, UNARY_ADDR_OF, INT_SUFFIX_UNSUFFIXED, INT_SUFFIX_I8, INT_SUFFIX_I16, INT_SUFFIX_I32, INT_SUFFIX_I64, INT_SUFFIX_U8, INT_SUFFIX_U16, INT_SUFFIX_U32, INT_SUFFIX_U64, INT_SUFFIX_INT, INT_SUFFIX_UINT, FLOAT_SUFFIX_UNSUFFIXED, FLOAT_SUFFIX_F16, FLOAT_SUFFIX_F32, FLOAT_SUFFIX_F64, FLOAT_SUFFIX_FLOAT, FORMAT_ALIGNMENT_DEFAULT, FORMAT_ALIGNMENT_LEFT, FORMAT_ALIGNMENT_RIGHT;
+from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.node import FormatAlignment;
+from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
+from yianc.frontend.lex.token import FloatSuffix, IntSuffix;
+from yianc.diagnostics.model import Diagnostic;
+
+pub fn write_attr_kind(kind: AttrKind, writer: ByteWriter&) {
+    match kind {
+        Pub => writer.byte(ATTR_PUB),
+        PubFfi => writer.byte(ATTR_PUB_FFI),
+        Ffi => writer.byte(ATTR_FFI),
+        Static => writer.byte(ATTR_STATIC),
+    }
+}
+
+pub fn write_match_origin(origin: MatchArmOrigin, writer: ByteWriter&) {
+    match origin {
+        User => writer.byte(ORIGIN_USER),
+        Condition => writer.byte(ORIGIN_CONDITION),
+        ForItem => writer.byte(ORIGIN_FOR_ITEM),
+        Synthetic => writer.byte(ORIGIN_SYNTHETIC),
+    }
+}
+
+pub fn write_builtin_kind(kind: BuiltinKind, writer: ByteWriter&) {
+    match kind {
+        SizeOf => writer.byte(BUILTIN_SIZE_OF),
+        Undef => writer.byte(BUILTIN_UNDEF),
+        Dangling => writer.byte(BUILTIN_DANGLING),
+        BitCast => writer.byte(BUILTIN_BIT_CAST),
+        Alloc => writer.byte(BUILTIN_ALLOC),
+        Realloc => writer.byte(BUILTIN_REALLOC),
+        Panic => writer.byte(BUILTIN_PANIC),
+        RuntimeFail => writer.byte(BUILTIN_RUNTIME_FAIL),
+        AssumeInit => writer.byte(BUILTIN_ASSUME_INIT),
+        MemCopy => writer.byte(BUILTIN_MEM_COPY),
+        SliceFromParts => writer.byte(BUILTIN_SLICE_FROM_PARTS),
+        SliceRange => writer.byte(BUILTIN_SLICE_RANGE),
+        SliceGetPtr => writer.byte(BUILTIN_SLICE_GET_PTR),
+        SliceGetLen => writer.byte(BUILTIN_SLICE_GET_LEN),
+        StrFromParts => writer.byte(BUILTIN_STR_FROM_PARTS),
+        StrGetPtr => writer.byte(BUILTIN_STR_GET_PTR),
+        StrGetLen => writer.byte(BUILTIN_STR_GET_LEN),
+        ArgBytes => writer.byte(BUILTIN_ARG_BYTES),
+        FfiAddr => writer.byte(BUILTIN_FFI_ADDR),
+        FfiParts => writer.byte(BUILTIN_FFI_PARTS),
+        FfiNull => writer.byte(BUILTIN_FFI_NULL),
+        FfiPtrCast => writer.byte(BUILTIN_FFI_PTR_CAST),
+        Append => writer.byte(BUILTIN_APPEND),
+        Write => writer.byte(BUILTIN_WRITE),
+        Print => writer.byte(BUILTIN_PRINT),
+        Println => writer.byte(BUILTIN_PRINTLN),
+        Eprint => writer.byte(BUILTIN_EPRINT),
+        Eprintln => writer.byte(BUILTIN_EPRINTLN),
+    }
+}
+
+pub fn write_binary_operator(op: BinaryOperator, writer: ByteWriter&) {
+    match op {
+        Add => writer.byte(BINARY_ADD),
+        Sub => writer.byte(BINARY_SUB),
+        Mul => writer.byte(BINARY_MUL),
+        Div => writer.byte(BINARY_DIV),
+        Mod => writer.byte(BINARY_MOD),
+        BitAnd => writer.byte(BINARY_BIT_AND),
+        BitOr => writer.byte(BINARY_BIT_OR),
+        BitXor => writer.byte(BINARY_BIT_XOR),
+        Shl => writer.byte(BINARY_SHL),
+        Shr => writer.byte(BINARY_SHR),
+        Eq => writer.byte(BINARY_EQ),
+        Neq => writer.byte(BINARY_NEQ),
+        Lt => writer.byte(BINARY_LT),
+        Gt => writer.byte(BINARY_GT),
+        Leq => writer.byte(BINARY_LEQ),
+        Geq => writer.byte(BINARY_GEQ),
+        LogicalAnd => writer.byte(BINARY_LOGICAL_AND),
+        LogicalOr => writer.byte(BINARY_LOGICAL_OR),
+        Assign => writer.byte(BINARY_ASSIGN),
+        AddAssign => writer.byte(BINARY_ADD_ASSIGN),
+        SubAssign => writer.byte(BINARY_SUB_ASSIGN),
+        MulAssign => writer.byte(BINARY_MUL_ASSIGN),
+        DivAssign => writer.byte(BINARY_DIV_ASSIGN),
+        ModAssign => writer.byte(BINARY_MOD_ASSIGN),
+        BitAndAssign => writer.byte(BINARY_BIT_AND_ASSIGN),
+        BitOrAssign => writer.byte(BINARY_BIT_OR_ASSIGN),
+        BitXorAssign => writer.byte(BINARY_BIT_XOR_ASSIGN),
+        ShlAssign => writer.byte(BINARY_SHL_ASSIGN),
+        ShrAssign => writer.byte(BINARY_SHR_ASSIGN),
+        Index => writer.byte(BINARY_INDEX),
+        In => writer.byte(BINARY_IN),
+        Range => writer.byte(BINARY_RANGE),
+    }
+}
+
+pub fn write_unary_operator(op: UnaryOperator, writer: ByteWriter&) {
+    match op {
+        Neg => writer.byte(UNARY_NEG),
+        BitNot => writer.byte(UNARY_BIT_NOT),
+        LogicalNot => writer.byte(UNARY_LOGICAL_NOT),
+        Deref => writer.byte(UNARY_DEREF),
+        AddrOf => writer.byte(UNARY_ADDR_OF),
+    }
+}
+
+pub fn write_int_suffix(suffix: IntSuffix, writer: ByteWriter&) {
+    match suffix {
+        Unsuffixed => writer.byte(INT_SUFFIX_UNSUFFIXED),
+        I8 => writer.byte(INT_SUFFIX_I8),
+        I16 => writer.byte(INT_SUFFIX_I16),
+        I32 => writer.byte(INT_SUFFIX_I32),
+        I64 => writer.byte(INT_SUFFIX_I64),
+        U8 => writer.byte(INT_SUFFIX_U8),
+        U16 => writer.byte(INT_SUFFIX_U16),
+        U32 => writer.byte(INT_SUFFIX_U32),
+        U64 => writer.byte(INT_SUFFIX_U64),
+        Int => writer.byte(INT_SUFFIX_INT),
+        Uint => writer.byte(INT_SUFFIX_UINT),
+    }
+}
+
+pub fn write_float_suffix(suffix: FloatSuffix, writer: ByteWriter&) {
+    match suffix {
+        Unsuffixed => writer.byte(FLOAT_SUFFIX_UNSUFFIXED),
+        F16 => writer.byte(FLOAT_SUFFIX_F16),
+        F32 => writer.byte(FLOAT_SUFFIX_F32),
+        F64 => writer.byte(FLOAT_SUFFIX_F64),
+        Float => writer.byte(FLOAT_SUFFIX_FLOAT),
+    }
+}
+
+pub fn write_format_alignment(alignment: FormatAlignment, writer: ByteWriter&) {
+    match alignment {
+        Default => writer.byte(FORMAT_ALIGNMENT_DEFAULT),
+        Left => writer.byte(FORMAT_ALIGNMENT_LEFT),
+        Right => writer.byte(FORMAT_ALIGNMENT_RIGHT),
+    }
+}
+
+pub fn decode_attr_kind(reader: ByteReader&) -> Result<AttrKind, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == ATTR_PUB { return Result<AttrKind, Diagnostic>.Ok(AttrKind.Pub); }
+    if tag == ATTR_PUB_FFI { return Result<AttrKind, Diagnostic>.Ok(AttrKind.PubFfi); }
+    if tag == ATTR_FFI { return Result<AttrKind, Diagnostic>.Ok(AttrKind.Ffi); }
+    if tag == ATTR_STATIC { return Result<AttrKind, Diagnostic>.Ok(AttrKind.Static); }
+    return Result<AttrKind, Diagnostic>.Err(invalid("unknown attribute kind tag"));
+}
+pub fn decode_match_origin(reader: ByteReader&) -> Result<MatchArmOrigin, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == ORIGIN_USER { return Result<MatchArmOrigin, Diagnostic>.Ok(MatchArmOrigin.User); }
+    if tag == ORIGIN_CONDITION { return Result<MatchArmOrigin, Diagnostic>.Ok(MatchArmOrigin.Condition); }
+    if tag == ORIGIN_FOR_ITEM { return Result<MatchArmOrigin, Diagnostic>.Ok(MatchArmOrigin.ForItem); }
+    if tag == ORIGIN_SYNTHETIC { return Result<MatchArmOrigin, Diagnostic>.Ok(MatchArmOrigin.Synthetic); }
+    return Result<MatchArmOrigin, Diagnostic>.Err(invalid("unknown match arm origin tag"));
+}
+pub fn decode_builtin_kind(reader: ByteReader&) -> Result<BuiltinKind, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == BUILTIN_SIZE_OF { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.SizeOf); }
+    if tag == BUILTIN_UNDEF { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Undef); }
+    if tag == BUILTIN_DANGLING { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Dangling); }
+    if tag == BUILTIN_BIT_CAST { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.BitCast); }
+    if tag == BUILTIN_ALLOC { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Alloc); }
+    if tag == BUILTIN_REALLOC { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Realloc); }
+    if tag == BUILTIN_PANIC { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Panic); }
+    if tag == BUILTIN_RUNTIME_FAIL { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.RuntimeFail); }
+    if tag == BUILTIN_ASSUME_INIT { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.AssumeInit); }
+    if tag == BUILTIN_MEM_COPY { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.MemCopy); }
+    if tag == BUILTIN_SLICE_FROM_PARTS { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.SliceFromParts); }
+    if tag == BUILTIN_SLICE_RANGE { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.SliceRange); }
+    if tag == BUILTIN_SLICE_GET_PTR { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.SliceGetPtr); }
+    if tag == BUILTIN_SLICE_GET_LEN { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.SliceGetLen); }
+    if tag == BUILTIN_STR_FROM_PARTS { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.StrFromParts); }
+    if tag == BUILTIN_STR_GET_PTR { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.StrGetPtr); }
+    if tag == BUILTIN_STR_GET_LEN { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.StrGetLen); }
+    if tag == BUILTIN_ARG_BYTES { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.ArgBytes); }
+    if tag == BUILTIN_FFI_ADDR { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.FfiAddr); }
+    if tag == BUILTIN_FFI_PARTS { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.FfiParts); }
+    if tag == BUILTIN_FFI_NULL { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.FfiNull); }
+    if tag == BUILTIN_FFI_PTR_CAST { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.FfiPtrCast); }
+    if tag == BUILTIN_APPEND { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Append); }
+    if tag == BUILTIN_WRITE { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Write); }
+    if tag == BUILTIN_PRINT { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Print); }
+    if tag == BUILTIN_PRINTLN { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Println); }
+    if tag == BUILTIN_EPRINT { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Eprint); }
+    if tag == BUILTIN_EPRINTLN { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Eprintln); }
+    return Result<BuiltinKind, Diagnostic>.Err(invalid("unknown builtin kind tag"));
+}
+pub fn decode_binary_operator(reader: ByteReader&) -> Result<BinaryOperator, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == BINARY_ADD { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Add); }
+    if tag == BINARY_SUB { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Sub); }
+    if tag == BINARY_MUL { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Mul); }
+    if tag == BINARY_DIV { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Div); }
+    if tag == BINARY_MOD { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Mod); }
+    if tag == BINARY_BIT_AND { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitAnd); }
+    if tag == BINARY_BIT_OR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitOr); }
+    if tag == BINARY_BIT_XOR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitXor); }
+    if tag == BINARY_SHL { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Shl); }
+    if tag == BINARY_SHR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Shr); }
+    if tag == BINARY_EQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Eq); }
+    if tag == BINARY_NEQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Neq); }
+    if tag == BINARY_LT { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Lt); }
+    if tag == BINARY_GT { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Gt); }
+    if tag == BINARY_LEQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Leq); }
+    if tag == BINARY_GEQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Geq); }
+    if tag == BINARY_LOGICAL_AND { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.LogicalAnd); }
+    if tag == BINARY_LOGICAL_OR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.LogicalOr); }
+    if tag == BINARY_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Assign); }
+    if tag == BINARY_ADD_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.AddAssign); }
+    if tag == BINARY_SUB_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.SubAssign); }
+    if tag == BINARY_MUL_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.MulAssign); }
+    if tag == BINARY_DIV_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.DivAssign); }
+    if tag == BINARY_MOD_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.ModAssign); }
+    if tag == BINARY_BIT_AND_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitAndAssign); }
+    if tag == BINARY_BIT_OR_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitOrAssign); }
+    if tag == BINARY_BIT_XOR_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitXorAssign); }
+    if tag == BINARY_SHL_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.ShlAssign); }
+    if tag == BINARY_SHR_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.ShrAssign); }
+    if tag == BINARY_INDEX { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Index); }
+    if tag == BINARY_IN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.In); }
+    if tag == BINARY_RANGE { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Range); }
+    return Result<BinaryOperator, Diagnostic>.Err(invalid("unknown binary operator tag"));
+}
+pub fn decode_unary_operator(reader: ByteReader&) -> Result<UnaryOperator, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == UNARY_NEG { return Result<UnaryOperator, Diagnostic>.Ok(UnaryOperator.Neg); }
+    if tag == UNARY_BIT_NOT { return Result<UnaryOperator, Diagnostic>.Ok(UnaryOperator.BitNot); }
+    if tag == UNARY_LOGICAL_NOT { return Result<UnaryOperator, Diagnostic>.Ok(UnaryOperator.LogicalNot); }
+    if tag == UNARY_DEREF { return Result<UnaryOperator, Diagnostic>.Ok(UnaryOperator.Deref); }
+    if tag == UNARY_ADDR_OF { return Result<UnaryOperator, Diagnostic>.Ok(UnaryOperator.AddrOf); }
+    return Result<UnaryOperator, Diagnostic>.Err(invalid("unknown unary operator tag"));
+}
+pub fn decode_int_suffix(reader: ByteReader&) -> Result<IntSuffix, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == INT_SUFFIX_UNSUFFIXED { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.Unsuffixed); }
+    if tag == INT_SUFFIX_I8 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.I8); }
+    if tag == INT_SUFFIX_I16 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.I16); }
+    if tag == INT_SUFFIX_I32 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.I32); }
+    if tag == INT_SUFFIX_I64 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.I64); }
+    if tag == INT_SUFFIX_U8 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.U8); }
+    if tag == INT_SUFFIX_U16 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.U16); }
+    if tag == INT_SUFFIX_U32 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.U32); }
+    if tag == INT_SUFFIX_U64 { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.U64); }
+    if tag == INT_SUFFIX_INT { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.Int); }
+    if tag == INT_SUFFIX_UINT { return Result<IntSuffix, Diagnostic>.Ok(IntSuffix.Uint); }
+    return Result<IntSuffix, Diagnostic>.Err(invalid("unknown integer suffix tag"));
+}
+pub fn decode_float_suffix(reader: ByteReader&) -> Result<FloatSuffix, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == FLOAT_SUFFIX_UNSUFFIXED { return Result<FloatSuffix, Diagnostic>.Ok(FloatSuffix.Unsuffixed); }
+    if tag == FLOAT_SUFFIX_F16 { return Result<FloatSuffix, Diagnostic>.Ok(FloatSuffix.F16); }
+    if tag == FLOAT_SUFFIX_F32 { return Result<FloatSuffix, Diagnostic>.Ok(FloatSuffix.F32); }
+    if tag == FLOAT_SUFFIX_F64 { return Result<FloatSuffix, Diagnostic>.Ok(FloatSuffix.F64); }
+    if tag == FLOAT_SUFFIX_FLOAT { return Result<FloatSuffix, Diagnostic>.Ok(FloatSuffix.Float); }
+    return Result<FloatSuffix, Diagnostic>.Err(invalid("unknown float suffix tag"));
+}
+pub fn decode_format_alignment(reader: ByteReader&) -> Result<FormatAlignment, Diagnostic> {
+    let tag = reader.byte()?;
+    if tag == FORMAT_ALIGNMENT_DEFAULT { return Result<FormatAlignment, Diagnostic>.Ok(FormatAlignment.Default); }
+    if tag == FORMAT_ALIGNMENT_LEFT { return Result<FormatAlignment, Diagnostic>.Ok(FormatAlignment.Left); }
+    if tag == FORMAT_ALIGNMENT_RIGHT { return Result<FormatAlignment, Diagnostic>.Ok(FormatAlignment.Right); }
+    return Result<FormatAlignment, Diagnostic>.Err(invalid("unknown format alignment tag"));
+}

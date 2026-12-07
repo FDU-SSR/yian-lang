@@ -312,10 +312,10 @@ pub fn cfg_dump(module: CfgModule&, directory: Path) -> Result<(), Diagnostic> {
     Result<(), Diagnostic>.Ok(())
 }
 
-pub fn ir_dump(bytes: Vec<u8>&, directory: Path) -> Result<(), Diagnostic> {
+pub fn ir_dump(text: str, directory: Path) -> Result<(), Diagnostic> {
     let path = directory.join("ir.ll");
     defer path.drop();
-    match path.write(bytes.as_slice()) {
+    match path.write_string(text) {
         Ok(_) => Result<(), Diagnostic>.Ok(()),
         Err(problem) => {
             defer problem.drop();

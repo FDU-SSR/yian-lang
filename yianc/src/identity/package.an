@@ -1,0 +1,237 @@
+from yianc.common.ids import UnitId;
+from yianc.common.canonical import append_tagged, append_u64, digest;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.frontend.artifact import encode_module;
+from yianc.frontend.unit import UnitTable;
+from yianc.package.source_info import SourceInfo;
+from yianc.package.compat import Compatibility;
+from json.write import stringify;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.fs import Directory, DirectoryWalk, read;
+from std.core.path import Path;
+
+from yianc.common.ids import DefId, TypeId, UnitId;
+from std.core.sha256 import sha256;
+from yianc.common.canonical import append_tagged, append_u64, digest;
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.artifact import encode_module;
+from yianc.frontend.unit import UnitTable;
+from yianc.package.source_info import SourceInfo;
+from yianc.package.compat import Compatibility;
+from yianc.types.model import TypeData, DefinitionBody, NominalKind, Parameter;
+from yianc.types.space import TypeSpace;
+from json.write import stringify;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.fs import Directory, DirectoryWalk, read;
+from std.core.path import Path;
+
+struct ModuleBytes {
+    path: String,
+    bytes: Vec<u8>,
+}
+
+impl Drop for ModuleBytes {
+    fn drop() {
+        self.path.drop();
+        self.bytes.drop();
+    }
+}
+
+fn relative(root: str, path: str) -> Option<str> {
+    match Path.new(path).strip_prefix(Path.new(root)) {
+        Some(value) => Option<str>.Some(value.as_str()),
+        None => Option<str>.None,
+    }
+}
+
+fn file_stem(path: str) -> str {
+    let name = match Path.new(path).file_name() {
+        Some(value) => value,
+        None => path,
+    };
+    match name.strip_suffix(".an") {
+        Some(value) => value,
+        None => name,
+    }
+}
+
+// The module path is the source path below its package root without the .an suffix.
+pub fn module_path(info: SourceInfo&, path: str) -> String {
+    match info.owner(path) {
+        Some(package) => match relative(package.source_root.as_str(), path) {
+            Some(value) => String.from(value.strip_suffix(".an").unwrap_or(&value)),
+            None => String.from(file_stem(path)),
+        },
+        None => String.from(file_stem(path)),
+    }
+}
+
+pub fn package_identity(info: SourceInfo&, path: str) -> String {
+    let package = match info.owner(path) {
+        Some(value) => value,
+        None => @panic("identity source has no owning package"),
+    };
+    let name = package.name.as_str();
+    if name == info.root_name() {
+        return String.from(info.root_package_key());
+    }
+    match info.library_package_key(name) {
+        Some(key) => String.from(key),
+        None => String.from(name),
+    }
+}
+
+// The root package key covers its module trees, independent of this process's IDs.
+pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatibility&) -> String {
+    let root = info.root_name();
+    let modules = Vec<ModuleBytes>.new();
+    defer {
+        for module in modules { module.drop(); }
+        modules.drop();
+    };
+    let index: u64 = 0;
+    while index < units.len() {
+        let unit = UnitId(index);
+        let path = units.file(unit).path().as_str();
+        match info.owner(path) {
+            Some(package) => if package.name.as_str() == root {
+                modules.push(ModuleBytes(module_path(info, path), encode_module(&units[unit].tree)));
+            },
+            None => {},
+        }
+        index += 1;
+    }
+    modules.sort_unstable_by(|| (left: ModuleBytes&, right: ModuleBytes&) -> bool {
+        left.path.as_str() < right.path.as_str()
+    });
+    let output = Vec<u8>.new();
+    defer output.drop();
+    append_tagged(&output, "package", root);
+    for module in modules {
+        append_tagged(&output, "module", module.path.as_str());
+        append_u64(&output, u64(module.bytes.len()));
+        output.extend_from_slice(module.bytes.as_slice());
+    }
+    let identity = compatibility.to_value();
+    match stringify(&identity) {
+        Ok(text) => {
+            append_tagged(&output, "compat", text.as_str());
+            text.drop();
+        },
+        Err(_) => @panic("package compatibility is not serializable"),
+    }
+    identity.drop();
+    append_native_identity(&output, info);
+    append_dependency_identity(&output, info);
+    digest(&output)
+}
+
+fn append_file(output: Vec<u8>&, path: str) {
+    append_tagged(&output, "file", path);
+    match read(Path.new(path)) {
+        Ok(bytes) => {
+            append_u64(&output, u64(bytes.len()));
+            output.extend_from_slice(bytes.as_slice());
+            bytes.drop();
+        },
+        Err(problem) => {
+            let message = String.from(f"cannot read package identity input '{path}'");
+            problem.drop();
+            @panic(message.as_str());
+        },
+    }
+}
+
+fn append_native_tree(output: Vec<u8>&, root: Path, relative_dir: str) {
+    let path = root.join(relative_dir);
+    defer path.drop();
+    let directory = match Directory.open(path.as_path()) {
+        Ok(value) => value,
+        Err(problem) => {
+            let message = String.from(f"cannot read native identity directory '{path.as_str()}'");
+            problem.drop();
+            @panic(message.as_str());
+        },
+    };
+    let walk = DirectoryWalk.new(directory);
+    defer walk.drop();
+    let names = Vec<String>.new();
+    defer {
+        for name in names { name.drop(); }
+        names.drop();
+    };
+    for item in walk {
+        match item {
+            Ok(file) => {
+                defer file.drop();
+                let full = file.as_str();
+                let relative_file = match relative(full, root.as_str()) {
+                    Some(value) => value,
+                    None => full,
+                };
+                let name = String.from(relative_file);
+                names.push(name);
+            },
+            Err(problem) => { problem.drop(); },
+        }
+    }
+    names.sort_unstable_by(|| (left: String&, right: String&) -> bool {
+        left.as_str() < right.as_str()
+    });
+    for name in names {
+        let full = root.join(name.as_str());
+        defer full.drop();
+        append_file(output, full.as_str());
+    }
+}
+
+fn append_native_identity(output: Vec<u8>&, info: SourceInfo&) {
+    let package = info.root_package();
+    let source_root = Path.new(package.source_root.as_str());
+    let parent = source_root.parent();
+    if parent.is_none() { return; }
+    let root = parent.unwrap();
+    match &package.native_c {
+        Some(native) => {
+            for source in native.sources {
+                let path = root.join(source.as_str());
+                defer path.drop();
+                append_file(output, path.as_str());
+            }
+            for archive in native.archives {
+                let path = root.join(archive.as_str());
+                defer path.drop();
+                append_file(output, path.as_str());
+            }
+            for include in native.include_dirs {
+                append_native_tree(output, root, include.as_str());
+            }
+        },
+        None => {},
+    }
+    match &package.native_llvm {
+        Some(native) => {
+            for source in native.sources {
+                let path = root.join(source.as_str());
+                defer path.drop();
+                append_file(output, path.as_str());
+            }
+        },
+        None => {},
+    }
+}
+
+fn append_dependency_identity(output: Vec<u8>&, info: SourceInfo&) {
+    let package = info.root_package();
+    for dependency in package.dependencies {
+        append_tagged(output, "dependency", dependency.as_str());
+        match info.library_package_key(dependency.as_str()) {
+            Some(key) => append_tagged(output, "key", key),
+            None => append_tagged(output, "key", ""),
+        }
+        match info.library_content(dependency.as_str()) {
+            Some(content) => append_tagged(output, "content", content),
+            None => append_tagged(output, "content", ""),
+        }
+    }
+}

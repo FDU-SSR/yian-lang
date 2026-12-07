@@ -1,14 +1,24 @@
+from yianc.host import NativeTarget;
+from std.core.sha256 import sha256;
 from yianc.common.text_pool import TextPool;
-from yianc.config import Config;
-from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.config import Config, OutputKind;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable, SourceCollectionError, collect_sources as collect_source_paths;
-from yianc.package.model import PackageMap;
-from yianc.package.provenance import SourceTrust, normalize_path;
+from yianc.package.compat import Compatibility;
+from yianc.package.library import LibraryImage;
+from yianc.package.metadata import LibraryDependency, allows_ffi, allows_restricted, compatibility,
+definitions, dependencies, drop_dependencies, drop_definitions, package_key, package_name;
+from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.provenance import SourceTrust, normalize_path, within;
 from yianc.package.source_info import SourceInfo;
+from yianc.package.unit import UnitInput;
+from yianc.preprocess.common import release_paths;
+from yianc.preprocess.unit import LoadedLibrary, load_libraries as load_unit_libraries, collect_unit_sources, validate_closure, build_unit_packages, release_library;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
+from std.core.fs import read;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -30,24 +40,30 @@ fn exit_with_error(trace: CompilerTrace&, error: Diagnostic) -> ! {
     exit(EXIT_FAILURE);
 }
 
-fn release_paths(paths: Vec<PathBuf>&) {
-    for path in *paths { path.drop(); }
-    paths.drop();
-}
-
 pub struct Preprocessor {
     config: Config&,
     trace: CompilerTrace&,
     names: TextPool&,
+    target: NativeTarget&,
 }
 
 impl Preprocessor {
-    static pub fn new(config: Config&, trace: CompilerTrace&, names: TextPool&) -> Self {
-        Self(config, trace, names)
+    static pub fn new(config: Config&, trace: CompilerTrace&, names: TextPool&, target: NativeTarget&) -> Self {
+        Self(config, trace, names, target)
     }
 
     // Input preparation is one ordered pass; errors terminate the process inside this driver.
     pub fn run() -> (SourceInfo, SourceTable) {
+        match &self.config.input.unit {
+            Some(path) => match self.run_unit(path.as_str()) {
+                Ok(value) => value,
+                Err(problem) => exit_with_error(self.trace, problem),
+            },
+            None => self.run_packages(),
+        }
+    }
+
+    fn run_packages() -> (SourceInfo, SourceTable) {
         let packages = self.load_packages();
         let trust = self.build_trust(&packages);
         let sources = self.collect_sources(&packages);
@@ -154,7 +170,7 @@ impl Preprocessor {
                 let std_roots = [packages.find("std").unwrap().source_root];
                 match collect_source_paths(std_roots.as_slice()) {
                     Ok(paths) => {
-                        paths.insert(0u64, PathBuf.from(entry));
+                        paths.insert(0, PathBuf.from(entry));
                         Result<Vec<PathBuf>, SourceCollectionError>.Ok(paths)
                     },
                     Err(error) => Result<Vec<PathBuf>, SourceCollectionError>.Err(error),
@@ -177,5 +193,57 @@ impl Preprocessor {
             Err(error) => exit_with_error(trace, Diagnostic.input(
                 DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg())),
         }
+    }
+}
+
+fn command_line(message: str) -> Diagnostic {
+    Diagnostic(DiagnosticCode.CommandLine, DiagnosticLocation.Global, String.from(message))
+}
+
+impl Preprocessor {
+    fn run_unit(descriptor: str) -> Result<(SourceInfo, SourceTable), Diagnostic> {
+        let unit = UnitInput.load(descriptor)?;
+        let target = self.config.output.kind;
+        if !self.config.check && target == OutputKind.Lib && unit.kind.as_str() != "lib" {
+            return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
+                "-t lib requires a library unit"));
+        }
+        if !self.config.check && target == OutputKind.Exe && unit.kind.as_str() == "lib" {
+            return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
+                "-t exe requires a bin or hybrid unit"));
+        }
+        let std_root = self.standard_library_root()?;
+        let entries = load_unit_libraries(self.target, self.config, &unit)?;
+        rollback {
+            for entry in entries { release_library(entry); }
+            entries.drop();
+        };
+        validate_closure(&unit, &entries, descriptor)?;
+        let packages = build_unit_packages(&unit, &entries, std_root);
+        let trust = self.build_trust(&packages);
+        let sources = collect_unit_sources(self.config, self.names, &unit, &packages)?;
+        rollback sources.drop();
+        let info = SourceInfo.new(packages, trust);
+        rollback info.drop();
+        let index: u64 = 0;
+        while index < entries.len() {
+            let image = entries[index].image;
+            match info.add_library(image) {
+                Ok(_) => {
+                    entries[index].owned = false;
+                    info.set_library_content(entries[index].name.as_str(),
+                        String.from(entries[index].content.as_str()));
+                },
+                Err(problem) => {
+                    entries[index].owned = false;
+                    return Result<(SourceInfo, SourceTable), Diagnostic>.Err(problem);
+                },
+            }
+            index += 1;
+        }
+        for entry in entries { release_library(entry); }
+        entries.drop();
+        commit;
+        Result<(SourceInfo, SourceTable), Diagnostic>.Ok((info, sources))
     }
 }

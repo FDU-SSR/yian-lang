@@ -1,0 +1,124 @@
+from yianc.common.canonical import append_tagged, append_u64, digest;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.ast.atoms import AttrKind;
+from yianc.frontend.ast.node import Attr, ItemData, TraitMember;
+from yianc.frontend.source import Span;
+from std.core.iter import Iterator, IntoIterator;
+
+// A structural declaration key is independent of this process's IDs and of unit order.
+pub struct DefinitionEntry {
+    pub key: String,
+    pub kind: String,
+    pub visibility: bool,
+    pub module: String,
+    pub node: u64,
+    pub member: u64,
+    pub span: Span,
+}
+
+impl Drop for DefinitionEntry {
+    fn drop() {
+        self.key.drop();
+        self.kind.drop();
+        self.module.drop();
+    }
+}
+
+pub fn release_definitions(values: Vec<DefinitionEntry>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+fn definition_key(package_key: str, module: str, kind: str, node: u64, member: u64) -> String {
+    let output = Vec<u8>.new();
+    defer output.drop();
+    append_tagged(&output, "package", package_key);
+    append_tagged(&output, "module", module);
+    append_tagged(&output, "kind", kind);
+    append_u64(&output, node);
+    append_u64(&output, member);
+    digest(&output)
+}
+
+fn is_public(attrs: Vec<Attr&>&) -> bool {
+    for attr in *attrs {
+        if attr.data.kind == AttrKind.Pub || attr.data.kind == AttrKind.PubFfi {
+            return true;
+        }
+    }
+    false
+}
+
+fn add_entry(output: Vec<DefinitionEntry>&, package_key: str, module: str, kind: str, visibility: bool, node: u64, member: u64, span: Span) {
+    output.push(DefinitionEntry(definition_key(package_key, module, kind, node, member),
+        String.from(kind), visibility, String.from(module), node, member, span));
+}
+
+fn add_method(output: Vec<DefinitionEntry>&, package_key: str, module: str, visibility: bool, node: u64, member: u64, span: Span) {
+    add_entry(output, package_key, module, "method", visibility, node, member, span);
+}
+
+// Top-level declarations and their methods form the module's stable definition index.
+pub fn describe(package_key: str, module: str, tree: AstTree&) -> Vec<DefinitionEntry> {
+    let output = Vec<DefinitionEntry>.new();
+    describe_into(&output, package_key, module, tree);
+    output.sort_unstable_by(|| (left: DefinitionEntry&, right: DefinitionEntry&) -> bool {
+        left.key.as_str() < right.key.as_str()
+    });
+    output
+}
+
+pub fn describe_into(output: Vec<DefinitionEntry>&, package_key: str, module: str, tree: AstTree&) {
+    let node = 0u64;
+    for item in tree.root.data.items {
+        match &item.data {
+            Import(_, _, _, _) => {},
+            Alias(attrs, name, _, _) => {
+                add_entry(&output, package_key, module, "alias", is_public(attrs), node, u64.max(), item.span);
+            },
+            FuncDef(attrs, name, _, _, _, _) => {
+                add_entry(&output, package_key, module, "function", is_public(attrs), node, u64.max(), item.span);
+            },
+            ConstDef(attrs, name, _, _) => {
+                add_entry(&output, package_key, module, "constant", is_public(attrs), node, u64.max(), item.span);
+            },
+            OpaqueTypeDef(attrs, name) => {
+                add_entry(&output, package_key, module, "opaque", is_public(attrs), node, u64.max(), item.span);
+            },
+            ExternBlock(attrs, _, functions) => {
+                let member = 0u64;
+                for function in *functions {
+                    add_entry(&output, package_key, module, "extern", is_public(attrs), node, member, function.span);
+                    member += 1u64;
+                }
+            },
+            StructDef(attrs, name, _, _) => {
+                add_entry(&output, package_key, module, "struct", is_public(attrs), node, u64.max(), item.span);
+            },
+            EnumDef(attrs, name, _, _) => {
+                add_entry(&output, package_key, module, "enum", is_public(attrs), node, u64.max(), item.span);
+            },
+            TraitDef(attrs, name, _, members) => {
+                let public = is_public(attrs);
+                add_entry(&output, package_key, module, "trait", public, node, u64.max(), item.span);
+                let member = 0u64;
+                for member_item in *members {
+                    match member_item {
+                        Declaration(value) => add_method(&output, package_key, module, public, node, member, value.span),
+                        Definition(value) => add_method(&output, package_key, module, public, node, member, value.span),
+                    }
+                    member += 1u64;
+                }
+            },
+            Impl(_, _, _, methods, _) => {
+                add_entry(&output, package_key, module, "impl", false, node, u64.max(), item.span);
+                let member = 0u64;
+                for method in *methods {
+                    add_method(&output, package_key, module, is_public(&method.data.decl.data.attrs), node, member, method.span);
+                    member += 1u64;
+                }
+            },
+        }
+        node += 1u64;
+    }
+}

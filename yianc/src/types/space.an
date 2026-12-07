@@ -1,7 +1,7 @@
 from yianc.common.ids import TypeId, DefId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.types.key import TypeKey;
-from yianc.types.model import TypeData, TypeDefinition, DefinitionHeader, DefinitionBody, CapturedVar, Parameter;
+from yianc.types.model import TypeData, TypeDefinition, DefinitionHeader, DefinitionBody, CapturedVar, Parameter, ProcedureLinkage, ProcedureSymbol;
 from yianc.types.c_scalar import CScalarKind;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
@@ -40,12 +40,14 @@ pub const C_SIZE_TYPE_ID: u64 = 22;
 pub struct TypeSpace {
     values: Arena<TypeData>,
     definitions: Arena<TypeDefinition>,
-    index: HashMap<TypeKey, TypeId>
+    index: HashMap<TypeKey, TypeId>,
+    procedures: HashMap<TypeId, ProcedureSymbol>,
 }
 
 impl TypeSpace {
     static pub fn new() -> Self {
-        let types = Self(Arena<TypeData>.new(), Arena<TypeDefinition>.new(), HashMap<TypeKey, TypeId>.new());
+        let types = Self(Arena<TypeData>.new(), Arena<TypeDefinition>.new(),
+            HashMap<TypeKey, TypeId>.new(), HashMap<TypeId, ProcedureSymbol>.new());
         // Builtin records occupy the fixed 0..22 prefix; later types allocate from 23 onwards.
         types.register_builtin(TypeData.Void);
         types.register_builtin(TypeData.Never);
@@ -305,6 +307,30 @@ impl TypeSpace {
         let id = DefId(self.definitions.len());
         self.definitions.alloc(TypeDefinition.new(header, generics));
         id
+    }
+
+    pub fn bind_procedure_symbol(id: TypeId, symbol: ProcedureSymbol) -> Result<(), AnalysisError> {
+        match self.procedures.get(&id) {
+            Some(existing) => {
+                let same = existing.name.as_str() == symbol.name.as_str() &&
+                existing.signature_key.as_str() == symbol.signature_key.as_str() &&
+                existing.linkage == symbol.linkage;
+                symbol.drop();
+                if !same {
+                    return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Internal,
+                        Option<SourceSpan>.None, "conflicting procedure symbol"));
+                }
+                Result<(), AnalysisError>.Ok(())
+            },
+            None => {
+                self.procedures.insert(id, symbol);
+                Result<(), AnalysisError>.Ok(())
+            },
+        }
+    }
+
+    pub fn procedure_symbol(id: TypeId) -> Option<ProcedureSymbol&> {
+        self.procedures.get(&id)
     }
 
     pub fn definition(id: DefId) -> Option<TypeDefinition&> {

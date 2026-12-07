@@ -1,16 +1,20 @@
+from yianc.host import NativeTarget;
 from yianc.analysis.dump import hir_dump;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
 from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.session import Session;
-from yianc.config import parse_args;
-from yianc.diagnostics.model import Diagnostic, DiagnosticReporter, UserDiagnostic;
+from yianc.config import parse_args, OutputKind;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.dump import dump_ast, dump_tokens;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.preprocess.driver import Preprocessor;
+from yianc.publish import publish;
+from yianc.identity import package_key;
+from yianc.package.compat import Compatibility;
 from yianc.telemetry.log import LogLevel;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
@@ -33,13 +37,15 @@ impl DiagnosticReporter for CliReporter {
 }
 
 fn main() {
+    // Empty source table
+    let _sources = SourceTable.new();
+
     // Parse command line arguments
     let config = match parse_args() {
         Ok(config) => config,
         Err(error) => {
             if let Some(usage) = &error.usage { @eprint(*usage); }
-            let sources = SourceTable.new();
-            report(&error, &sources);
+            report(&error, &_sources);
             exit(EXIT_FAILURE);
         },
     };
@@ -52,9 +58,20 @@ fn main() {
     // Name interner is used to manage all immutable strings in the compiler
     let names = TextPool.new();
 
+    let target = match NativeTarget.new(config.opt.level.number()) {
+        Ok(value) => value,
+        Err(error) => {
+            report(&error, &_sources);
+            exit(EXIT_FAILURE);
+        },
+    };
+
+    // The empty source table no longer needs to be kept
+    _sources.drop();
+
     // Run the preprocessor
     trace.start_pass("preprocessing", "main", "preprocessing", ProfileKind.Stage);
-    let preprocessor = Preprocessor.new(&config, &trace, &names);
+    let preprocessor = Preprocessor.new(&config, &trace, &names, &target);
     let (source_info, sources) = preprocessor.run();
     trace.finish("preprocessing");
 
@@ -84,12 +101,25 @@ fn main() {
     }
     session.trace.finish("frontend");
 
+    // A library's symbols use its published package identity from the first analysis step.
+    if !config.check && config.output.kind == OutputKind.Lib {
+        let compatibility = match Compatibility.compute(&target, &config) {
+            Ok(value) => value,
+            Err(problem) => {
+                session.report(&problem);
+                exit(EXIT_FAILURE);
+            },
+        };
+        session.source_info.set_root_key(package_key(&units, &session.source_info, &compatibility));
+        compatibility.drop();
+    }
+
     // Shared semantic tables remain owned by the compiler entry point.
     let types = TypeSpace.new();
     let symbols = SymbolSpace.new();
 
-    // Own the LLVM state used for type size queries and code generation.
-    let codegen = CodegenSession.new(&types, &session);
+    // Use the same target for type size queries and code generation.
+    let codegen = CodegenSession.new(&types, &session, &target);
 
     // Run the middle-end
     session.trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
@@ -116,13 +146,41 @@ fn main() {
 
     // Run the backend
     let backend = BackendDriver.new(&procedures, &symbols, &codegen, &session);
-    backend.run();
+    let artifact = match backend.run() {
+        Ok(value) => value,
+        Err(error) => {
+            session.trace.fail("compiler.total");
+            if let VerificationFailed(_) = &error {
+                @panic(&error.message());
+            }
+            let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
+            session.report(&diagnostic);
+            exit(EXIT_FAILURE);
+        },
+    };
+    defer artifact.drop();
     if let Some(directory) = &config.debug.dump {
         defer directory.drop();
         if let Err(problem) = cfg_dump(backend.cfg(), &directory) { session.report(&problem); exit(EXIT_FAILURE); }
-        let ir = backend.snapshot();
+        let ir = match backend.snapshot() {
+            Ok(value) => value,
+            Err(error) => {
+                session.trace.fail("compiler.total");
+                if let VerificationFailed(_) = &error {
+                    @panic(&error.message());
+                }
+                let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
+                session.report(&diagnostic);
+                exit(EXIT_FAILURE);
+            },
+        };
         defer ir.drop();
         if let Err(problem) = ir_dump(&ir, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
+    }
+    if let Err(problem) = publish(&target, &units, &artifact, &procedures, &types, &session) {
+        session.trace.fail("compiler.total");
+        session.report(&problem);
+        exit(EXIT_FAILURE);
     }
     session.trace.finish("compiler.total");
     session.publish_profile();

@@ -1,0 +1,15 @@
+from yianc.common.text_pool import TextPool;
+from yianc.diagnostics.model import Diagnostic;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.artifact.encoder import encode_module as encode_impl;
+from yianc.frontend.artifact.decoder import decode_module as decode_impl;
+
+// Serialize every node reachable from the tree root into a versioned section.
+pub fn encode_module(tree: AstTree&) -> Vec<u8> {
+    return encode_impl(tree);
+}
+
+// Rebuild an independent tree from section bytes, interning text into the supplied pool.
+pub fn decode_module(bytes: u8[], names: TextPool&) -> Result<AstTree, Diagnostic> {
+    return decode_impl(bytes, names);
+}

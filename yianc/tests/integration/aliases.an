@@ -1,3 +1,4 @@
+from yianc.host import NativeTarget;
 from std.core.fs import remove_dir, remove_file, write_string;
 from std.core.process import temporary_directory;
 from yianc.frontend.driver import FrontendDriver;
@@ -5,7 +6,7 @@ from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.common.text_pool import TextPool;
 from yianc.session import Session;
-from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
+from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig, OutputKind;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.definition.registry import DefinitionRegistry;
@@ -53,7 +54,7 @@ fn trust() -> SourceTrust {
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
     Config(check=true, raw_mode=raw, root=PathBuf.new(),
-        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
@@ -95,7 +96,9 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
-    let codegen = CodegenSession.new(types, &compilation);
+    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, types, &symbols, &codegen, &compilation);
     let output = match driver.run() {
@@ -125,7 +128,9 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
-    let codegen = CodegenSession.new(types, &compilation);
+    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, types, &symbols, &codegen, &compilation);
     match driver.run() {
@@ -209,7 +214,9 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer worklist.drop();
     let impls = ImplRegistry.new();
     defer impls.drop();
-    let codegen = CodegenSession.new(types, &compilation);
+    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();
     let context = match ResolutionContext.new(&units, &source_info, &names, types,
         &symbols, &hir, &permissions, &definitions, &worklist,
@@ -220,8 +227,11 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer context.drop();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();
-    match check_procedures(&context, &compilation.trace, compilation.config.check) {
-        Ok(output) => output.drop(),
+    match check_procedures(&context, &compilation.trace, compilation.config.check, OutputKind.Exe) {
+        Ok(output) => {
+            let (procedures, entry) = output;
+            procedures.drop();
+        },
         Err(error) => { error.drop(); @panic("could not check the alias calls"); },
     }
     definitions.len()

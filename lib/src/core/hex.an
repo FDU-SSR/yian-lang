@@ -1,0 +1,47 @@
+from std.core.option import Option;
+from std.core.string import String;
+from std.core.vec import Vec;
+// Lowercase hexadecimal encoding for byte sequences.
+pub fn encode(data: u8[]) -> String {
+    let digits = "0123456789abcdef";
+    let text = String.new();
+    for byte in data {
+        text.push(char(u32(digits.as_slice()[u64(*byte >> 4u8)])));
+        text.push(char(u32(digits.as_slice()[u64(*byte & 15u8)])));
+    }
+    text
+}
+
+fn nibble(value: u8) -> Option<u8> {
+    if value >= b'0' && value <= b'9' { return Option<u8>.Some(value - b'0'); }
+    if value >= b'a' && value <= b'f' { return Option<u8>.Some(value - b'a' + 10u8); }
+    if value >= b'A' && value <= b'F' { return Option<u8>.Some(value - b'A' + 10u8); }
+    Option<u8>.None
+}
+
+// Decodes an even-length hexadecimal string; invalid input returns None.
+pub fn decode(text: str) -> Option<Vec<u8>> {
+    let bytes = text.as_slice();
+    if bytes.len() % 2u64 != 0u64 { return Option<Vec<u8>>.None; }
+    let output = Vec<u8>.with_capacity(bytes.len() / 2u64);
+    let index = 0u64;
+    while index < bytes.len() {
+        let high = match nibble(bytes[index]) {
+            Some(value) => value,
+            None => {
+                output.drop();
+                return Option<Vec<u8>>.None;
+            },
+        };
+        let low = match nibble(bytes[index + 1u64]) {
+            Some(value) => value,
+            None => {
+                output.drop();
+                return Option<Vec<u8>>.None;
+            },
+        };
+        output.push((high << 4u8) | low);
+        index += 2u64;
+    }
+    Option<Vec<u8>>.Some(output)
+}

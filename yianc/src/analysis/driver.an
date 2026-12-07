@@ -125,12 +125,13 @@ impl MiddleEndDriver {
         start_stage(trace, "analysis.validate_declarations", AnalysisStage.Resolve);
         at_stage(validate_declarations(&context), "analysis.validate_declarations", AnalysisStage.Resolve, trace)?;
         start_stage(trace, "analysis.check_procedures", AnalysisStage.TypeCheck);
-        let checked = check_procedures(&context, trace, self.compilation.config.check);
+        let checked = check_procedures(&context, trace, self.compilation.config.check,
+            self.compilation.config.output.kind);
         match &checked {
             Ok(_) => finish_stage(trace, "analysis.check_procedures", true),
             Err(_) => finish_stage(trace, "analysis.check_procedures", false),
         }
-        let procedures = match checked {
+        let (procedures, entry) = match checked {
             Ok(value) => value,
             Err(problem) => return Result<ProcedureTable, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
         };
@@ -152,7 +153,7 @@ impl MiddleEndDriver {
         }
 
         transferred = true;
-        Result<ProcedureTable, AnalysisError>.Ok(ProcedureTable.new(procedures, hir))
+        Result<ProcedureTable, AnalysisError>.Ok(ProcedureTable.new(procedures, hir, entry))
     }
 }
 

@@ -1,0 +1,287 @@
+from std.core.sha256 import sha256;
+from yianc.common.canonical import append_u64;
+from yianc.config import Config;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.json_fields import string_global as json_string, boolean_global as json_boolean, unsigned_global as json_unsigned;
+from yianc.host import NativeTarget;
+from yianc.package.provenance import normalize_path;
+from std.core.fs import Directory, DirectoryWalk, read;
+from std.core.io import IoError;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.path import Path;
+from std.core.process import executable_path;
+from json.value import Number, Object, Value;
+from json.write import JsonWriter;
+
+// Compatibility records the build settings that must agree between a producer and the
+// compiler that reads its library. Digests cover the executed compiler and the resource
+// files that the native link consumes.
+pub struct Compatibility {
+    pub compiler: String,
+    pub std: String,
+    pub runtime: String,
+    pub target_triple: String,
+    pub data_layout: String,
+    pub llvm_version: String,
+    pub raw_pointers: bool,
+    pub optimization: u8,
+    pub cfg_inline: bool,
+    pub fat_check_elimination: bool,
+}
+
+impl Drop for Compatibility {
+    fn drop() {
+        self.compiler.drop();
+        self.std.drop();
+        self.runtime.drop();
+        self.target_triple.drop();
+        self.data_layout.drop();
+        self.llvm_version.drop();
+    }
+}
+
+fn failure(message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.Global, message)
+}
+
+fn at_file(path: str, message: String) -> Diagnostic {
+    let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
+    message.drop();
+    result
+}
+
+fn io_failure(operation: str, path: str, error: IoError) -> Diagnostic {
+    let message = String.from(operation);
+    message.push_str(" ");
+    message.push_str(path);
+    message.push_str(": ");
+    message.push_str(error.msg());
+    error.drop();
+    at_file(path, message)
+}
+
+fn relative_path(root: str, path: str) -> str {
+    match Path.new(path).strip_prefix(Path.new(root)) {
+        Some(value) => value.as_str(),
+        None => path,
+    }
+}
+
+fn collect_tree(root: Path, suffix: str, relative: Vec<String>&) -> Result<(), Diagnostic> {
+    let directory = match Directory.open(root) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(io_failure("read directory", root.as_str(), problem)),
+    };
+    let walk = DirectoryWalk.new(directory);
+    defer walk.drop();
+    for item in walk {
+        let file = match item {
+            Ok(value) => value,
+            Err(problem) => return Result<(), Diagnostic>.Err(io_failure("walk directory", root.as_str(), problem)),
+        };
+        defer file.drop();
+        let path = file.as_str();
+        if suffix.as_slice().len() != 0 && !path.ends_with(suffix) { continue; }
+        relative.push(String.from(relative_path(root.as_str(), path)));
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn append_tree(root: Path, suffix: str, output: Vec<u8>&) -> Result<(), Diagnostic> {
+    let relative = Vec<String>.new();
+    defer {
+        for name in relative { name.drop(); }
+        relative.drop();
+    };
+    collect_tree(root, suffix, &relative)?;
+    relative.sort_unstable_by(|| (left: String&, right: String&) -> bool {
+        left.as_str() < right.as_str()
+    });
+    for name in relative {
+        let path = root.join(name.as_str());
+        defer path.drop();
+        let data = match read(path.as_path()) {
+            Ok(value) => value,
+            Err(problem) => return Result<(), Diagnostic>.Err(io_failure("read resource", path.as_str(), problem)),
+        };
+        defer data.drop();
+        append_u64(&output, u64(name.as_slice().len()));
+        output.extend_from_slice(name.as_slice());
+        append_u64(&output, u64(data.len()));
+        output.extend_from_slice(data.as_slice());
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
+fn append_domain(output: Vec<u8>&, name: str) {
+    append_u64(&output, u64(name.as_slice().len()));
+    output.extend_from_slice(name.as_slice());
+}
+
+// The standard-library digest covers every module path and its exact contents.
+fn std_digest(root: Path) -> Result<String, Diagnostic> {
+    let std_root = root.join("lib/src");
+    defer std_root.drop();
+    let encoded = Vec<u8>.new();
+    defer encoded.drop();
+    append_domain(&encoded, "std");
+    append_tree(std_root.as_path(), ".an", &encoded)?;
+    Result<String, Diagnostic>.Ok(sha256(encoded.as_slice()))
+}
+
+// The runtime digest covers the C sources and headers that the native link compiles.
+fn runtime_digest(root: Path) -> Result<String, Diagnostic> {
+    let sources = root.join("runtime/src");
+    defer sources.drop();
+    let include = root.join("runtime/include");
+    defer include.drop();
+    let encoded = Vec<u8>.new();
+    defer encoded.drop();
+    append_domain(&encoded, "runtime");
+    append_tree(sources.as_path(), ".c", &encoded)?;
+    append_tree(include.as_path(), ".h", &encoded)?;
+    Result<String, Diagnostic>.Ok(sha256(encoded.as_slice()))
+}
+
+fn compiler_digest() -> Result<String, Diagnostic> {
+    let executable = match executable_path() {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            return Result<String, Diagnostic>.Err(failure(problem.msg()));
+        },
+    };
+    defer executable.drop();
+    let data = match read(executable.as_path()) {
+        Ok(value) => value,
+        Err(problem) => return Result<String, Diagnostic>.Err(io_failure("read compiler", executable.as_str(), problem)),
+    };
+    defer data.drop();
+    Result<String, Diagnostic>.Ok(sha256(data.as_slice()))
+}
+
+impl Compatibility {
+    static pub fn compute(target: NativeTarget&, config: Config&) -> Result<Self, Diagnostic> {
+        let root = normalize_path(config.root.as_str())?;
+        defer root.drop();
+        let (major, minor, patch) = target.llvm_version;
+        let version = String.new();
+        defer version.drop();
+        let major_text = major.to_string();
+        defer major_text.drop();
+        version.push_str(major_text.as_str());
+        version.push('.');
+        let minor_text = minor.to_string();
+        defer minor_text.drop();
+        version.push_str(minor_text.as_str());
+        version.push('.');
+        let patch_text = patch.to_string();
+        defer patch_text.drop();
+        version.push_str(patch_text.as_str());
+
+        let compiler = compiler_digest()?;
+        rollback compiler.drop();
+        let std = std_digest(root.as_path())?;
+        rollback std.drop();
+        let runtime = runtime_digest(root.as_path())?;
+        commit;
+        Result<Self, Diagnostic>.Ok(Self(
+            compiler=compiler,
+            std=std,
+            runtime=runtime,
+            target_triple=String.from(target.target_triple()),
+            data_layout=String.from(target.data_layout()),
+            llvm_version=String.from(version.as_str()),
+            raw_pointers=config.raw_mode,
+            optimization=config.opt.level.number(),
+            cfg_inline=config.opt.cfg_inline,
+            fat_check_elimination=config.opt.fat_check_elimination,
+            ))
+    }
+
+    // Returns the first differing setting, or None when both records describe the same toolchain.
+    pub fn difference(current: Compatibility&) -> Option<String> {
+        if self.compiler.as_str() != current.compiler.as_str() {
+            return Option<String>.Some(String.from("compiler binary differs"));
+        }
+        if self.std.as_str() != current.std.as_str() {
+            return Option<String>.Some(String.from("standard library differs"));
+        }
+        if self.runtime.as_str() != current.runtime.as_str() {
+            return Option<String>.Some(String.from("runtime differs"));
+        }
+        if self.target_triple.as_str() != current.target_triple.as_str() {
+            return Option<String>.Some(String.from("target triple differs"));
+        }
+        if self.data_layout.as_str() != current.data_layout.as_str() {
+            return Option<String>.Some(String.from("data layout differs"));
+        }
+        if self.llvm_version.as_str() != current.llvm_version.as_str() {
+            return Option<String>.Some(String.from("LLVM version differs"));
+        }
+        if self.raw_pointers != current.raw_pointers {
+            return Option<String>.Some(String.from("raw pointer mode differs"));
+        }
+        if self.optimization != current.optimization {
+            return Option<String>.Some(String.from("optimization level differs"));
+        }
+        if self.cfg_inline != current.cfg_inline {
+            return Option<String>.Some(String.from("CFG inlining differs"));
+        }
+        if self.fat_check_elimination != current.fat_check_elimination {
+            return Option<String>.Some(String.from("fat check elimination differs"));
+        }
+        Option<String>.None
+    }
+
+    pub fn to_value() -> Value {
+        let object = Object.new();
+        object.insert("compiler", Value.string(self.compiler.as_str()));
+        object.insert("std", Value.string(self.std.as_str()));
+        object.insert("runtime", Value.string(self.runtime.as_str()));
+        object.insert("targetTriple", Value.string(self.target_triple.as_str()));
+        object.insert("dataLayout", Value.string(self.data_layout.as_str()));
+        object.insert("llvmVersion", Value.string(self.llvm_version.as_str()));
+        object.insert("rawPointers", Value.Boolean(self.raw_pointers));
+        object.insert("optimization", Value.Number(Number.Unsigned(u64(self.optimization))));
+        object.insert("cfgInline", Value.Boolean(self.cfg_inline));
+        object.insert("fatCheckElimination", Value.Boolean(self.fat_check_elimination));
+        Value.Object(value=object)
+    }
+
+    static pub fn from_object(object: Object&) -> Result<Self, Diagnostic> {
+        Result<Self, Diagnostic>.Ok(Self(
+            compiler=string_field(object, "compiler")?,
+            std=string_field(object, "std")?,
+            runtime=string_field(object, "runtime")?,
+            target_triple=string_field(object, "targetTriple")?,
+            data_layout=string_field(object, "dataLayout")?,
+            llvm_version=string_field(object, "llvmVersion")?,
+            raw_pointers=bool_field(object, "rawPointers")?,
+            optimization=u8_field(object, "optimization")?,
+            cfg_inline=bool_field(object, "cfgInline")?,
+            fat_check_elimination=bool_field(object, "fatCheckElimination")?,
+            ))
+    }
+}
+
+fn string_field(object: Object&, name: str) -> Result<String, Diagnostic> {
+    json_string(object, name, "library compatibility")
+}
+
+fn bool_field(object: Object&, name: str) -> Result<bool, Diagnostic> {
+    json_boolean(object, name, "library compatibility")
+}
+
+fn u8_field(object: Object&, name: str) -> Result<u8, Diagnostic> {
+    let value = json_unsigned(object, name, "library compatibility")?;
+    if value > 3u64 {
+        let message = String.from("library compatibility field '");
+        message.push_str(name);
+        message.push_str("' is out of range");
+        let result = failure(message.as_str());
+        message.drop();
+        return Result<u8, Diagnostic>.Err(result);
+    }
+    Result<u8, Diagnostic>.Ok(u8(value))
+}

@@ -1,3 +1,4 @@
+from std.core.option import Option;
 from std.core.range import Range;
 from std.core.hash import Murmur3Hasher, Hash;
 from std.core.convert import From, Into;
@@ -144,5 +145,29 @@ impl From<str> for u64 {
             Ok(parsed) => parsed,
             Err(_) => @panic("invalid u64 string"),
         };
+    }
+}
+
+impl u64 {
+    pub fn to_le_bytes() -> u8[8] {
+        let value = *self;
+        let bytes: u8[8] = [0u8; 8];
+        let index = 0u64;
+        while index < 8u64 {
+            bytes[index] = u8(value >> (index * 8u64));
+            index += 1u64;
+        }
+        bytes
+    }
+
+    static pub fn from_le_bytes(bytes: u8[]) -> Option<u64> {
+        if bytes.len() != 8u64 { return Option<u64>.None; }
+        let value = 0u64;
+        let index = 0u64;
+        while index < 8u64 {
+            value |= u64(bytes[index]) << (index * 8u64);
+            index += 1u64;
+        }
+        Option<u64>.Some(value)
     }
 }

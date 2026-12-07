@@ -1,0 +1,536 @@
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.frontend.source import Position, Span;
+
+from yianc.common.text_pool import TextPool;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.frontend.ast.arena import AstArena, AstTree;
+from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.node import Identifier, IdentifierData, IntLiteral, IntLiteralData, FloatLiteral, FloatLiteralData, CharLiteral, CharLiteralData, StrLiteral, StrLiteralData, BoolLiteral, BoolLiteralData, Program, ProgramData, Block, BlockData, Argument, ArgumentData, VarInfo, VarInfoData, PatternParam, PatternParamData, PatternLet, PatternLetData, LetCondition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, Attr, AttrData, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, MethodDecl, MethodDeclData, MethodDef, MethodDefData, ExternFuncDecl, ExternFuncDeclData, ImplCondition, ImplConditionData, CaptureItem, CaptureItemData, FieldPattern, FieldPatternData, Expr, ExprData, TypeSyntax, TypeData, ConstExpr, ConstExprData, Pattern, PatternData, Item, ItemData, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment, TypeSource;
+from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
+from yianc.frontend.lex.token import FloatSuffix, IntSuffix;
+from yianc.frontend.source import Position, Span;
+from std.num.f64 import from_bits, to_bits;
+
+// Section format, versioned and self-describing:
+//   4 bytes magic 'YAST'
+//   4 bytes little-endian version
+//   8 bytes little-endian node count
+//   8 bytes little-endian root node index
+//   node count records, each an 8-byte little-endian body length followed by the body
+// A body starts with a one-byte node kind, a one-byte variant tag (zero for single-variant
+// records), and the node span as four little-endian u64 values. Payload fields follow in the
+// fixed order defined by the encoder below. Child nodes are referenced by record index and
+// are encoded once per distinct arena node, so shared nodes survive a round trip.
+pub const MAGIC_0: u8 = b'Y';
+pub const MAGIC_1: u8 = b'A';
+pub const MAGIC_2: u8 = b'S';
+pub const MAGIC_3: u8 = b'T';
+pub const FORMAT_VERSION: u32 = 1;
+pub const HEADER_BYTES: u64 = 24;
+pub const RECORD_LENGTH_BYTES: u64 = 8;
+pub const RECORD_TAGS_BYTES: u64 = 2;
+pub const SPAN_BYTES: u64 = 32;
+pub const MIN_RECORD_BODY_BYTES: u64 = RECORD_TAGS_BYTES + SPAN_BYTES;
+pub const MIN_RECORD_BYTES: u64 = RECORD_LENGTH_BYTES + MIN_RECORD_BODY_BYTES;
+
+// Node kind tags.
+pub const NODE_IDENTIFIER: u8 = 1;
+pub const NODE_INT_LITERAL: u8 = 2;
+pub const NODE_FLOAT_LITERAL: u8 = 3;
+pub const NODE_CHAR_LITERAL: u8 = 4;
+pub const NODE_STR_LITERAL: u8 = 5;
+pub const NODE_BOOL_LITERAL: u8 = 6;
+pub const NODE_PROGRAM: u8 = 7;
+pub const NODE_BLOCK: u8 = 8;
+pub const NODE_ARGUMENT: u8 = 9;
+pub const NODE_VAR_INFO: u8 = 10;
+pub const NODE_PATTERN_PARAM: u8 = 11;
+pub const NODE_PATTERN_LET: u8 = 12;
+pub const NODE_LET_CONDITION: u8 = 13;
+pub const NODE_ELIF_BRANCH: u8 = 14;
+pub const NODE_MATCH_ARM: u8 = 15;
+pub const NODE_ATTR: u8 = 16;
+pub const NODE_TYPE_GENERIC_PARAM: u8 = 17;
+pub const NODE_CONST_GENERIC_PARAM: u8 = 18;
+pub const NODE_FIELD_INFO: u8 = 19;
+pub const NODE_VARIANT_INFO: u8 = 20;
+pub const NODE_METHOD_DECL: u8 = 21;
+pub const NODE_METHOD_DEF: u8 = 22;
+pub const NODE_EXTERN_FUNC_DECL: u8 = 23;
+pub const NODE_IMPL_CONDITION: u8 = 24;
+pub const NODE_CAPTURE_ITEM: u8 = 25;
+pub const NODE_FIELD_PATTERN: u8 = 26;
+pub const NODE_EXPR: u8 = 27;
+pub const NODE_TYPE_SYNTAX: u8 = 28;
+pub const NODE_CONST_EXPR: u8 = 29;
+pub const NODE_PATTERN: u8 = 30;
+pub const NODE_ITEM: u8 = 31;
+
+// Expression variant tags.
+pub const EXPR_IDENTIFIER: u8 = 1;
+pub const EXPR_LITERAL: u8 = 2;
+pub const EXPR_BINARY: u8 = 3;
+pub const EXPR_UNARY: u8 = 4;
+pub const EXPR_TRY: u8 = 5;
+pub const EXPR_TRAIT_CALL: u8 = 6;
+pub const EXPR_CALL: u8 = 7;
+pub const EXPR_METHOD_CALL: u8 = 8;
+pub const EXPR_FIELD_ACCESS: u8 = 9;
+pub const EXPR_BUILTIN: u8 = 10;
+pub const EXPR_TYPE_ITEM: u8 = 11;
+pub const EXPR_BLOCK: u8 = 12;
+pub const EXPR_TUPLE: u8 = 13;
+pub const EXPR_ARRAY: u8 = 14;
+pub const EXPR_ARRAY_REPEAT: u8 = 15;
+pub const EXPR_DYN_VALUE: u8 = 16;
+pub const EXPR_DYN_BUFFER: u8 = 17;
+pub const EXPR_VAR_DECL: u8 = 18;
+pub const EXPR_PATTERN_LET: u8 = 19;
+pub const EXPR_IF: u8 = 20;
+pub const EXPR_COMPTIME_IF: u8 = 21;
+pub const EXPR_FOR: u8 = 22;
+pub const EXPR_WHILE: u8 = 23;
+pub const EXPR_LOOP: u8 = 24;
+pub const EXPR_MATCH: u8 = 25;
+pub const EXPR_MATCHES: u8 = 26;
+pub const EXPR_RETURN: u8 = 27;
+pub const EXPR_BREAK: u8 = 28;
+pub const EXPR_CONTINUE: u8 = 29;
+pub const EXPR_DEFER: u8 = 30;
+pub const EXPR_ROLLBACK: u8 = 31;
+pub const EXPR_COMMIT: u8 = 32;
+pub const EXPR_ASSERT: u8 = 33;
+pub const EXPR_DELETE: u8 = 34;
+pub const EXPR_SEMI: u8 = 35;
+pub const EXPR_CLOSURE: u8 = 36;
+pub const EXPR_COMPILE_CONFIG: u8 = 37;
+pub const EXPR_FORMAT_TEMPLATE: u8 = 38;
+
+// Type syntax variant tags.
+pub const TYPE_INT: u8 = 1;
+pub const TYPE_FLOAT: u8 = 2;
+pub const TYPE_BOOL: u8 = 3;
+pub const TYPE_STR: u8 = 4;
+pub const TYPE_CHAR: u8 = 5;
+pub const TYPE_VOID: u8 = 6;
+pub const TYPE_NEVER: u8 = 7;
+pub const TYPE_DEDUCED: u8 = 8;
+pub const TYPE_C_SCALAR: u8 = 9;
+pub const TYPE_C_PTR: u8 = 10;
+pub const TYPE_NAMED: u8 = 11;
+pub const TYPE_ARRAY: u8 = 12;
+pub const TYPE_TUPLE: u8 = 13;
+pub const TYPE_POINTER: u8 = 14;
+pub const TYPE_REFERENCE: u8 = 15;
+pub const TYPE_SLICE: u8 = 16;
+pub const TYPE_INSTANCE: u8 = 17;
+pub const TYPE_FUNCTION: u8 = 18;
+
+// Constant expression variant tags.
+pub const CONST_LITERAL: u8 = 1;
+pub const CONST_GENERIC: u8 = 2;
+pub const CONST_UNARY: u8 = 3;
+pub const CONST_BINARY: u8 = 4;
+
+// Pattern variant tags.
+pub const PATTERN_WILDCARD: u8 = 1;
+pub const PATTERN_LITERAL: u8 = 2;
+pub const PATTERN_RANGE: u8 = 3;
+pub const PATTERN_NAME: u8 = 4;
+pub const PATTERN_BIND: u8 = 5;
+pub const PATTERN_OR: u8 = 6;
+pub const PATTERN_CONSTRUCT: u8 = 7;
+pub const PATTERN_TUPLE: u8 = 8;
+pub const PATTERN_SEQUENCE: u8 = 9;
+
+// Item variant tags.
+pub const ITEM_IMPORT: u8 = 1;
+pub const ITEM_ALIAS: u8 = 2;
+pub const ITEM_FUNC_DEF: u8 = 3;
+pub const ITEM_CONST_DEF: u8 = 4;
+pub const ITEM_OPAQUE_TYPE_DEF: u8 = 5;
+pub const ITEM_EXTERN_BLOCK: u8 = 6;
+pub const ITEM_STRUCT_DEF: u8 = 7;
+pub const ITEM_ENUM_DEF: u8 = 8;
+pub const ITEM_TRAIT_DEF: u8 = 9;
+pub const ITEM_IMPL: u8 = 10;
+
+// Literal category tags.
+pub const LITERAL_INTEGER: u8 = 1;
+pub const LITERAL_FLOAT: u8 = 2;
+pub const LITERAL_CHARACTER: u8 = 3;
+pub const LITERAL_STRING: u8 = 4;
+pub const LITERAL_BOOLEAN: u8 = 5;
+
+// Range-pattern bounds tags.
+pub const RANGE_INTEGER: u8 = 1;
+pub const RANGE_CHARACTER: u8 = 2;
+
+// Condition tags.
+pub const CONDITION_EXPRESSION: u8 = 1;
+pub const CONDITION_LET: u8 = 2;
+
+// Generic argument and parameter tags.
+pub const GENERIC_ARGUMENT_TYPE: u8 = 1;
+pub const GENERIC_ARGUMENT_CONSTANT: u8 = 2;
+pub const GENERIC_PARAM_TYPE: u8 = 1;
+pub const GENERIC_PARAM_CONSTANT: u8 = 2;
+
+// Parameter and trait member tags.
+pub const PARAMETER_NAMED: u8 = 1;
+pub const PARAMETER_PATTERN: u8 = 2;
+pub const TRAIT_MEMBER_DECLARATION: u8 = 1;
+pub const TRAIT_MEMBER_DEFINITION: u8 = 2;
+
+// Pattern argument tags.
+pub const PATTERN_ARGUMENTS_NONE: u8 = 1;
+pub const PATTERN_ARGUMENTS_POSITIONAL: u8 = 2;
+pub const PATTERN_ARGUMENTS_NAMED: u8 = 3;
+
+// Format part, count, and alignment tags.
+pub const FORMAT_PART_LITERAL: u8 = 1;
+pub const FORMAT_PART_VALUE: u8 = 2;
+pub const FORMAT_COUNT_LITERAL: u8 = 1;
+pub const FORMAT_COUNT_DYNAMIC: u8 = 2;
+pub const FORMAT_ALIGNMENT_DEFAULT: u8 = 1;
+pub const FORMAT_ALIGNMENT_LEFT: u8 = 2;
+pub const FORMAT_ALIGNMENT_RIGHT: u8 = 3;
+
+// Type source tags.
+pub const TYPE_SOURCE_SYNTAX: u8 = 1;
+pub const TYPE_SOURCE_ARGUMENT_TYPE: u8 = 2;
+pub const TYPE_SOURCE_CALLABLE_RETURN: u8 = 3;
+
+// Attribute kind tags.
+pub const ATTR_PUB: u8 = 1;
+pub const ATTR_PUB_FFI: u8 = 2;
+pub const ATTR_FFI: u8 = 3;
+pub const ATTR_STATIC: u8 = 4;
+
+// Match arm origin tags.
+pub const ORIGIN_USER: u8 = 1;
+pub const ORIGIN_CONDITION: u8 = 2;
+pub const ORIGIN_FOR_ITEM: u8 = 3;
+pub const ORIGIN_SYNTHETIC: u8 = 4;
+
+// Builtin kind tags.
+pub const BUILTIN_SIZE_OF: u8 = 1;
+pub const BUILTIN_UNDEF: u8 = 2;
+pub const BUILTIN_DANGLING: u8 = 3;
+pub const BUILTIN_BIT_CAST: u8 = 4;
+pub const BUILTIN_ALLOC: u8 = 5;
+pub const BUILTIN_REALLOC: u8 = 6;
+pub const BUILTIN_PANIC: u8 = 7;
+pub const BUILTIN_RUNTIME_FAIL: u8 = 8;
+pub const BUILTIN_ASSUME_INIT: u8 = 9;
+pub const BUILTIN_MEM_COPY: u8 = 10;
+pub const BUILTIN_SLICE_FROM_PARTS: u8 = 11;
+pub const BUILTIN_SLICE_RANGE: u8 = 12;
+pub const BUILTIN_SLICE_GET_PTR: u8 = 13;
+pub const BUILTIN_SLICE_GET_LEN: u8 = 14;
+pub const BUILTIN_STR_FROM_PARTS: u8 = 15;
+pub const BUILTIN_STR_GET_PTR: u8 = 16;
+pub const BUILTIN_STR_GET_LEN: u8 = 17;
+pub const BUILTIN_ARG_BYTES: u8 = 18;
+pub const BUILTIN_FFI_ADDR: u8 = 19;
+pub const BUILTIN_FFI_PARTS: u8 = 20;
+pub const BUILTIN_FFI_NULL: u8 = 21;
+pub const BUILTIN_FFI_PTR_CAST: u8 = 22;
+pub const BUILTIN_APPEND: u8 = 23;
+pub const BUILTIN_WRITE: u8 = 24;
+pub const BUILTIN_PRINT: u8 = 25;
+pub const BUILTIN_PRINTLN: u8 = 26;
+pub const BUILTIN_EPRINT: u8 = 27;
+pub const BUILTIN_EPRINTLN: u8 = 28;
+
+// Binary operator tags.
+pub const BINARY_ADD: u8 = 1;
+pub const BINARY_SUB: u8 = 2;
+pub const BINARY_MUL: u8 = 3;
+pub const BINARY_DIV: u8 = 4;
+pub const BINARY_MOD: u8 = 5;
+pub const BINARY_BIT_AND: u8 = 6;
+pub const BINARY_BIT_OR: u8 = 7;
+pub const BINARY_BIT_XOR: u8 = 8;
+pub const BINARY_SHL: u8 = 9;
+pub const BINARY_SHR: u8 = 10;
+pub const BINARY_EQ: u8 = 11;
+pub const BINARY_NEQ: u8 = 12;
+pub const BINARY_LT: u8 = 13;
+pub const BINARY_GT: u8 = 14;
+pub const BINARY_LEQ: u8 = 15;
+pub const BINARY_GEQ: u8 = 16;
+pub const BINARY_LOGICAL_AND: u8 = 17;
+pub const BINARY_LOGICAL_OR: u8 = 18;
+pub const BINARY_ASSIGN: u8 = 19;
+pub const BINARY_ADD_ASSIGN: u8 = 20;
+pub const BINARY_SUB_ASSIGN: u8 = 21;
+pub const BINARY_MUL_ASSIGN: u8 = 22;
+pub const BINARY_DIV_ASSIGN: u8 = 23;
+pub const BINARY_MOD_ASSIGN: u8 = 24;
+pub const BINARY_BIT_AND_ASSIGN: u8 = 25;
+pub const BINARY_BIT_OR_ASSIGN: u8 = 26;
+pub const BINARY_BIT_XOR_ASSIGN: u8 = 27;
+pub const BINARY_SHL_ASSIGN: u8 = 28;
+pub const BINARY_SHR_ASSIGN: u8 = 29;
+pub const BINARY_INDEX: u8 = 30;
+pub const BINARY_IN: u8 = 31;
+pub const BINARY_RANGE: u8 = 32;
+
+// Unary operator tags.
+pub const UNARY_NEG: u8 = 1;
+pub const UNARY_BIT_NOT: u8 = 2;
+pub const UNARY_LOGICAL_NOT: u8 = 3;
+pub const UNARY_DEREF: u8 = 4;
+pub const UNARY_ADDR_OF: u8 = 5;
+
+// Integer suffix tags.
+pub const INT_SUFFIX_UNSUFFIXED: u8 = 1;
+pub const INT_SUFFIX_I8: u8 = 2;
+pub const INT_SUFFIX_I16: u8 = 3;
+pub const INT_SUFFIX_I32: u8 = 4;
+pub const INT_SUFFIX_I64: u8 = 5;
+pub const INT_SUFFIX_U8: u8 = 6;
+pub const INT_SUFFIX_U16: u8 = 7;
+pub const INT_SUFFIX_U32: u8 = 8;
+pub const INT_SUFFIX_U64: u8 = 9;
+pub const INT_SUFFIX_INT: u8 = 10;
+pub const INT_SUFFIX_UINT: u8 = 11;
+
+// Float suffix tags.
+pub const FLOAT_SUFFIX_UNSUFFIXED: u8 = 1;
+pub const FLOAT_SUFFIX_F16: u8 = 2;
+pub const FLOAT_SUFFIX_F32: u8 = 3;
+pub const FLOAT_SUFFIX_F64: u8 = 4;
+pub const FLOAT_SUFFIX_FLOAT: u8 = 5;
+
+pub enum NodeKind {
+    Identifier,
+    IntLiteral,
+    FloatLiteral,
+    CharLiteral,
+    StrLiteral,
+    BoolLiteral,
+    Program,
+    Block,
+    Argument,
+    VarInfo,
+    PatternParam,
+    PatternLet,
+    LetCondition,
+    ElifBranch,
+    MatchArm,
+    Attr,
+    TypeGenericParam,
+    ConstGenericParam,
+    FieldInfo,
+    VariantInfo,
+    MethodDecl,
+    MethodDef,
+    ExternFuncDecl,
+    ImplCondition,
+    CaptureItem,
+    FieldPattern,
+    Expr,
+    TypeSyntax,
+    ConstExpr,
+    Pattern,
+    Item,
+}
+
+pub struct ByteWriter {
+    bytes: Vec<u8>
+}
+
+impl ByteWriter {
+    static pub fn new() -> Self {
+        Self(bytes=Vec<u8>.new())
+    }
+
+    pub fn len() -> u64 {
+        self.bytes.len()
+    }
+
+    pub fn byte(value: u8) {
+        self.bytes.push(value);
+    }
+
+    pub fn word32(value: u32) {
+        let shift: u32 = 0;
+        while shift < 32 {
+            self.bytes.push(u8((value >> shift) & 255));
+            shift += 8;
+        }
+    }
+
+    pub fn word64(value: u64) {
+        let shift: u64 = 0;
+        while shift < 64 {
+            self.bytes.push(u8((value >> shift) & 255));
+            shift += 8;
+        }
+    }
+
+    pub fn boolean(value: bool) {
+        if value { self.byte(1); } else { self.byte(0); }
+    }
+
+    pub fn text(value: str) {
+        let data = value.as_slice();
+        self.word64(data.len());
+        let index: u64 = 0;
+        while index < data.len() {
+            self.byte(data[index]);
+            index += 1;
+        }
+    }
+
+    pub fn position(value: Position) {
+        self.word64(value.row);
+        self.word64(value.column);
+    }
+
+    pub fn node_header(kind: u8, variant: u8, value: Span) {
+        self.byte(kind);
+        self.byte(variant);
+        self.span(value);
+    }
+
+    pub fn span(value: Span) {
+        self.position(value.start);
+        self.position(value.end);
+    }
+
+    pub fn optional_position(value: Option<Position>) {
+        match value {
+            Some(position) => {
+                self.byte(1);
+                self.position(position);
+            },
+            None => self.byte(0),
+        }
+    }
+
+    pub fn patch_word64(position: u64, value: u64) {
+        let shift: u64 = 0;
+        while shift < 64 {
+            self.bytes[position + shift / 8] = u8((value >> shift) & 255);
+            shift += 8;
+        }
+    }
+
+    pub fn append(other: Vec<u8>&) {
+        self.bytes.extend(other);
+    }
+
+    pub fn take() -> Vec<u8> {
+        let result = self.bytes;
+        self.bytes = Vec<u8>.new();
+        result
+    }
+}
+
+pub struct ByteReader {
+    bytes: u8[],
+    pos: u64,
+    end: u64
+}
+
+impl ByteReader {
+    static pub fn new(bytes: u8[], start: u64, end: u64) -> Self {
+        Self(bytes=bytes, pos=start, end=end)
+    }
+
+    pub fn offset() -> u64 { self.pos }
+
+    pub fn skip(length: u64) { self.pos += length; }
+
+    pub fn remaining() -> u64 {
+        if self.pos >= self.end { return 0; }
+        return self.end - self.pos;
+    }
+
+    pub fn byte() -> Result<u8, Diagnostic> {
+        if self.pos >= self.end {
+            return Result<u8, Diagnostic>.Err(invalid("truncated node record"));
+        }
+        let value = self.bytes[self.pos];
+        self.pos += 1;
+        return Result<u8, Diagnostic>.Ok(value);
+    }
+
+    pub fn word32() -> Result<u32, Diagnostic> {
+        let value: u32 = 0;
+        let shift: u32 = 0;
+        while shift < 32 {
+            let part = self.byte()?;
+            value = value | (u32(part) << shift);
+            shift += 8;
+        }
+        return Result<u32, Diagnostic>.Ok(value);
+    }
+
+    pub fn word64() -> Result<u64, Diagnostic> {
+        let value: u64 = 0;
+        let shift: u64 = 0;
+        while shift < 64 {
+            let part = self.byte()?;
+            value = value | (u64(part) << shift);
+            shift += 8;
+        }
+        return Result<u64, Diagnostic>.Ok(value);
+    }
+
+    pub fn boolean() -> Result<bool, Diagnostic> {
+        let value = self.byte()?;
+        if value == 0 { return Result<bool, Diagnostic>.Ok(false); }
+        if value == 1 { return Result<bool, Diagnostic>.Ok(true); }
+        return Result<bool, Diagnostic>.Err(invalid("invalid boolean field"));
+    }
+
+    pub fn text() -> Result<str, Diagnostic> {
+        let length = self.word64()?;
+        if length > self.remaining() {
+            return Result<str, Diagnostic>.Err(invalid("malformed text length"));
+        }
+        let start = self.pos;
+        let stop = start + length;
+        self.pos = stop;
+        match str.from_slice(self.bytes[start..stop]) {
+            Some(value) => return Result<str, Diagnostic>.Ok(value),
+            None => {},
+        }
+        return Result<str, Diagnostic>.Err(invalid("invalid UTF-8 text"));
+    }
+
+    pub fn position() -> Result<Position, Diagnostic> {
+        let row = self.word64()?;
+        let column = self.word64()?;
+        return Result<Position, Diagnostic>.Ok(Position(row=row, column=column));
+    }
+
+    pub fn span() -> Result<Span, Diagnostic> {
+        let start = self.position()?;
+        let end = self.position()?;
+        return Result<Span, Diagnostic>.Ok(Span(start=start, end=end));
+    }
+
+    pub fn optional_position() -> Result<Option<Position>, Diagnostic> {
+        let flag = self.byte()?;
+        if flag == 0 { return Result<Option<Position>, Diagnostic>.Ok(Option<Position>.None); }
+        if flag != 1 {
+            return Result<Option<Position>, Diagnostic>.Err(invalid("invalid optional position tag"));
+        }
+        let row = self.word64()?;
+        let column = self.word64()?;
+        return Result<Option<Position>, Diagnostic>.Ok(Option<Position>.Some(val=Position(row=row, column=column)));
+    }
+}
+
+pub fn invalid(message: str) -> Diagnostic {
+    let text = String.from("artifact: ");
+    text.push_str(message);
+    let result = Diagnostic.input(DiagnosticLocation.Global, text.as_str());
+    text.drop();
+    result
+}

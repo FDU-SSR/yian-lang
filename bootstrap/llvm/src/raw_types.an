@@ -12,3 +12,5 @@ pub(ffi) opaque type LLVMOpaqueTargetData;
 pub(ffi) opaque type LLVMOpaquePassBuilderOptions;
 pub(ffi) opaque type LLVMOpaqueError;
 pub(ffi) opaque type LLVMOpaqueAttribute;
+
+pub(ffi) opaque type LLVMOpaqueComdat;

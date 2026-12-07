@@ -1,8 +1,8 @@
-from lsp.analysis.fingerprint import sha256;
+from std.core.sha256 import sha256;
 from lsp.analysis.inputs import SourceDocument;
 from lsp.analysis.query_index import QueryDecl, QueryFileSpec, QueryOccurrence, QuerySnapshot;
 from lsp.analysis.source_index import DeclKind;
-from yianc.codegen.session import TargetIdentity, target_identity;
+from yianc.host import NativeTarget;
 from yianc.diagnostics.model import DiagnosticCode;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.frontend.source import Position, Span;
@@ -53,15 +53,17 @@ pub fn gather_identity(raw_pointers: bool) -> Result<CacheIdentity, String> {
         Err(error) => { error.drop(); return Result<CacheIdentity, String>.Err(String.from("could not read the server executable")); },
     };
     defer executable.drop();
-    let digest = sha256(executable.as_slice());
-    let target = match target_identity() {
+    let target = match NativeTarget.new(0) {
         Ok(value) => value,
-        Err(message) => { digest.drop(); return Result<CacheIdentity, String>.Err(message); },
+        Err(error) => {
+            defer error.drop();
+            return Result<CacheIdentity, String>.Err(String.from(error.message.as_str()));
+        },
     };
     defer target.drop();
-    let (major, minor, patch) = target.llvm_version();
+    let (major, minor, patch) = target.llvm_version;
     Result<CacheIdentity, String>.Ok(val=CacheIdentity(
-        executable=digest,
+        executable=sha256(executable.as_slice()),
         target_triple=String.from(target.target_triple()),
         data_layout=String.from(target.data_layout()),
         llvm_version=version_text(major, minor, patch),

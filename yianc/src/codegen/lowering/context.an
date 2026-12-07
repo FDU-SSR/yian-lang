@@ -188,15 +188,11 @@ impl Drop for Lowering {
 
 pub fn lower_module(table: ProcedureTable&, symbols: SymbolSpace&, types: BackendTypes&,
     names: TextPool&) -> Result<CfgModule, CodegenError> {
-    let module = CfgModule.new(types.semantic_store(), Option<TypeId>.None);
+    let module = CfgModule.new(types.semantic_store(), table.entry);
     let accepted = false;
     defer { if !accepted { module.drop(); } };
     for i in 0u64..table.len() {
         let body = &table[i];
-        let header = types.semantic_store().definition(body.definition).unwrap().header();
-        if header.kind == NominalKind.Function && names.text(header.name) == "main" {
-            module.entry = Option<TypeId>.Some(body.type_id);
-        }
         let callable = body.type_id;
         let signature = types.signature(callable)?;
 

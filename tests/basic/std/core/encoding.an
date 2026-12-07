@@ -1,0 +1,40 @@
+from std.core.hex import encode, decode;
+from std.core.path import Path;
+from std.core.sha256 import sha256;
+
+fn main() {
+    let sample: u8[3] = [0u8, 15u8, 255u8];
+    assert encode(sample.as_slice()) == "000fff": "hex encoding";
+
+    let bytes = match decode("00FF") {
+        Some(value) => value,
+        None => @panic("hex decode rejected valid input"),
+    };
+    defer bytes.drop();
+    assert bytes.len() == 2u64: "hex decoded length";
+    assert bytes[0u64] == 0u8: "hex high byte";
+    assert bytes[1u64] == 255u8: "hex low byte";
+    assert decode("0").is_none(): "hex rejects odd length";
+    assert decode("0g").is_none(): "hex rejects non-hex digit";
+
+    assert sha256("abc".as_slice()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad": "sha256 abc";
+
+    let le32 = u32(0x01020304u32).to_le_bytes();
+    assert le32[0u64] == 4u8: "u32 little-endian byte 0";
+    assert le32[1u64] == 3u8: "u32 little-endian byte 1";
+    assert le32[2u64] == 2u8: "u32 little-endian byte 2";
+    assert le32[3u64] == 1u8: "u32 little-endian byte 3";
+    assert *u32.from_le_bytes(le32.as_slice()).unwrap() == 0x01020304u32: "u32 round trip";
+    let short: u8[2] = [1u8, 2u8];
+    assert u32.from_le_bytes(short.as_slice()).is_none(): "u32 rejects short input";
+
+    let le64 = u64(0x0102030405060708u64).to_le_bytes();
+    assert le64[0u64] == 8u8: "u64 little-endian byte 0";
+    assert le64[7u64] == 1u8: "u64 little-endian byte 7";
+    assert *u64.from_le_bytes(le64.as_slice()).unwrap() == 0x0102030405060708u64: "u64 round trip";
+
+    assert Path.new("/a/b").strip_prefix(Path.new("/a")).unwrap().as_str() == "b": "path prefix";
+    assert Path.new("a/b").strip_prefix(Path.new("c")).is_none(): "path rejects unrelated prefix";
+    assert *"foobar".strip_prefix("foo").unwrap() == "bar": "str prefix";
+    assert *"foobar".strip_suffix("bar").unwrap() == "foo": "str suffix";
+}

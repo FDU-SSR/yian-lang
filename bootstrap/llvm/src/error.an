@@ -1,0 +1,96 @@
+pub enum InitializationStep {
+    NativeTarget,
+    HostTriple,
+    TargetLookup,
+    TargetMachine,
+    DataLayout,
+    Context,
+    Module,
+    Builder,
+}
+
+pub enum LlvmTextKind {
+    TargetTriple,
+    DataLayout,
+    Ir,
+    Assembly,
+}
+
+pub enum LlvmError {
+    InvalidOptimizationLevel { level: u8 },
+    NameContainsNul,
+    ConflictingFunctionSignature,
+    InitializationFailed { step: InitializationStep, detail: Option<String> },
+    TextUnavailable { kind: LlvmTextKind },
+    TextTooLong { kind: LlvmTextKind },
+    InvalidUtf8 { kind: LlvmTextKind },
+    VerificationFailed { detail: Option<String> },
+    PassBuilderUnavailable,
+    OptimizationFailed { detail: Option<String> },
+    BitcodeEmissionFailed,
+    ObjectEmissionFailed { detail: Option<String> },
+    AssemblyEmissionFailed { detail: Option<String> },
+}
+
+fn initialization_message(step: InitializationStep) -> str {
+    match step {
+        NativeTarget => "LLVM native target is unavailable",
+        HostTriple => "LLVM host target triple is unavailable",
+        TargetLookup => "LLVM host target lookup failed",
+        TargetMachine => "LLVM target machine creation failed",
+        DataLayout => "LLVM target data layout creation failed",
+        Context => "LLVM context creation failed",
+        Module => "LLVM module creation failed",
+        Builder => "LLVM builder creation failed",
+    }
+}
+
+fn text_message(kind: LlvmTextKind, reason: str) -> String {
+    let name = match kind {
+        TargetTriple => "LLVM target triple",
+        DataLayout => "LLVM data layout",
+        Ir => "LLVM IR",
+        Assembly => "LLVM assembly",
+    };
+    let message = String.from(name);
+    message.push_str(reason);
+    message
+}
+
+fn detailed_message(detail: Option<String>&, fallback: str) -> String {
+    match detail {
+        Some(value) => String.from(value.as_str()),
+        None => String.from(fallback),
+    }
+}
+
+impl LlvmError {
+    pub fn message() -> String {
+        match self {
+            InvalidOptimizationLevel(_) => String.from("LLVM optimization level must be 0 through 3"),
+            NameContainsNul => String.from("LLVM name contains NUL"),
+            ConflictingFunctionSignature => String.from("external function signatures disagree"),
+            InitializationFailed(step, detail) => detailed_message(detail, initialization_message(*step)),
+            TextUnavailable(kind) => text_message(*kind, " is unavailable"),
+            TextTooLong(kind) => text_message(*kind, " exceeds the copy limit"),
+            InvalidUtf8(kind) => text_message(*kind, " is not UTF-8"),
+            VerificationFailed(detail) => detailed_message(detail, "LLVM module verification failed"),
+            PassBuilderUnavailable => String.from("LLVM pass builder creation failed"),
+            OptimizationFailed(detail) => detailed_message(detail, "LLVM optimization failed"),
+            BitcodeEmissionFailed => String.from("LLVM bitcode emission failed"),
+            ObjectEmissionFailed(detail) => detailed_message(detail, "LLVM object emission failed"),
+            AssemblyEmissionFailed(detail) => detailed_message(detail, "LLVM assembly emission failed"),
+        }
+    }
+}
+
+impl Drop for LlvmError {
+    fn drop() {
+        match self {
+            InitializationFailed(_, Some(detail)) | VerificationFailed(Some(detail))
+            | OptimizationFailed(Some(detail)) | ObjectEmissionFailed(Some(detail))
+            | AssemblyEmissionFailed(Some(detail)) => detail.drop(),
+            _ => {},
+        }
+    }
+}

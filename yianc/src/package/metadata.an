@@ -1,0 +1,459 @@
+from yianc.package.compat import Compatibility;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.json_fields import string as json_string, boolean as json_boolean, unsigned as json_unsigned;
+from json.value import Number, Object, Value;
+
+pub struct LibraryDependency {
+    pub name: String,
+    pub package_key: String,
+    pub content: String,
+}
+
+impl Drop for LibraryDependency {
+    fn drop() {
+        self.name.drop();
+        self.package_key.drop();
+        self.content.drop();
+    }
+}
+
+fn invalid(path: str, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+}
+
+fn string_member(metadata: Object&, name: str, path: str) -> Result<String, Diagnostic> {
+    json_string(metadata, name, "library metadata", path)
+}
+
+fn bool_member(metadata: Object&, name: str, path: str) -> Result<bool, Diagnostic> {
+    json_boolean(metadata, name, "library metadata", path)
+}
+
+pub fn package_name(metadata: Object&, path: str) -> Result<String, Diagnostic> {
+    string_member(metadata, "package", path)
+}
+
+pub fn package_key(metadata: Object&, path: str) -> Result<String, Diagnostic> {
+    string_member(metadata, "packageKey", path)
+}
+
+pub fn allows_ffi(metadata: Object&, path: str) -> Result<bool, Diagnostic> {
+    match metadata.get("permissions") {
+        Some(value) => match value {
+            Object(permissions) => bool_member(permissions, "ffi", path),
+            _ => Result<bool, Diagnostic>.Err(invalid(path, "library permissions must be an object")),
+        },
+        None => Result<bool, Diagnostic>.Err(invalid(path, "library permissions are missing")),
+    }
+}
+
+pub fn allows_restricted(metadata: Object&, path: str) -> Result<bool, Diagnostic> {
+    match metadata.get("permissions") {
+        Some(value) => match value {
+            Object(permissions) => bool_member(permissions, "allowRestricted", path),
+            _ => Result<bool, Diagnostic>.Err(invalid(path, "library permissions must be an object")),
+        },
+        None => Result<bool, Diagnostic>.Err(invalid(path, "library permissions are missing")),
+    }
+}
+
+pub fn compatibility(metadata: Object&, path: str) -> Result<Compatibility, Diagnostic> {
+    match metadata.get("compat") {
+        Some(value) => match value {
+            Object(compat) => Compatibility.from_object(compat),
+            _ => Result<Compatibility, Diagnostic>.Err(invalid(path, "library compatibility must be an object")),
+        },
+        None => Result<Compatibility, Diagnostic>.Err(invalid(path, "library compatibility is missing")),
+    }
+}
+
+pub fn dependencies(metadata: Object&, path: str) -> Result<Vec<LibraryDependency>, Diagnostic> {
+    let values = match metadata.get("dependencies") {
+        Some(value) => match value {
+            Array(items) => items,
+            _ => return Result<Vec<LibraryDependency>, Diagnostic>.Err(invalid(path, "library dependencies must be an array")),
+        },
+        None => return Result<Vec<LibraryDependency>, Diagnostic>.Err(invalid(path, "library dependencies are missing")),
+    };
+    let output = Vec<LibraryDependency>.new();
+    let transferred = false;
+    defer { if !transferred { drop_dependencies(&output); } };
+    for value in *values {
+        let entry = match value {
+            Object(item) => item,
+            _ => return Result<Vec<LibraryDependency>, Diagnostic>.Err(invalid(path, "library dependency must be an object")),
+        };
+        let name = string_member(entry, "name", path)?;
+        let failed = false;
+        defer { if !failed { name.drop(); } };
+        let package_key = string_member(entry, "packageKey", path)?;
+        defer { if !failed { package_key.drop(); } };
+        let content = string_member(entry, "sha256", path)?;
+        failed = true;
+        output.push(LibraryDependency(name, package_key, content));
+    }
+    transferred = true;
+    Result<Vec<LibraryDependency>, Diagnostic>.Ok(output)
+}
+
+pub fn drop_dependencies(values: Vec<LibraryDependency>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+pub struct LibraryModule {
+    pub path: String,
+    pub source: String,
+    pub section: u64,
+}
+
+impl Drop for LibraryModule {
+    fn drop() {
+        self.path.drop();
+        self.source.drop();
+    }
+}
+
+fn section_count(metadata: Object&, path: str) -> Result<u64, Diagnostic> {
+    match metadata.get("sections") {
+        Some(value) => match value {
+            Array(values) => Result<u64, Diagnostic>.Ok(values.len()),
+            _ => Result<u64, Diagnostic>.Err(invalid(path, "library section directory must be an array")),
+        },
+        None => Result<u64, Diagnostic>.Err(invalid(path, "library section directory is missing")),
+    }
+}
+
+fn unsigned_member(object: Object&, name: str, path: str) -> Result<u64, Diagnostic> {
+    json_unsigned(object, name, "library metadata", path)
+}
+
+fn has_component(value: str, component: str) -> bool {
+    for part in value.split("/") {
+        if part == component { return true; }
+    }
+    false
+}
+
+fn valid_module_path(value: str) -> bool {
+    if value.as_slice().len() == 0 || value.starts_with("/") || value.ends_with(".an") {
+        return false;
+    }
+    for part in value.split("/") {
+        if part.as_slice().len() == 0 || part == ".." { return false; }
+    }
+    true
+}
+
+pub fn modules(metadata: Object&, path: str) -> Result<Vec<LibraryModule>, Diagnostic> {
+    let count = section_count(metadata, path)?;
+    let values = match metadata.get("modules") {
+        Some(value) => match value {
+            Array(items) => items,
+            _ => return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library modules must be an array")),
+        },
+        None => return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library modules are missing")),
+    };
+    let output = Vec<LibraryModule>.new();
+    let transferred = false;
+    defer { if !transferred { drop_modules(&output); } };
+    for value in *values {
+        let entry = match value {
+            Object(item) => item,
+            _ => return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library module must be an object")),
+        };
+        let module_path = string_member(entry, "path", path)?;
+        let source = string_member(entry, "source", path)?;
+        let section = unsigned_member(entry, "section", path)?;
+        if !valid_module_path(module_path.as_str()) {
+            return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library module path is invalid"));
+        }
+        if !source.starts_with("src/") || !source.ends_with(".an") || has_component(source.as_str(), "..") {
+            return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library module source path is invalid"));
+        }
+        let expected = String.from("src/");
+        expected.push_str(module_path.as_str());
+        expected.push_str(".an");
+        let same = expected.as_str() == source.as_str();
+        expected.drop();
+        if !same {
+            return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library module source does not match its path"));
+        }
+        if section >= count {
+            return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "library module section is out of range"));
+        }
+        if duplicate_module(&output, module_path.as_str(), source.as_str()) {
+            return Result<Vec<LibraryModule>, Diagnostic>.Err(invalid(path, "duplicate library module"));
+        }
+        output.push(LibraryModule(module_path, source, section));
+    }
+    transferred = true;
+    Result<Vec<LibraryModule>, Diagnostic>.Ok(output)
+}
+
+fn duplicate_module(values: Vec<LibraryModule>&, path: str, source: str) -> bool {
+    for value in *values {
+        if value.path.as_str() == path || value.source.as_str() == source { return true; }
+    }
+    false
+}
+
+pub fn drop_modules(values: Vec<LibraryModule>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+pub struct LibraryDefinition {
+    pub key: String,
+    pub kind: String,
+    pub visibility: bool,
+    pub module: String,
+    pub node: u64,
+    pub member: u64,
+}
+
+impl Drop for LibraryDefinition {
+    fn drop() {
+        self.key.drop();
+        self.kind.drop();
+        self.module.drop();
+    }
+}
+
+pub fn definitions(metadata: Object&, path: str) -> Result<Vec<LibraryDefinition>, Diagnostic> {
+    let values = match metadata.get("definitions") {
+        Some(value) => match value {
+            Array(items) => items,
+            _ => return Result<Vec<LibraryDefinition>, Diagnostic>.Err(invalid(path, "library definitions must be an array")),
+        },
+        None => return Result<Vec<LibraryDefinition>, Diagnostic>.Err(invalid(path, "library definitions are missing")),
+    };
+    let output = Vec<LibraryDefinition>.new();
+    let transferred = false;
+    defer { if !transferred { drop_definitions(&output); } };
+    for value in *values {
+        let entry = match value {
+            Object(item) => item,
+            _ => return Result<Vec<LibraryDefinition>, Diagnostic>.Err(invalid(path, "library definition must be an object")),
+        };
+        let key = string_member(entry, "key", path)?;
+        let kind = string_member(entry, "kind", path)?;
+        let module = string_member(entry, "module", path)?;
+        let visibility = bool_member(entry, "visibility", path)?;
+        let node = unsigned_member(entry, "node", path)?;
+        let member = unsigned_member(entry, "member", path)?;
+        if duplicate_definition(&output, key.as_str()) {
+            return Result<Vec<LibraryDefinition>, Diagnostic>.Err(invalid(path, "duplicate library definition key"));
+        }
+        output.push(LibraryDefinition(key, kind, visibility, module, node, member));
+    }
+    transferred = true;
+    Result<Vec<LibraryDefinition>, Diagnostic>.Ok(output)
+}
+
+fn duplicate_definition(values: Vec<LibraryDefinition>&, key: str) -> bool {
+    for value in *values {
+        if value.key.as_str() == key { return true; }
+    }
+    false
+}
+
+pub fn drop_definitions(values: Vec<LibraryDefinition>&) {
+    for value in *values { value.drop(); }
+    values.drop();
+}
+
+pub struct LibraryInstance {
+    pub key: String,
+    pub symbol: String,
+    pub signature: String,
+    pub linkage: String,
+    pub object: u64,
+}
+
+impl Drop for LibraryInstance {
+    fn drop() {
+        self.key.drop();
+        self.symbol.drop();
+        self.signature.drop();
+        self.linkage.drop();
+    }
+}
+
+fn object_count(metadata: Object&, path: str) -> Result<u64, Diagnostic> {
+    match metadata.get("objects") {
+        Some(value) => match value {
+            Array(values) => Result<u64, Diagnostic>.Ok(values.len()),
+            _ => Result<u64, Diagnostic>.Err(invalid(path, "library objects must be an array")),
+        },
+        None => Result<u64, Diagnostic>.Err(invalid(path, "library objects are missing")),
+    }
+}
+
+pub fn instances(metadata: Object&, path: str) -> Result<Vec<LibraryInstance>, Diagnostic> {
+    let objects = object_count(metadata, path)?;
+    let values = match metadata.get("instances") {
+        Some(value) => match value {
+            Array(items) => items,
+            _ => return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "library instances must be an array")),
+        },
+        None => return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "library instances are missing")),
+    };
+    let output = Vec<LibraryInstance>.new();
+    rollback {
+        for instance in output { instance.drop(); }
+        output.drop();
+    };
+    for value in *values {
+        let entry = match value {
+            Object(item) => item,
+            _ => return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "library instance must be an object")),
+        };
+        let key = string_member(entry, "key", path)?;
+        let symbol = string_member(entry, "symbol", path)?;
+        let signature = string_member(entry, "signature", path)?;
+        let linkage = string_member(entry, "linkage", path)?;
+        let object = unsigned_member(entry, "object", path)?;
+        if linkage.as_str() != "owned" && linkage.as_str() != "merged" {
+            return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "library instance linkage is invalid"));
+        }
+        if object >= objects {
+            return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "library instance object is out of range"));
+        }
+        if duplicate_instance(&output, key.as_str()) {
+            return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "duplicate library instance key"));
+        }
+        output.push(LibraryInstance(key, symbol, signature, linkage, object));
+    }
+    commit;
+    Result<Vec<LibraryInstance>, Diagnostic>.Ok(output)
+}
+
+fn duplicate_instance(values: Vec<LibraryInstance>&, key: str) -> bool {
+    for value in *values {
+        if value.key.as_str() == key { return true; }
+    }
+    false
+}
+
+pub struct LibraryObject {
+    pub section: u64,
+}
+
+pub fn objects(metadata: Object&, path: str) -> Result<Vec<LibraryObject>, Diagnostic> {
+    let count = section_count(metadata, path)?;
+    let values = match metadata.get("objects") {
+        Some(value) => match value {
+            Array(items) => items,
+            _ => return Result<Vec<LibraryObject>, Diagnostic>.Err(invalid(path, "library objects must be an array")),
+        },
+        None => return Result<Vec<LibraryObject>, Diagnostic>.Err(invalid(path, "library objects are missing")),
+    };
+    let output = Vec<LibraryObject>.new();
+    let transferred = false;
+    defer { if !transferred { output.drop(); } };
+    for value in *values {
+        let entry = match value {
+            Object(item) => item,
+            _ => return Result<Vec<LibraryObject>, Diagnostic>.Err(invalid(path, "library object must be an object")),
+        };
+        let section = unsigned_member(entry, "section", path)?;
+        if section >= count {
+            return Result<Vec<LibraryObject>, Diagnostic>.Err(invalid(path, "library object section is out of range"));
+        }
+        for previous in output {
+            if previous.section == section {
+                return Result<Vec<LibraryObject>, Diagnostic>.Err(invalid(path, "duplicate library object section"));
+            }
+        }
+        output.push(LibraryObject(section));
+    }
+    transferred = true;
+    Result<Vec<LibraryObject>, Diagnostic>.Ok(output)
+}
+
+pub struct LibraryNative {
+    pub objects: Vec<u64>,
+    pub archives: Vec<u64>,
+    pub llvm_major: u64,
+    pub components: Vec<String>,
+}
+
+impl Drop for LibraryNative {
+    fn drop() {
+        self.objects.drop();
+        self.archives.drop();
+        for component in self.components { component.drop(); }
+        self.components.drop();
+    }
+}
+
+fn section_numbers(value: Value&, path: str, count: u64, label: str) -> Result<Vec<u64>, Diagnostic> {
+    let values = match value {
+        Array(items) => items,
+        _ => return Result<Vec<u64>, Diagnostic>.Err(invalid(path, label)),
+    };
+    let output = Vec<u64>.new();
+    let transferred = false;
+    defer { if !transferred { output.drop(); } };
+    for item in *values {
+        match item {
+            Number(number) => match number {
+                Unsigned(section) => {
+                    if *section >= count {
+                        return Result<Vec<u64>, Diagnostic>.Err(invalid(path, "library native section is out of range"));
+                    }
+                    output.push(*section);
+                },
+                Signed(section) => {
+                    if *section < 0i64 || u64(*section) >= count {
+                        return Result<Vec<u64>, Diagnostic>.Err(invalid(path, "library native section is out of range"));
+                    }
+                    output.push(u64(*section));
+                },
+                Float(_) => return Result<Vec<u64>, Diagnostic>.Err(invalid(path, "library native section must be an integer")),
+            },
+            _ => return Result<Vec<u64>, Diagnostic>.Err(invalid(path, "library native section must be an integer")),
+        }
+    }
+    transferred = true;
+    Result<Vec<u64>, Diagnostic>.Ok(output)
+}
+
+pub fn native(metadata: Object&, path: str) -> Result<LibraryNative, Diagnostic> {
+    let count = section_count(metadata, path)?;
+    let value = match metadata.get("native") {
+        Some(value) => value,
+        None => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library native inputs are missing")),
+    };
+    let entry = match value {
+        Object(item) => item,
+        _ => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library native inputs must be an object")),
+    };
+    let objects = match entry.get("objects") {
+        Some(value) => section_numbers(value, path, count, "library native objects must be an array")?,
+        None => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library native objects are missing")),
+    };
+    let archives = match entry.get("archives") {
+        Some(value) => section_numbers(value, path, count, "library native archives must be an array")?,
+        None => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library native archives are missing")),
+    };
+    let major = unsigned_member(entry, "llvmMajor", path)?;
+    let components = match entry.get("llvmComponents") {
+        Some(value) => match value {
+            Array(values) => {
+                let list = Vec<String>.new();
+                for item in *values {
+                    match item {
+                        String(text) => list.push(String.from(text.as_str())),
+                        _ => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library LLVM components must be strings")),
+                    }
+                }
+                list
+            },
+            _ => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library LLVM components must be an array")),
+        },
+        None => return Result<LibraryNative, Diagnostic>.Err(invalid(path, "library LLVM components are missing")),
+    };
+    Result<LibraryNative, Diagnostic>.Ok(LibraryNative(objects, archives, major, components))
+}

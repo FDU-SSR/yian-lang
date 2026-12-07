@@ -1,3 +1,9 @@
+from std.core.option import Option;
+from std.core.range import Range;
+from std.core.string import String;
+from std.core.vec import Vec;
+from std.core.hex import encode;
+
 fn rotate_right(value: u32, amount: u32) -> u32 {
     (value >> amount) | (value << (32u32 - amount))
 }
@@ -26,6 +32,7 @@ fn large_sigma_one(value: u32) -> u32 {
     rotate_right(value, 6u32) ^ rotate_right(value, 11u32) ^ rotate_right(value, 25u32)
 }
 
+// Returns the lowercase hexadecimal SHA-256 digest of the input bytes.
 pub fn sha256(data: u8[]) -> String {
     let constants = [
         0x428a2f98u32, 0x71374491u32, 0xb5c0fbcfu32, 0xe9b5dba5u32,
@@ -75,16 +82,16 @@ pub fn sha256(data: u8[]) -> String {
         while index < 16u64 {
             let start = offset + index * 4u64;
             words[index] = (u32(message[start]) << 24u32) |
-                (u32(message[start + 1u64]) << 16u32) |
-                (u32(message[start + 2u64]) << 8u32) |
-                u32(message[start + 3u64]);
+            (u32(message[start + 1u64]) << 16u32) |
+            (u32(message[start + 2u64]) << 8u32) |
+            u32(message[start + 3u64]);
             index += 1u64;
         }
         while index < 64u64 {
             let first = small_sigma_one(words[index - 2u64]);
             let second = small_sigma_zero(words[index - 15u64]);
             words[index] = words[index - 16u64] + second +
-                words[index - 7u64] + first;
+            words[index - 7u64] + first;
             index += 1u64;
         }
 
@@ -107,7 +114,7 @@ pub fn sha256(data: u8[]) -> String {
         let round = 0u64;
         while round < 64u64 {
             let temp_one = hh + large_sigma_one(ee) + choose(ee, ff, gg) +
-                constants[round] + words[round];
+            constants[round] + words[round];
             let temp_two = large_sigma_zero(aa) + majority(aa, bb, cc);
             hh = gg;
             gg = ff;
@@ -131,14 +138,13 @@ pub fn sha256(data: u8[]) -> String {
         offset += 64u64;
     }
 
-    let digits = "0123456789abcdef";
-    let hex = String.new();
+    let digest = Vec<u8>.with_capacity(32u64);
+    defer digest.drop();
     for word in state {
-        for nibble in 0u64..8u64 {
-            let shift = u32((7u64 - nibble) * 4u64);
-            let index = u64((*word >> shift) & 15u32);
-            hex.push(char(u32(digits.as_slice()[index])));
-        }
+        digest.push(u8(*word >> 24u32));
+        digest.push(u8(*word >> 16u32));
+        digest.push(u8(*word >> 8u32));
+        digest.push(u8(*word));
     }
-    hex
+    encode(digest.as_slice())
 }

@@ -18,69 +18,12 @@ from yianc.codegen.types import BackendTypes;
 from yianc.codegen.error import CodegenError;
 from yianc.config import OutputKind;
 from yianc.diagnostics.model import AnalysisError;
+from yianc.host import NativeTarget;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
-from llvm.core import llvm_version;
 from llvm.object import Module;
 from llvm.observation import OperationObserver;
-
-// TargetIdentity describes the native target used by code generation. It contains copied
-// strings only, so it remains valid after the LLVM module that produced it is released.
-pub struct TargetIdentity {
-    target_triple: String,
-    data_layout: String,
-    llvm_version: (u32, u32, u32),
-}
-
-impl Drop for TargetIdentity {
-    fn drop() {
-        self.target_triple.drop();
-        self.data_layout.drop();
-    }
-}
-
-impl TargetIdentity {
-    pub fn target_triple() -> str { self.target_triple.as_str() }
-    pub fn data_layout() -> str { self.data_layout.as_str() }
-    pub fn llvm_version() -> (u32, u32, u32) { self.llvm_version }
-}
-
-// target_identity reads the same target gate as CodegenSession without analyzing source.
-pub fn target_identity() -> Result<TargetIdentity, String> {
-    let module = match Module.try_new("yian-target", 0u8) {
-        Ok(value) => value,
-        Err(message) => {
-            let text = match str.from_slice(message.as_slice()) {
-                Some(value) => String.from(value),
-                None => String.from("LLVM target module creation failed"),
-            };
-            message.drop();
-            return Result<TargetIdentity, String>.Err(msg=text);
-        },
-    };
-    defer module.close();
-    let triple_bytes = module.target_triple();
-    defer triple_bytes.drop();
-    let triple_text = match str.from_slice(triple_bytes.as_slice()) {
-        Some(value) => value,
-        None => return Result<TargetIdentity, String>.Err(msg=String.from("LLVM target is not UTF-8")),
-    };
-    let layout_bytes = module.data_layout();
-    defer layout_bytes.drop();
-    let layout_text = match str.from_slice(layout_bytes.as_slice()) {
-        Some(value) => value,
-        None => return Result<TargetIdentity, String>.Err(msg=String.from("LLVM data layout is not UTF-8")),
-    };
-    if !triple_text.starts_with("x86_64-") || !triple_text.contains("linux") || triple_text.contains("x32")
-    || module.abi_size(module.pointer_type(0u32)) != 8u64 {
-        return Result<TargetIdentity, String>.Err(msg=String.from("backend requires Linux x86-64 LP64"));
-    }
-    Result<TargetIdentity, String>.Ok(val=TargetIdentity(
-        target_triple=String.from(triple_text),
-        data_layout=String.from(layout_text),
-        llvm_version=llvm_version(),
-        ))
-}
+from llvm.error import LlvmError;
 
 fn start_profile(trace: Option<CompilerTrace&>, pass_id: str, kind: ProfileKind) {
     match trace { Some(value) => value.start_pass(pass_id, "backend", pass_id, kind), None => {}, }
@@ -180,38 +123,35 @@ fn lower_llvm(names: TextPool&, types: BackendTypes&, module: Module&,
     Result<(), CodegenError>.Ok(val=())
 }
 
-// LLVM's owning module has a stable heap address across shallow return-value transfers.
-// The caller owns the session and keeps the analysis type space alive for every borrow.
+// The caller keeps the native target and analysis type space alive for this session.
 pub struct CodegenSession {
-    module: Module*,
+    module: Module&,
     types: BackendTypes,
 }
 
+pub enum GeneratedArtifact {
+    Ir { text: String },
+    Bitcode { bytes: Vec<u8> },
+    ExecutableObject { bytes: Vec<u8> },
+    LibraryObject { bytes: Vec<u8> },
+}
+
+impl Drop for GeneratedArtifact {
+    fn drop() {
+        match self {
+            Ir(text) => text.drop(),
+            Bitcode(bytes) | ExecutableObject(bytes) | LibraryObject(bytes) => bytes.drop(),
+        }
+    }
+}
+
 impl CodegenSession {
-    static pub fn new(store: TypeSpace&, compilation: Session&) -> Self {
+    static pub fn new(store: TypeSpace&, compilation: Session&, target: NativeTarget&) -> Self {
         let trace = &compilation.trace;
         trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
-        let value = match Module.try_new("yian", compilation.config.opt.level.number()) {
-            Ok(value) => value,
-            Err(message) => match str.from_slice(message.as_slice()) {
-                Some(detail) => @panic(detail),
-                None => @panic("LLVM initialization returned a non-UTF-8 error"),
-            },
-        };
-        let target_bytes = value.target_triple();
-        defer target_bytes.drop();
-        let target = match str.from_slice(target_bytes.as_slice()) {
-            Some(text) => text,
-            None => @panic("LLVM target is not UTF-8"),
-        };
-        if !target.starts_with("x86_64-") || !target.contains("linux") || target.contains("x32")
-        || value.abi_size(value.pointer_type(0u32)) != 8u64 {
-            @panic("backend requires Linux x86-64 LP64");
-        }
-        let module = dyn value;
-        let types = BackendTypes.new(store, &*module, compilation.config.raw_mode);
+        let types = BackendTypes.new(store, &target.module, compilation.config.raw_mode);
         trace.finish("backend.initialize");
-        Self(module, types)
+        Self(&target.module, types)
     }
 
     pub fn prepare_cfg(table: ProcedureTable&, symbols: SymbolSpace&, names: TextPool&,
@@ -238,27 +178,26 @@ impl CodegenSession {
 
     pub fn generate_llvm(names: TextPool&, cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
         verify_cfg_observed(cfg, &self.types, trace)?;
-        lower_llvm(names, &self.types, &*self.module, cfg, trace)
+        lower_llvm(names, &self.types, self.module, cfg, trace)
     }
 
-    // Executable output is an object file ready for the native linker.
-    pub fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Vec<u8> {
+    pub fn ir_text(trace: Option<CompilerTrace&>) -> Result<String, LlvmError> {
+        self.module.try_ir_observed(llvm_observer(trace))
+    }
+
+    // Executable output contains the object file for the native linker.
+    pub fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<GeneratedArtifact, LlvmError> {
         let observer = llvm_observer(trace);
-        let bytes = match target {
-            Ll => self.module.try_ir_observed(observer),
+        let artifact = match target {
+            Ll => GeneratedArtifact.Ir(self.ir_text(trace)?),
             Bc => {
-                match self.module.optimize_observed(observer) {
-                    Ok(_) => {},
-                    Err(message) => CodegenError.llvm_error(message),
-                }
-                self.module.try_bitcode_observed(observer)
+                self.module.optimize_observed(observer)?;
+                GeneratedArtifact.Bitcode(self.module.try_bitcode_observed(observer)?)
             },
-            Exe => self.module.object_observed(observer),
+            Exe => GeneratedArtifact.ExecutableObject(self.module.object_observed(observer)?),
+            Lib => GeneratedArtifact.LibraryObject(self.module.object_observed(observer)?),
         };
-        match bytes {
-            Ok(value) => value,
-            Err(message) => CodegenError.llvm_error(message),
-        }
+        Result<GeneratedArtifact, LlvmError>.Ok(artifact)
     }
 }
 
@@ -271,7 +210,5 @@ impl TypeSizeProvider for CodegenSession {
 impl Drop for CodegenSession {
     fn drop() {
         self.types.drop();
-        self.module.close();
-        del self.module;
     }
 }

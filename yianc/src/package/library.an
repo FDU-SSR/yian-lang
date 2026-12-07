@@ -1,0 +1,349 @@
+from std.core.sha256 import sha256;
+from std.core.hex import decode as hex_decode;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.json_fields import string as json_string, unsigned as json_unsigned;
+from std.core.fs import create_dir_all, read, write_atomic;
+from std.core.io import IoError;
+from std.core.ops import Index;
+from std.core.path import Path;
+from json.parse import parse;
+from json.value import Number, Object, Value;
+from json.write import JsonWriter;
+
+const MAGIC: u8[8] = [b'Y', b'I', b'A', b'N', b'L', b'I', b'B', 0u8];
+const FORMAT: u32 = 1;
+const FORMAT_OFFSET: u64 = 8;
+const METADATA_LENGTH_OFFSET: u64 = 12;
+const METADATA_HASH_OFFSET: u64 = 20;
+const HEADER_BYTES: u64 = 52;
+const DIGEST_BYTES: u64 = 32;
+const U32_BYTES: u64 = 4;
+const U64_BYTES: u64 = 8;
+
+fn invalid(path: Path, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path.as_str())), message)
+}
+
+fn read_u32(bytes: u8[], offset: u64) -> u32 {
+    match u32.from_le_bytes(bytes[offset.. (offset + U32_BYTES)]) {
+        Some(value) => value,
+        None => @panic("library header has an incomplete u32"),
+    }
+}
+
+fn read_u64(bytes: u8[], offset: u64) -> u64 {
+    match u64.from_le_bytes(bytes[offset.. (offset + U64_BYTES)]) {
+        Some(value) => value,
+        None => @panic("library header has an incomplete u64"),
+    }
+}
+
+fn write_u32(output: Vec<u8>&, value: u32) {
+    output.extend_from_slice(value.to_le_bytes().as_slice());
+}
+
+fn write_u64(output: Vec<u8>&, value: u64) {
+    output.extend_from_slice(value.to_le_bytes().as_slice());
+}
+
+fn metadata_field(image: LibraryImage&) -> Object& {
+    match &image.metadata_value {
+        Object(value) => value,
+        _ => @panic("library metadata is not an object"),
+    }
+}
+
+fn section_entries(metadata: Object&, path: Path) -> Result<Vec<Value>&, Diagnostic> {
+    match metadata.get("sections") {
+        Some(value) => match value {
+            Array(values) => Result<Vec<Value>&, Diagnostic>.Ok(values),
+            _ => Result<Vec<Value>&, Diagnostic>.Err(invalid(path, "library section directory must be an array")),
+        },
+        None => Result<Vec<Value>&, Diagnostic>.Err(invalid(path, "library section directory is missing")),
+    }
+}
+
+// A library image owns the container bytes and one verified range per section.
+pub struct LibraryImage {
+    metadata_value: Value,
+    ranges: Vec<(u64, u64)>,
+    bytes: Vec<u8>,
+}
+
+impl Drop for LibraryImage {
+    fn drop() {
+        self.metadata_value.drop();
+        self.ranges.drop();
+        self.bytes.drop();
+    }
+}
+
+impl LibraryImage {
+    // Container checks run before any metadata field is interpreted.
+    static pub fn open(path: Path) -> Result<Self, Diagnostic> {
+        let bytes = match read(path) {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                return Result<Self, Diagnostic>.Err(invalid(path, problem.msg()));
+            },
+        };
+        rollback bytes.drop();
+
+        if bytes.len() < HEADER_BYTES {
+            return Result<Self, Diagnostic>.Err(invalid(path, "library file is truncated"));
+        }
+        for index in 0..MAGIC.as_slice().len() {
+            if bytes[index] != MAGIC[index] {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library magic is invalid"));
+            }
+        }
+        let format = read_u32(bytes.as_slice(), FORMAT_OFFSET);
+        if format != FORMAT {
+            return Result<Self, Diagnostic>.Err(invalid(path, "library format is not supported"));
+        }
+        let metadata_length = read_u64(bytes.as_slice(), METADATA_LENGTH_OFFSET);
+        let available = bytes.len() - HEADER_BYTES;
+        if metadata_length > available {
+            return Result<Self, Diagnostic>.Err(invalid(path, "library metadata is truncated"));
+        }
+        let metadata_start = HEADER_BYTES;
+        let metadata_end = metadata_start + metadata_length;
+        let digest = sha256(bytes.as_slice()[metadata_start..metadata_end]);
+        defer digest.drop();
+        if !same_digest(bytes.as_slice(), METADATA_HASH_OFFSET, digest.as_str()) {
+            return Result<Self, Diagnostic>.Err(invalid(path, "library metadata digest does not match"));
+        }
+
+        let metadata_text = match str.from_slice(bytes.as_slice()[metadata_start..metadata_end]) {
+            Some(value) => value,
+            None => return Result<Self, Diagnostic>.Err(invalid(path, "library metadata is not UTF-8")),
+        };
+        let document = match parse(metadata_text) {
+            Ok(value) => value,
+            Err(problem) => {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library metadata is not valid JSON"));
+            },
+        };
+        rollback document.drop();
+        let metadata = match &document {
+            Object(value) => value,
+            _ => return Result<Self, Diagnostic>.Err(invalid(path, "library metadata is not an object")),
+        };
+
+        let entries = match section_entries(metadata, path) {
+            Ok(value) => value,
+            Err(problem) => return Result<Self, Diagnostic>.Err(problem),
+        };
+        let payload_start = metadata_end;
+        let payload_length = bytes.len() - payload_start;
+        let ranges = Vec<(u64, u64)>.new();
+        rollback ranges.drop();
+        let cursor = 0u64;
+        let entry_index = 0u64;
+        while entry_index < entries.len() {
+            let entry = match &entries[entry_index] {
+                Object(value) => value,
+                _ => return Result<Self, Diagnostic>.Err(invalid(path, "library section entry must be an object")),
+            };
+            let kind = match string_field(entry, "kind", path) {
+                Ok(value) => value,
+                Err(problem) => return Result<Self, Diagnostic>.Err(problem),
+            };
+            defer kind.drop();
+            if kind.as_slice().len() == 0 {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library section kind is empty"));
+            }
+            let offset = match unsigned_field(entry, "offset", path) {
+                Ok(value) => value,
+                Err(problem) => return Result<Self, Diagnostic>.Err(problem),
+            };
+            let length = match unsigned_field(entry, "length", path) {
+                Ok(value) => value,
+                Err(problem) => return Result<Self, Diagnostic>.Err(problem),
+            };
+            if offset != cursor {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library section ranges are not contiguous"));
+            }
+            if length > u64.max() - cursor {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library section range overflows"));
+            }
+            let end = cursor + length;
+            if end > payload_length {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library section range exceeds the file"));
+            }
+            let expected = match string_field(entry, "sha256", path) {
+                Ok(value) => value,
+                Err(problem) => return Result<Self, Diagnostic>.Err(problem),
+            };
+            defer expected.drop();
+            let actual = sha256(bytes.as_slice()[(payload_start + offset).. (payload_start + end)]);
+            defer actual.drop();
+            if actual.as_str() != expected.as_str() {
+                return Result<Self, Diagnostic>.Err(invalid(path, "library section digest does not match"));
+            }
+            ranges.push((payload_start + offset, payload_start + end));
+            cursor = end;
+            entry_index += 1u64;
+        }
+        if cursor != payload_length {
+            return Result<Self, Diagnostic>.Err(invalid(path, "library section directory does not cover the file"));
+        }
+
+        commit;
+        Result<Self, Diagnostic>.Ok(Self(metadata_value=document, ranges=ranges, bytes=bytes))
+    }
+
+    pub fn metadata() -> Object& { metadata_field(self) }
+
+    pub fn section(index: u64) -> u8[] {
+        if index >= self.ranges.len() { @panic("library section index is out of range"); }
+        let (start, end) = self.ranges[index];
+        self.bytes.as_slice()[start..end]
+    }
+}
+
+fn same_digest(bytes: u8[], offset: u64, expected: str) -> bool {
+    let decoded = match hex_decode(expected) {
+        Some(value) => value,
+        None => return false,
+    };
+    defer decoded.drop();
+    if decoded.len() != DIGEST_BYTES { return false; }
+    let index = 0u64;
+    while index < DIGEST_BYTES {
+        if bytes[offset + index] != decoded[index] { return false; }
+        index += 1u64;
+    }
+    true
+}
+
+fn unsigned_field(object: Object&, name: str, path: Path) -> Result<u64, Diagnostic> {
+    json_unsigned(object, name, "library section", path.as_str())
+}
+
+fn string_field(object: Object&, name: str, path: Path) -> Result<String, Diagnostic> {
+    json_string(object, name, "library section", path.as_str())
+}
+
+fn insert_unsigned(object: Object&, name: str, value: u64) {
+    let previous = object.insert(name, Value.Number(Number.Unsigned(value)));
+    match previous {
+        Some(old) => old.drop(),
+        None => {},
+    }
+}
+
+// The caller describes the sections in directory order; offsets and digests are computed here.
+pub fn write_library(path: Path, metadata: Object&, sections: Vec<u8>[]) -> Result<(), Diagnostic> {
+    let entries = match section_entries(metadata, path) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(problem),
+    };
+    if entries.len() != sections.len() {
+        return Result<(), Diagnostic>.Err(invalid(path, "library section count does not match the directory"));
+    }
+
+    let offsets = Vec<u64>.new();
+    defer offsets.drop();
+    let lengths = Vec<u64>.new();
+    defer lengths.drop();
+    let digests = Vec<String>.new();
+    defer {
+        for digest in digests { digest.drop(); }
+        digests.drop();
+    };
+    let cursor = 0u64;
+    let index = 0u64;
+    while index < entries.len() {
+        let entry = match &entries[index] {
+            Object(value) => value,
+            _ => return Result<(), Diagnostic>.Err(invalid(path, "library section entry must be an object")),
+        };
+        match entry.get("kind") {
+            Some(value) => match value {
+                String(kind) => if kind.as_slice().len() == 0 {
+                    return Result<(), Diagnostic>.Err(invalid(path, "library section kind is empty"));
+                },
+                _ => return Result<(), Diagnostic>.Err(invalid(path, "library section kind must be a string")),
+            },
+            None => return Result<(), Diagnostic>.Err(invalid(path, "library section kind is missing")),
+        }
+        let length = u64(sections[index].len());
+        if length > u64.max() - cursor {
+            return Result<(), Diagnostic>.Err(invalid(path, "library payload size overflows"));
+        }
+        let end = cursor + length;
+        offsets.push(cursor);
+        lengths.push(length);
+        let digest = sha256(sections[index].as_slice());
+        digests.push(digest);
+        cursor = end;
+        index += 1u64;
+    }
+
+    index = 0u64;
+    while index < entries.len() {
+        let entry = match &entries[index] {
+            Object(value) => value,
+            _ => return Result<(), Diagnostic>.Err(invalid(path, "library section entry must be an object")),
+        };
+        insert_unsigned(entry, "offset", offsets[index]);
+        insert_unsigned(entry, "length", lengths[index]);
+        let previous = entry.insert("sha256", Value.string(digests[index].as_str()));
+        match previous {
+            Some(old) => old.drop(),
+            None => {},
+        }
+        index += 1u64;
+    }
+
+    let writer = JsonWriter.new();
+    defer writer.drop();
+    writer.write_object(metadata);
+    let text = match writer.finish() {
+        Ok(value) => value,
+        Err(problem) => {
+            return Result<(), Diagnostic>.Err(invalid(path, "library metadata cannot be serialized"));
+        },
+    };
+    rollback text.drop();
+    let digest = sha256(text.as_slice());
+    defer digest.drop();
+
+    let output = Vec<u8>.with_capacity(HEADER_BYTES + u64(text.as_slice().len()) + cursor);
+    defer output.drop();
+    for byte in MAGIC { output.push(byte); }
+    write_u32(&output, FORMAT);
+    write_u64(&output, u64(text.as_slice().len()));
+    let raw = match hex_decode(digest.as_str()) {
+        Some(value) => value,
+        None => @panic("library metadata digest is not hexadecimal"),
+    };
+    defer raw.drop();
+    if raw.len() != DIGEST_BYTES { @panic("library metadata digest has an invalid length"); }
+    output.extend_from_slice(raw.as_slice());
+    output.extend_from_slice(text.as_slice());
+    for section in sections { output.extend_from_slice(section.as_slice()); }
+
+    let parent = match path.parent() {
+        Some(value) => if value.is_empty() { Path.new(".") } else { value },
+        None => Path.new("."),
+    };
+    match create_dir_all(parent) {
+        Ok(_) => {},
+        Err(problem) => {
+            defer problem.drop();
+            return Result<(), Diagnostic>.Err(Diagnostic.output(path, problem.msg()));
+        },
+    }
+    match write_atomic(path, output.as_slice()) {
+        Ok(_) => {},
+        Err(problem) => {
+            defer problem.drop();
+            return Result<(), Diagnostic>.Err(Diagnostic.output(path, problem.msg()));
+        },
+    }
+    commit;
+    Result<(), Diagnostic>.Ok(())
+}

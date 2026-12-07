@@ -1,20 +1,41 @@
 from llvm.core import llvm_version, identity_module_ir, identity_module_object;
+from llvm.error import LlvmError;
+from llvm.ir import IrType;
 from llvm.object import Module;
 
 fn main() {
     let (major, _, _) = llvm_version();
     assert major == 22u32: "wrong LLVM version";
 
-    let ir = identity_module_ir("identity");
-    assert ir.len() > 0u64: "empty LLVM IR";
-    ir.drop();
+    let ir: String = identity_module_ir("identity");
+    defer ir.drop();
+    assert ir.as_str().contains("@identity"): "missing LLVM function";
 
     let module = Module.new("bitcode", 0u8);
+    defer module.close();
     assert module.verify().is_ok(): "module verification failed";
+    let triple = *module.target_triple().unwrap();
+    defer triple.drop();
+    assert !triple.as_str().is_empty(): "empty target triple";
+    let layout = *module.data_layout().unwrap();
+    defer layout.drop();
+    assert !layout.as_str().is_empty(): "empty data layout";
+
+    let parameters = Vec<IrType>.new();
+    defer parameters.drop();
+    let signature = module.function_type(module.void_type(), parameters.as_slice());
+    let entry = module.add_function("assembly_probe", signature);
+    let builder = module.builder();
+    builder.position_at_end(entry.append_block("entry"));
+    builder.ret_void();
+    let assembly: String = *module.assembly().unwrap();
+    defer assembly.drop();
+    assert assembly.as_str().contains("assembly_probe"): "missing function in assembly";
+
     let bitcode = module.bitcode();
-    assert bitcode.len() > 4u64: "empty bitcode";
-    bitcode.drop();
-    module.close();
+    defer bitcode.drop();
+    assert bitcode.len() > 4: "empty bitcode";
+    assert bitcode[0] == b'B' && bitcode[1] == b'C' && bitcode[2] == 0xC0 && bitcode[3] == 0xDE: "not bitcode";
 
     let object = identity_module_object("identity", 0u8);
     assert object.is_ok(): "object emission failed";
@@ -22,4 +43,31 @@ fn main() {
     assert bytes.len() > 4u64: "empty object";
     assert bytes[0] == 127u8 && bytes[1] == 69u8 && bytes[2] == 76u8 && bytes[3] == 70u8: "not ELF";
     bytes.drop();
+
+    match identity_module_object("identity", 4) {
+        Err(LlvmError.InvalidOptimizationLevel(level)) => assert level == 4: "wrong optimization level",
+        _ => @panic("expected an invalid optimization level error"),
+    }
+    let name_bytes: u8[2] = [b'x', 0];
+    let name = *str.from_slice(name_bytes.as_slice()).unwrap();
+    match Module.try_new(name, 0) {
+        Err(LlvmError.NameContainsNul) => {},
+        _ => @panic("expected an embedded NUL error"),
+    }
+
+    let first = module.function_type(module.int_type(32), parameters.as_slice());
+    let second = module.function_type(module.int_type(64), parameters.as_slice());
+    let function = *module.declare_function("conflict", first).unwrap();
+    match module.declare_function("conflict", second) {
+        Err(LlvmError.ConflictingFunctionSignature) => {},
+        _ => @panic("expected a signature conflict"),
+    }
+    function.append_block("unterminated");
+    match module.verify() {
+        Err(LlvmError.VerificationFailed(Some(detail))) => {
+            defer detail.drop();
+            assert !detail.as_str().is_empty(): "missing LLVM verifier detail";
+        },
+        _ => @panic("expected a verifier error with LLVM detail"),
+    }
 }

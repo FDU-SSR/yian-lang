@@ -1,3 +1,4 @@
+from yianc.host import NativeTarget;
 from std.core.fs import remove_dir, remove_file, write_string;
 from std.core.process import temporary_directory;
 from yianc.common.ids import UnitId;
@@ -149,7 +150,7 @@ fn trust() -> SourceTrust {
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
     Config(check=true, raw_mode=raw, root=PathBuf.new(),
-        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
@@ -184,7 +185,9 @@ fn check_strict_lifecycle(raw: bool) {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let codegen = CodegenSession.new(&types, &compilation);
+    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(&types, &compilation, &target);
     defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &compilation);
     let analysis = driver.run();
@@ -225,7 +228,9 @@ fn strict_analysis_reports_first_error() {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let codegen = CodegenSession.new(&types, &compilation);
+    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(&types, &compilation, &target);
     defer codegen.drop();
     let driver = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &compilation);
     defer driver.drop();

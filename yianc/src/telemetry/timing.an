@@ -20,7 +20,7 @@ pub struct CompilerTiming {
 }
 
 fn target_name(target: OutputKind) -> str {
-    match target { Exe => "exe", Ll => "ll", Bc => "bc" }
+    match target { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib" }
 }
 
 impl CompilerTiming {

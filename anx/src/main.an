@@ -3,12 +3,13 @@ from std.core.fs import resolve;
 from std.core.path import Path, PathBuf;
 from std.cli import ArgumentParser, Action, ArgMatches, Nargs, ParseOutcome, ValueType, CliError;
 from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic, release_diagnostics;
-from anx.driver.build import compile_project, CompileOptions, run_executable;
+from anx.driver.build import compile_project, project_kind, CompileOptions, run_executable;
 from anx.driver.fmt import format_project;
 from anx.driver.new import scaffold;
 from anx.driver.support import load_project;
 from anx.driver.test import PointerMode, run as run_tests;
 from anx.driver.profile import BuildProfile;
+from anx.manifest.model import PackageKind;
 from anx.project.graph import graph_json, graph_text;
 from anx.project.load import discover, load;
 from anx.project.model import LoadReport, Project;
@@ -21,7 +22,7 @@ fn release_args(values: Vec<String>&) {
 }
 
 fn help_text() -> str {
-    "Usage: anx <command> [options]\n\nCommands:\n  new <name>              Create a package\n  build [project]         Build an executable package\n  run [project]           Build and run a package\n  check [project]         Check a package\n  test [project]          Run package tests\n  fmt [project]           Format package sources\n  graph [project]         Show the dependency graph\n"
+    "Usage: anx <command> [options]\n\nCommands:\n  new <name>              Create a package\n  build [project]         Build an executable or library package\n  run [project]           Build and run a package\n  check [project]         Check a package\n  test [project]          Run package tests\n  fmt [project]           Format package sources\n  graph [project]         Show the dependency graph\n"
 }
 
 fn release_strings(values: Vec<String>&) {
@@ -92,6 +93,7 @@ fn build_parser(command: str) -> ArgumentParser {
         parser.add_argument("log-file").long("log-file").metavar("PATH").help("Log file (requires --log)");
         parser.add_argument("profile").long("profile").action(Action.StoreTrue).help("Record compiler statistics");
         parser.add_argument("profile-dir").long("profile-dir").metavar("PATH").help("Compile report root (requires --profile)");
+        parser.add_argument("library").long("library").action(Action.Append).metavar("PATH").help("Dependency .ylib artifact (repeatable)");
     }
     parser
 }
@@ -138,7 +140,40 @@ fn build_command(argv: Vec<String>&, command: str, start: u64, end: u64, program
             let release = argument_bool(&arg_matches, "release");
             let raw = argument_bool(&arg_matches, "raw-pointers");
             let options = CompileOptions(level, release, raw, log, log_spec, log_file);
-            let target = if command == "check" { "check" } else { "exe" };
+            let kind = project_kind(project.as_str());
+            let library = match kind { Some(PackageKind.Lib) => true, _ => false };
+            let raw_libraries = match arg_matches.get_paths("library") {
+                Ok(Some(value)) => value,
+                _ => Vec<PathBuf>.new(),
+            };
+            let libraries = Vec<PathBuf>.new();
+            defer {
+                for path in libraries { path.drop(); }
+                libraries.drop();
+                for path in raw_libraries { path.drop(); }
+                raw_libraries.drop();
+            };
+            let library_index = 0u64;
+            while library_index < raw_libraries.len() {
+                match resolve(raw_libraries[library_index].as_path()) {
+                    Ok(value) => libraries.push(value),
+                    Err(problem) => {
+                        problem.drop();
+                        @eprintln("error: cannot resolve --library path");
+                        return 1i32;
+                    },
+                }
+                library_index += 1u64;
+            }
+            if library && command == "run" {
+                @eprintln("error: a library package cannot be run; build it and run an application instead");
+                return 1i32;
+            }
+            if !library && libraries.len() != 0 {
+                @eprintln("error: --library is only accepted when building a library package");
+                return 2i32;
+            }
+            let target = if command == "check" { "check" } elif library { "lib" } else { "exe" };
             let profile_command = if command == "check" { "check" } else { "build" };
             let optimization = match level { Some(value) => value, None => if release { 3u8 } else { 0u8 } };
             let mode = if raw { "raw" } else { "fat" };
@@ -147,7 +182,8 @@ fn build_command(argv: Vec<String>&, command: str, start: u64, end: u64, program
             defer { match &profile { Some(value) => value.drop(), None => {}, } };
             let observer = match &profile { Some(value) => Option<BuildProfile&>.Some(value), None => Option<BuildProfile&>.None };
             let executable = Option<PathBuf>.None;
-            let succeeded = compile_project(project.as_str(), target, &options, &executable, observer);
+            let succeeded = compile_project(project.as_str(), command, &options,
+                libraries.as_slice(), &executable, observer);
             match &profile {
                 Some(value) => {
                     value.finalize(succeeded, if succeeded { 0i32 } else { 1i32 });

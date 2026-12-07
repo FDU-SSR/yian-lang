@@ -1,0 +1,58 @@
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.lex.lexer import Lexer;
+from yianc.frontend.parse.state import Parser;
+from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.desugar import desugar;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.ast.format import AstFormatter;
+from yianc.frontend.artifact import decode_module, encode_module;
+from json.write import JsonWriter;
+
+fn render(tree: AstTree&) -> String {
+    let writer = JsonWriter.with_max_depth(512u64);
+    defer writer.drop();
+    let formatter = AstFormatter.new(&writer);
+    formatter.append_program(tree.root);
+    match writer.finish() {
+        Ok(value) => value,
+        Err(problem) => @panic(problem.msg()),
+    }
+}
+
+fn main() {
+    let names = TextPool.new();
+    defer names.drop();
+    let source = "struct Pair<T> { pub left: T, right: T } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; if let Some(v) = load(x)? { return v; } return x + y; }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    defer tokens.drop();
+    let parser = Parser.new(&tokens, &names);
+    defer parser.drop();
+    let tree = *parse_program(&parser).unwrap();
+    defer tree.drop();
+    desugar(&tree, "artifact.an", &names).unwrap();
+
+    let bytes = encode_module(&tree);
+    defer bytes.drop();
+    let decoded_names = TextPool.new();
+    defer decoded_names.drop();
+    let decoded = *decode_module(bytes.as_slice(), &decoded_names).unwrap();
+    defer decoded.drop();
+
+    let expected = render(&tree);
+    defer expected.drop();
+    let actual = render(&decoded);
+    defer actual.drop();
+    assert expected.as_str() == actual.as_str(): "decoded AST matches source AST";
+
+    let again = encode_module(&decoded);
+    defer again.drop();
+    assert again.as_slice() == bytes.as_slice(): "encoding is stable";
+
+    bytes[0u64] = 0u8;
+    let broken_names = TextPool.new();
+    defer broken_names.drop();
+    match decode_module(bytes.as_slice(), &broken_names) {
+        Ok(_) => @panic("corrupt section was accepted"),
+        Err(problem) => problem.drop(),
+    }
+}

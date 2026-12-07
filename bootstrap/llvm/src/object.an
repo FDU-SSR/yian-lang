@@ -1,3 +1,4 @@
+from llvm.error import LlvmError;
 from llvm.observation import OperationObserver;
 from llvm.ir import IrSession, IrType, IrValue, IrBlock;
 from llvm.ir import IntCompare, RealCompare, BinaryOp, CastOp;
@@ -7,7 +8,7 @@ from llvm.ir import array_type, struct_type, named_struct_type, set_struct_body,
 from llvm.ir import const_int, const_signed_int, const_int_words, const_real, const_null;
 from llvm.ir import undef_value, const_bytes, const_array;
 from llvm.ir import add_function, declare_function, function_param, append_block, add_global;
-from llvm.ir import set_initializer, set_global_constant, set_internal_linkage, set_private_linkage;
+from llvm.ir import set_initializer, set_global_constant, set_internal_linkage, set_private_linkage, set_linkonce_odr, set_section;
 from llvm.ir import set_alignment, set_volatile, add_parameter_attribute;
 from llvm.ir import position_at_end, insertion_block, build_ret, build_ret_void, build_br, build_cond_br;
 from llvm.ir import build_switch, add_switch_case, build_unreachable, build_phi, add_incoming;
@@ -40,13 +41,13 @@ pub struct Global {
 }
 
 impl Module {
-    pub ffi fn try_ir() -> Result<Vec<u8>, Vec<u8>> { try_module_ir(&self.session) }
-    pub ffi fn try_ir_observed(observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+    pub ffi fn try_ir() -> Result<String, LlvmError> { try_module_ir(&self.session) }
+    pub ffi fn try_ir_observed(observer: Option<OperationObserver&>) -> Result<String, LlvmError> {
         try_module_ir_observed(&self.session, observer)
     }
 
-    pub ffi fn try_bitcode() -> Result<Vec<u8>, Vec<u8>> { try_module_bitcode(&self.session) }
-    pub ffi fn try_bitcode_observed(observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+    pub ffi fn try_bitcode() -> Result<Vec<u8>, LlvmError> { try_module_bitcode(&self.session) }
+    pub ffi fn try_bitcode_observed(observer: Option<OperationObserver&>) -> Result<Vec<u8>, LlvmError> {
         try_module_bitcode_observed(&self.session, observer)
     }
 
@@ -54,10 +55,10 @@ impl Module {
         return Self(session=new_session(name, optimization_level));
     }
 
-    static pub ffi fn try_new(name: str, optimization_level: u8) -> Result<Self, Vec<u8>> {
+    static pub ffi fn try_new(name: str, optimization_level: u8) -> Result<Self, LlvmError> {
         match try_new_session(name, optimization_level) {
-            Ok(value) => Result<Self, Vec<u8>>.Ok(Self(value)),
-            Err(message) => Result<Self, Vec<u8>>.Err(message),
+            Ok(value) => Result<Self, LlvmError>.Ok(Self(value)),
+            Err(error) => Result<Self, LlvmError>.Err(error),
         }
     }
 
@@ -69,9 +70,9 @@ impl Module {
         return Builder(session=self.session);
     }
 
-    pub ffi fn target_triple() -> Vec<u8> { session_target(&self.session) }
+    pub ffi fn target_triple() -> Result<String, LlvmError> { session_target(&self.session) }
 
-    pub ffi fn data_layout() -> Vec<u8> { session_data_layout(&self.session) }
+    pub ffi fn data_layout() -> Result<String, LlvmError> { session_data_layout(&self.session) }
 
     pub ffi fn abi_size(ty: IrType) -> u64 {
         return abi_size_of(&self.session, ty);
@@ -165,18 +166,18 @@ impl Module {
         return Global(session=self.session, value=add_global(&self.session, name, ty));
     }
 
-    pub ffi fn declare_function(name: str, ty: IrType) -> Result<Function, Vec<u8>> {
+    pub ffi fn declare_function(name: str, ty: IrType) -> Result<Function, LlvmError> {
         match declare_function(&self.session, name, ty) {
-            Ok(value) => Result<Function, Vec<u8>>.Ok(Function(self.session, value)),
-            Err(message) => Result<Function, Vec<u8>>.Err(message),
+            Ok(value) => Result<Function, LlvmError>.Ok(Function(self.session, value)),
+            Err(error) => Result<Function, LlvmError>.Err(error),
         }
     }
 
-    pub ffi fn verify() -> Result<bool, Vec<u8>> {
+    pub ffi fn verify() -> Result<bool, LlvmError> {
         return verify_module(&self.session);
     }
 
-    pub ffi fn ir() -> Vec<u8> {
+    pub ffi fn ir() -> String {
         return module_ir(&self.session);
     }
 
@@ -184,27 +185,27 @@ impl Module {
         return module_bitcode(&self.session);
     }
 
-    pub ffi fn object() -> Result<Vec<u8>, Vec<u8>> {
+    pub ffi fn object() -> Result<Vec<u8>, LlvmError> {
         return module_object(&self.session);
     }
 
-    pub ffi fn object_observed(observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+    pub ffi fn object_observed(observer: Option<OperationObserver&>) -> Result<Vec<u8>, LlvmError> {
         module_object_observed(&self.session, observer)
     }
 
-    pub ffi fn assembly() -> Result<Vec<u8>, Vec<u8>> {
+    pub ffi fn assembly() -> Result<String, LlvmError> {
         module_assembly(&self.session)
     }
 
-    pub ffi fn assembly_observed(observer: Option<OperationObserver&>) -> Result<Vec<u8>, Vec<u8>> {
+    pub ffi fn assembly_observed(observer: Option<OperationObserver&>) -> Result<String, LlvmError> {
         module_assembly_observed(&self.session, observer)
     }
 
-    pub ffi fn optimize() -> Result<bool, Vec<u8>> {
+    pub ffi fn optimize() -> Result<bool, LlvmError> {
         optimize_session(&self.session)
     }
 
-    pub ffi fn optimize_observed(observer: Option<OperationObserver&>) -> Result<bool, Vec<u8>> {
+    pub ffi fn optimize_observed(observer: Option<OperationObserver&>) -> Result<bool, LlvmError> {
         optimize_session_observed(&self.session, observer)
     }
 }
@@ -228,6 +229,15 @@ impl Function {
 
     pub ffi fn set_internal_linkage() {
         set_internal_linkage(&self.session, self.value);
+    }
+
+    pub ffi fn set_linkonce_odr(name: str) {
+        if name.as_slice().len() == 0 { @panic("link-once function requires a name"); }
+        set_linkonce_odr(&self.session, self.value, name);
+    }
+
+    pub ffi fn set_section(name: str) {
+        set_section(&self.session, self.value, name);
     }
 }
 

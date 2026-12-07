@@ -1,0 +1,6 @@
+from std.core.path import PathBuf;
+
+pub fn release_paths(paths: Vec<PathBuf>&) {
+    for path in *paths { path.drop(); }
+    paths.drop();
+}

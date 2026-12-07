@@ -1,4 +1,5 @@
 from yianc.package.source_info import SourceInfo;
+from yianc.package.metadata import native as library_native, objects;
 from yianc.package.provenance import within;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
@@ -6,7 +7,7 @@ from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiag
 from std.collections.hash_set import HashSet;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
-from std.core.fs import Directory, canonicalize, create_dir_all, metadata, remove_file, remove_dir, rename;
+from std.core.fs import Directory, canonicalize, create_dir_all, metadata, remove_file, remove_dir, rename, write;
 from std.core.io import File, OpenMode, Read, IoError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
@@ -214,9 +215,9 @@ impl Drop for NativeCSource {
     }
 }
 
-struct NativeObjectSet {
-    objects: Vec<String>,
-    archives: Vec<String>,
+pub struct NativeObjectSet {
+    pub objects: Vec<String>,
+    pub archives: Vec<String>,
 }
 
 impl Drop for NativeObjectSet {
@@ -657,6 +658,69 @@ impl NativeDriver {
     }
 
     // Runtime and C-shim objects belong to one temporary build directory.
+    // Extract validated YIAN and native members from the artifact closure into the link directory.
+    pub fn library_members(directory: Path) -> Result<Vec<PathBuf>, DriverError> {
+        let members = Vec<PathBuf>.new();
+        let transferred = false;
+        defer { if !transferred { for member in members { member.drop(); } members.drop(); } };
+        let index = 0u64;
+        while index < self.source_info.library_count() {
+            let name = match self.source_info.library_name(index) {
+                Some(value) => value,
+                None => @panic("library package name is missing"),
+            };
+            let image = match self.source_info.library_at(index) {
+                Some(value) => value,
+                None => @panic("library image is missing"),
+            };
+            let declared = match objects(image.metadata(), name) {
+                Ok(value) => value,
+                Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid YIAN object directory")); },
+            };
+            if declared.len() == 0 {
+                return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "library has no YIAN object"));
+            }
+            let object_index = 0u64;
+            while object_index < declared.len() {
+                let path = match write_member(directory, "library-object-", name, object_index, ".o",
+                    image.section(declared[object_index].section)) {
+                    Ok(value) => value,
+                    Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
+                };
+                members.push(path);
+                object_index += 1u64;
+            }
+            let native = match library_native(image.metadata(), name) {
+                Ok(value) => value,
+                Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid native input directory")); },
+            };
+            let native_index = 0u64;
+            while native_index < native.objects.len() {
+                let path = match write_member(directory, "library-native-", name, native_index, ".o",
+                    image.section(native.objects[native_index])) {
+                    Ok(value) => value,
+                    Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
+                };
+                members.push(path);
+                native_index += 1u64;
+            }
+            native_index = 0u64;
+            while native_index < native.archives.len() {
+                let path = match write_member(directory, "library-archive-", name, native_index, ".a",
+                    image.section(native.archives[native_index])) {
+                    Ok(value) => value,
+                    Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
+                };
+                members.push(path);
+                native_index += 1u64;
+            }
+            native.drop();
+            index += 1u64;
+        }
+        transferred = true;
+        Result<Vec<PathBuf>, DriverError>.Ok(members)
+    }
+
     pub fn link(object: str, output: str, level: u8, libraries: String[], searches: PathBuf[]) -> Result<Artifact, DriverError> {
         self.link_inner(object, output, level, libraries, searches, Option<CompilerTrace&>.None)
     }
@@ -745,6 +809,20 @@ impl NativeDriver {
         release_strings(&arguments);
         arguments = Vec<String>.new();
 
+        let members_result = self.library_members(directory.as_path());
+        let members = match members_result {
+            Ok(value) => value,
+            Err(problem) => return Result<Artifact, DriverError>.Err(problem),
+        };
+        defer { for member in members { member.drop(); } members.drop(); };
+        for member in members { temporary.push(String.from(member.as_str())); }
+        let archive_indices = Vec<u64>.new();
+        defer archive_indices.drop();
+        let member_index = 0u64;
+        while member_index < members.len() {
+            if members[member_index].as_str().ends_with(".a") { archive_indices.push(member_index); }
+            member_index += 1u64;
+        }
         let native = self.native_objects(directory.as_str(), &temporary, trace)?;
         defer native.drop();
         match &trace { Some(observer) => observer.start_pass("native.link_flags", "native", "resolve native link flags", ProfileKind.Pass), None => {}, };
@@ -758,11 +836,21 @@ impl NativeDriver {
         defer destination.drop();
         temporary.push(String.from(destination.as_str()));
         arguments.push(String.from(object));
+        member_index = 0u64;
+        while member_index < members.len() {
+            if !members[member_index].as_str().ends_with(".a") {
+                arguments.push(String.from(members[member_index].as_str()));
+            }
+            member_index += 1u64;
+        }
         for path in native.objects { arguments.push(String.from(path.as_str())); }
         arguments.push(String.from(archive.as_str()));
-        if !native.archives.is_empty() {
+        if !native.archives.is_empty() || !archive_indices.is_empty() {
             arguments.push(String.from("-Wl,--start-group"));
             for path in native.archives { arguments.push(String.from(path.as_str())); }
+            for archive_index in archive_indices {
+                arguments.push(String.from(members[archive_index].as_str()));
+            }
             arguments.push(String.from("-Wl,--end-group"));
         }
         for flag in flags { arguments.push(String.from(flag.as_str())); }
@@ -796,5 +884,33 @@ impl Drop for NativeDriver {
     fn drop() {
         self.root.drop();
         self.compiler.drop();
+    }
+}
+
+// Library packaging compiles this package's native inputs without linking an executable.
+pub fn prepare_native_inputs(driver: NativeDriver&, directory: Path,
+    temporary: Vec<String>&) -> Result<NativeObjectSet, DriverError> {
+    driver.native_objects(directory.as_str(), temporary, Option<CompilerTrace&>.None)
+}
+
+
+fn write_member(directory: Path, prefix: str, package: str, index: u64, suffix: str,
+    data: u8[]) -> Result<PathBuf, DriverError> {
+    let file = String.from(prefix);
+    defer file.drop();
+    file.push_str(package);
+    file.push('-');
+    let number = index.to_string();
+    defer number.drop();
+    file.push_str(number.as_str());
+    file.push_str(suffix);
+    let path = directory.join(file.as_str());
+    match write(path.as_path(), data) {
+        Ok(_) => Result<PathBuf, DriverError>.Ok(path),
+        Err(problem) => {
+            defer problem.drop();
+            path.drop();
+            Result<PathBuf, DriverError>.Err(io_error("library member", problem))
+        },
     }
 }

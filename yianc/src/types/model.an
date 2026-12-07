@@ -20,6 +20,25 @@ pub enum NominalKind {
     Method,
 }
 
+pub enum ProcedureLinkage {
+    Owned,
+    Merged,
+    Imported,
+}
+
+pub struct ProcedureSymbol {
+    pub name: String,
+    pub signature_key: String,
+    pub linkage: ProcedureLinkage,
+}
+
+impl Drop for ProcedureSymbol {
+    fn drop() {
+        self.name.drop();
+        self.signature_key.drop();
+    }
+}
+
 pub struct StructField {
     pub name: NameId,
     pub type_id: TypeId,

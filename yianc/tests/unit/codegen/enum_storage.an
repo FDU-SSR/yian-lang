@@ -1,3 +1,4 @@
+from yianc.host import NativeTarget;
 // CFG contract probe for the enum place operations.
 //
 // The probe builds a valid graph with EnumInitAt, EnumTagAt, EnumFieldAt and
@@ -54,7 +55,7 @@ fn trust() -> SourceTrust {
 // Analysis probes supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
     Config(check=true, raw_mode=raw, root=PathBuf.new(),
-        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 
@@ -343,7 +344,9 @@ fn probe_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
 }
 
 fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: Session&) -> ProcedureTable {
-    let codegen = CodegenSession.new(types, compilation);
+    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(types, compilation, &target);
     defer codegen.drop();
     let driver = MiddleEndDriver.new(units, types, symbols, &codegen, compilation);
     let analysis = driver.run();

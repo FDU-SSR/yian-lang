@@ -42,11 +42,12 @@ impl Drop for CliError {
 
 pub enum OutputKind {
     Exe, Ll, Bc,
+    Lib,
 }
 
 impl OutputKind {
     pub fn extension() -> str {
-        match self { Exe => "", Ll => "ll", Bc => "bc", }
+        match self { Exe => "", Ll => "ll", Bc => "bc", Lib => "ylib", }
     }
 
     fn default_path() -> PathBuf {
@@ -95,6 +96,8 @@ pub struct InputConfig {
     pub paths: Vec<PathBuf>,
     // The JSON package map with a required root package
     pub packages: Option<PathBuf>,
+    // The JSON descriptor for one package with explicit library dependencies
+    pub unit: Option<PathBuf>,
 }
 
 impl InputConfig {
@@ -110,13 +113,17 @@ impl InputConfig {
         }
 
         let packages = *arg_matches.get_path("packages").unwrap();
-        if packages.is_none() && paths.len() != 1 {
-            let message = "standalone compilation requires one .an file; use anx or --packages for multiple files";
+        let unit = *arg_matches.get_path("unit").unwrap();
+        if packages.is_some() && unit.is_some() {
+            return Result<Self, CliError>.Err(CliError.command_line("--unit cannot be combined with --packages"));
+        }
+        if packages.is_none() && unit.is_none() && paths.len() != 1 {
+            let message = "standalone compilation requires one .an file; use anx, --packages, or --unit for multiple files";
             return Result<Self, CliError>.Err(CliError.command_line(message));
         }
 
         commit;
-        Result<Self, CliError>.Ok(Self(paths, packages))
+        Result<Self, CliError>.Ok(Self(paths, packages, unit))
     }
 }
 
@@ -125,6 +132,7 @@ impl Drop for InputConfig {
         for path in self.paths { path.drop(); }
         self.paths.drop();
         if let Some(path) = &self.packages { path.drop(); }
+        if let Some(path) = &self.unit { path.drop(); }
     }
 }
 
@@ -144,13 +152,29 @@ impl OutputConfig {
         Self(OutputKind.Exe, OutputKind.Exe.default_path(), Vec<String>.new(), Vec<PathBuf>.new())
     }
 
-    static fn from_matches(arg_matches: ArgMatches&, check: bool) -> Result<Self, CliError> {
+    static fn from_matches(arg_matches: ArgMatches&, check: bool, unit: bool) -> Result<Self, CliError> {
         let kind = match *arg_matches.get_string("target").unwrap().unwrap() {
             "exe" => OutputKind.Exe,
             "ll" => OutputKind.Ll,
             "bc" => OutputKind.Bc,
-            _ => return Result<Self, CliError>.Err(CliError.command_line("invalid --target value, expected exe, ll, or bc")),
+            "lib" => OutputKind.Lib,
+            _ => return Result<Self, CliError>.Err(CliError.command_line("invalid --target value, expected exe, ll, bc, or lib")),
         };
+        let explicit = match arg_matches.was_provided("target") {
+            Ok(value) => value,
+            Err(problem) => {
+                return Result<Self, CliError>.Err(CliError.command_line("cannot inspect the --target option"));
+            },
+        };
+        if check && explicit && kind == OutputKind.Lib {
+            return Result<Self, CliError>.Err(CliError.command_line("--check cannot be combined with -t lib; describe the library with --unit"));
+        }
+        if kind == OutputKind.Lib && !unit {
+            return Result<Self, CliError>.Err(CliError.command_line("-t lib requires --unit"));
+        }
+        if unit && (kind == OutputKind.Ll || kind == OutputKind.Bc) {
+            return Result<Self, CliError>.Err(CliError.command_line("--unit supports the exe, lib, and check actions"));
+        }
         if check {
             let path = kind.default_path();
             return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
@@ -324,7 +348,7 @@ impl Config {
         rollback root.drop();
         let input = InputConfig.from_matches(arg_matches)?;
         rollback input.drop();
-        let output = OutputConfig.from_matches(arg_matches, check)?;
+        let output = OutputConfig.from_matches(arg_matches, check, input.unit.is_some())?;
         rollback output.drop();
         let debug = DebugConfig.from_matches(arg_matches)?;
         rollback debug.drop();
@@ -364,12 +388,16 @@ pub fn parse_args() -> Result<Config, CliError> {
     .long("packages").metavar("PATH")
     .help("JSON package map with a required root package");
 
+    parser.add_argument("unit")
+    .long("unit").metavar("FILE")
+    .help("JSON descriptor for one package with library dependencies");
+
     parser.add_argument("raw-pointers")
     .long("raw-pointers").action(Action.StoreTrue)
     .help("analyze sources for raw-pointer mode");
 
     parser.add_argument("target")
-    .long("target").short('t').choices(["exe", "ll", "bc"].as_slice()).default_value("exe").metavar("TARGET")
+    .long("target").short('t').choices(["exe", "ll", "bc", "lib"].as_slice()).default_value("exe").metavar("TARGET")
     .help("output kind");
 
     parser.add_argument("output")

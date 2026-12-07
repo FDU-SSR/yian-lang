@@ -7,7 +7,7 @@ from json.value import Number, Object, Value;
 from json.write import JsonWriter;
 from lsp.analysis.snapshot import Snapshot;
 from lsp.analysis.cache import CacheIdentity, cache_path, gather_identity, load as cache_load, publish as cache_publish;
-from lsp.analysis.fingerprint import sha256;
+from std.core.sha256 import sha256;
 from lsp.analysis.inputs import SourceDocument;
 from lsp.analysis.query_index import QuerySnapshot;
 from lsp.analysis.source_index import DeclKind;

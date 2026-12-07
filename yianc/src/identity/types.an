@@ -1,0 +1,269 @@
+from yianc.common.ids import DefId, TypeId;
+from std.core.sha256 import sha256;
+from yianc.common.canonical import append_tagged, append_u64, digest;
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.unit import UnitTable;
+from yianc.package.source_info import SourceInfo;
+from yianc.identity.package import module_path, package_identity;
+from yianc.types.model import TypeData, DefinitionBody, NominalKind, Parameter;
+from yianc.types.space import TypeSpace;
+from std.core.iter import Iterator, IntoIterator;
+
+fn kind_name(kind: NominalKind) -> str {
+    match kind {
+        Struct => "struct", Enum => "enum", Trait => "trait",
+        Function => "function", Method => "method",
+    }
+}
+
+fn push_text(output: String&, value: str) {
+    let length = u64(value.as_slice().len()).to_string();
+    defer length.drop();
+    output.push_str(length.as_str());
+    output.push(':');
+    output.push_str(value);
+    output.push(';');
+}
+
+fn push_number(output: String&, value: u64) {
+    let text = value.to_string();
+    defer text.drop();
+    output.push_str(text.as_str());
+    output.push(';');
+}
+
+fn push_bool(output: String&, value: bool) {
+    output.push_str(if value { "1;" } else { "0;" });
+}
+
+fn encode_type(output: String&, types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, type_id: TypeId) {
+    let data = match types.get(type_id) {
+        Some(value) => value,
+        None => { output.push_str("invalid;"); return; },
+    };
+    match data {
+        Void => output.push_str("void;"),
+        Never => output.push_str("never;"),
+        Error => output.push_str("error;"),
+        Bool => output.push_str("bool;"),
+        Char => output.push_str("char;"),
+        Str => output.push_str("str;"),
+        IntLiteral => output.push_str("int-literal;"),
+        FloatLiteral => output.push_str("float-literal;"),
+        Integer(bits, signed) => {
+            output.push_str("int;");
+            push_number(output, u64(*bits));
+            push_bool(output, *signed);
+        },
+        CScalar(kind) => {
+            output.push_str("c-scalar;");
+            output.push_str(match kind { Char => "char;", Int => "int;", UInt => "uint;", Size => "size;" });
+        },
+        Float(bits) => {
+            output.push_str("float;");
+            push_number(output, u64(*bits));
+        },
+        Generic(name) => {
+            output.push_str("generic;");
+            push_text(output, names.text(*name));
+        },
+        SelfType(trait_id) => {
+            output.push_str("self;");
+            encode_type(output, types, units, info, names, *trait_id);
+        },
+        ConstGeneric(name, value_type) => {
+            output.push_str("const-generic;");
+            push_text(output, names.text(*name));
+            encode_type(output, types, units, info, names, *value_type);
+        },
+        LiteralValue(bits, negative, value_type) => {
+            output.push_str("literal-value;");
+            push_number(output, *bits);
+            push_bool(output, *negative);
+            encode_type(output, types, units, info, names, *value_type);
+        },
+        ConstUnary(op, operand) => {
+            output.push_str("const-unary;");
+            push_text(output, op.spelling());
+            encode_type(output, types, units, info, names, *operand);
+        },
+        ConstBinary(op, left, right) => {
+            output.push_str("const-binary;");
+            push_text(output, op.spelling());
+            encode_type(output, types, units, info, names, *left);
+            encode_type(output, types, units, info, names, *right);
+        },
+        Pointer(pointee) => {
+            output.push_str("pointer;");
+            encode_type(output, types, units, info, names, *pointee);
+        },
+        CPointer(pointee) => {
+            output.push_str("c-pointer;");
+            encode_type(output, types, units, info, names, *pointee);
+        },
+        Reference(pointee) => {
+            output.push_str("reference;");
+            encode_type(output, types, units, info, names, *pointee);
+        },
+        TraitObject(trait_id) => {
+            output.push_str("trait-object;");
+            encode_type(output, types, units, info, names, *trait_id);
+        },
+        Slice(element) => {
+            output.push_str("slice;");
+            encode_type(output, types, units, info, names, *element);
+        },
+        Array(element, length) => {
+            output.push_str("array;");
+            encode_type(output, types, units, info, names, *element);
+            encode_type(output, types, units, info, names, *length);
+        },
+        Tuple(elements) => {
+            output.push_str("tuple;");
+            push_number(output, elements.len());
+            for element in *elements { encode_type(output, types, units, info, names, *element); }
+        },
+        FunctionPointer(parameters, result) => {
+            output.push_str("function-pointer;");
+            push_number(output, parameters.len());
+            for parameter in *parameters { encode_type(output, types, units, info, names, *parameter); }
+            encode_type(output, types, units, info, names, *result);
+        },
+        Opaque(name, span) => {
+            output.push_str("opaque;");
+            push_text(output, names.text(*name));
+        },
+        Nominal(definition, arguments) => {
+            output.push_str("nominal;");
+            let key = definition_key(types, units, info, names, *definition);
+            push_text(output, key.as_str());
+            key.drop();
+            push_number(output, arguments.len());
+            for argument in *arguments { encode_type(output, types, units, info, names, *argument); }
+        },
+        Closure(captures, parameters, result, span, environment, call_method) => {
+            output.push_str("closure;");
+            let path = units.file(span.unit).path().as_str();
+            push_text(output, info.owner(path).unwrap().name.as_str());
+            push_number(output, span.span.start.row);
+            push_number(output, span.span.start.column);
+            push_number(output, captures.len());
+            for capture in *captures { encode_type(output, types, units, info, names, capture.type_id); }
+            push_number(output, parameters.len());
+            for parameter in *parameters { encode_type(output, types, units, info, names, parameter.type_id); }
+            encode_type(output, types, units, info, names, *result);
+        },
+    }
+}
+
+pub fn type_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, type_id: TypeId) -> String {
+    let output = String.new();
+    encode_type(&output, types, units, info, names, type_id);
+    output
+}
+
+pub fn definition_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, definition: DefId) -> String {
+    let record = match types.definition(definition) {
+        Some(value) => value,
+        None => @panic("identity requires a registered definition"),
+    };
+    let header = record.header();
+    let path = units.file(header.unit).path().as_str();
+    let output = Vec<u8>.new();
+    defer output.drop();
+    append_tagged(&output, "package", package_identity(info, path).as_str());
+    append_tagged(&output, "module", module_path(info, path).as_str());
+    append_tagged(&output, "kind", kind_name(header.kind));
+    append_tagged(&output, "name", names.text(header.name));
+    if header.kind == NominalKind.Method {
+        match record.body() {
+            Ok(Method(value)) => match value.receiver {
+                Some(receiver) => {
+                    let key = type_key(types, units, info, names, receiver);
+                    defer key.drop();
+                    append_tagged(&output, "receiver", key.as_str());
+                },
+                None => {},
+            },
+            Ok(_) => @panic("method definition has a non-method body"),
+            Err(_) => @panic("method definition is incomplete"),
+        }
+    }
+    sha256(output.as_slice())
+}
+
+pub fn instance_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, type_id: TypeId) -> String {
+    let data = match types.get(type_id) {
+        Some(value) => value,
+        None => @panic("identity requires a registered callable instance"),
+    };
+    match data {
+        Nominal(definition, arguments) => {
+            let output = String.new();
+            output.push_str("instance;");
+            push_text(&output, definition_key(types, units, info, names, *definition).as_str());
+            push_number(&output, arguments.len());
+            for argument in *arguments {
+                let key = type_key(types, units, info, names, *argument);
+                defer key.drop();
+                push_text(&output, key.as_str());
+            }
+            output
+        },
+        _ => @panic("scheduled callable is not a nominal instance"),
+    }
+}
+
+pub fn symbol_name(instance: str) -> String {
+    let output = String.from("__yian_");
+    let digest = sha256(instance.as_slice());
+    defer digest.drop();
+    output.push_str(digest.as_str());
+    output
+}
+
+fn push_parameters(output: String&, types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, parameters: Vec<Parameter>&) {
+    push_number(output, parameters.len());
+    for parameter in *parameters {
+        encode_type(output, types, units, info, names, parameter.type_id);
+    }
+}
+
+pub fn signature_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, names: TextPool&, type_id: TypeId) -> String {
+    let data = match types.get(type_id) {
+        Some(value) => value,
+        None => @panic("signature requires a registered callable instance"),
+    };
+    let definition = match data {
+        Nominal(definition, _) => *definition,
+        _ => @panic("signature requires a nominal callable instance"),
+    };
+    let record = match types.definition(definition) {
+        Some(value) => value,
+        None => @panic("signature requires a registered definition"),
+    };
+    let output = String.new();
+    match record.body() {
+        Ok(Function(value)) => {
+            output.push_str("function;");
+            push_parameters(&output, types, units, info, names, &value.parameters);
+            encode_type(&output, types, units, info, names, value.result);
+        },
+        Ok(Method(value)) => {
+            output.push_str("method;");
+            push_bool(&output, value.is_static);
+            match value.receiver {
+                Some(receiver) => {
+                    output.push_str("receiver;");
+                    encode_type(&output, types, units, info, names, receiver);
+                },
+                None => output.push_str("no-receiver;"),
+            }
+            push_parameters(&output, types, units, info, names, &value.parameters);
+            encode_type(&output, types, units, info, names, value.result);
+        },
+        Ok(_) => @panic("callable definition has a non-callable body"),
+        Err(_) => @panic("callable definition is incomplete"),
+    }
+    output
+}

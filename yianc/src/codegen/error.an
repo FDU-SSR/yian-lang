@@ -23,14 +23,6 @@ impl CodegenError {
         };
         *self
     }
-
-    static pub fn llvm_error(message: Vec<u8>) -> ! {
-        let text = match str.from_slice(message.as_slice()) {
-            Some(value) => value,
-            None => "LLVM returned a non-UTF-8 error",
-        };
-        @panic(text)
-    }
 }
 
 impl From<AnalysisError> for CodegenError {

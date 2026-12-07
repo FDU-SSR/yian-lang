@@ -1,7 +1,7 @@
 from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.diagnostics import lex_code, parse_code;
@@ -78,23 +78,36 @@ pub enum FrontendStageError {
     Lex { error: LexDiagnostic },
     Parse { error: ParseDiagnostic },
     Desugar { error: DesugarDiagnostic },
+    Input { error: Diagnostic },
 }
 
 impl UserDiagnostic for FrontendStageError {
     fn code() -> DiagnosticCode {
-        match self { Lex(error) => error.code(), Parse(error) => error.code(), Desugar(error) => error.code(), }
+        match self {
+            Lex(error) => error.code(), Parse(error) => error.code(),
+            Desugar(error) => error.code(), Input(error) => error.code(),
+        }
     }
     fn location() -> DiagnosticLocation {
-        match self { Lex(error) => error.location(), Parse(error) => error.location(), Desugar(error) => error.location(), }
+        match self {
+            Lex(error) => error.location(), Parse(error) => error.location(),
+            Desugar(error) => error.location(), Input(error) => error.location(),
+        }
     }
     fn message() -> String {
-        match self { Lex(error) => error.message(), Parse(error) => error.message(), Desugar(error) => error.message(), }
+        match self {
+            Lex(error) => error.message(), Parse(error) => error.message(),
+            Desugar(error) => error.message(), Input(error) => error.message(),
+        }
     }
 }
 
 impl Drop for FrontendStageError {
     fn drop() {
-        match self { Lex(error) => error.drop(), Parse(error) => error.drop(), Desugar(error) => error.drop(), }
+        match self {
+            Lex(error) => error.drop(), Parse(error) => error.drop(),
+            Desugar(error) => error.drop(), Input(error) => error.drop(),
+        }
     }
 }
 

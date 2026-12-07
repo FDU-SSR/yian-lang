@@ -1,0 +1,2206 @@
+from yianc.frontend.artifact.tags import decode_attr_kind, decode_match_origin, decode_builtin_kind, decode_binary_operator, decode_unary_operator, decode_int_suffix, decode_float_suffix, decode_format_alignment;
+from yianc.frontend.artifact.format import ByteWriter, ByteReader, invalid, MAGIC_0, MAGIC_1, MAGIC_2, MAGIC_3, FORMAT_VERSION, HEADER_BYTES, RECORD_LENGTH_BYTES, RECORD_TAGS_BYTES, SPAN_BYTES, MIN_RECORD_BODY_BYTES, MIN_RECORD_BYTES, NODE_IDENTIFIER, NODE_INT_LITERAL, NODE_FLOAT_LITERAL, NODE_CHAR_LITERAL, NODE_STR_LITERAL, NODE_BOOL_LITERAL, NODE_PROGRAM, NODE_BLOCK, NODE_ARGUMENT, NODE_VAR_INFO, NODE_PATTERN_PARAM, NODE_PATTERN_LET, NODE_LET_CONDITION, NODE_ELIF_BRANCH, NODE_MATCH_ARM, NODE_ATTR, NODE_TYPE_GENERIC_PARAM, NODE_CONST_GENERIC_PARAM, NODE_FIELD_INFO, NODE_VARIANT_INFO, NODE_METHOD_DECL, NODE_METHOD_DEF, NODE_EXTERN_FUNC_DECL, NODE_IMPL_CONDITION, NODE_CAPTURE_ITEM, NODE_FIELD_PATTERN, NODE_EXPR, NODE_TYPE_SYNTAX, NODE_CONST_EXPR, NODE_PATTERN, NODE_ITEM, EXPR_IDENTIFIER, EXPR_LITERAL, EXPR_BINARY, EXPR_UNARY, EXPR_TRY, EXPR_TRAIT_CALL, EXPR_CALL, EXPR_METHOD_CALL, EXPR_FIELD_ACCESS, EXPR_BUILTIN, EXPR_TYPE_ITEM, EXPR_BLOCK, EXPR_TUPLE, EXPR_ARRAY, EXPR_ARRAY_REPEAT, EXPR_DYN_VALUE, EXPR_DYN_BUFFER, EXPR_VAR_DECL, EXPR_PATTERN_LET, EXPR_IF, EXPR_COMPTIME_IF, EXPR_FOR, EXPR_WHILE, EXPR_LOOP, EXPR_MATCH, EXPR_MATCHES, EXPR_RETURN, EXPR_BREAK, EXPR_CONTINUE, EXPR_DEFER, EXPR_ROLLBACK, EXPR_COMMIT, EXPR_ASSERT, EXPR_DELETE, EXPR_SEMI, EXPR_CLOSURE, EXPR_COMPILE_CONFIG, EXPR_FORMAT_TEMPLATE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_STR, TYPE_CHAR, TYPE_VOID, TYPE_NEVER, TYPE_DEDUCED, TYPE_C_SCALAR, TYPE_C_PTR, TYPE_NAMED, TYPE_ARRAY, TYPE_TUPLE, TYPE_POINTER, TYPE_REFERENCE, TYPE_SLICE, TYPE_INSTANCE, TYPE_FUNCTION, CONST_LITERAL, CONST_GENERIC, CONST_UNARY, CONST_BINARY, PATTERN_WILDCARD, PATTERN_LITERAL, PATTERN_RANGE, PATTERN_NAME, PATTERN_BIND, PATTERN_OR, PATTERN_CONSTRUCT, PATTERN_TUPLE, PATTERN_SEQUENCE, ITEM_IMPORT, ITEM_ALIAS, ITEM_FUNC_DEF, ITEM_CONST_DEF, ITEM_OPAQUE_TYPE_DEF, ITEM_EXTERN_BLOCK, ITEM_STRUCT_DEF, ITEM_ENUM_DEF, ITEM_TRAIT_DEF, ITEM_IMPL, LITERAL_INTEGER, LITERAL_FLOAT, LITERAL_CHARACTER, LITERAL_STRING, LITERAL_BOOLEAN, RANGE_INTEGER, RANGE_CHARACTER, CONDITION_EXPRESSION, CONDITION_LET, GENERIC_ARGUMENT_TYPE, GENERIC_ARGUMENT_CONSTANT, GENERIC_PARAM_TYPE, GENERIC_PARAM_CONSTANT, PARAMETER_NAMED, PARAMETER_PATTERN, TRAIT_MEMBER_DECLARATION, TRAIT_MEMBER_DEFINITION, PATTERN_ARGUMENTS_NONE, PATTERN_ARGUMENTS_POSITIONAL, PATTERN_ARGUMENTS_NAMED, FORMAT_PART_LITERAL, FORMAT_PART_VALUE, FORMAT_COUNT_LITERAL, FORMAT_COUNT_DYNAMIC, FORMAT_ALIGNMENT_DEFAULT, FORMAT_ALIGNMENT_LEFT, FORMAT_ALIGNMENT_RIGHT, TYPE_SOURCE_SYNTAX, TYPE_SOURCE_ARGUMENT_TYPE, TYPE_SOURCE_CALLABLE_RETURN, ATTR_PUB, ATTR_PUB_FFI, ATTR_FFI, ATTR_STATIC, ORIGIN_USER, ORIGIN_CONDITION, ORIGIN_FOR_ITEM, ORIGIN_SYNTHETIC, BUILTIN_SIZE_OF, BUILTIN_UNDEF, BUILTIN_DANGLING, BUILTIN_BIT_CAST, BUILTIN_ALLOC, BUILTIN_REALLOC, BUILTIN_PANIC, BUILTIN_RUNTIME_FAIL, BUILTIN_ASSUME_INIT, BUILTIN_MEM_COPY, BUILTIN_SLICE_FROM_PARTS, BUILTIN_SLICE_RANGE, BUILTIN_SLICE_GET_PTR, BUILTIN_SLICE_GET_LEN, BUILTIN_STR_FROM_PARTS, BUILTIN_STR_GET_PTR, BUILTIN_STR_GET_LEN, BUILTIN_ARG_BYTES, BUILTIN_FFI_ADDR, BUILTIN_FFI_PARTS, BUILTIN_FFI_NULL, BUILTIN_FFI_PTR_CAST, BUILTIN_APPEND, BUILTIN_WRITE, BUILTIN_PRINT, BUILTIN_PRINTLN, BUILTIN_EPRINT, BUILTIN_EPRINTLN, BINARY_ADD, BINARY_SUB, BINARY_MUL, BINARY_DIV, BINARY_MOD, BINARY_BIT_AND, BINARY_BIT_OR, BINARY_BIT_XOR, BINARY_SHL, BINARY_SHR, BINARY_EQ, BINARY_NEQ, BINARY_LT, BINARY_GT, BINARY_LEQ, BINARY_GEQ, BINARY_LOGICAL_AND, BINARY_LOGICAL_OR, BINARY_ASSIGN, BINARY_ADD_ASSIGN, BINARY_SUB_ASSIGN, BINARY_MUL_ASSIGN, BINARY_DIV_ASSIGN, BINARY_MOD_ASSIGN, BINARY_BIT_AND_ASSIGN, BINARY_BIT_OR_ASSIGN, BINARY_BIT_XOR_ASSIGN, BINARY_SHL_ASSIGN, BINARY_SHR_ASSIGN, BINARY_INDEX, BINARY_IN, BINARY_RANGE, UNARY_NEG, UNARY_BIT_NOT, UNARY_LOGICAL_NOT, UNARY_DEREF, UNARY_ADDR_OF, INT_SUFFIX_UNSUFFIXED, INT_SUFFIX_I8, INT_SUFFIX_I16, INT_SUFFIX_I32, INT_SUFFIX_I64, INT_SUFFIX_U8, INT_SUFFIX_U16, INT_SUFFIX_U32, INT_SUFFIX_U64, INT_SUFFIX_INT, INT_SUFFIX_UINT, FLOAT_SUFFIX_UNSUFFIXED, FLOAT_SUFFIX_F16, FLOAT_SUFFIX_F32, FLOAT_SUFFIX_F64, FLOAT_SUFFIX_FLOAT;
+from yianc.frontend.ast.node import Identifier, IdentifierData, IntLiteral, IntLiteralData, FloatLiteral, FloatLiteralData, CharLiteral, CharLiteralData, StrLiteral, StrLiteralData, BoolLiteral, BoolLiteralData, Program, ProgramData, Block, BlockData, Argument, ArgumentData, VarInfo, VarInfoData, PatternParam, PatternParamData, PatternLet, PatternLetData, LetCondition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, Attr, AttrData, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, MethodDecl, MethodDeclData, MethodDef, MethodDefData, ExternFuncDecl, ExternFuncDeclData, ImplCondition, ImplConditionData, CaptureItem, CaptureItemData, FieldPattern, FieldPatternData, Expr, ExprData, TypeSyntax, TypeData, ConstExpr, ConstExprData, Pattern, PatternData, Item, ItemData, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment, TypeSource;
+from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
+from yianc.frontend.lex.token import FloatSuffix, IntSuffix;
+from yianc.frontend.ast.arena import AstArena, AstTree;
+from yianc.diagnostics.model import Diagnostic;
+from yianc.common.text_pool import TextPool;
+from std.num.f64 import from_bits, to_bits;
+
+// DecodedNode memoizes reconstructed nodes by record index so shared references stay shared.
+enum DecodedNode {
+    DIdentifier { node: Identifier& },
+    DIntLiteral { node: IntLiteral& },
+    DFloatLiteral { node: FloatLiteral& },
+    DCharLiteral { node: CharLiteral& },
+    DStrLiteral { node: StrLiteral& },
+    DBoolLiteral { node: BoolLiteral& },
+    DProgram { node: Program& },
+    DBlock { node: Block& },
+    DArgument { node: Argument& },
+    DVarInfo { node: VarInfo& },
+    DPatternParam { node: PatternParam& },
+    DPatternLet { node: PatternLet& },
+    DLetCondition { node: LetCondition& },
+    DElifBranch { node: ElifBranch& },
+    DMatchArm { node: MatchArm& },
+    DAttr { node: Attr& },
+    DTypeGenericParam { node: TypeGenericParam& },
+    DConstGenericParam { node: ConstGenericParam& },
+    DFieldInfo { node: FieldInfo& },
+    DVariantInfo { node: VariantInfo& },
+    DMethodDecl { node: MethodDecl& },
+    DMethodDef { node: MethodDef& },
+    DExternFuncDecl { node: ExternFuncDecl& },
+    DImplCondition { node: ImplCondition& },
+    DCaptureItem { node: CaptureItem& },
+    DFieldPattern { node: FieldPattern& },
+    DExpr { node: Expr& },
+    DTypeSyntax { node: TypeSyntax& },
+    DConstExpr { node: ConstExpr& },
+    DPattern { node: Pattern& },
+    DItem { node: Item& },
+}
+
+// -- Decoder: records are indexed by a framing scan, then nodes are rebuilt children first. --
+struct ModuleDecoder {
+    bytes: u8[],
+    names: TextPool&,
+    arena: AstArena&,
+    count: u64,
+    root: u64,
+    offsets: Vec<u64>,
+    ends: Vec<u64>,
+    visiting: Vec<bool>,
+    memo: Vec<Option<DecodedNode>>
+}
+
+impl ModuleDecoder {
+    // Validate the header and record framing before any node is rebuilt; the rolling cleanup
+    // releases the framing vectors when layout validation fails.
+    static fn new(bytes: u8[], names: TextPool&, arena: AstArena&) -> Result<Self, Diagnostic> {
+        if bytes.len() < HEADER_BYTES {
+            return Result<Self, Diagnostic>.Err(invalid("section is shorter than the header"));
+        }
+
+        let offsets = Vec<u64>.new();
+        rollback offsets.drop();
+        let ends = Vec<u64>.new();
+        rollback ends.drop();
+        let visiting = Vec<bool>.new();
+        rollback visiting.drop();
+        let memo = Vec<Option<DecodedNode>>.new();
+        rollback memo.drop();
+
+        let reader = ByteReader.new(bytes, 0, bytes.len());
+        if reader.byte()? != MAGIC_0 { return Result<Self, Diagnostic>.Err(invalid("bad magic")); }
+        if reader.byte()? != MAGIC_1 { return Result<Self, Diagnostic>.Err(invalid("bad magic")); }
+        if reader.byte()? != MAGIC_2 { return Result<Self, Diagnostic>.Err(invalid("bad magic")); }
+        if reader.byte()? != MAGIC_3 { return Result<Self, Diagnostic>.Err(invalid("bad magic")); }
+        let version = reader.word32()?;
+        if version != FORMAT_VERSION {
+            return Result<Self, Diagnostic>.Err(invalid("unsupported format version"));
+        }
+        let count = reader.word64()?;
+        let root = reader.word64()?;
+        if count > (bytes.len() - HEADER_BYTES) / MIN_RECORD_BYTES {
+            return Result<Self, Diagnostic>.Err(invalid("node count exceeds section capacity"));
+        }
+        if root >= count {
+            return Result<Self, Diagnostic>.Err(invalid("root index out of range"));
+        }
+
+        let index: u64 = 0;
+        while index < count {
+            let length = reader.word64()?;
+            if length < MIN_RECORD_BODY_BYTES {
+                return Result<Self, Diagnostic>.Err(invalid("record length is below the minimum"));
+            }
+            let start = reader.offset();
+            if length > reader.remaining() {
+                return Result<Self, Diagnostic>.Err(invalid("record length exceeds the section"));
+            }
+            offsets.push(start);
+            ends.push(start + length);
+            reader.skip(length);
+            index += 1;
+        }
+        if reader.remaining() != 0 {
+            return Result<Self, Diagnostic>.Err(invalid("trailing bytes after the record table"));
+        }
+
+        index = 0;
+        while index < count {
+            visiting.push(false);
+            memo.push(Option<DecodedNode>.None);
+            index += 1;
+        }
+
+        commit;
+        return Result<Self, Diagnostic>.Ok(Self(bytes=bytes, names=names, arena=arena, count=count, root=root,
+            offsets=offsets, ends=ends, visiting=visiting, memo=memo));
+    }
+
+    fn begin(index: u64) -> Result<void, Diagnostic> {
+        if index >= self.count {
+            return Result<void, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        if self.visiting[index] {
+            return Result<void, Diagnostic>.Err(invalid("cyclic node reference"));
+        }
+        self.visiting[index] = true;
+        return Result<void, Diagnostic>.Ok({});
+    }
+
+    fn decode_root() -> Result<Program&, Diagnostic> {
+        let root = self.decode_program(self.root)?;
+        let index: u64 = 0;
+        while index < self.count {
+            match self.memo[index] {
+                Some(_) => {},
+                None => return Result<Program&, Diagnostic>.Err(invalid("unreachable node record")),
+            }
+            index += 1;
+        }
+        return Result<Program&, Diagnostic>.Ok(root);
+    }
+
+    fn finish_node(index: u64, entry: DecodedNode) {
+        self.memo[index] = Option<DecodedNode>.Some(val=entry);
+        self.visiting[index] = false;
+    }
+
+    fn decode_identifier_refs(reader: ByteReader&) -> Result<Vec<Identifier&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<Identifier&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<Identifier&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_identifier(child)?);
+            index += 1;
+        }
+        return Result<Vec<Identifier&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_expr_refs(reader: ByteReader&) -> Result<Vec<Expr&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<Expr&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<Expr&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_expr(child)?);
+            index += 1;
+        }
+        return Result<Vec<Expr&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_type_syntax_refs(reader: ByteReader&) -> Result<Vec<TypeSyntax&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<TypeSyntax&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<TypeSyntax&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_type_syntax(child)?);
+            index += 1;
+        }
+        return Result<Vec<TypeSyntax&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_pattern_refs(reader: ByteReader&) -> Result<Vec<Pattern&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<Pattern&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<Pattern&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_pattern(child)?);
+            index += 1;
+        }
+        return Result<Vec<Pattern&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_item_refs(reader: ByteReader&) -> Result<Vec<Item&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<Item&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<Item&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_item(child)?);
+            index += 1;
+        }
+        return Result<Vec<Item&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_argument_refs(reader: ByteReader&) -> Result<Vec<Argument&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<Argument&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<Argument&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_argument(child)?);
+            index += 1;
+        }
+        return Result<Vec<Argument&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_var_info_refs(reader: ByteReader&) -> Result<Vec<VarInfo&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<VarInfo&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<VarInfo&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_var_info(child)?);
+            index += 1;
+        }
+        return Result<Vec<VarInfo&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_pattern_let_refs(reader: ByteReader&) -> Result<Vec<PatternLet&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<PatternLet&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<PatternLet&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_pattern_let(child)?);
+            index += 1;
+        }
+        return Result<Vec<PatternLet&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_elif_branch_refs(reader: ByteReader&) -> Result<Vec<ElifBranch&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<ElifBranch&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<ElifBranch&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_elif_branch(child)?);
+            index += 1;
+        }
+        return Result<Vec<ElifBranch&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_match_arm_refs(reader: ByteReader&) -> Result<Vec<MatchArm&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<MatchArm&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<MatchArm&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_match_arm(child)?);
+            index += 1;
+        }
+        return Result<Vec<MatchArm&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_attr_refs(reader: ByteReader&) -> Result<Vec<Attr&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<Attr&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<Attr&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_attr(child)?);
+            index += 1;
+        }
+        return Result<Vec<Attr&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_field_info_refs(reader: ByteReader&) -> Result<Vec<FieldInfo&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<FieldInfo&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<FieldInfo&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_field_info(child)?);
+            index += 1;
+        }
+        return Result<Vec<FieldInfo&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_variant_info_refs(reader: ByteReader&) -> Result<Vec<VariantInfo&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<VariantInfo&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<VariantInfo&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_variant_info(child)?);
+            index += 1;
+        }
+        return Result<Vec<VariantInfo&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_method_def_refs(reader: ByteReader&) -> Result<Vec<MethodDef&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<MethodDef&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<MethodDef&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_method_def(child)?);
+            index += 1;
+        }
+        return Result<Vec<MethodDef&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_extern_func_decl_refs(reader: ByteReader&) -> Result<Vec<ExternFuncDecl&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<ExternFuncDecl&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<ExternFuncDecl&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_extern_func_decl(child)?);
+            index += 1;
+        }
+        return Result<Vec<ExternFuncDecl&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_impl_condition_refs(reader: ByteReader&) -> Result<Vec<ImplCondition&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<ImplCondition&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<ImplCondition&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_impl_condition(child)?);
+            index += 1;
+        }
+        return Result<Vec<ImplCondition&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_capture_item_refs(reader: ByteReader&) -> Result<Vec<CaptureItem&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<CaptureItem&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<CaptureItem&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_capture_item(child)?);
+            index += 1;
+        }
+        return Result<Vec<CaptureItem&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_field_pattern_refs(reader: ByteReader&) -> Result<Vec<FieldPattern&>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() / 8 {
+            return Result<Vec<FieldPattern&>, Diagnostic>.Err(invalid("malformed reference sequence"));
+        }
+        let result = Vec<FieldPattern&>.new();
+        let index: u64 = 0;
+        while index < count {
+            let child = reader.word64()?;
+            result.push(self.decode_field_pattern(child)?);
+            index += 1;
+        }
+        return Result<Vec<FieldPattern&>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_generic_arguments(reader: ByteReader&) -> Result<Vec<GenericArgument>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<GenericArgument>, Diagnostic>.Err(invalid("malformed sequence length"));
+        }
+        let result = Vec<GenericArgument>.new();
+        let index: u64 = 0;
+        while index < count {
+            result.push(self.decode_generic_argument(reader)?);
+            index += 1;
+        }
+        return Result<Vec<GenericArgument>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_generic_params(reader: ByteReader&) -> Result<Vec<GenericParam>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<GenericParam>, Diagnostic>.Err(invalid("malformed sequence length"));
+        }
+        let result = Vec<GenericParam>.new();
+        let index: u64 = 0;
+        while index < count {
+            result.push(self.decode_generic_param(reader)?);
+            index += 1;
+        }
+        return Result<Vec<GenericParam>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_parameters(reader: ByteReader&) -> Result<Vec<Parameter>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<Parameter>, Diagnostic>.Err(invalid("malformed sequence length"));
+        }
+        let result = Vec<Parameter>.new();
+        let index: u64 = 0;
+        while index < count {
+            result.push(self.decode_parameter(reader)?);
+            index += 1;
+        }
+        return Result<Vec<Parameter>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_trait_members(reader: ByteReader&) -> Result<Vec<TraitMember>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<TraitMember>, Diagnostic>.Err(invalid("malformed sequence length"));
+        }
+        let result = Vec<TraitMember>.new();
+        let index: u64 = 0;
+        while index < count {
+            result.push(self.decode_trait_member(reader)?);
+            index += 1;
+        }
+        return Result<Vec<TraitMember>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_optional_type_sources(reader: ByteReader&) -> Result<Vec<Option<TypeSource>>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<Option<TypeSource>>, Diagnostic>.Err(invalid("malformed sequence length"));
+        }
+        let result = Vec<Option<TypeSource>>.new();
+        let index: u64 = 0;
+        while index < count {
+            let flag = reader.byte()?;
+            if flag == 0 {
+                result.push(Option<TypeSource>.None);
+            } elif flag == 1 {
+                let value = self.decode_type_source(reader)?;
+                result.push(Option<TypeSource>.Some(val=value));
+            } else {
+                return Result<Vec<Option<TypeSource>>, Diagnostic>.Err(invalid("invalid optional type source tag"));
+            }
+            index += 1;
+        }
+        return Result<Vec<Option<TypeSource>>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_format_parts(reader: ByteReader&) -> Result<Vec<FormatPart>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<FormatPart>, Diagnostic>.Err(invalid("malformed sequence length"));
+        }
+        let result = Vec<FormatPart>.new();
+        let index: u64 = 0;
+        while index < count {
+            result.push(self.decode_format_part(reader)?);
+            index += 1;
+        }
+        return Result<Vec<FormatPart>, Diagnostic>.Ok(result);
+    }
+
+    fn decode_literal(reader: ByteReader&) -> Result<Literal, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == LITERAL_INTEGER {
+            let child = reader.word64()?;
+            let node = self.decode_int_literal(child)?;
+            return Result<Literal, Diagnostic>.Ok(Literal.Integer(value=node));
+        }
+        if tag == LITERAL_FLOAT {
+            let child = reader.word64()?;
+            let node = self.decode_float_literal(child)?;
+            return Result<Literal, Diagnostic>.Ok(Literal.Float(value=node));
+        }
+        if tag == LITERAL_CHARACTER {
+            let child = reader.word64()?;
+            let node = self.decode_char_literal(child)?;
+            return Result<Literal, Diagnostic>.Ok(Literal.Character(value=node));
+        }
+        if tag == LITERAL_STRING {
+            let child = reader.word64()?;
+            let node = self.decode_str_literal(child)?;
+            return Result<Literal, Diagnostic>.Ok(Literal.StringLiteral(value=node));
+        }
+        if tag == LITERAL_BOOLEAN {
+            let child = reader.word64()?;
+            let node = self.decode_bool_literal(child)?;
+            return Result<Literal, Diagnostic>.Ok(Literal.Boolean(value=node));
+        }
+        return Result<Literal, Diagnostic>.Err(invalid("unknown literal tag"));
+    }
+
+    fn decode_range_bounds(reader: ByteReader&) -> Result<RangeBounds, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == RANGE_INTEGER {
+            let lower_index = reader.word64()?;
+            let lower = self.decode_int_literal(lower_index)?;
+            let upper_index = reader.word64()?;
+            let upper = self.decode_int_literal(upper_index)?;
+            return Result<RangeBounds, Diagnostic>.Ok(RangeBounds.Integer(lower=lower, upper=upper));
+        }
+        if tag == RANGE_CHARACTER {
+            let lower_index = reader.word64()?;
+            let lower = self.decode_char_literal(lower_index)?;
+            let upper_index = reader.word64()?;
+            let upper = self.decode_char_literal(upper_index)?;
+            return Result<RangeBounds, Diagnostic>.Ok(RangeBounds.Character(lower=lower, upper=upper));
+        }
+        return Result<RangeBounds, Diagnostic>.Err(invalid("unknown range bounds tag"));
+    }
+
+    fn decode_condition(reader: ByteReader&) -> Result<Condition, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == CONDITION_EXPRESSION {
+            let child = reader.word64()?;
+            let node = self.decode_expr(child)?;
+            return Result<Condition, Diagnostic>.Ok(Condition.Expression(value=node));
+        }
+        if tag == CONDITION_LET {
+            let child = reader.word64()?;
+            let node = self.decode_let_condition(child)?;
+            return Result<Condition, Diagnostic>.Ok(Condition.Let(value=node));
+        }
+        return Result<Condition, Diagnostic>.Err(invalid("unknown condition tag"));
+    }
+
+    fn decode_type_source(reader: ByteReader&) -> Result<TypeSource, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == TYPE_SOURCE_SYNTAX {
+            let child = reader.word64()?;
+            let node = self.decode_type_syntax(child)?;
+            return Result<TypeSource, Diagnostic>.Ok(TypeSource.Syntax(value=node));
+        }
+        if tag == TYPE_SOURCE_ARGUMENT_TYPE {
+            let index = reader.word64()?;
+            return Result<TypeSource, Diagnostic>.Ok(TypeSource.ArgumentType(index=index));
+        }
+        if tag == TYPE_SOURCE_CALLABLE_RETURN {
+            return Result<TypeSource, Diagnostic>.Ok(TypeSource.CallableReturnType);
+        }
+        return Result<TypeSource, Diagnostic>.Err(invalid("unknown type source tag"));
+    }
+
+    fn decode_generic_argument(reader: ByteReader&) -> Result<GenericArgument, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == GENERIC_ARGUMENT_TYPE {
+            let child = reader.word64()?;
+            let node = self.decode_type_syntax(child)?;
+            return Result<GenericArgument, Diagnostic>.Ok(GenericArgument.Type(value=node));
+        }
+        if tag == GENERIC_ARGUMENT_CONSTANT {
+            let child = reader.word64()?;
+            let node = self.decode_const_expr(child)?;
+            return Result<GenericArgument, Diagnostic>.Ok(GenericArgument.Constant(value=node));
+        }
+        return Result<GenericArgument, Diagnostic>.Err(invalid("unknown generic argument tag"));
+    }
+
+    fn decode_generic_param(reader: ByteReader&) -> Result<GenericParam, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == GENERIC_PARAM_TYPE {
+            let child = reader.word64()?;
+            let node = self.decode_type_generic_param(child)?;
+            return Result<GenericParam, Diagnostic>.Ok(GenericParam.Type(value=node));
+        }
+        if tag == GENERIC_PARAM_CONSTANT {
+            let child = reader.word64()?;
+            let node = self.decode_const_generic_param(child)?;
+            return Result<GenericParam, Diagnostic>.Ok(GenericParam.Constant(value=node));
+        }
+        return Result<GenericParam, Diagnostic>.Err(invalid("unknown generic parameter tag"));
+    }
+
+    fn decode_parameter(reader: ByteReader&) -> Result<Parameter, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == PARAMETER_NAMED {
+            let child = reader.word64()?;
+            let node = self.decode_var_info(child)?;
+            return Result<Parameter, Diagnostic>.Ok(Parameter.Named(value=node));
+        }
+        if tag == PARAMETER_PATTERN {
+            let child = reader.word64()?;
+            let node = self.decode_pattern_param(child)?;
+            return Result<Parameter, Diagnostic>.Ok(Parameter.Pattern(value=node));
+        }
+        return Result<Parameter, Diagnostic>.Err(invalid("unknown parameter tag"));
+    }
+
+    fn decode_trait_member(reader: ByteReader&) -> Result<TraitMember, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == TRAIT_MEMBER_DECLARATION {
+            let child = reader.word64()?;
+            let node = self.decode_method_decl(child)?;
+            return Result<TraitMember, Diagnostic>.Ok(TraitMember.Declaration(value=node));
+        }
+        if tag == TRAIT_MEMBER_DEFINITION {
+            let child = reader.word64()?;
+            let node = self.decode_method_def(child)?;
+            return Result<TraitMember, Diagnostic>.Ok(TraitMember.Definition(value=node));
+        }
+        return Result<TraitMember, Diagnostic>.Err(invalid("unknown trait member tag"));
+    }
+
+    fn decode_pattern_arguments(reader: ByteReader&) -> Result<PatternArguments, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == PATTERN_ARGUMENTS_NONE {
+            return Result<PatternArguments, Diagnostic>.Ok(PatternArguments.None);
+        }
+        if tag == PATTERN_ARGUMENTS_POSITIONAL {
+            let values = self.decode_pattern_refs(reader)?;
+            return Result<PatternArguments, Diagnostic>.Ok(PatternArguments.Positional(values=values));
+        }
+        if tag == PATTERN_ARGUMENTS_NAMED {
+            let values = self.decode_field_pattern_refs(reader)?;
+            return Result<PatternArguments, Diagnostic>.Ok(PatternArguments.Named(values=values));
+        }
+        return Result<PatternArguments, Diagnostic>.Err(invalid("unknown pattern argument tag"));
+    }
+
+    fn decode_format_part(reader: ByteReader&) -> Result<FormatPart, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == FORMAT_PART_LITERAL {
+            let text = reader.text()?;
+            let span = reader.span()?;
+            return Result<FormatPart, Diagnostic>.Ok(FormatPart.Literal(text=self.names.intern_text(text), span=span));
+        }
+        if tag == FORMAT_PART_VALUE {
+            let expr_index = reader.word64()?;
+            let expr = self.decode_expr(expr_index)?;
+            let span = reader.span()?;
+            let flag = reader.byte()?;
+            let spec = if flag == 0 {
+                Option<FormatSpec>.None
+            } elif flag == 1 {
+                let value = self.decode_format_spec(reader)?;
+                Option<FormatSpec>.Some(val=value)
+            } else {
+                return Result<FormatPart, Diagnostic>.Err(invalid("invalid optional format spec tag"));
+            };
+            return Result<FormatPart, Diagnostic>.Ok(FormatPart.Value(expr=expr, span=span, spec=spec));
+        }
+        return Result<FormatPart, Diagnostic>.Err(invalid("unknown format part tag"));
+    }
+
+    fn decode_format_spec(reader: ByteReader&) -> Result<FormatSpec, Diagnostic> {
+        let alignment = decode_format_alignment(reader)?;
+        let zero_pad = reader.boolean()?;
+        let width = self.decode_optional_format_count(reader)?;
+        let precision = self.decode_optional_format_count(reader)?;
+        let fixed = reader.boolean()?;
+        let span = reader.span()?;
+        return Result<FormatSpec, Diagnostic>.Ok(FormatSpec(alignment=alignment, zero_pad=zero_pad, width=width,
+            precision=precision, fixed=fixed, span=span));
+    }
+
+    fn decode_optional_format_count(reader: ByteReader&) -> Result<Option<FormatCount>, Diagnostic> {
+        let flag = reader.byte()?;
+        if flag == 0 { return Result<Option<FormatCount>, Diagnostic>.Ok(Option<FormatCount>.None); }
+        if flag != 1 {
+            return Result<Option<FormatCount>, Diagnostic>.Err(invalid("invalid optional format count tag"));
+        }
+        let value = self.decode_format_count(reader)?;
+        return Result<Option<FormatCount>, Diagnostic>.Ok(Option<FormatCount>.Some(val=value));
+    }
+
+    fn decode_format_count(reader: ByteReader&) -> Result<FormatCount, Diagnostic> {
+        let tag = reader.byte()?;
+        if tag == FORMAT_COUNT_LITERAL {
+            let value = reader.word64()?;
+            let span = reader.span()?;
+            return Result<FormatCount, Diagnostic>.Ok(FormatCount.Literal(value=value, span=span));
+        }
+        if tag == FORMAT_COUNT_DYNAMIC {
+            let expr_index = reader.word64()?;
+            let expr = self.decode_expr(expr_index)?;
+            let span = reader.span()?;
+            return Result<FormatCount, Diagnostic>.Ok(FormatCount.Dynamic(expr=expr, span=span));
+        }
+        return Result<FormatCount, Diagnostic>.Err(invalid("unknown format count tag"));
+    }
+
+    fn decode_identifier(index: u64) -> Result<Identifier&, Diagnostic> {
+        if index >= self.count {
+            return Result<Identifier&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DIdentifier(node) => return Result<Identifier&, Diagnostic>.Ok(node),
+                    _ => return Result<Identifier&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_IDENTIFIER {
+            return Result<Identifier&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<Identifier&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let text = reader.text()?;
+        let name = self.names.intern_text(text);
+        let synthetic = reader.boolean()?;
+        let node = self.arena.alloc_identifier(IdentifierData(name=name, synthetic=synthetic), span);
+        self.finish_node(index, DecodedNode.DIdentifier(node=node));
+        return Result<Identifier&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_int_literal(index: u64) -> Result<IntLiteral&, Diagnostic> {
+        if index >= self.count {
+            return Result<IntLiteral&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DIntLiteral(node) => return Result<IntLiteral&, Diagnostic>.Ok(node),
+                    _ => return Result<IntLiteral&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_INT_LITERAL {
+            return Result<IntLiteral&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<IntLiteral&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let value = reader.word64()?;
+        let negative = reader.boolean()?;
+        let suffix = decode_int_suffix(&reader)?;
+        let text = reader.text()?;
+        let raw = self.names.intern_text(text);
+        let node = self.arena.alloc_int_literal(IntLiteralData(value=value, negative=negative, suffix=suffix, raw=raw), span);
+        self.finish_node(index, DecodedNode.DIntLiteral(node=node));
+        return Result<IntLiteral&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_float_literal(index: u64) -> Result<FloatLiteral&, Diagnostic> {
+        if index >= self.count {
+            return Result<FloatLiteral&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DFloatLiteral(node) => return Result<FloatLiteral&, Diagnostic>.Ok(node),
+                    _ => return Result<FloatLiteral&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_FLOAT_LITERAL {
+            return Result<FloatLiteral&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<FloatLiteral&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let bits = reader.word64()?;
+        let suffix = decode_float_suffix(&reader)?;
+        let text = reader.text()?;
+        let raw = self.names.intern_text(text);
+        let node = self.arena.alloc_float_literal(FloatLiteralData(value=from_bits(bits), suffix=suffix, raw=raw), span);
+        self.finish_node(index, DecodedNode.DFloatLiteral(node=node));
+        return Result<FloatLiteral&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_char_literal(index: u64) -> Result<CharLiteral&, Diagnostic> {
+        if index >= self.count {
+            return Result<CharLiteral&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DCharLiteral(node) => return Result<CharLiteral&, Diagnostic>.Ok(node),
+                    _ => return Result<CharLiteral&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_CHAR_LITERAL {
+            return Result<CharLiteral&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<CharLiteral&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let value_text = reader.text()?;
+        let value = self.names.intern_text(value_text);
+        let raw_text = reader.text()?;
+        let raw = self.names.intern_text(raw_text);
+        let node = self.arena.alloc_char_literal(CharLiteralData(value=value, raw=raw), span);
+        self.finish_node(index, DecodedNode.DCharLiteral(node=node));
+        return Result<CharLiteral&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_str_literal(index: u64) -> Result<StrLiteral&, Diagnostic> {
+        if index >= self.count {
+            return Result<StrLiteral&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DStrLiteral(node) => return Result<StrLiteral&, Diagnostic>.Ok(node),
+                    _ => return Result<StrLiteral&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_STR_LITERAL {
+            return Result<StrLiteral&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<StrLiteral&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let value_text = reader.text()?;
+        let value = self.names.intern_text(value_text);
+        let raw_text = reader.text()?;
+        let raw = self.names.intern_text(raw_text);
+        let node = self.arena.alloc_str_literal(StrLiteralData(value=value, raw=raw), span);
+        self.finish_node(index, DecodedNode.DStrLiteral(node=node));
+        return Result<StrLiteral&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_bool_literal(index: u64) -> Result<BoolLiteral&, Diagnostic> {
+        if index >= self.count {
+            return Result<BoolLiteral&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DBoolLiteral(node) => return Result<BoolLiteral&, Diagnostic>.Ok(node),
+                    _ => return Result<BoolLiteral&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_BOOL_LITERAL {
+            return Result<BoolLiteral&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<BoolLiteral&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let value = reader.boolean()?;
+        let node = self.arena.alloc_bool_literal(BoolLiteralData(value=value), span);
+        self.finish_node(index, DecodedNode.DBoolLiteral(node=node));
+        return Result<BoolLiteral&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_program(index: u64) -> Result<Program&, Diagnostic> {
+        if index >= self.count {
+            return Result<Program&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DProgram(node) => return Result<Program&, Diagnostic>.Ok(node),
+                    _ => return Result<Program&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_PROGRAM {
+            return Result<Program&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<Program&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let items = self.decode_item_refs(&reader)?;
+        let node = self.arena.alloc_program(ProgramData(items=items), span);
+        self.finish_node(index, DecodedNode.DProgram(node=node));
+        return Result<Program&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_block(index: u64) -> Result<Block&, Diagnostic> {
+        if index >= self.count {
+            return Result<Block&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DBlock(node) => return Result<Block&, Diagnostic>.Ok(node),
+                    _ => return Result<Block&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_BLOCK {
+            return Result<Block&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<Block&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let stmts = self.decode_expr_refs(&reader)?;
+        let end = reader.optional_position()?;
+        let parameter_bindings = self.decode_pattern_let_refs(&reader)?;
+        let node = self.arena.alloc_block(BlockData(stmts=stmts, end=end, parameter_bindings=parameter_bindings), span);
+        self.finish_node(index, DecodedNode.DBlock(node=node));
+        return Result<Block&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_argument(index: u64) -> Result<Argument&, Diagnostic> {
+        if index >= self.count {
+            return Result<Argument&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DArgument(node) => return Result<Argument&, Diagnostic>.Ok(node),
+                    _ => return Result<Argument&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_ARGUMENT {
+            return Result<Argument&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<Argument&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let flag = reader.byte()?;
+        let name = if flag == 0 {
+            Option<Identifier&>.None
+        } elif flag == 1 {
+            let child = reader.word64()?;
+            let value = self.decode_identifier(child)?;
+            Option<Identifier&>.Some(val=value)
+        } else {
+            return Result<Argument&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+        };
+        let child = reader.word64()?;
+        let value = self.decode_expr(child)?;
+        let node = self.arena.alloc_argument(ArgumentData(name=name, value=value), span);
+        self.finish_node(index, DecodedNode.DArgument(node=node));
+        return Result<Argument&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_var_info(index: u64) -> Result<VarInfo&, Diagnostic> {
+        if index >= self.count {
+            return Result<VarInfo&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DVarInfo(node) => return Result<VarInfo&, Diagnostic>.Ok(node),
+                    _ => return Result<VarInfo&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_VAR_INFO {
+            return Result<VarInfo&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<VarInfo&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let type_index = reader.word64()?;
+        let var_type = self.decode_type_syntax(type_index)?;
+        let node = self.arena.alloc_var_info(VarInfoData(name=name, var_type=var_type), span);
+        self.finish_node(index, DecodedNode.DVarInfo(node=node));
+        return Result<VarInfo&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_pattern_param(index: u64) -> Result<PatternParam&, Diagnostic> {
+        if index >= self.count {
+            return Result<PatternParam&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DPatternParam(node) => return Result<PatternParam&, Diagnostic>.Ok(node),
+                    _ => return Result<PatternParam&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_PATTERN_PARAM {
+            return Result<PatternParam&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<PatternParam&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let pattern_index = reader.word64()?;
+        let pattern = self.decode_pattern(pattern_index)?;
+        let type_index = reader.word64()?;
+        let var_type = self.decode_type_syntax(type_index)?;
+        let node = self.arena.alloc_pattern_param(PatternParamData(pattern=pattern, var_type=var_type), span);
+        self.finish_node(index, DecodedNode.DPatternParam(node=node));
+        return Result<PatternParam&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_pattern_let(index: u64) -> Result<PatternLet&, Diagnostic> {
+        if index >= self.count {
+            return Result<PatternLet&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DPatternLet(node) => return Result<PatternLet&, Diagnostic>.Ok(node),
+                    _ => return Result<PatternLet&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_PATTERN_LET {
+            return Result<PatternLet&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<PatternLet&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let pattern_index = reader.word64()?;
+        let pattern = self.decode_pattern(pattern_index)?;
+        let type_index = reader.word64()?;
+        let var_type = self.decode_type_syntax(type_index)?;
+        let init_index = reader.word64()?;
+        let init_expr = self.decode_expr(init_index)?;
+        let flag = reader.byte()?;
+        let else_branch = if flag == 0 {
+            Option<Block&>.None
+        } elif flag == 1 {
+            let child = reader.word64()?;
+            let value = self.decode_block(child)?;
+            Option<Block&>.Some(val=value)
+        } else {
+            return Result<PatternLet&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+        };
+        let is_parameter = reader.boolean()?;
+        let node = self.arena.alloc_pattern_let(PatternLetData(pattern=pattern, var_type=var_type, init_expr=init_expr,
+            else_branch=else_branch, is_parameter=is_parameter), span);
+        self.finish_node(index, DecodedNode.DPatternLet(node=node));
+        return Result<PatternLet&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_let_condition(index: u64) -> Result<LetCondition&, Diagnostic> {
+        if index >= self.count {
+            return Result<LetCondition&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DLetCondition(node) => return Result<LetCondition&, Diagnostic>.Ok(node),
+                    _ => return Result<LetCondition&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_LET_CONDITION {
+            return Result<LetCondition&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<LetCondition&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let pattern_index = reader.word64()?;
+        let pattern = self.decode_pattern(pattern_index)?;
+        let value_index = reader.word64()?;
+        let value = self.decode_expr(value_index)?;
+        let node = self.arena.alloc_let_condition(LetConditionData(pattern=pattern, value=value), span);
+        self.finish_node(index, DecodedNode.DLetCondition(node=node));
+        return Result<LetCondition&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_elif_branch(index: u64) -> Result<ElifBranch&, Diagnostic> {
+        if index >= self.count {
+            return Result<ElifBranch&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DElifBranch(node) => return Result<ElifBranch&, Diagnostic>.Ok(node),
+                    _ => return Result<ElifBranch&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_ELIF_BRANCH {
+            return Result<ElifBranch&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<ElifBranch&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let condition = self.decode_condition(&reader)?;
+        let body_index = reader.word64()?;
+        let body = self.decode_block(body_index)?;
+        let node = self.arena.alloc_elif_branch(ElifBranchData(condition=condition, body=body), span);
+        self.finish_node(index, DecodedNode.DElifBranch(node=node));
+        return Result<ElifBranch&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_match_arm(index: u64) -> Result<MatchArm&, Diagnostic> {
+        if index >= self.count {
+            return Result<MatchArm&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DMatchArm(node) => return Result<MatchArm&, Diagnostic>.Ok(node),
+                    _ => return Result<MatchArm&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_MATCH_ARM {
+            return Result<MatchArm&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<MatchArm&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let pattern_index = reader.word64()?;
+        let pattern = self.decode_pattern(pattern_index)?;
+        let flag = reader.byte()?;
+        let guard = if flag == 0 {
+            Option<Expr&>.None
+        } elif flag == 1 {
+            let child = reader.word64()?;
+            let value = self.decode_expr(child)?;
+            Option<Expr&>.Some(val=value)
+        } else {
+            return Result<MatchArm&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+        };
+        let body_index = reader.word64()?;
+        let body = self.decode_block(body_index)?;
+        let origin = decode_match_origin(&reader)?;
+        let node = self.arena.alloc_match_arm(MatchArmData(pattern=pattern, guard=guard, body=body, origin=origin), span);
+        self.finish_node(index, DecodedNode.DMatchArm(node=node));
+        return Result<MatchArm&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_attr(index: u64) -> Result<Attr&, Diagnostic> {
+        if index >= self.count {
+            return Result<Attr&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DAttr(node) => return Result<Attr&, Diagnostic>.Ok(node),
+                    _ => return Result<Attr&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_ATTR {
+            return Result<Attr&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<Attr&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let kind = decode_attr_kind(&reader)?;
+        let node = self.arena.alloc_attr(AttrData(kind=kind), span);
+        self.finish_node(index, DecodedNode.DAttr(node=node));
+        return Result<Attr&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_type_generic_param(index: u64) -> Result<TypeGenericParam&, Diagnostic> {
+        if index >= self.count {
+            return Result<TypeGenericParam&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DTypeGenericParam(node) => return Result<TypeGenericParam&, Diagnostic>.Ok(node),
+                    _ => return Result<TypeGenericParam&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_TYPE_GENERIC_PARAM {
+            return Result<TypeGenericParam&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<TypeGenericParam&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let node = self.arena.alloc_type_generic_param(TypeGenericParamData(name=name), span);
+        self.finish_node(index, DecodedNode.DTypeGenericParam(node=node));
+        return Result<TypeGenericParam&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_const_generic_param(index: u64) -> Result<ConstGenericParam&, Diagnostic> {
+        if index >= self.count {
+            return Result<ConstGenericParam&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DConstGenericParam(node) => return Result<ConstGenericParam&, Diagnostic>.Ok(node),
+                    _ => return Result<ConstGenericParam&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_CONST_GENERIC_PARAM {
+            return Result<ConstGenericParam&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<ConstGenericParam&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let type_index = reader.word64()?;
+        let const_type = self.decode_type_syntax(type_index)?;
+        let node = self.arena.alloc_const_generic_param(ConstGenericParamData(name=name, const_type=const_type), span);
+        self.finish_node(index, DecodedNode.DConstGenericParam(node=node));
+        return Result<ConstGenericParam&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_field_info(index: u64) -> Result<FieldInfo&, Diagnostic> {
+        if index >= self.count {
+            return Result<FieldInfo&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DFieldInfo(node) => return Result<FieldInfo&, Diagnostic>.Ok(node),
+                    _ => return Result<FieldInfo&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_FIELD_INFO {
+            return Result<FieldInfo&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<FieldInfo&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let attrs = self.decode_attr_refs(&reader)?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let type_index = reader.word64()?;
+        let field_type = self.decode_type_syntax(type_index)?;
+        let node = self.arena.alloc_field_info(FieldInfoData(attrs=attrs, name=name, field_type=field_type), span);
+        self.finish_node(index, DecodedNode.DFieldInfo(node=node));
+        return Result<FieldInfo&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_variant_info(index: u64) -> Result<VariantInfo&, Diagnostic> {
+        if index >= self.count {
+            return Result<VariantInfo&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DVariantInfo(node) => return Result<VariantInfo&, Diagnostic>.Ok(node),
+                    _ => return Result<VariantInfo&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_VARIANT_INFO {
+            return Result<VariantInfo&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<VariantInfo&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let fields = self.decode_var_info_refs(&reader)?;
+        let node = self.arena.alloc_variant_info(VariantInfoData(name=name, fields=fields), span);
+        self.finish_node(index, DecodedNode.DVariantInfo(node=node));
+        return Result<VariantInfo&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_method_decl(index: u64) -> Result<MethodDecl&, Diagnostic> {
+        if index >= self.count {
+            return Result<MethodDecl&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DMethodDecl(node) => return Result<MethodDecl&, Diagnostic>.Ok(node),
+                    _ => return Result<MethodDecl&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_METHOD_DECL {
+            return Result<MethodDecl&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<MethodDecl&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let attrs = self.decode_attr_refs(&reader)?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let generics = self.decode_generic_params(&reader)?;
+        let params = self.decode_parameters(&reader)?;
+        let flag = reader.byte()?;
+        let ret_type = if flag == 0 {
+            Option<TypeSyntax&>.None
+        } elif flag == 1 {
+            let child = reader.word64()?;
+            let value = self.decode_type_syntax(child)?;
+            Option<TypeSyntax&>.Some(val=value)
+        } else {
+            return Result<MethodDecl&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+        };
+        let node = self.arena.alloc_method_decl(MethodDeclData(attrs=attrs, name=name, generics=generics, params=params, ret_type=ret_type), span);
+        self.finish_node(index, DecodedNode.DMethodDecl(node=node));
+        return Result<MethodDecl&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_method_def(index: u64) -> Result<MethodDef&, Diagnostic> {
+        if index >= self.count {
+            return Result<MethodDef&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DMethodDef(node) => return Result<MethodDef&, Diagnostic>.Ok(node),
+                    _ => return Result<MethodDef&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_METHOD_DEF {
+            return Result<MethodDef&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<MethodDef&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let decl_index = reader.word64()?;
+        let decl = self.decode_method_decl(decl_index)?;
+        let body_index = reader.word64()?;
+        let body = self.decode_block(body_index)?;
+        let node = self.arena.alloc_method_def(MethodDefData(decl=decl, body=body), span);
+        self.finish_node(index, DecodedNode.DMethodDef(node=node));
+        return Result<MethodDef&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_extern_func_decl(index: u64) -> Result<ExternFuncDecl&, Diagnostic> {
+        if index >= self.count {
+            return Result<ExternFuncDecl&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DExternFuncDecl(node) => return Result<ExternFuncDecl&, Diagnostic>.Ok(node),
+                    _ => return Result<ExternFuncDecl&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_EXTERN_FUNC_DECL {
+            return Result<ExternFuncDecl&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<ExternFuncDecl&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let params = self.decode_var_info_refs(&reader)?;
+        let flag = reader.byte()?;
+        let ret_type = if flag == 0 {
+            Option<TypeSyntax&>.None
+        } elif flag == 1 {
+            let child = reader.word64()?;
+            let value = self.decode_type_syntax(child)?;
+            Option<TypeSyntax&>.Some(val=value)
+        } else {
+            return Result<ExternFuncDecl&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+        };
+        let node = self.arena.alloc_extern_func_decl(ExternFuncDeclData(name=name, params=params, ret_type=ret_type), span);
+        self.finish_node(index, DecodedNode.DExternFuncDecl(node=node));
+        return Result<ExternFuncDecl&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_impl_condition(index: u64) -> Result<ImplCondition&, Diagnostic> {
+        if index >= self.count {
+            return Result<ImplCondition&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DImplCondition(node) => return Result<ImplCondition&, Diagnostic>.Ok(node),
+                    _ => return Result<ImplCondition&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_IMPL_CONDITION {
+            return Result<ImplCondition&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<ImplCondition&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let traits = self.decode_type_syntax_refs(&reader)?;
+        let node = self.arena.alloc_impl_condition(ImplConditionData(name=name, traits=traits), span);
+        self.finish_node(index, DecodedNode.DImplCondition(node=node));
+        return Result<ImplCondition&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_capture_item(index: u64) -> Result<CaptureItem&, Diagnostic> {
+        if index >= self.count {
+            return Result<CaptureItem&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DCaptureItem(node) => return Result<CaptureItem&, Diagnostic>.Ok(node),
+                    _ => return Result<CaptureItem&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_CAPTURE_ITEM {
+            return Result<CaptureItem&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<CaptureItem&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let expr_index = reader.word64()?;
+        let expr = self.decode_expr(expr_index)?;
+        let node = self.arena.alloc_capture_item(CaptureItemData(name=name, expr=expr), span);
+        self.finish_node(index, DecodedNode.DCaptureItem(node=node));
+        return Result<CaptureItem&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_field_pattern(index: u64) -> Result<FieldPattern&, Diagnostic> {
+        if index >= self.count {
+            return Result<FieldPattern&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DFieldPattern(node) => return Result<FieldPattern&, Diagnostic>.Ok(node),
+                    _ => return Result<FieldPattern&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_FIELD_PATTERN {
+            return Result<FieldPattern&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        if reader.byte()? != 0 {
+            return Result<FieldPattern&, Diagnostic>.Err(invalid("invalid node variant tag"));
+        }
+        let span = reader.span()?;
+        let name_index = reader.word64()?;
+        let name = self.decode_identifier(name_index)?;
+        let pattern_index = reader.word64()?;
+        let pattern = self.decode_pattern(pattern_index)?;
+        let node = self.arena.alloc_field_pattern(FieldPatternData(name=name, pattern=pattern), span);
+        self.finish_node(index, DecodedNode.DFieldPattern(node=node));
+        return Result<FieldPattern&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_expr(index: u64) -> Result<Expr&, Diagnostic> {
+        if index >= self.count {
+            return Result<Expr&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DExpr(node) => return Result<Expr&, Diagnostic>.Ok(node),
+                    _ => return Result<Expr&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_EXPR {
+            return Result<Expr&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        let tag = reader.byte()?;
+        let span = reader.span()?;
+        let data = if tag == EXPR_IDENTIFIER {
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            ExprData.Identifier(name=name)
+        } elif tag == EXPR_LITERAL {
+            let literal = self.decode_literal(&reader)?;
+            ExprData.Literal(literal=literal)
+        } elif tag == EXPR_BINARY {
+            let op = decode_binary_operator(&reader)?;
+            let left_index = reader.word64()?;
+            let left = self.decode_expr(left_index)?;
+            let right_index = reader.word64()?;
+            let right = self.decode_expr(right_index)?;
+            ExprData.Binary(op=op, left=left, right=right)
+        } elif tag == EXPR_UNARY {
+            let op = decode_unary_operator(&reader)?;
+            let child = reader.word64()?;
+            let operand = self.decode_expr(child)?;
+            ExprData.Unary(op=op, operand=operand)
+        } elif tag == EXPR_TRY {
+            let child = reader.word64()?;
+            let operand = self.decode_expr(child)?;
+            ExprData.TryExpr(operand=operand)
+        } elif tag == EXPR_TRAIT_CALL {
+            let trait_index = reader.word64()?;
+            let trait_expr = self.decode_expr(trait_index)?;
+            let self_type = self.decode_type_source(&reader)?;
+            let trait_args = self.decode_optional_type_sources(&reader)?;
+            let method_index = reader.word64()?;
+            let method_name = self.decode_identifier(method_index)?;
+            let args = self.decode_argument_refs(&reader)?;
+            ExprData.TraitCall(trait_expr=trait_expr, self_type=self_type, trait_args=trait_args, method_name=method_name, args=args)
+        } elif tag == EXPR_CALL {
+            let child = reader.word64()?;
+            let callee = self.decode_expr(child)?;
+            let args = self.decode_argument_refs(&reader)?;
+            ExprData.Call(callee=callee, args=args)
+        } elif tag == EXPR_METHOD_CALL {
+            let receiver_index = reader.word64()?;
+            let receiver = self.decode_expr(receiver_index)?;
+            let method_index = reader.word64()?;
+            let method_name = self.decode_identifier(method_index)?;
+            let generics = self.decode_type_syntax_refs(&reader)?;
+            let args = self.decode_argument_refs(&reader)?;
+            ExprData.MethodCall(receiver=receiver, method_name=method_name, generics=generics, args=args)
+        } elif tag == EXPR_FIELD_ACCESS {
+            let receiver_index = reader.word64()?;
+            let receiver = self.decode_expr(receiver_index)?;
+            let field_index = reader.word64()?;
+            let field_name = self.decode_identifier(field_index)?;
+            ExprData.FieldAccess(receiver=receiver, field_name=field_name)
+        } elif tag == EXPR_BUILTIN {
+            let kind = decode_builtin_kind(&reader)?;
+            let type_args = self.decode_type_syntax_refs(&reader)?;
+            let args = self.decode_argument_refs(&reader)?;
+            ExprData.Builtin(kind=kind, type_args=type_args, args=args)
+        } elif tag == EXPR_TYPE_ITEM {
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            let generics = self.decode_generic_arguments(&reader)?;
+            ExprData.TypeItem(name=name, generics=generics)
+        } elif tag == EXPR_BLOCK {
+            let child = reader.word64()?;
+            let block = self.decode_block(child)?;
+            ExprData.Block(block=block)
+        } elif tag == EXPR_TUPLE {
+            let elements = self.decode_expr_refs(&reader)?;
+            ExprData.Tuple(elements=elements)
+        } elif tag == EXPR_ARRAY {
+            let elements = self.decode_expr_refs(&reader)?;
+            ExprData.Array(elements=elements)
+        } elif tag == EXPR_ARRAY_REPEAT {
+            let element_index = reader.word64()?;
+            let element = self.decode_expr(element_index)?;
+            let count_index = reader.word64()?;
+            let count = self.decode_expr(count_index)?;
+            ExprData.ArrayRepeat(element=element, count=count)
+        } elif tag == EXPR_DYN_VALUE {
+            let child = reader.word64()?;
+            let value = self.decode_expr(child)?;
+            ExprData.DynValue(value=value)
+        } elif tag == EXPR_DYN_BUFFER {
+            let size_index = reader.word64()?;
+            let size = self.decode_expr(size_index)?;
+            let element_index = reader.word64()?;
+            let element = self.decode_expr(element_index)?;
+            ExprData.DynBuffer(size=size, element=element)
+        } elif tag == EXPR_VAR_DECL {
+            let name_index = reader.word64()?;
+            let name = self.decode_identifier(name_index)?;
+            let type_index = reader.word64()?;
+            let var_type = self.decode_type_syntax(type_index)?;
+            let flag = reader.byte()?;
+            let init_expr = if flag == 0 {
+                Option<Expr&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_expr(child)?;
+                Option<Expr&>.Some(val=value)
+            } else {
+                return Result<Expr&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            ExprData.VarDecl(name=name, var_type=var_type, init_expr=init_expr)
+        } elif tag == EXPR_PATTERN_LET {
+            let child = reader.word64()?;
+            let binding = self.decode_pattern_let(child)?;
+            ExprData.PatternLet(binding=binding)
+        } elif tag == EXPR_IF {
+            let condition = self.decode_condition(&reader)?;
+            let child = reader.word64()?;
+            let then_branch = self.decode_block(child)?;
+            let elif_branches = self.decode_elif_branch_refs(&reader)?;
+            let flag = reader.byte()?;
+            let else_branch = if flag == 0 {
+                Option<Block&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_block(child)?;
+                Option<Block&>.Some(val=value)
+            } else {
+                return Result<Expr&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            ExprData.If(condition=condition, then_branch=then_branch, elif_branches=elif_branches, else_branch=else_branch)
+        } elif tag == EXPR_COMPTIME_IF {
+            let condition_index = reader.word64()?;
+            let condition = self.decode_expr(condition_index)?;
+            let then_index = reader.word64()?;
+            let then_branch = self.decode_block(then_index)?;
+            let else_index = reader.word64()?;
+            let else_branch = self.decode_block(else_index)?;
+            ExprData.ComptimeIf(condition=condition, then_branch=then_branch, else_branch=else_branch)
+        } elif tag == EXPR_FOR {
+            let pattern_index = reader.word64()?;
+            let pattern = self.decode_pattern(pattern_index)?;
+            let iterable_index = reader.word64()?;
+            let iterable = self.decode_expr(iterable_index)?;
+            let body_index = reader.word64()?;
+            let body = self.decode_block(body_index)?;
+            ExprData.For(pattern=pattern, iterable=iterable, body=body)
+        } elif tag == EXPR_WHILE {
+            let condition = self.decode_condition(&reader)?;
+            let child = reader.word64()?;
+            let body = self.decode_block(child)?;
+            ExprData.While(condition=condition, body=body)
+        } elif tag == EXPR_LOOP {
+            let child = reader.word64()?;
+            let body = self.decode_block(child)?;
+            ExprData.Loop(body=body)
+        } elif tag == EXPR_MATCH {
+            let child = reader.word64()?;
+            let expr = self.decode_expr(child)?;
+            let arms = self.decode_match_arm_refs(&reader)?;
+            ExprData.Match(expr=expr, arms=arms)
+        } elif tag == EXPR_MATCHES {
+            let value_index = reader.word64()?;
+            let value = self.decode_expr(value_index)?;
+            let pattern_index = reader.word64()?;
+            let pattern = self.decode_pattern(pattern_index)?;
+            ExprData.Matches(value=value, pattern=pattern)
+        } elif tag == EXPR_RETURN {
+            let flag = reader.byte()?;
+            let expr = if flag == 0 {
+                Option<Expr&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_expr(child)?;
+                Option<Expr&>.Some(val=value)
+            } else {
+                return Result<Expr&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            ExprData.Return(expr=expr)
+        } elif tag == EXPR_BREAK {
+            let flag = reader.byte()?;
+            let expr = if flag == 0 {
+                Option<Expr&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_expr(child)?;
+                Option<Expr&>.Some(val=value)
+            } else {
+                return Result<Expr&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            ExprData.Break(expr=expr)
+        } elif tag == EXPR_CONTINUE {
+            ExprData.Continue
+        } elif tag == EXPR_DEFER {
+            let child = reader.word64()?;
+            let action = self.decode_expr(child)?;
+            ExprData.Defer(action=action)
+        } elif tag == EXPR_ROLLBACK {
+            let child = reader.word64()?;
+            let action = self.decode_expr(child)?;
+            ExprData.Rollback(action=action)
+        } elif tag == EXPR_COMMIT {
+            ExprData.Commit
+        } elif tag == EXPR_ASSERT {
+            let child = reader.word64()?;
+            let condition = self.decode_expr(child)?;
+            let flag = reader.byte()?;
+            let message = if flag == 0 {
+                Option<Expr&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_expr(child)?;
+                Option<Expr&>.Some(val=value)
+            } else {
+                return Result<Expr&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            ExprData.Assert(condition=condition, message=message)
+        } elif tag == EXPR_DELETE {
+            let child = reader.word64()?;
+            let target = self.decode_expr(child)?;
+            ExprData.Delete(target=target)
+        } elif tag == EXPR_SEMI {
+            let child = reader.word64()?;
+            let expr = self.decode_expr(child)?;
+            ExprData.Semi(expr=expr)
+        } elif tag == EXPR_CLOSURE {
+            let captures = self.decode_capture_item_refs(&reader)?;
+            let params = self.decode_parameters(&reader)?;
+            let flag = reader.byte()?;
+            let return_type = if flag == 0 {
+                Option<TypeSyntax&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_type_syntax(child)?;
+                Option<TypeSyntax&>.Some(val=value)
+            } else {
+                return Result<Expr&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            let child = reader.word64()?;
+            let body = self.decode_block(child)?;
+            ExprData.ClosureExpr(captures=captures, params=params, return_type=return_type, body=body)
+        } elif tag == EXPR_COMPILE_CONFIG {
+            let text = reader.text()?;
+            ExprData.CompileConfig(name=self.names.intern_text(text))
+        } elif tag == EXPR_FORMAT_TEMPLATE {
+            let parts = self.decode_format_parts(&reader)?;
+            ExprData.FormatTemplate(parts=parts)
+        } else {
+            return Result<Expr&, Diagnostic>.Err(invalid("unknown expression tag"));
+        };
+        let node = self.arena.alloc_expr(data, span);
+        self.finish_node(index, DecodedNode.DExpr(node=node));
+        return Result<Expr&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_type_syntax(index: u64) -> Result<TypeSyntax&, Diagnostic> {
+        if index >= self.count {
+            return Result<TypeSyntax&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DTypeSyntax(node) => return Result<TypeSyntax&, Diagnostic>.Ok(node),
+                    _ => return Result<TypeSyntax&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_TYPE_SYNTAX {
+            return Result<TypeSyntax&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        let tag = reader.byte()?;
+        let span = reader.span()?;
+        let data = if tag == TYPE_INT {
+            let signed = reader.boolean()?;
+            let width = reader.word64()?;
+            TypeData.IntType(signed=signed, width=width)
+        } elif tag == TYPE_FLOAT {
+            let width = reader.word64()?;
+            TypeData.FloatType(width=width)
+        } elif tag == TYPE_BOOL {
+            TypeData.BoolType
+        } elif tag == TYPE_STR {
+            TypeData.StrType
+        } elif tag == TYPE_CHAR {
+            TypeData.CharType
+        } elif tag == TYPE_VOID {
+            TypeData.VoidType
+        } elif tag == TYPE_NEVER {
+            TypeData.NeverType
+        } elif tag == TYPE_DEDUCED {
+            TypeData.DeducedType
+        } elif tag == TYPE_C_SCALAR {
+            let text = reader.text()?;
+            TypeData.CScalarType(name=self.names.intern_text(text))
+        } elif tag == TYPE_C_PTR {
+            let child = reader.word64()?;
+            let pointee_type = self.decode_type_syntax(child)?;
+            TypeData.CPtrType(pointee_type=pointee_type)
+        } elif tag == TYPE_NAMED {
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            TypeData.NamedType(name=name)
+        } elif tag == TYPE_ARRAY {
+            let element_index = reader.word64()?;
+            let element_type = self.decode_type_syntax(element_index)?;
+            let size_index = reader.word64()?;
+            let size = self.decode_const_expr(size_index)?;
+            TypeData.ArrayType(element_type=element_type, size=size)
+        } elif tag == TYPE_TUPLE {
+            let element_types = self.decode_type_syntax_refs(&reader)?;
+            TypeData.TupleType(element_types=element_types)
+        } elif tag == TYPE_POINTER {
+            let child = reader.word64()?;
+            let pointee_type = self.decode_type_syntax(child)?;
+            TypeData.PointerType(pointee_type=pointee_type)
+        } elif tag == TYPE_REFERENCE {
+            let child = reader.word64()?;
+            let pointee_type = self.decode_type_syntax(child)?;
+            TypeData.RefType(pointee_type=pointee_type)
+        } elif tag == TYPE_SLICE {
+            let child = reader.word64()?;
+            let element_type = self.decode_type_syntax(child)?;
+            TypeData.SliceType(element_type=element_type)
+        } elif tag == TYPE_INSTANCE {
+            let child = reader.word64()?;
+            let base = self.decode_type_syntax(child)?;
+            let generic_args = self.decode_generic_arguments(&reader)?;
+            TypeData.InstanceType(base=base, generic_args=generic_args)
+        } elif tag == TYPE_FUNCTION {
+            let param_types = self.decode_type_syntax_refs(&reader)?;
+            let child = reader.word64()?;
+            let return_type = self.decode_type_syntax(child)?;
+            TypeData.FunctionType(param_types=param_types, return_type=return_type)
+        } else {
+            return Result<TypeSyntax&, Diagnostic>.Err(invalid("unknown type syntax tag"));
+        };
+        let node = self.arena.alloc_type_syntax(data, span);
+        self.finish_node(index, DecodedNode.DTypeSyntax(node=node));
+        return Result<TypeSyntax&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_const_expr(index: u64) -> Result<ConstExpr&, Diagnostic> {
+        if index >= self.count {
+            return Result<ConstExpr&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DConstExpr(node) => return Result<ConstExpr&, Diagnostic>.Ok(node),
+                    _ => return Result<ConstExpr&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_CONST_EXPR {
+            return Result<ConstExpr&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        let tag = reader.byte()?;
+        let span = reader.span()?;
+        let data = if tag == CONST_LITERAL {
+            let child = reader.word64()?;
+            let literal = self.decode_int_literal(child)?;
+            ConstExprData.LiteralConstExpr(literal=literal)
+        } elif tag == CONST_GENERIC {
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            ConstExprData.GenericConstExpr(name=name)
+        } elif tag == CONST_UNARY {
+            let op = decode_unary_operator(&reader)?;
+            let child = reader.word64()?;
+            let operand = self.decode_const_expr(child)?;
+            ConstExprData.UnaryConstExpr(op=op, operand=operand)
+        } elif tag == CONST_BINARY {
+            let op = decode_binary_operator(&reader)?;
+            let left_index = reader.word64()?;
+            let left = self.decode_const_expr(left_index)?;
+            let right_index = reader.word64()?;
+            let right = self.decode_const_expr(right_index)?;
+            ConstExprData.BinaryConstExpr(op=op, left=left, right=right)
+        } else {
+            return Result<ConstExpr&, Diagnostic>.Err(invalid("unknown constant expression tag"));
+        };
+        let node = self.arena.alloc_const_expr(data, span);
+        self.finish_node(index, DecodedNode.DConstExpr(node=node));
+        return Result<ConstExpr&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_pattern(index: u64) -> Result<Pattern&, Diagnostic> {
+        if index >= self.count {
+            return Result<Pattern&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DPattern(node) => return Result<Pattern&, Diagnostic>.Ok(node),
+                    _ => return Result<Pattern&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_PATTERN {
+            return Result<Pattern&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        let tag = reader.byte()?;
+        let span = reader.span()?;
+        let data = if tag == PATTERN_WILDCARD {
+            PatternData.WildcardPattern
+        } elif tag == PATTERN_LITERAL {
+            let literal = self.decode_literal(&reader)?;
+            PatternData.LiteralPattern(literal=literal)
+        } elif tag == PATTERN_RANGE {
+            let bounds = self.decode_range_bounds(&reader)?;
+            PatternData.RangePattern(bounds=bounds)
+        } elif tag == PATTERN_NAME {
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            PatternData.NamePattern(name=name)
+        } elif tag == PATTERN_BIND {
+            let name_index = reader.word64()?;
+            let name = self.decode_identifier(name_index)?;
+            let inner_index = reader.word64()?;
+            let inner = self.decode_pattern(inner_index)?;
+            PatternData.BindPattern(name=name, inner=inner)
+        } elif tag == PATTERN_OR {
+            let alternatives = self.decode_pattern_refs(&reader)?;
+            PatternData.OrPattern(alternatives=alternatives)
+        } elif tag == PATTERN_CONSTRUCT {
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            let flag = reader.byte()?;
+            let qualifier = if flag == 0 {
+                Option<TypeSyntax&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_type_syntax(child)?;
+                Option<TypeSyntax&>.Some(val=value)
+            } else {
+                return Result<Pattern&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            let arguments = self.decode_pattern_arguments(&reader)?;
+            let rest = reader.boolean()?;
+            PatternData.ConstructPattern(name=name, qualifier=qualifier, arguments=arguments, rest=rest)
+        } elif tag == PATTERN_TUPLE {
+            let elements = self.decode_pattern_refs(&reader)?;
+            PatternData.TuplePattern(elements=elements)
+        } elif tag == PATTERN_SEQUENCE {
+            let prefix = self.decode_pattern_refs(&reader)?;
+            let suffix = self.decode_pattern_refs(&reader)?;
+            let rest = reader.boolean()?;
+            PatternData.SequencePattern(prefix=prefix, suffix=suffix, rest=rest)
+        } else {
+            return Result<Pattern&, Diagnostic>.Err(invalid("unknown pattern tag"));
+        };
+        let node = self.arena.alloc_pattern(data, span);
+        self.finish_node(index, DecodedNode.DPattern(node=node));
+        return Result<Pattern&, Diagnostic>.Ok(node);
+    }
+
+    fn decode_item(index: u64) -> Result<Item&, Diagnostic> {
+        if index >= self.count {
+            return Result<Item&, Diagnostic>.Err(invalid("node index out of range"));
+        }
+        match self.memo[index] {
+            Some(entry) => {
+                match entry {
+                    DItem(node) => return Result<Item&, Diagnostic>.Ok(node),
+                    _ => return Result<Item&, Diagnostic>.Err(invalid("node kind mismatch")),
+                }
+            },
+            None => {},
+        }
+        self.begin(index)?;
+        let reader = ByteReader.new(self.bytes, self.offsets[index], self.ends[index]);
+        if reader.byte()? != NODE_ITEM {
+            return Result<Item&, Diagnostic>.Err(invalid("node kind mismatch"));
+        }
+        let tag = reader.byte()?;
+        let span = reader.span()?;
+        let data = if tag == ITEM_IMPORT {
+            let paths = self.decode_identifier_refs(&reader)?;
+            let target_index = reader.word64()?;
+            let target = self.decode_identifier(target_index)?;
+            let flag = reader.byte()?;
+            let alias = if flag == 0 {
+                Option<Identifier&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_identifier(child)?;
+                Option<Identifier&>.Some(val=value)
+            } else {
+                return Result<Item&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            let end = reader.optional_position()?;
+            ItemData.Import(paths=paths, target=target, alias=alias, end=end)
+        } elif tag == ITEM_ALIAS {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let name_index = reader.word64()?;
+            let name = self.decode_identifier(name_index)?;
+            let generics = self.decode_generic_params(&reader)?;
+            let target_index = reader.word64()?;
+            let target = self.decode_type_syntax(target_index)?;
+            ItemData.Alias(attrs=attrs, name=name, generics=generics, target=target)
+        } elif tag == ITEM_FUNC_DEF {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let name_index = reader.word64()?;
+            let name = self.decode_identifier(name_index)?;
+            let generics = self.decode_generic_params(&reader)?;
+            let params = self.decode_parameters(&reader)?;
+            let flag = reader.byte()?;
+            let ret_type = if flag == 0 {
+                Option<TypeSyntax&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_type_syntax(child)?;
+                Option<TypeSyntax&>.Some(val=value)
+            } else {
+                return Result<Item&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            let body_index = reader.word64()?;
+            let body = self.decode_block(body_index)?;
+            ItemData.FuncDef(attrs=attrs, name=name, generics=generics, params=params, ret_type=ret_type, body=body)
+        } elif tag == ITEM_CONST_DEF {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let name_index = reader.word64()?;
+            let name = self.decode_identifier(name_index)?;
+            let type_index = reader.word64()?;
+            let const_type = self.decode_type_syntax(type_index)?;
+            let value_index = reader.word64()?;
+            let value = self.decode_expr(value_index)?;
+            ItemData.ConstDef(attrs=attrs, name=name, const_type=const_type, value=value)
+        } elif tag == ITEM_OPAQUE_TYPE_DEF {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            ItemData.OpaqueTypeDef(attrs=attrs, name=name)
+        } elif tag == ITEM_EXTERN_BLOCK {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let text = reader.text()?;
+            let abi = self.names.intern_text(text);
+            let functions = self.decode_extern_func_decl_refs(&reader)?;
+            ItemData.ExternBlock(attrs=attrs, abi=abi, functions=functions)
+        } elif tag == ITEM_STRUCT_DEF {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            let generics = self.decode_generic_params(&reader)?;
+            let fields = self.decode_field_info_refs(&reader)?;
+            ItemData.StructDef(attrs=attrs, name=name, generics=generics, fields=fields)
+        } elif tag == ITEM_ENUM_DEF {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            let generics = self.decode_generic_params(&reader)?;
+            let variants = self.decode_variant_info_refs(&reader)?;
+            ItemData.EnumDef(attrs=attrs, name=name, generics=generics, variants=variants)
+        } elif tag == ITEM_TRAIT_DEF {
+            let attrs = self.decode_attr_refs(&reader)?;
+            let child = reader.word64()?;
+            let name = self.decode_identifier(child)?;
+            let generics = self.decode_generic_params(&reader)?;
+            let items = self.decode_trait_members(&reader)?;
+            ItemData.TraitDef(attrs=attrs, name=name, generics=generics, items=items)
+        } elif tag == ITEM_IMPL {
+            let generics = self.decode_generic_params(&reader)?;
+            let child = reader.word64()?;
+            let target = self.decode_type_syntax(child)?;
+            let flag = reader.byte()?;
+            let trait_type = if flag == 0 {
+                Option<TypeSyntax&>.None
+            } elif flag == 1 {
+                let child = reader.word64()?;
+                let value = self.decode_type_syntax(child)?;
+                Option<TypeSyntax&>.Some(val=value)
+            } else {
+                return Result<Item&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+            };
+            let items = self.decode_method_def_refs(&reader)?;
+            let conditions = self.decode_impl_condition_refs(&reader)?;
+            ItemData.Impl(generics=generics, target=target, trait_type=trait_type, items=items, conditions=conditions)
+        } else {
+            return Result<Item&, Diagnostic>.Err(invalid("unknown item tag"));
+        };
+        let node = self.arena.alloc_item(data, span);
+        self.finish_node(index, DecodedNode.DItem(node=node));
+        return Result<Item&, Diagnostic>.Ok(node);
+    }
+
+}
+
+impl Drop for ModuleDecoder {
+    fn drop() {
+        self.offsets.drop();
+        self.ends.drop();
+        self.visiting.drop();
+        self.memo.drop();
+    }
+}
+
+pub fn decode_module(bytes: u8[], names: TextPool&) -> Result<AstTree, Diagnostic> {
+    let arena = AstArena.new();
+    rollback arena.drop();
+    let decoder = ModuleDecoder.new(bytes, names, &arena)?;
+    defer decoder.drop();
+    let root = decoder.decode_root()?;
+    commit;
+    return Result<AstTree, Diagnostic>.Ok(AstTree(arena=arena, root=root));
+}

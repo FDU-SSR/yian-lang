@@ -1,0 +1,1129 @@
+from yianc.frontend.artifact.tags import write_attr_kind, write_match_origin, write_builtin_kind, write_binary_operator, write_unary_operator, write_int_suffix, write_float_suffix, write_format_alignment;
+from yianc.frontend.artifact.format import NodeKind, ByteWriter, ByteReader, invalid, MAGIC_0, MAGIC_1, MAGIC_2, MAGIC_3, FORMAT_VERSION, HEADER_BYTES, RECORD_LENGTH_BYTES, RECORD_TAGS_BYTES, SPAN_BYTES, MIN_RECORD_BODY_BYTES, MIN_RECORD_BYTES, NODE_IDENTIFIER, NODE_INT_LITERAL, NODE_FLOAT_LITERAL, NODE_CHAR_LITERAL, NODE_STR_LITERAL, NODE_BOOL_LITERAL, NODE_PROGRAM, NODE_BLOCK, NODE_ARGUMENT, NODE_VAR_INFO, NODE_PATTERN_PARAM, NODE_PATTERN_LET, NODE_LET_CONDITION, NODE_ELIF_BRANCH, NODE_MATCH_ARM, NODE_ATTR, NODE_TYPE_GENERIC_PARAM, NODE_CONST_GENERIC_PARAM, NODE_FIELD_INFO, NODE_VARIANT_INFO, NODE_METHOD_DECL, NODE_METHOD_DEF, NODE_EXTERN_FUNC_DECL, NODE_IMPL_CONDITION, NODE_CAPTURE_ITEM, NODE_FIELD_PATTERN, NODE_EXPR, NODE_TYPE_SYNTAX, NODE_CONST_EXPR, NODE_PATTERN, NODE_ITEM, EXPR_IDENTIFIER, EXPR_LITERAL, EXPR_BINARY, EXPR_UNARY, EXPR_TRY, EXPR_TRAIT_CALL, EXPR_CALL, EXPR_METHOD_CALL, EXPR_FIELD_ACCESS, EXPR_BUILTIN, EXPR_TYPE_ITEM, EXPR_BLOCK, EXPR_TUPLE, EXPR_ARRAY, EXPR_ARRAY_REPEAT, EXPR_DYN_VALUE, EXPR_DYN_BUFFER, EXPR_VAR_DECL, EXPR_PATTERN_LET, EXPR_IF, EXPR_COMPTIME_IF, EXPR_FOR, EXPR_WHILE, EXPR_LOOP, EXPR_MATCH, EXPR_MATCHES, EXPR_RETURN, EXPR_BREAK, EXPR_CONTINUE, EXPR_DEFER, EXPR_ROLLBACK, EXPR_COMMIT, EXPR_ASSERT, EXPR_DELETE, EXPR_SEMI, EXPR_CLOSURE, EXPR_COMPILE_CONFIG, EXPR_FORMAT_TEMPLATE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_STR, TYPE_CHAR, TYPE_VOID, TYPE_NEVER, TYPE_DEDUCED, TYPE_C_SCALAR, TYPE_C_PTR, TYPE_NAMED, TYPE_ARRAY, TYPE_TUPLE, TYPE_POINTER, TYPE_REFERENCE, TYPE_SLICE, TYPE_INSTANCE, TYPE_FUNCTION, CONST_LITERAL, CONST_GENERIC, CONST_UNARY, CONST_BINARY, PATTERN_WILDCARD, PATTERN_LITERAL, PATTERN_RANGE, PATTERN_NAME, PATTERN_BIND, PATTERN_OR, PATTERN_CONSTRUCT, PATTERN_TUPLE, PATTERN_SEQUENCE, ITEM_IMPORT, ITEM_ALIAS, ITEM_FUNC_DEF, ITEM_CONST_DEF, ITEM_OPAQUE_TYPE_DEF, ITEM_EXTERN_BLOCK, ITEM_STRUCT_DEF, ITEM_ENUM_DEF, ITEM_TRAIT_DEF, ITEM_IMPL, LITERAL_INTEGER, LITERAL_FLOAT, LITERAL_CHARACTER, LITERAL_STRING, LITERAL_BOOLEAN, RANGE_INTEGER, RANGE_CHARACTER, CONDITION_EXPRESSION, CONDITION_LET, GENERIC_ARGUMENT_TYPE, GENERIC_ARGUMENT_CONSTANT, GENERIC_PARAM_TYPE, GENERIC_PARAM_CONSTANT, PARAMETER_NAMED, PARAMETER_PATTERN, TRAIT_MEMBER_DECLARATION, TRAIT_MEMBER_DEFINITION, PATTERN_ARGUMENTS_NONE, PATTERN_ARGUMENTS_POSITIONAL, PATTERN_ARGUMENTS_NAMED, FORMAT_PART_LITERAL, FORMAT_PART_VALUE, FORMAT_COUNT_LITERAL, FORMAT_COUNT_DYNAMIC, FORMAT_ALIGNMENT_DEFAULT, FORMAT_ALIGNMENT_LEFT, FORMAT_ALIGNMENT_RIGHT, TYPE_SOURCE_SYNTAX, TYPE_SOURCE_ARGUMENT_TYPE, TYPE_SOURCE_CALLABLE_RETURN, ATTR_PUB, ATTR_PUB_FFI, ATTR_FFI, ATTR_STATIC, ORIGIN_USER, ORIGIN_CONDITION, ORIGIN_FOR_ITEM, ORIGIN_SYNTHETIC, BUILTIN_SIZE_OF, BUILTIN_UNDEF, BUILTIN_DANGLING, BUILTIN_BIT_CAST, BUILTIN_ALLOC, BUILTIN_REALLOC, BUILTIN_PANIC, BUILTIN_RUNTIME_FAIL, BUILTIN_ASSUME_INIT, BUILTIN_MEM_COPY, BUILTIN_SLICE_FROM_PARTS, BUILTIN_SLICE_RANGE, BUILTIN_SLICE_GET_PTR, BUILTIN_SLICE_GET_LEN, BUILTIN_STR_FROM_PARTS, BUILTIN_STR_GET_PTR, BUILTIN_STR_GET_LEN, BUILTIN_ARG_BYTES, BUILTIN_FFI_ADDR, BUILTIN_FFI_PARTS, BUILTIN_FFI_NULL, BUILTIN_FFI_PTR_CAST, BUILTIN_APPEND, BUILTIN_WRITE, BUILTIN_PRINT, BUILTIN_PRINTLN, BUILTIN_EPRINT, BUILTIN_EPRINTLN, BINARY_ADD, BINARY_SUB, BINARY_MUL, BINARY_DIV, BINARY_MOD, BINARY_BIT_AND, BINARY_BIT_OR, BINARY_BIT_XOR, BINARY_SHL, BINARY_SHR, BINARY_EQ, BINARY_NEQ, BINARY_LT, BINARY_GT, BINARY_LEQ, BINARY_GEQ, BINARY_LOGICAL_AND, BINARY_LOGICAL_OR, BINARY_ASSIGN, BINARY_ADD_ASSIGN, BINARY_SUB_ASSIGN, BINARY_MUL_ASSIGN, BINARY_DIV_ASSIGN, BINARY_MOD_ASSIGN, BINARY_BIT_AND_ASSIGN, BINARY_BIT_OR_ASSIGN, BINARY_BIT_XOR_ASSIGN, BINARY_SHL_ASSIGN, BINARY_SHR_ASSIGN, BINARY_INDEX, BINARY_IN, BINARY_RANGE, UNARY_NEG, UNARY_BIT_NOT, UNARY_LOGICAL_NOT, UNARY_DEREF, UNARY_ADDR_OF, INT_SUFFIX_UNSUFFIXED, INT_SUFFIX_I8, INT_SUFFIX_I16, INT_SUFFIX_I32, INT_SUFFIX_I64, INT_SUFFIX_U8, INT_SUFFIX_U16, INT_SUFFIX_U32, INT_SUFFIX_U64, INT_SUFFIX_INT, INT_SUFFIX_UINT, FLOAT_SUFFIX_UNSUFFIXED, FLOAT_SUFFIX_F16, FLOAT_SUFFIX_F32, FLOAT_SUFFIX_F64, FLOAT_SUFFIX_FLOAT;
+from yianc.frontend.ast.node import Identifier, IdentifierData, IntLiteral, IntLiteralData, FloatLiteral, FloatLiteralData, CharLiteral, CharLiteralData, StrLiteral, StrLiteralData, BoolLiteral, BoolLiteralData, Program, ProgramData, Block, BlockData, Argument, ArgumentData, VarInfo, VarInfoData, PatternParam, PatternParamData, PatternLet, PatternLetData, LetCondition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, Attr, AttrData, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, MethodDecl, MethodDeclData, MethodDef, MethodDefData, ExternFuncDecl, ExternFuncDeclData, ImplCondition, ImplConditionData, CaptureItem, CaptureItemData, FieldPattern, FieldPatternData, Expr, ExprData, TypeSyntax, TypeData, ConstExpr, ConstExprData, Pattern, PatternData, Item, ItemData, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment, TypeSource;
+from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
+from yianc.frontend.lex.token import FloatSuffix, IntSuffix;
+from yianc.frontend.ast.arena import AstArena, AstTree;
+from std.num.f64 import from_bits, to_bits;
+
+// A registered node carries its stable record index; equal references identify the same arena node.
+struct Entry<T> {
+    node: T&,
+    id: u64
+}
+
+fn lookup<T>(entries: Vec<Entry<T>>&, node: T&) -> Option<u64> {
+    let index: u64 = 0;
+    while index < entries.len() {
+        if entries[index].node == node {
+            return Option<u64>.Some(val=entries[index].id);
+        }
+        index += 1;
+    }
+    return Option<u64>.None;
+}
+
+fn id_for<T>(entries: Vec<Entry<T>>&, order: Vec<NodeRef>&, node: T&, kind: NodeKind) -> u64 {
+    match lookup(entries, node) {
+        Some(id) => return id,
+        None => {},
+    }
+    let id = u64(order.len());
+    let index = entries.len();
+    entries.push(Entry(node=node, id=id));
+    order.push(NodeRef(kind=kind, index=index));
+    id
+}
+
+fn write_ref<T>(node: T&, entries: Vec<Entry<T>>&, order: Vec<NodeRef>&, kind: NodeKind, writer: ByteWriter&) {
+    writer.word64(id_for(entries, order, node, kind));
+}
+
+fn write_refs<T>(values: Vec<T&>&, entries: Vec<Entry<T>>&, order: Vec<NodeRef>&, kind: NodeKind, writer: ByteWriter&) {
+    writer.word64(values.len());
+    let index: u64 = 0;
+    while index < values.len() {
+        writer.word64(id_for(entries, order, values[index], kind));
+        index += 1;
+    }
+}
+
+fn write_optional_ref<T>(value: Option<T&>&, entries: Vec<Entry<T>>&, order: Vec<NodeRef>&, kind: NodeKind, writer: ByteWriter&) {
+    match value {
+        Some(node) => {
+            writer.byte(1);
+            writer.word64(id_for(entries, order, *node, kind));
+        },
+        None => writer.byte(0),
+    }
+}
+
+// NodeRef identifies one registered node by its arena category and entry index.
+struct NodeRef {
+    kind: NodeKind,
+    index: u64,
+}
+
+// -- Encoder: one pass assigns IDs lazily and emits records in first-visit order. --
+struct ModuleEncoder {
+    identifier: Vec<Entry<Identifier>>,
+    int_literal: Vec<Entry<IntLiteral>>,
+    float_literal: Vec<Entry<FloatLiteral>>,
+    char_literal: Vec<Entry<CharLiteral>>,
+    str_literal: Vec<Entry<StrLiteral>>,
+    bool_literal: Vec<Entry<BoolLiteral>>,
+    program: Vec<Entry<Program>>,
+    block: Vec<Entry<Block>>,
+    argument: Vec<Entry<Argument>>,
+    var_info: Vec<Entry<VarInfo>>,
+    pattern_param: Vec<Entry<PatternParam>>,
+    pattern_let: Vec<Entry<PatternLet>>,
+    let_condition: Vec<Entry<LetCondition>>,
+    elif_branch: Vec<Entry<ElifBranch>>,
+    match_arm: Vec<Entry<MatchArm>>,
+    attr: Vec<Entry<Attr>>,
+    type_generic_param: Vec<Entry<TypeGenericParam>>,
+    const_generic_param: Vec<Entry<ConstGenericParam>>,
+    field_info: Vec<Entry<FieldInfo>>,
+    variant_info: Vec<Entry<VariantInfo>>,
+    method_decl: Vec<Entry<MethodDecl>>,
+    method_def: Vec<Entry<MethodDef>>,
+    extern_func_decl: Vec<Entry<ExternFuncDecl>>,
+    impl_condition: Vec<Entry<ImplCondition>>,
+    capture_item: Vec<Entry<CaptureItem>>,
+    field_pattern: Vec<Entry<FieldPattern>>,
+    expr: Vec<Entry<Expr>>,
+    type_syntax: Vec<Entry<TypeSyntax>>,
+    const_expr: Vec<Entry<ConstExpr>>,
+    pattern: Vec<Entry<Pattern>>,
+    item: Vec<Entry<Item>>,
+    order: Vec<NodeRef>
+}
+
+impl ModuleEncoder {
+    static fn new() -> Self {
+        return Self(
+            identifier=Vec<Entry<Identifier>>.new(),
+            int_literal=Vec<Entry<IntLiteral>>.new(),
+            float_literal=Vec<Entry<FloatLiteral>>.new(),
+            char_literal=Vec<Entry<CharLiteral>>.new(),
+            str_literal=Vec<Entry<StrLiteral>>.new(),
+            bool_literal=Vec<Entry<BoolLiteral>>.new(),
+            program=Vec<Entry<Program>>.new(),
+            block=Vec<Entry<Block>>.new(),
+            argument=Vec<Entry<Argument>>.new(),
+            var_info=Vec<Entry<VarInfo>>.new(),
+            pattern_param=Vec<Entry<PatternParam>>.new(),
+            pattern_let=Vec<Entry<PatternLet>>.new(),
+            let_condition=Vec<Entry<LetCondition>>.new(),
+            elif_branch=Vec<Entry<ElifBranch>>.new(),
+            match_arm=Vec<Entry<MatchArm>>.new(),
+            attr=Vec<Entry<Attr>>.new(),
+            type_generic_param=Vec<Entry<TypeGenericParam>>.new(),
+            const_generic_param=Vec<Entry<ConstGenericParam>>.new(),
+            field_info=Vec<Entry<FieldInfo>>.new(),
+            variant_info=Vec<Entry<VariantInfo>>.new(),
+            method_decl=Vec<Entry<MethodDecl>>.new(),
+            method_def=Vec<Entry<MethodDef>>.new(),
+            extern_func_decl=Vec<Entry<ExternFuncDecl>>.new(),
+            impl_condition=Vec<Entry<ImplCondition>>.new(),
+            capture_item=Vec<Entry<CaptureItem>>.new(),
+            field_pattern=Vec<Entry<FieldPattern>>.new(),
+            expr=Vec<Entry<Expr>>.new(),
+            type_syntax=Vec<Entry<TypeSyntax>>.new(),
+            const_expr=Vec<Entry<ConstExpr>>.new(),
+            pattern=Vec<Entry<Pattern>>.new(),
+            item=Vec<Entry<Item>>.new(),
+            order=Vec<NodeRef>.new(),
+        );
+    }
+
+    fn write_literal(node: Literal&, writer: ByteWriter&) {
+        match node {
+            Integer(value) => {
+                writer.byte(LITERAL_INTEGER);
+                write_ref(*value, &self.int_literal, &self.order, NodeKind.IntLiteral, &writer);
+            },
+            Float(value) => {
+                writer.byte(LITERAL_FLOAT);
+                write_ref(*value, &self.float_literal, &self.order, NodeKind.FloatLiteral, &writer);
+            },
+            Character(value) => {
+                writer.byte(LITERAL_CHARACTER);
+                write_ref(*value, &self.char_literal, &self.order, NodeKind.CharLiteral, &writer);
+            },
+            StringLiteral(value) => {
+                writer.byte(LITERAL_STRING);
+                write_ref(*value, &self.str_literal, &self.order, NodeKind.StrLiteral, &writer);
+            },
+            Boolean(value) => {
+                writer.byte(LITERAL_BOOLEAN);
+                write_ref(*value, &self.bool_literal, &self.order, NodeKind.BoolLiteral, &writer);
+            },
+        }
+    }
+
+    fn write_range_bounds(node: RangeBounds&, writer: ByteWriter&) {
+        match node {
+            Integer(lower, upper) => {
+                writer.byte(RANGE_INTEGER);
+                write_ref(*lower, &self.int_literal, &self.order, NodeKind.IntLiteral, &writer);
+                write_ref(*upper, &self.int_literal, &self.order, NodeKind.IntLiteral, &writer);
+            },
+            Character(lower, upper) => {
+                writer.byte(RANGE_CHARACTER);
+                write_ref(*lower, &self.char_literal, &self.order, NodeKind.CharLiteral, &writer);
+                write_ref(*upper, &self.char_literal, &self.order, NodeKind.CharLiteral, &writer);
+            },
+        }
+    }
+
+    fn write_condition(node: Condition&, writer: ByteWriter&) {
+        match node {
+            Expression(value) => {
+                writer.byte(CONDITION_EXPRESSION);
+                write_ref(*value, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Let(value) => {
+                writer.byte(CONDITION_LET);
+                write_ref(*value, &self.let_condition, &self.order, NodeKind.LetCondition, &writer);
+            },
+        }
+    }
+
+    pub fn write_generic_argument(node: GenericArgument&, writer: ByteWriter&) {
+        match node {
+            Type(value) => {
+                writer.byte(GENERIC_ARGUMENT_TYPE);
+                write_ref(*value, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            Constant(value) => {
+                writer.byte(GENERIC_ARGUMENT_CONSTANT);
+                write_ref(*value, &self.const_expr, &self.order, NodeKind.ConstExpr, &writer);
+            },
+        }
+    }
+
+    pub fn write_generic_param(node: GenericParam&, writer: ByteWriter&) {
+        match node {
+            Type(value) => {
+                writer.byte(GENERIC_PARAM_TYPE);
+                write_ref(*value, &self.type_generic_param, &self.order, NodeKind.TypeGenericParam, &writer);
+            },
+            Constant(value) => {
+                writer.byte(GENERIC_PARAM_CONSTANT);
+                write_ref(*value, &self.const_generic_param, &self.order, NodeKind.ConstGenericParam, &writer);
+            },
+        }
+    }
+
+    pub fn write_parameter(node: Parameter&, writer: ByteWriter&) {
+        match node {
+            Named(value) => {
+                writer.byte(PARAMETER_NAMED);
+                write_ref(*value, &self.var_info, &self.order, NodeKind.VarInfo, &writer);
+            },
+            Pattern(value) => {
+                writer.byte(PARAMETER_PATTERN);
+                write_ref(*value, &self.pattern_param, &self.order, NodeKind.PatternParam, &writer);
+            },
+        }
+    }
+
+    fn write_trait_member(node: TraitMember&, writer: ByteWriter&) {
+        match node {
+            Declaration(value) => {
+                writer.byte(TRAIT_MEMBER_DECLARATION);
+                write_ref(*value, &self.method_decl, &self.order, NodeKind.MethodDecl, &writer);
+            },
+            Definition(value) => {
+                writer.byte(TRAIT_MEMBER_DEFINITION);
+                write_ref(*value, &self.method_def, &self.order, NodeKind.MethodDef, &writer);
+            },
+        }
+    }
+
+    fn write_pattern_arguments(node: PatternArguments&, writer: ByteWriter&) {
+        match node {
+            None => writer.byte(PATTERN_ARGUMENTS_NONE),
+            Positional(values) => {
+                writer.byte(PATTERN_ARGUMENTS_POSITIONAL);
+                write_refs(values, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+            },
+            Named(values) => {
+                writer.byte(PATTERN_ARGUMENTS_NAMED);
+                write_refs(values, &self.field_pattern, &self.order, NodeKind.FieldPattern, &writer);
+            },
+        }
+    }
+
+    fn write_type_source(node: TypeSource&, writer: ByteWriter&) {
+        match node {
+            Syntax(value) => {
+                writer.byte(TYPE_SOURCE_SYNTAX);
+                write_ref(*value, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            ArgumentType(index) => {
+                writer.byte(TYPE_SOURCE_ARGUMENT_TYPE);
+                writer.word64(*index);
+            },
+            CallableReturnType => writer.byte(TYPE_SOURCE_CALLABLE_RETURN),
+        }
+    }
+
+    fn write_format_part(node: FormatPart&, writer: ByteWriter&) {
+        match node {
+            Literal(text, span) => {
+                writer.byte(FORMAT_PART_LITERAL);
+                writer.text((*text).as_str());
+                writer.span(*span);
+            },
+            Value(expr, span, spec) => {
+                writer.byte(FORMAT_PART_VALUE);
+                write_ref(*expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+                writer.span(*span);
+                match spec {
+                    Some(value) => {
+                        writer.byte(1);
+                        self.write_format_spec(value, &writer);
+                    },
+                    None => writer.byte(0),
+                }
+            },
+        }
+    }
+
+    fn write_format_spec(spec: FormatSpec&, writer: ByteWriter&) {
+        write_format_alignment(spec.alignment, &writer);
+        writer.boolean(spec.zero_pad);
+        self.write_optional_format_count(&(spec.width), &writer);
+        self.write_optional_format_count(&(spec.precision), &writer);
+        writer.boolean(spec.fixed);
+        writer.span(spec.span);
+    }
+
+    pub fn write_format_count(count: FormatCount&, writer: ByteWriter&) {
+        match count {
+            Literal(value, span) => {
+                writer.byte(FORMAT_COUNT_LITERAL);
+                writer.word64(*value);
+                writer.span(*span);
+            },
+            Dynamic(expr, span) => {
+                writer.byte(FORMAT_COUNT_DYNAMIC);
+                write_ref(*expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+                writer.span(*span);
+            },
+        }
+    }
+
+    fn write_identifier(node: Identifier&, writer: ByteWriter&) {
+        writer.node_header(NODE_IDENTIFIER, 0, node.span);
+        writer.text(node.data.name.as_str());
+        writer.boolean(node.data.synthetic);
+    }
+
+    fn write_int_literal(node: IntLiteral&, writer: ByteWriter&) {
+        writer.node_header(NODE_INT_LITERAL, 0, node.span);
+        writer.word64(node.data.value);
+        writer.boolean(node.data.negative);
+        write_int_suffix(node.data.suffix, &writer);
+        writer.text(node.data.raw.as_str());
+    }
+
+    fn write_float_literal(node: FloatLiteral&, writer: ByteWriter&) {
+        writer.node_header(NODE_FLOAT_LITERAL, 0, node.span);
+        writer.word64(to_bits(node.data.value));
+        write_float_suffix(node.data.suffix, &writer);
+        writer.text(node.data.raw.as_str());
+    }
+
+    fn write_char_literal(node: CharLiteral&, writer: ByteWriter&) {
+        writer.node_header(NODE_CHAR_LITERAL, 0, node.span);
+        writer.text(node.data.value.as_str());
+        writer.text(node.data.raw.as_str());
+    }
+
+    fn write_str_literal(node: StrLiteral&, writer: ByteWriter&) {
+        writer.node_header(NODE_STR_LITERAL, 0, node.span);
+        writer.text(node.data.value.as_str());
+        writer.text(node.data.raw.as_str());
+    }
+
+    fn write_bool_literal(node: BoolLiteral&, writer: ByteWriter&) {
+        writer.node_header(NODE_BOOL_LITERAL, 0, node.span);
+        writer.boolean(node.data.value);
+    }
+
+    fn write_program(node: Program&, writer: ByteWriter&) {
+        writer.node_header(NODE_PROGRAM, 0, node.span);
+        write_refs(&node.data.items, &self.item, &self.order, NodeKind.Item, &writer);
+    }
+
+    fn write_block(node: Block&, writer: ByteWriter&) {
+        writer.node_header(NODE_BLOCK, 0, node.span);
+        write_refs(&node.data.stmts, &self.expr, &self.order, NodeKind.Expr, &writer);
+        writer.optional_position(node.data.end);
+        write_refs(&node.data.parameter_bindings, &self.pattern_let, &self.order, NodeKind.PatternLet, &writer);
+    }
+
+    fn write_argument(node: Argument&, writer: ByteWriter&) {
+        writer.node_header(NODE_ARGUMENT, 0, node.span);
+        write_optional_ref(&node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_ref(node.data.value, &self.expr, &self.order, NodeKind.Expr, &writer);
+    }
+
+    fn write_var_info(node: VarInfo&, writer: ByteWriter&) {
+        writer.node_header(NODE_VAR_INFO, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_ref(node.data.var_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_pattern_param(node: PatternParam&, writer: ByteWriter&) {
+        writer.node_header(NODE_PATTERN_PARAM, 0, node.span);
+        write_ref(node.data.pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+        write_ref(node.data.var_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_pattern_let(node: PatternLet&, writer: ByteWriter&) {
+        writer.node_header(NODE_PATTERN_LET, 0, node.span);
+        write_ref(node.data.pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+        write_ref(node.data.var_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+        write_ref(node.data.init_expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+        write_optional_ref(&node.data.else_branch, &self.block, &self.order, NodeKind.Block, &writer);
+        writer.boolean(node.data.is_parameter);
+    }
+
+    fn write_let_condition(node: LetCondition&, writer: ByteWriter&) {
+        writer.node_header(NODE_LET_CONDITION, 0, node.span);
+        write_ref(node.data.pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+        write_ref(node.data.value, &self.expr, &self.order, NodeKind.Expr, &writer);
+    }
+
+    fn write_elif_branch(node: ElifBranch&, writer: ByteWriter&) {
+        writer.node_header(NODE_ELIF_BRANCH, 0, node.span);
+        self.write_condition(&node.data.condition, &writer);
+        write_ref(node.data.body, &self.block, &self.order, NodeKind.Block, &writer);
+    }
+
+    fn write_match_arm(node: MatchArm&, writer: ByteWriter&) {
+        writer.node_header(NODE_MATCH_ARM, 0, node.span);
+        write_ref(node.data.pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+        write_optional_ref(&node.data.guard, &self.expr, &self.order, NodeKind.Expr, &writer);
+        write_ref(node.data.body, &self.block, &self.order, NodeKind.Block, &writer);
+        write_match_origin(node.data.origin, &writer);
+    }
+
+    fn write_attr(node: Attr&, writer: ByteWriter&) {
+        writer.node_header(NODE_ATTR, 0, node.span);
+        write_attr_kind(node.data.kind, &writer);
+    }
+
+    fn write_type_generic_param(node: TypeGenericParam&, writer: ByteWriter&) {
+        writer.node_header(NODE_TYPE_GENERIC_PARAM, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+    }
+
+    fn write_const_generic_param(node: ConstGenericParam&, writer: ByteWriter&) {
+        writer.node_header(NODE_CONST_GENERIC_PARAM, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_ref(node.data.const_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_field_info(node: FieldInfo&, writer: ByteWriter&) {
+        writer.node_header(NODE_FIELD_INFO, 0, node.span);
+        write_refs(&node.data.attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_ref(node.data.field_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_variant_info(node: VariantInfo&, writer: ByteWriter&) {
+        writer.node_header(NODE_VARIANT_INFO, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_refs(&node.data.fields, &self.var_info, &self.order, NodeKind.VarInfo, &writer);
+    }
+
+    fn write_method_decl(node: MethodDecl&, writer: ByteWriter&) {
+        writer.node_header(NODE_METHOD_DECL, 0, node.span);
+        write_refs(&node.data.attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        self.write_generic_params(&node.data.generics, &writer);
+        self.write_parameters(&node.data.params, &writer);
+        write_optional_ref(&node.data.ret_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_method_def(node: MethodDef&, writer: ByteWriter&) {
+        writer.node_header(NODE_METHOD_DEF, 0, node.span);
+        write_ref(node.data.decl, &self.method_decl, &self.order, NodeKind.MethodDecl, &writer);
+        write_ref(node.data.body, &self.block, &self.order, NodeKind.Block, &writer);
+    }
+
+    fn write_extern_func_decl(node: ExternFuncDecl&, writer: ByteWriter&) {
+        writer.node_header(NODE_EXTERN_FUNC_DECL, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_refs(&node.data.params, &self.var_info, &self.order, NodeKind.VarInfo, &writer);
+        write_optional_ref(&node.data.ret_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_impl_condition(node: ImplCondition&, writer: ByteWriter&) {
+        writer.node_header(NODE_IMPL_CONDITION, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_refs(&node.data.traits, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+    }
+
+    fn write_capture_item(node: CaptureItem&, writer: ByteWriter&) {
+        writer.node_header(NODE_CAPTURE_ITEM, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_ref(node.data.expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+    }
+
+    fn write_field_pattern(node: FieldPattern&, writer: ByteWriter&) {
+        writer.node_header(NODE_FIELD_PATTERN, 0, node.span);
+        write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_ref(node.data.pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+    }
+
+    fn write_expr(node: Expr&, writer: ByteWriter&) {
+        writer.byte(NODE_EXPR);
+        match &node.data {
+            Identifier(name) => {
+                writer.byte(EXPR_IDENTIFIER);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+            },
+            Literal(literal) => {
+                writer.byte(EXPR_LITERAL);
+                writer.span(node.span);
+                self.write_literal(literal, &writer);
+            },
+            Binary(op, left, right) => {
+                writer.byte(EXPR_BINARY);
+                writer.span(node.span);
+                write_binary_operator(*op, &writer);
+                write_ref(*left, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*right, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Unary(op, operand) => {
+                writer.byte(EXPR_UNARY);
+                writer.span(node.span);
+                write_unary_operator(*op, &writer);
+                write_ref(*operand, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            TryExpr(operand) => {
+                writer.byte(EXPR_TRY);
+                writer.span(node.span);
+                write_ref(*operand, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            TraitCall(trait_expr, self_type, trait_args, method_name, args) => {
+                writer.byte(EXPR_TRAIT_CALL);
+                writer.span(node.span);
+                write_ref(*trait_expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+                self.write_type_source(self_type, &writer);
+                writer.word64(trait_args.len());
+                let index: u64 = 0;
+                while index < trait_args.len() {
+                    match &((*trait_args)[index]) {
+                        Some(value) => {
+                            writer.byte(1);
+                            self.write_type_source(value, &writer);
+                        },
+                        None => writer.byte(0),
+                    }
+                    index += 1;
+                }
+                write_ref(*method_name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_refs(args, &self.argument, &self.order, NodeKind.Argument, &writer);
+            },
+            Call(callee, args) => {
+                writer.byte(EXPR_CALL);
+                writer.span(node.span);
+                write_ref(*callee, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_refs(args, &self.argument, &self.order, NodeKind.Argument, &writer);
+            },
+            MethodCall(receiver, method_name, generics, args) => {
+                writer.byte(EXPR_METHOD_CALL);
+                writer.span(node.span);
+                write_ref(*receiver, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*method_name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_refs(generics, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_refs(args, &self.argument, &self.order, NodeKind.Argument, &writer);
+            },
+            FieldAccess(receiver, field_name) => {
+                writer.byte(EXPR_FIELD_ACCESS);
+                writer.span(node.span);
+                write_ref(*receiver, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*field_name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+            },
+            Builtin(kind, type_args, args) => {
+                writer.byte(EXPR_BUILTIN);
+                writer.span(node.span);
+                write_builtin_kind(*kind, &writer);
+                write_refs(type_args, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_refs(args, &self.argument, &self.order, NodeKind.Argument, &writer);
+            },
+            TypeItem(name, generics) => {
+                writer.byte(EXPR_TYPE_ITEM);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                self.write_generic_arguments(generics, &writer);
+            },
+            Block(block) => {
+                writer.byte(EXPR_BLOCK);
+                writer.span(node.span);
+                write_ref(*block, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            Tuple(elements) => {
+                writer.byte(EXPR_TUPLE);
+                writer.span(node.span);
+                write_refs(elements, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Array(elements) => {
+                writer.byte(EXPR_ARRAY);
+                writer.span(node.span);
+                write_refs(elements, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            ArrayRepeat(element, count) => {
+                writer.byte(EXPR_ARRAY_REPEAT);
+                writer.span(node.span);
+                write_ref(*element, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*count, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            DynValue(value) => {
+                writer.byte(EXPR_DYN_VALUE);
+                writer.span(node.span);
+                write_ref(*value, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            DynBuffer(size, element) => {
+                writer.byte(EXPR_DYN_BUFFER);
+                writer.span(node.span);
+                write_ref(*size, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*element, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            VarDecl(name, var_type, init_expr) => {
+                writer.byte(EXPR_VAR_DECL);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_ref(*var_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_optional_ref(init_expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            PatternLet(binding) => {
+                writer.byte(EXPR_PATTERN_LET);
+                writer.span(node.span);
+                write_ref(*binding, &self.pattern_let, &self.order, NodeKind.PatternLet, &writer);
+            },
+            If(condition, then_branch, elif_branches, else_branch) => {
+                writer.byte(EXPR_IF);
+                writer.span(node.span);
+                self.write_condition(condition, &writer);
+                write_ref(*then_branch, &self.block, &self.order, NodeKind.Block, &writer);
+                write_refs(elif_branches, &self.elif_branch, &self.order, NodeKind.ElifBranch, &writer);
+                write_optional_ref(else_branch, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            ComptimeIf(condition, then_branch, else_branch) => {
+                writer.byte(EXPR_COMPTIME_IF);
+                writer.span(node.span);
+                write_ref(*condition, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*then_branch, &self.block, &self.order, NodeKind.Block, &writer);
+                write_ref(*else_branch, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            For(pattern, iterable, body) => {
+                writer.byte(EXPR_FOR);
+                writer.span(node.span);
+                write_ref(*pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+                write_ref(*iterable, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*body, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            While(condition, body) => {
+                writer.byte(EXPR_WHILE);
+                writer.span(node.span);
+                self.write_condition(condition, &writer);
+                write_ref(*body, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            Loop(body) => {
+                writer.byte(EXPR_LOOP);
+                writer.span(node.span);
+                write_ref(*body, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            Match(expr, arms) => {
+                writer.byte(EXPR_MATCH);
+                writer.span(node.span);
+                write_ref(*expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_refs(arms, &self.match_arm, &self.order, NodeKind.MatchArm, &writer);
+            },
+            Matches(value, pattern) => {
+                writer.byte(EXPR_MATCHES);
+                writer.span(node.span);
+                write_ref(*value, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_ref(*pattern, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+            },
+            Return(expr) => {
+                writer.byte(EXPR_RETURN);
+                writer.span(node.span);
+                write_optional_ref(expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Break(expr) => {
+                writer.byte(EXPR_BREAK);
+                writer.span(node.span);
+                write_optional_ref(expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Continue => {
+                writer.byte(EXPR_CONTINUE);
+                writer.span(node.span);
+            },
+            Defer(action) => {
+                writer.byte(EXPR_DEFER);
+                writer.span(node.span);
+                write_ref(*action, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Rollback(action) => {
+                writer.byte(EXPR_ROLLBACK);
+                writer.span(node.span);
+                write_ref(*action, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Commit => {
+                writer.byte(EXPR_COMMIT);
+                writer.span(node.span);
+            },
+            Assert(condition, message) => {
+                writer.byte(EXPR_ASSERT);
+                writer.span(node.span);
+                write_ref(*condition, &self.expr, &self.order, NodeKind.Expr, &writer);
+                write_optional_ref(message, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Delete(target) => {
+                writer.byte(EXPR_DELETE);
+                writer.span(node.span);
+                write_ref(*target, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            Semi(expr) => {
+                writer.byte(EXPR_SEMI);
+                writer.span(node.span);
+                write_ref(*expr, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            ClosureExpr(captures, params, return_type, body) => {
+                writer.byte(EXPR_CLOSURE);
+                writer.span(node.span);
+                write_refs(captures, &self.capture_item, &self.order, NodeKind.CaptureItem, &writer);
+                self.write_parameters(params, &writer);
+                write_optional_ref(return_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_ref(*body, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            CompileConfig(name) => {
+                writer.byte(EXPR_COMPILE_CONFIG);
+                writer.span(node.span);
+                writer.text((*name).as_str());
+            },
+            FormatTemplate(parts) => {
+                writer.byte(EXPR_FORMAT_TEMPLATE);
+                writer.span(node.span);
+                writer.word64(parts.len());
+                let index: u64 = 0;
+                while index < parts.len() {
+                    self.write_format_part(&((*parts)[index]), &writer);
+                    index += 1;
+                }
+            },
+        }
+    }
+
+    fn write_type_syntax(node: TypeSyntax&, writer: ByteWriter&) {
+        writer.byte(NODE_TYPE_SYNTAX);
+        match &node.data {
+            IntType(signed, width) => {
+                writer.byte(TYPE_INT);
+                writer.span(node.span);
+                writer.boolean(*signed);
+                writer.word64(*width);
+            },
+            FloatType(width) => {
+                writer.byte(TYPE_FLOAT);
+                writer.span(node.span);
+                writer.word64(*width);
+            },
+            BoolType => {
+                writer.byte(TYPE_BOOL);
+                writer.span(node.span);
+            },
+            StrType => {
+                writer.byte(TYPE_STR);
+                writer.span(node.span);
+            },
+            CharType => {
+                writer.byte(TYPE_CHAR);
+                writer.span(node.span);
+            },
+            VoidType => {
+                writer.byte(TYPE_VOID);
+                writer.span(node.span);
+            },
+            NeverType => {
+                writer.byte(TYPE_NEVER);
+                writer.span(node.span);
+            },
+            DeducedType => {
+                writer.byte(TYPE_DEDUCED);
+                writer.span(node.span);
+            },
+            CScalarType(name) => {
+                writer.byte(TYPE_C_SCALAR);
+                writer.span(node.span);
+                writer.text((*name).as_str());
+            },
+            CPtrType(pointee_type) => {
+                writer.byte(TYPE_C_PTR);
+                writer.span(node.span);
+                write_ref(*pointee_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            NamedType(name) => {
+                writer.byte(TYPE_NAMED);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+            },
+            ArrayType(element_type, size) => {
+                writer.byte(TYPE_ARRAY);
+                writer.span(node.span);
+                write_ref(*element_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_ref(*size, &self.const_expr, &self.order, NodeKind.ConstExpr, &writer);
+            },
+            TupleType(element_types) => {
+                writer.byte(TYPE_TUPLE);
+                writer.span(node.span);
+                write_refs(element_types, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            PointerType(pointee_type) => {
+                writer.byte(TYPE_POINTER);
+                writer.span(node.span);
+                write_ref(*pointee_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            RefType(pointee_type) => {
+                writer.byte(TYPE_REFERENCE);
+                writer.span(node.span);
+                write_ref(*pointee_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            SliceType(element_type) => {
+                writer.byte(TYPE_SLICE);
+                writer.span(node.span);
+                write_ref(*element_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            InstanceType(base, generic_args) => {
+                writer.byte(TYPE_INSTANCE);
+                writer.span(node.span);
+                write_ref(*base, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                self.write_generic_arguments(generic_args, &writer);
+            },
+            FunctionType(param_types, return_type) => {
+                writer.byte(TYPE_FUNCTION);
+                writer.span(node.span);
+                write_refs(param_types, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_ref(*return_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+        }
+    }
+
+    fn write_const_expr(node: ConstExpr&, writer: ByteWriter&) {
+        writer.byte(NODE_CONST_EXPR);
+        match &node.data {
+            LiteralConstExpr(literal) => {
+                writer.byte(CONST_LITERAL);
+                writer.span(node.span);
+                write_ref(*literal, &self.int_literal, &self.order, NodeKind.IntLiteral, &writer);
+            },
+            GenericConstExpr(name) => {
+                writer.byte(CONST_GENERIC);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+            },
+            UnaryConstExpr(op, operand) => {
+                writer.byte(CONST_UNARY);
+                writer.span(node.span);
+                write_unary_operator(*op, &writer);
+                write_ref(*operand, &self.const_expr, &self.order, NodeKind.ConstExpr, &writer);
+            },
+            BinaryConstExpr(op, left, right) => {
+                writer.byte(CONST_BINARY);
+                writer.span(node.span);
+                write_binary_operator(*op, &writer);
+                write_ref(*left, &self.const_expr, &self.order, NodeKind.ConstExpr, &writer);
+                write_ref(*right, &self.const_expr, &self.order, NodeKind.ConstExpr, &writer);
+            },
+        }
+    }
+
+    fn write_pattern(node: Pattern&, writer: ByteWriter&) {
+        writer.byte(NODE_PATTERN);
+        match &node.data {
+            WildcardPattern => {
+                writer.byte(PATTERN_WILDCARD);
+                writer.span(node.span);
+            },
+            LiteralPattern(literal) => {
+                writer.byte(PATTERN_LITERAL);
+                writer.span(node.span);
+                self.write_literal(literal, &writer);
+            },
+            RangePattern(bounds) => {
+                writer.byte(PATTERN_RANGE);
+                writer.span(node.span);
+                self.write_range_bounds(bounds, &writer);
+            },
+            NamePattern(name) => {
+                writer.byte(PATTERN_NAME);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+            },
+            BindPattern(name, inner) => {
+                writer.byte(PATTERN_BIND);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_ref(*inner, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+            },
+            OrPattern(alternatives) => {
+                writer.byte(PATTERN_OR);
+                writer.span(node.span);
+                write_refs(alternatives, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+            },
+            ConstructPattern(name, qualifier, arguments, rest) => {
+                writer.byte(PATTERN_CONSTRUCT);
+                writer.span(node.span);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_optional_ref(qualifier, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                self.write_pattern_arguments(arguments, &writer);
+                writer.boolean(*rest);
+            },
+            TuplePattern(elements) => {
+                writer.byte(PATTERN_TUPLE);
+                writer.span(node.span);
+                write_refs(elements, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+            },
+            SequencePattern(prefix, suffix, rest) => {
+                writer.byte(PATTERN_SEQUENCE);
+                writer.span(node.span);
+                write_refs(prefix, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+                write_refs(suffix, &self.pattern, &self.order, NodeKind.Pattern, &writer);
+                writer.boolean(*rest);
+            },
+        }
+    }
+
+    fn write_item(node: Item&, writer: ByteWriter&) {
+        writer.byte(NODE_ITEM);
+        match &node.data {
+            Import(paths, target, alias, end) => {
+                writer.byte(ITEM_IMPORT);
+                writer.span(node.span);
+                write_refs(paths, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_ref(*target, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_optional_ref(alias, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                writer.optional_position(*end);
+            },
+            Alias(attrs, name, generics, target) => {
+                writer.byte(ITEM_ALIAS);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                self.write_generic_params(generics, &writer);
+                write_ref(*target, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+            },
+            FuncDef(attrs, name, generics, params, ret_type, body) => {
+                writer.byte(ITEM_FUNC_DEF);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                self.write_generic_params(generics, &writer);
+                self.write_parameters(params, &writer);
+                write_optional_ref(ret_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_ref(*body, &self.block, &self.order, NodeKind.Block, &writer);
+            },
+            ConstDef(attrs, name, const_type, value) => {
+                writer.byte(ITEM_CONST_DEF);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                write_ref(*const_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_ref(*value, &self.expr, &self.order, NodeKind.Expr, &writer);
+            },
+            OpaqueTypeDef(attrs, name) => {
+                writer.byte(ITEM_OPAQUE_TYPE_DEF);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+            },
+            ExternBlock(attrs, abi, functions) => {
+                writer.byte(ITEM_EXTERN_BLOCK);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                writer.text((*abi).as_str());
+                write_refs(functions, &self.extern_func_decl, &self.order, NodeKind.ExternFuncDecl, &writer);
+            },
+            StructDef(attrs, name, generics, fields) => {
+                writer.byte(ITEM_STRUCT_DEF);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                self.write_generic_params(generics, &writer);
+                write_refs(fields, &self.field_info, &self.order, NodeKind.FieldInfo, &writer);
+            },
+            EnumDef(attrs, name, generics, variants) => {
+                writer.byte(ITEM_ENUM_DEF);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                self.write_generic_params(generics, &writer);
+                write_refs(variants, &self.variant_info, &self.order, NodeKind.VariantInfo, &writer);
+            },
+            TraitDef(attrs, name, generics, items) => {
+                writer.byte(ITEM_TRAIT_DEF);
+                writer.span(node.span);
+                write_refs(attrs, &self.attr, &self.order, NodeKind.Attr, &writer);
+                write_ref(*name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+                self.write_generic_params(generics, &writer);
+                writer.word64(items.len());
+                let index: u64 = 0;
+                while index < items.len() {
+                    self.write_trait_member(&((*items)[index]), &writer);
+                    index += 1;
+                }
+            },
+            Impl(generics, target, trait_type, items, conditions) => {
+                writer.byte(ITEM_IMPL);
+                writer.span(node.span);
+                self.write_generic_params(generics, &writer);
+                write_ref(*target, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_optional_ref(trait_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
+                write_refs(items, &self.method_def, &self.order, NodeKind.MethodDef, &writer);
+                write_refs(conditions, &self.impl_condition, &self.order, NodeKind.ImplCondition, &writer);
+            },
+        }
+    }
+
+    fn write_optional_format_count(value: Option<FormatCount>&, writer: ByteWriter&) {
+        match value {
+            Some(count) => {
+                writer.byte(1);
+                self.write_format_count(count, writer);
+            },
+            None => writer.byte(0),
+        }
+    }
+
+    fn write_generic_arguments(values: Vec<GenericArgument>&, writer: ByteWriter&) {
+        writer.word64(values.len());
+        for value in *values { self.write_generic_argument(value, writer); }
+    }
+
+    fn write_generic_params(values: Vec<GenericParam>&, writer: ByteWriter&) {
+        writer.word64(values.len());
+        for value in *values { self.write_generic_param(value, writer); }
+    }
+
+    fn write_parameters(values: Vec<Parameter>&, writer: ByteWriter&) {
+        writer.word64(values.len());
+        for value in *values { self.write_parameter(value, writer); }
+    }
+
+    fn write_node(kind: NodeKind, index: u64, writer: ByteWriter&) {
+        match kind {
+            NodeKind.Identifier => self.write_identifier(self.identifier[index].node, writer),
+            NodeKind.IntLiteral => self.write_int_literal(self.int_literal[index].node, writer),
+            NodeKind.FloatLiteral => self.write_float_literal(self.float_literal[index].node, writer),
+            NodeKind.CharLiteral => self.write_char_literal(self.char_literal[index].node, writer),
+            NodeKind.StrLiteral => self.write_str_literal(self.str_literal[index].node, writer),
+            NodeKind.BoolLiteral => self.write_bool_literal(self.bool_literal[index].node, writer),
+            NodeKind.Program => self.write_program(self.program[index].node, writer),
+            NodeKind.Block => self.write_block(self.block[index].node, writer),
+            NodeKind.Argument => self.write_argument(self.argument[index].node, writer),
+            NodeKind.VarInfo => self.write_var_info(self.var_info[index].node, writer),
+            NodeKind.PatternParam => self.write_pattern_param(self.pattern_param[index].node, writer),
+            NodeKind.PatternLet => self.write_pattern_let(self.pattern_let[index].node, writer),
+            NodeKind.LetCondition => self.write_let_condition(self.let_condition[index].node, writer),
+            NodeKind.ElifBranch => self.write_elif_branch(self.elif_branch[index].node, writer),
+            NodeKind.MatchArm => self.write_match_arm(self.match_arm[index].node, writer),
+            NodeKind.Attr => self.write_attr(self.attr[index].node, writer),
+            NodeKind.TypeGenericParam => self.write_type_generic_param(self.type_generic_param[index].node, writer),
+            NodeKind.ConstGenericParam => self.write_const_generic_param(self.const_generic_param[index].node, writer),
+            NodeKind.FieldInfo => self.write_field_info(self.field_info[index].node, writer),
+            NodeKind.VariantInfo => self.write_variant_info(self.variant_info[index].node, writer),
+            NodeKind.MethodDecl => self.write_method_decl(self.method_decl[index].node, writer),
+            NodeKind.MethodDef => self.write_method_def(self.method_def[index].node, writer),
+            NodeKind.ExternFuncDecl => self.write_extern_func_decl(self.extern_func_decl[index].node, writer),
+            NodeKind.ImplCondition => self.write_impl_condition(self.impl_condition[index].node, writer),
+            NodeKind.CaptureItem => self.write_capture_item(self.capture_item[index].node, writer),
+            NodeKind.FieldPattern => self.write_field_pattern(self.field_pattern[index].node, writer),
+            NodeKind.Expr => self.write_expr(self.expr[index].node, writer),
+            NodeKind.TypeSyntax => self.write_type_syntax(self.type_syntax[index].node, writer),
+            NodeKind.ConstExpr => self.write_const_expr(self.const_expr[index].node, writer),
+            NodeKind.Pattern => self.write_pattern(self.pattern[index].node, writer),
+            NodeKind.Item => self.write_item(self.item[index].node, writer),
+        }
+    }
+
+    fn emit(root: Program&) -> Vec<u8> {
+        let writer = ByteWriter.new();
+        writer.byte(MAGIC_0);
+        writer.byte(MAGIC_1);
+        writer.byte(MAGIC_2);
+        writer.byte(MAGIC_3);
+        writer.word32(FORMAT_VERSION);
+        let count_position = writer.len();
+        writer.word64(0);
+        write_ref(root, &self.program, &self.order, NodeKind.Program, &writer);
+
+        let index: u64 = 0;
+        while index < self.order.len() {
+            let kind = self.order[index].kind;
+            let entry = self.order[index].index;
+            let length_position = writer.len();
+            writer.word64(0);
+            let body_start = writer.len();
+            self.write_node(kind, entry, &writer);
+            writer.patch_word64(length_position, writer.len() - body_start);
+            index += 1;
+        }
+        writer.patch_word64(count_position, self.order.len());
+        return writer.take();
+    }
+}
+
+pub fn encode_module(tree: AstTree&) -> Vec<u8> {
+    let encoder = ModuleEncoder.new();
+    defer encoder.drop();
+    return encoder.emit(tree.root);
+}
+
+impl Drop for ModuleEncoder {
+    fn drop() {
+        self.identifier.drop();
+        self.int_literal.drop();
+        self.float_literal.drop();
+        self.char_literal.drop();
+        self.str_literal.drop();
+        self.bool_literal.drop();
+        self.program.drop();
+        self.block.drop();
+        self.argument.drop();
+        self.var_info.drop();
+        self.pattern_param.drop();
+        self.pattern_let.drop();
+        self.let_condition.drop();
+        self.elif_branch.drop();
+        self.match_arm.drop();
+        self.attr.drop();
+        self.type_generic_param.drop();
+        self.const_generic_param.drop();
+        self.field_info.drop();
+        self.variant_info.drop();
+        self.method_decl.drop();
+        self.method_def.drop();
+        self.extern_func_decl.drop();
+        self.impl_condition.drop();
+        self.capture_item.drop();
+        self.field_pattern.drop();
+        self.expr.drop();
+        self.type_syntax.drop();
+        self.const_expr.drop();
+        self.pattern.drop();
+        self.item.drop();
+        self.order.drop();
+    }
+}

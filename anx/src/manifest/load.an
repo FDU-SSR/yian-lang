@@ -513,23 +513,8 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
             Some(value) => value,
             None => Path.new("."),
         };
-        let unresolved = parent.join(dependency_path.as_str());
-        let resolved = match resolve(unresolved.as_path()) {
-            Ok(value) => value,
-            Err(problem) => {
-                problem.drop();
-                let message = String.from("Could not resolve dependency path '");
-                message.push_str(dependency_path.as_str());
-                message.push('\'');
-                defer message.drop();
-                diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
-                unresolved.drop();
-                index += 1u64;
-                continue;
-            },
-        };
-        unresolved.drop();
-        dependencies.push(DependencySpec.new(key.as_str(), resolved));
+        // The source graph consumer resolves dependency paths; library builds never visit them.
+        dependencies.push(DependencySpec.new(key.as_str(), parent.join(dependency_path.as_str())));
         index += 1u64;
     }
     dependencies

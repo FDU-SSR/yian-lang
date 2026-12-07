@@ -1,3 +1,4 @@
+from llvm.error import LlvmError;
 from llvm.ir import IrType;
 from llvm.object import Module;
 
@@ -13,7 +14,7 @@ pub ffi fn llvm_version() -> (u32, u32, u32) {
     return (u32(major), u32(minor), u32(patch));
 }
 
-pub ffi fn empty_module_ir(name: str) -> Vec<u8> {
+pub ffi fn empty_module_ir(name: str) -> String {
     let module = Module.new(name, 0u8);
     defer module.close();
     return module.ir();
@@ -32,16 +33,16 @@ ffi fn build_identity(module: Module&) {
     builder.ret(function.param(0u32));
 }
 
-// The structured interface creates a module and returns an independent copy of its LLVM IR bytes.
-pub ffi fn identity_module_ir(name: str) -> Vec<u8> {
+// The structured interface creates a module and returns an independent copy of its LLVM IR text.
+pub ffi fn identity_module_ir(name: str) -> String {
     let module = Module.new(name, 0u8);
     defer module.close();
     build_identity(&module);
     return module.ir();
 }
 
-pub ffi fn identity_module_object(name: str, optimization_level: u8) -> Result<Vec<u8>, Vec<u8>> {
-    let module = Module.new(name, optimization_level);
+pub ffi fn identity_module_object(name: str, optimization_level: u8) -> Result<Vec<u8>, LlvmError> {
+    let module = Module.try_new(name, optimization_level)?;
     defer module.close();
     build_identity(&module);
     return module.object();

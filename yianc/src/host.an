@@ -1,8 +1,12 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from std.core.convert import From;
 from std.core.fs import metadata;
 from std.core.io import IoError;
 from std.core.path import Path, PathBuf;
 from std.core.process import env_var, executable_path;
+from llvm.core import llvm_version;
+from llvm.error import LlvmError;
+from llvm.object import Module;
 
 fn installed_root(executable: Path) -> Option<PathBuf> {
     let bin = executable.parent()?;
@@ -54,5 +58,48 @@ pub fn associated_root() -> Result<PathBuf, Diagnostic> {
             defer problem.drop();
             Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, problem.msg()))
         },
+    }
+}
+
+impl From<LlvmError> for Diagnostic {
+    static fn from(error: LlvmError) -> Self {
+        defer error.drop();
+        let message = error.message();
+        defer message.drop();
+        Diagnostic.input(DiagnosticLocation.Global, &message)
+    }
+}
+
+// The compilation entry point owns the module used for layout queries and emission.
+pub struct NativeTarget {
+    pub module: Module,
+    target_triple: String,
+    data_layout: String,
+    pub llvm_version: (u32, u32, u32),
+}
+
+impl NativeTarget {
+    static pub fn new(optimization: u8) -> Result<Self, Diagnostic> {
+        let module = Module.try_new("yian", optimization)?;
+        rollback module.close();
+        let triple = module.target_triple()?;
+        rollback triple.drop();
+        if !triple.starts_with("x86_64-") || !triple.contains("linux") || triple.contains("x32") || module.abi_size(module.pointer_type(0)) != 8 {
+            return Result<Self, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, "backend requires Linux x86-64 LP64"));
+        }
+        let layout = module.data_layout()?;
+        commit;
+        Result<Self, Diagnostic>.Ok(Self(module, triple, layout, llvm_version()))
+    }
+
+    pub fn target_triple() -> str { self.target_triple.as_str() }
+    pub fn data_layout() -> str { self.data_layout.as_str() }
+}
+
+impl Drop for NativeTarget {
+    fn drop() {
+        self.module.close();
+        self.target_triple.drop();
+        self.data_layout.drop();
     }
 }
