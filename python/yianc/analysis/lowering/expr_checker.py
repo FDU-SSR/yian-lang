@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from yianc.analysis.const_eval import ConstantValue
 from yianc.analysis.error import AnalysisError, EditorIncomplete
 from yianc.analysis.lowering.assign_check import build_assign
 from yianc.analysis.lowering.builtin_dispatcher import BuiltinDispatcher
@@ -11,7 +12,7 @@ from yianc.analysis.lowering.pattern_checker import PatternChecker, PatternRoot
 from yianc.analysis.lowering.state import LoopFrame, DefinitionState
 from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolKind
 from yianc.analysis.ty import ty as Type
-from yianc.analysis.ty.context import TypeCtx
+from yianc.analysis.ty.context import DerefLoad, TypeCtx
 from yianc.builtins import BuiltinKind
 from yianc.analysis.unit import hir as HIR
 from yianc.frontend.lex import token as Tok
@@ -293,23 +294,7 @@ class ExprChecker:
             case SymbolKind.Constant:
                 value, type_id = self.__ctx.constant_value(symbol)
                 self.__ctx.names.record(node.span, symbol, type_id, synthetic=node.synthetic)
-                resolved_type = self.__ctx.type_ctx[type_id]
-                if isinstance(resolved_type, Type.IntType):
-                    assert type(value) is int
-                    return HIR.IntLiteral(span=node.span, value=value, type_id=type_id, is_place=False)
-                if isinstance(resolved_type, Type.FloatType):
-                    assert type(value) is float
-                    return HIR.FloatLiteral(span=node.span, value=value, type_id=type_id, is_place=False)
-                if isinstance(resolved_type, Type.BoolType):
-                    assert type(value) is bool
-                    return HIR.BoolLiteral(span=node.span, value=value, type_id=type_id, is_place=False)
-                if isinstance(resolved_type, Type.CharType):
-                    assert type(value) is str
-                    return HIR.CharLiteral(span=node.span, value=value, type_id=type_id, is_place=False)
-                if isinstance(resolved_type, Type.StrType):
-                    assert type(value) is str
-                    return HIR.StrLiteral(span=node.span, value=value, type_id=type_id, is_place=False)
-                raise AnalysisError("constant value has an unsupported type", node.span)
+                return self.__constant_expression(node.span, value, type_id)
             case SymbolKind.Function:
                 function_ty = self.__ctx.type_ctx[symbol.type_id]
                 if isinstance(function_ty, Type.FunctionType) and function_ty.custom_def.is_extern:
@@ -337,6 +322,30 @@ class ExprChecker:
                 return HIR.Ty(span=node.span, type_id=type_id, is_place=False)
             case SymbolKind.Alias:
                 raise AnalysisError("alias declaration requires an alias symbol", node.span)
+
+    def __constant_expression(self, span: SrcSpan, value: ConstantValue, type_id: int) -> HIR.Expr:
+        resolved_type = self.__ctx.type_ctx[type_id]
+        if isinstance(resolved_type, Type.IntType):
+            assert type(value) is int
+            return HIR.IntLiteral(span=span, value=value, type_id=type_id, is_place=False)
+        if isinstance(resolved_type, Type.FloatType):
+            assert type(value) is float
+            return HIR.FloatLiteral(span=span, value=value, type_id=type_id, is_place=False)
+        if isinstance(resolved_type, Type.BoolType):
+            assert type(value) is bool
+            return HIR.BoolLiteral(span=span, value=value, type_id=type_id, is_place=False)
+        if isinstance(resolved_type, Type.CharType):
+            assert type(value) is str
+            return HIR.CharLiteral(span=span, value=value, type_id=type_id, is_place=False)
+        if isinstance(resolved_type, Type.StrType):
+            assert type(value) is str
+            return HIR.StrLiteral(span=span, value=value, type_id=type_id, is_place=False)
+        if isinstance(resolved_type, Type.ArrayType):
+            assert isinstance(value, tuple)
+            element_type = resolved_type.element_type
+            elements = [self.__constant_expression(span, element, element_type) for element in value]
+            return HIR.Array(span=span, element_type=element_type, elements=elements, type_id=type_id, is_place=False)
+        raise AnalysisError("constant value has an unsupported type", span)
 
     def __handle_literal(self, node: AST.Literal) -> HIR.Expr:
         literal = node.literal
@@ -418,6 +427,22 @@ class ExprChecker:
             "array repeat count must be a compile-time constant", span)
 
     def coerce(self, expr: HIR.Expr, expected: int) -> HIR.Expr:
+        try:
+            return self.__coerce_ordinary(expr, expected)
+        except AnalysisError:
+            path = self.__ctx.type_ctx.contextual_deref_path(expr.type_id, expected, expr.span)
+            if path is None:
+                raise
+
+        current = expr
+        for step in path:
+            if isinstance(step, DerefLoad):
+                current = HIR.Unary(expr.span, UnaryOperator.Deref, current, step.target, is_place=True)
+            else:
+                current = self.__call_dispatcher.build_method_call(expr.span, current, step, [], "Deref coercion")
+        return current
+
+    def __coerce_ordinary(self, expr: HIR.Expr, expected: int) -> HIR.Expr:
         if self.__ctx.type_ctx.is_same_type(expr.type_id, expected):
             return expr
         ch_coerce().trace(lambda: f"coerce {self.__ctx.type_ctx.get_name(expr.type_id)} -> {self.__ctx.type_ctx.get_name(expected)}")

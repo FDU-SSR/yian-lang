@@ -132,12 +132,14 @@ class SemanticState:
                     if isinstance(candidate, Symbol) and candidate.const_origin == origin:
                         candidate.type_id = type_id
             resolved_type = self.type_ctx[type_id]
+            while isinstance(resolved_type, Type.ArrayType):
+                resolved_type = self.type_ctx[resolved_type.element_type]
             if not isinstance(
                 resolved_type,
                 (Type.IntType, Type.FloatType, Type.BoolType, Type.CharType, Type.StrType),
             ):
                 raise AnalysisError(
-                    "constant declarations require a scalar type",
+                    "constant declarations require a scalar or a fixed array of supported values",
                     definition.const_type.span,
                 )
 

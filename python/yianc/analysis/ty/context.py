@@ -710,6 +710,55 @@ class TypeCtx(IntrinsicIds):
             return ty.pointee_type
         return self.__impl_registry.find_deref_target(type_id)
 
+    def contextual_deref_path(self, actual: int, expected: int, span: SrcSpan) -> list[DerefLoad | LookupResult] | None:
+        """Find the load and Deref call steps for a concrete expected type."""
+        if not isinstance(self[actual], (Type.PointerType, Type.RefType)) or self.contains_generic(expected):
+            return None
+
+        steps: list[DerefLoad | LookupResult] = []
+        visited: set[int] = set()
+        remaining = 2 * len(self.__space.items()) + 1
+        current = actual
+        while current != expected:
+            if current in visited:
+                return None
+            visited.add(current)
+            ty = self[current]
+            if isinstance(ty, (Type.PointerType, Type.RefType)):
+                current = ty.pointee_type
+                steps.append(DerefLoad(current))
+                continue
+
+            if remaining == 0:
+                raise AnalysisError("Deref coercion expansion limit exceeded", span)
+            remaining -= 1
+            method = self.__contextual_deref_method(current, span)
+            if method is None:
+                return None
+            steps.append(method)
+            current = self.get_return_type(method.method_id)
+        return steps
+
+    def __contextual_deref_method(self, receiver: int, span: SrcSpan) -> LookupResult | None:
+        if self.deref_id not in self.__space:
+            return None
+        deref = self[self.deref_id]
+        assert isinstance(deref, Type.TraitType)
+        selected: LookupResult | None = None
+        for impl in self.__impl_registry.iter_candidate_impls(receiver):
+            if impl.trait is None or "deref" not in impl.methods:
+                continue
+            trait = self[impl.trait]
+            if not isinstance(trait, Type.TraitType) or trait.custom_def is not deref.custom_def:
+                continue
+            substs = self.__receiver_substitutions(impl, receiver, span)
+            if substs is None or self.instantiate(impl.target, substs) != receiver:
+                continue
+            if selected is not None:
+                raise CompilerError("multiple applicable Deref implementations during coercion")
+            selected = LookupResult(self.instantiate(impl.methods["deref"], substs), 0, impl)
+        return selected
+
     def deref_chain(self, type_id: int) -> list[int]:
         """
         Repeatedly apply try_deref until no more dereferences are possible.
@@ -739,24 +788,30 @@ class TypeCtx(IntrinsicIds):
         matching method implementations at each level. Returns the first match
         with the fewest dereferences.
         """
-        receiver_type = receiver_type_id
-        cache_key = (receiver_type, method_name, tuple(generic_args or ()), tuple(arg_type_ids))
-        if self.__memoize_enabled:
-            cache = self.__method_lookup_cache
-            if cache_key in cache:
-                cached = cache[cache_key]
-                if isinstance(cached, _AmbiguousMethod):
-                    raise AnalysisError(
-                        f"Ambiguous method '{method_name}' for type '{self.get_name(receiver_type_id)}'",
-                        receiver_span,
-                    )
-                return cached
+        cache_key = (receiver_type_id, method_name, tuple(generic_args or ()), tuple(arg_type_ids))
+        if self.__memoize_enabled and cache_key in self.__method_lookup_cache:
+            result = self.__method_lookup_cache[cache_key]
+        else:
+            chain = self.deref_chain(receiver_type_id)
+            result = self.__search_methods(chain, receiver_span, method_name, generic_args, arg_type_ids, allow_deref=False)
+            if result is None and arg_type_ids:
+                result = self.__search_methods(chain, receiver_span, method_name, generic_args, arg_type_ids, allow_deref=True)
+            if self.__memoize_enabled:
+                self.__method_lookup_cache[cache_key] = result
 
-        chain = self.deref_chain(receiver_type)
+        if isinstance(result, _AmbiguousMethod):
+            raise AnalysisError(
+                f"Ambiguous method '{method_name}' for type '{self.get_name(receiver_type_id)}'",
+                receiver_span,
+            )
+        return result
 
-        result: LookupResult | None = None
+    def __search_methods(
+        self, chain: list[int], receiver_span: SrcSpan, method_name: str,
+        generic_args: list[int] | None, arg_type_ids: list[int], *, allow_deref: bool,
+    ) -> LookupResult | None | _AmbiguousMethod:
         for deref_count, type_at_level in enumerate(chain):
-            candidates: list[LookupResult] = []
+            candidates: list[tuple[LookupResult, int | None, int]] = []
 
             candidate_impls = self.__impl_registry.iter_candidate_impls(type_at_level)
             type_at_level_ty = self[type_at_level]
@@ -769,11 +824,11 @@ class TypeCtx(IntrinsicIds):
                     method_name,
                     generic_args,
                     arg_type_ids,
+                    allow_deref=allow_deref,
                 )
                 if dynamic_lookup is not None:
                     dynamic_lookup.deref_count = deref_count
-                    result = dynamic_lookup
-                    break
+                    return dynamic_lookup
                 continue
             if isinstance(type_at_level_ty, Type.SelfType):
                 trait_ty = self[type_at_level_ty.trait_type_id]
@@ -794,19 +849,8 @@ class TypeCtx(IntrinsicIds):
                 if method_name not in impl.methods:
                     continue
 
-                receiver_inference = GenericInference(self, receiver_span)
-                try:
-                    receiver_inference.constrain(impl.target, type_at_level)
-                    impl_substs = receiver_inference.substitutions()
-                except AnalysisError:
-                    continue
-
-                if impl.trait is not None and self.contains_generic(self.instantiate(impl.trait, impl_substs)):
-                    conditioned_substs = self.__impl_registry.infer_condition_substs(impl, impl_substs, receiver_span)
-                    if conditioned_substs is None:
-                        continue
-                    impl_substs = conditioned_substs
-                elif not self.__impl_registry.check_conditions(impl, impl_substs):
+                impl_substs = self.__receiver_substitutions(impl, type_at_level, receiver_span)
+                if impl_substs is None:
                     continue
 
                 method_id = impl.methods[method_name]
@@ -830,27 +874,56 @@ class TypeCtx(IntrinsicIds):
 
                 arg_inference = GenericInference(self, receiver_span)
                 try:
-                    for param, arg_type_id in zip(parameters, arg_type_ids):
-                        arg_inference.constrain(param.type_id, arg_type_id)
+                    arg_inference.constrain_arguments(
+                        ((param.type_id, actual) for param, actual in zip(parameters, arg_type_ids)),
+                        allow_deref=allow_deref,
+                    )
                     arg_substs = arg_inference.substitutions()
                 except AnalysisError:
                     continue
 
                 final_substs = impl_substs | arg_substs
                 final_method_id = self.instantiate(instantiated_method_id, final_substs)
-                candidates.append(LookupResult(method_id=final_method_id, deref_count=deref_count, impl=impl))
+                lookup = LookupResult(method_id=final_method_id, deref_count=deref_count, impl=impl)
+                trait = self.instantiate(impl.trait, final_substs) if impl.trait is not None else None
+                rank = 2 if trait is None else 0 if impl.automatic else 1
+                candidates.append((lookup, trait, rank))
 
-            if len(candidates) == 1:
-                result = candidates[0]
-                break
-            if len(candidates) > 1:
-                if self.__memoize_enabled:
-                    self.__method_lookup_cache[cache_key] = _AMBIGUOUS_METHOD
-                raise AnalysisError(f"Ambiguous method '{method_name}' for type '{self.get_name(receiver_type_id)}'", receiver_span)
+            if candidates:
+                return self.__select_method(candidates, type_at_level)
 
-        if self.__memoize_enabled:
-            self.__method_lookup_cache[cache_key] = result
-        return result
+        return None
+
+    def __select_method(
+        self, candidates: list[tuple[LookupResult, int | None, int]], receiver: int,
+    ) -> LookupResult | _AmbiguousMethod:
+        rank = max(priority for _, _, priority in candidates)
+        exact_traits = {
+            trait for lookup, trait, priority in candidates
+            if priority == rank and lookup.impl.target == receiver and not lookup.impl.generics
+        }
+        selected: LookupResult | None = None
+        for lookup, trait, priority in candidates:
+            if priority != rank:
+                continue
+            if trait in exact_traits and lookup.impl.conditions and isinstance(self[lookup.impl.target], Type.GenericType):
+                continue
+            if selected is not None and lookup.method_id != selected.method_id:
+                return _AMBIGUOUS_METHOD
+            selected = lookup
+
+        assert selected is not None
+        return selected
+
+    def __receiver_substitutions(self, impl: Impl, receiver: int, span: SrcSpan) -> dict[int, int] | None:
+        inference = GenericInference(self, span)
+        try:
+            inference.constrain(impl.target, receiver)
+            substs = inference.substitutions()
+        except AnalysisError:
+            return None
+
+        return self.__impl_registry.infer_condition_substs(impl, substs, span)
 
     def __declared_method_generics(self, impl: Impl, method_name: str, method_ty: Type.MethodType) -> Sequence[int]:
         """Return method-owned generics without enclosing trait or impl parameters."""
@@ -958,6 +1031,8 @@ class TypeCtx(IntrinsicIds):
         method_name: str,
         generic_args: list[int] | None,
         arg_type_ids: list[int],
+        *,
+        allow_deref: bool,
     ) -> LookupResult | None:
         if generic_args:
             return None
@@ -979,8 +1054,10 @@ class TypeCtx(IntrinsicIds):
             return None
         inference = GenericInference(self, receiver_span)
         try:
-            for parameter, arg_type_id in zip(parameters, arg_type_ids):
-                inference.constrain(parameter.type_id, arg_type_id)
+            inference.constrain_arguments(
+                ((param.type_id, actual) for param, actual in zip(parameters, arg_type_ids)),
+                allow_deref=allow_deref,
+            )
             method_id = inference.instantiate(method_id)
         except AnalysisError:
             return None
@@ -1024,3 +1101,8 @@ class LookupResult:
     deref_count: int
     impl: Impl
     dynamic: bool = False
+
+
+@dataclass(frozen=True)
+class DerefLoad:
+    target: int

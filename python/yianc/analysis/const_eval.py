@@ -15,11 +15,11 @@ from yianc.builtins import BuiltinKind
 from yianc.frontend.parse.operator import BinaryOperator, UnaryOperator
 
 
-ConstantValue: TypeAlias = int | bool | float | str
+ConstantValue: TypeAlias = int | bool | float | str | tuple["ConstantValue", ...]
 
 
 class ConstantExpressionEvaluator:
-    """Evaluate typed HIR using the language's scalar operation semantics."""
+    """Evaluate typed HIR for scalar and fixed-array constants."""
 
     def __init__(
         self,
@@ -41,6 +41,22 @@ class ConstantExpressionEvaluator:
                 return self.__round_float(expr.value, expr.type_id), expr.type_id
             case HIR.CharLiteral() | HIR.StrLiteral():
                 return expr.value, expr.type_id
+            case HIR.Array():
+                return tuple(self.evaluate(element)[0] for element in expr.elements), expr.type_id
+            case HIR.ArrayRepeat():
+                count = self.__type_ctx.try_extract_array_length(expr.type_id)
+                if count is None:
+                    self.__not_evaluable(expr, "array length is not instantiated")
+                value, _ = self.evaluate(expr.element)
+                return (value,) * count, expr.type_id
+            case HIR.ArrayAccess():
+                value, _ = self.evaluate(expr.array)
+                index, _ = self.evaluate(expr.index)
+                if not isinstance(value, tuple) or type(index) is not int:
+                    self.__not_evaluable(expr, "constant indexing requires an array and an integer")
+                if index < 0 or index >= len(value):
+                    self.__evaluation_failed(expr, "array index out of bounds")
+                return value[index], expr.type_id
             case HIR.Ty():
                 ty = self.__type_ctx[expr.type_id]
                 if isinstance(ty, Type.LiteralValueType):

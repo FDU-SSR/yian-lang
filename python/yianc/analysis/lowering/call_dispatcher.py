@@ -382,8 +382,7 @@ class CallDispatcher:
         field_type_ids = [field.type_id for field in fields]
 
         inference = GenericInference(self.__ctx.type_ctx, span)
-        for field_type_id, arg_value in zip(field_type_ids, arg_values):
-            inference.constrain(field_type_id, arg_value.type_id)
+        inference.constrain_arguments((field_type, value.type_id) for field_type, value in zip(field_type_ids, arg_values))
 
         coerced_values = [self.__expr.coerce(val, inference.instantiate(field_type_id)) for field_type_id, val in zip(field_type_ids, arg_values)]
         args_dict = {field.name: val for field, val in zip(fields, coerced_values)}
@@ -419,8 +418,10 @@ class CallDispatcher:
 
         inference = GenericInference(self.__ctx.type_ctx, span)
         values = [self.__expr.value(arg.value) for arg in args]
-        for expected_type_id, value in zip(expected_type_ids, values):
-            inference.constrain(expected_type_id, self.__decayed_type_for_inference(expected_type_id, value.type_id))
+        inference.constrain_arguments(
+            (expected, self.__decayed_type_for_inference(expected, value.type_id))
+            for expected, value in zip(expected_type_ids, values)
+        )
 
         coerced_args = [self.__expr.coerce(value, inference.instantiate(expected_type_id)) for expected_type_id, value in zip(expected_type_ids, values)]
         return coerced_args, inference
@@ -431,8 +432,10 @@ class CallDispatcher:
 
         inference = GenericInference(self.__ctx.type_ctx, span)
         inference.constrain(expected_type_ids[0], receiver.type_id)
-        for expected_type_id, value in zip(expected_type_ids[1:], args):
-            inference.constrain(expected_type_id, self.__decayed_type_for_inference(expected_type_id, value.type_id))
+        inference.constrain_arguments(
+            (expected, self.__decayed_type_for_inference(expected, value.type_id))
+            for expected, value in zip(expected_type_ids[1:], args)
+        )
 
         coerced_receiver = self.__expr.coerce(receiver, inference.instantiate(expected_type_ids[0]))
         coerced_args = [self.__expr.coerce(value, inference.instantiate(expected_type_id)) for expected_type_id, value in zip(expected_type_ids[1:], args)]
@@ -484,8 +487,7 @@ class CallDispatcher:
                 if missing:
                     raise AnalysisError(f"missing struct fields: {', '.join(missing)}", span)
             inference = GenericInference(self.__ctx.type_ctx, span)
-            for field in fields:
-                inference.constrain(field.type_id, resolved_values[field.name].type_id)
+            inference.constrain_arguments((field.type_id, resolved_values[field.name].type_id) for field in fields)
 
             return (
                 {
@@ -503,8 +505,7 @@ class CallDispatcher:
 
         inference = GenericInference(self.__ctx.type_ctx, span)
         values = [self.__expr.value(arg.value) for arg in args]
-        for field, value in zip(fields, values):
-            inference.constrain(field.type_id, value.type_id)
+        inference.constrain_arguments((field.type_id, value.type_id) for field, value in zip(fields, values))
 
         return (
             {
@@ -541,8 +542,7 @@ class CallDispatcher:
                 raise AnalysisError(f"missing variant fields: {', '.join(missing)}", span)
 
         inference = GenericInference(self.__ctx.type_ctx, span)
-        for field in fields:
-            inference.constrain(field.type_id, resolved_values[field.name].type_id)
+        inference.constrain_arguments((field.type_id, resolved_values[field.name].type_id) for field in fields)
 
         coerced_args = {
             field.name: self.__expr.coerce(resolved_values[field.name], inference.instantiate(field.type_id))

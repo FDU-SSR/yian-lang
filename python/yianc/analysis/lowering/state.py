@@ -6,6 +6,7 @@ from pathlib import Path
 from enum import Enum
 from typing import Callable
 
+from yianc.analysis.const_eval import ConstantValue
 from yianc.analysis.error import AnalysisError
 from yianc.analysis.facts.names import NameReferences
 from yianc.analysis.package_map import PackageMap
@@ -122,7 +123,7 @@ class DefinitionState:
     def resolve_const_expr(self, const_expr: ConstExpr, symbol_ctx: SymbolCtx) -> int:
         return self.__semantic.resolve_const_expr(const_expr, symbol_ctx)
 
-    def constant_value(self, symbol: Symbol) -> tuple[int | bool | float | str, int]:
+    def constant_value(self, symbol: Symbol) -> tuple[ConstantValue, int]:
         return self.__semantic.constant_value(symbol)
 
     def evaluate_comptime_condition(self, expr: HIR.Expr) -> bool:

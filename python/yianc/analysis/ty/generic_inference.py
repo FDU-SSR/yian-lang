@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from yianc.analysis.error import AnalysisError
@@ -132,6 +133,32 @@ class GenericInference:
                 f"cannot infer generic arguments from '{self.__type_ctx.get_name(actual_type_id)}' for '{self.__type_ctx.get_name(expected_type_id)}'",
                 self.__span,
             )
+
+    def constrain_arguments(self, pairs: Iterable[tuple[int, int]], *, allow_deref: bool = True) -> None:
+        """Infer from ordinary matches before checking conversions to concrete parameters."""
+        if not allow_deref:
+            for expected, actual in pairs:
+                self.constrain(expected, actual)
+            return
+
+        unmatched: list[tuple[int, int, AnalysisError]] = []
+        for expected, actual in pairs:
+            saved = None
+            if self.__type_ctx.contains_generic(expected):
+                saved = defaultdict(list, {key: values.copy() for key, values in self.__bindings.items()})
+            try:
+                self.constrain(expected, actual)
+            except AnalysisError as error:
+                if saved is not None:
+                    self.__bindings = saved
+                unmatched.append((expected, actual, error))
+
+        if unmatched:
+            substs = self.substitutions()
+            for expected, actual, error in unmatched:
+                target = self.__type_ctx.instantiate(expected, substs)
+                if self.__type_ctx.contextual_deref_path(actual, target, self.__span) is None:
+                    raise error
 
     def instantiate(self, type_id: int) -> int:
         """Instantiate a type with the solved substitutions.
