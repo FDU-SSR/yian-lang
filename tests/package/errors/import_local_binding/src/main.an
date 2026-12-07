@@ -1,0 +1,5 @@
+from app.middle import imported_answer;
+
+fn main() {
+    assert imported_answer() == 42;
+}

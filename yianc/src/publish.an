@@ -5,7 +5,7 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocati
 from yianc.frontend.artifact import encode_module;
 from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
 from yianc.frontend.unit import UnitTable;
-from yianc.identity import instance_key;
+from yianc.identity.types import instance_key;
 from yianc.analysis.session.output import ProcedureTable;
 from yianc.types.space import TypeSpace;
 from yianc.package.compat import Compatibility;

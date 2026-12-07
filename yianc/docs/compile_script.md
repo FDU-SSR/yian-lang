@@ -200,6 +200,7 @@ yianc --packages pkg.json <source.an|dir>...
 - 每个包的 `allowRestricted` 都是布尔值，缺省为 `false`。源码按所属包取得受限内建权限。anx 为标准库的包记录写入 `allowRestricted: true`。
 - 导入方所属的包由「文件落在哪个 `sourceRoot` 之下」确定，命中多个时取最长前缀。
 - 导入路径必须解析到一个存在的 `.an` 文件（`from pkg import x` 中的 `pkg` 是目录，会报错），且任何包的 `entry` 都不可被导入。
+- 目标模块必须公开声明导入的符号。导入项在当前模块内绑定名称，供该模块的代码引用。
 
 不传 `--packages` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入 `std.*`；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或显式包图。标准库根由 `--compiler-root` / `YIAN_ROOT` 或安装关联资源定位，包模式下校验 `packages.std.sourceRoot` 与该根一致。Standalone 中合成的 `std` 包拥有受限内建权限，输入文件的虚拟包权限为 `false`。
 

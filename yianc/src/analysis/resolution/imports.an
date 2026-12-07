@@ -1,9 +1,9 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.common.ids import UnitId, SymbolId;
+from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Identifier;
 from yianc.frontend.source import Span;
-from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind, AnalysisStage;
+from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from std.core.fs import canonicalize;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path, PathBuf;
@@ -107,6 +107,9 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str,
         None => return Result<bool, AnalysisError>.Ok(false),
     };
     let record = *ctx.symbols.get(symbol).unwrap();
+    if record.unit != target || record.name != name_id {
+        return Result<bool, AnalysisError>.Ok(false);
+    }
 
     if !record.is_public {
         return Result<bool, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
@@ -135,60 +138,33 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str,
     Result<bool, AnalysisError>.Ok(true)
 }
 
-// Repeated binding resolves re-exports without making import cycles declaration-order dependent.
 pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
-    let round = 0u64;
-
-    while round <= ctx.units.len() {
-        let missing = false;
-        let index = 0u64;
-
-        while index < ctx.units.len() {
-            let unit = UnitId(index);
-            let record = *ctx.units.get(unit).unwrap();
-            let root = record.tree.root;
-
-            for item in root.data.items {
-                match &item.data {
-                    Import(paths, target, alias, _) => {
-                        let destination = match target_unit(ctx, unit, paths, item.span) {
-                            Ok(value) => value,
-                            Err(error) => return Result<(), AnalysisError>.Err(error),
-                        };
-                        let alias_name = match alias {
-                            Some(value) => value.data.name.as_str(),
-                            None => target.data.name.as_str(),
-                        };
-
-                        let bound = match bind_import(ctx, unit, destination, target.data.name.as_str(), alias_name, target.span) {
-                            Ok(value) => value,
-                            Err(error) => return Result<(), AnalysisError>.Err(error),
-                        };
-                        if !bound {
-                            if round == ctx.units.len() {
-                                let error = AnalysisError.named(DiagnosticCode.ImportNotFound,
-                                    Option<SourceSpan>.Some(ctx.span(unit, target.span)), "Symbol '", target.data.name.as_str(), "' is not found in the imported unit");
-                                return Result<(), AnalysisError>.Err(error);
-                            }
-
-                            missing = true;
-                        }
-                    },
-                    _ => {},
-                }
+    let index = 0u64;
+    while index < ctx.units.len() {
+        let unit = UnitId(index);
+        let record = *ctx.units.get(unit).unwrap();
+        let root = record.tree.root;
+        for item in root.data.items {
+            match &item.data {
+                Import(paths, target, alias, _) => {
+                    let destination = target_unit(ctx, unit, paths, item.span)?;
+                    let name = target.data.name.as_str();
+                    let alias_name = match alias {
+                        Some(value) => value.data.name.as_str(),
+                        None => name,
+                    };
+                    if !bind_import(ctx, unit, destination, name, alias_name, target.span)? {
+                        return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
+                            Option<SourceSpan>.Some(ctx.span(unit, target.span)), "Symbol '", name, "' is not found in the imported unit"));
+                    }
+                },
+                _ => {},
             }
-
-            index += 1;
         }
-
-        if !missing {
-            return inject_prelude(ctx);
-        }
-
-        round += 1;
+        index += 1;
     }
 
-    Result<(), AnalysisError>.Ok(())
+    inject_prelude(ctx)
 }
 
 // Prelude bindings share the exported symbol identity rather than copying its record.

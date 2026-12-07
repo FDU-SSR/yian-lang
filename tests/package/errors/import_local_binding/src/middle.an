@@ -1,0 +1,5 @@
+from app.origin import answer as imported_answer;
+
+pub fn read_answer() -> i32 {
+    imported_answer()
+}

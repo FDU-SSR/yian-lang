@@ -4,7 +4,7 @@ from yianc.types.callable import CallableSignature, store_signature, store_subst
 from yianc.types.model import ProcedureLinkage, ProcedureSymbol;
 from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.identity import instance_key, signature_key, symbol_name;
+from yianc.identity.types import instance_key, signature_key, symbol_name;
 from std.collections.hash_map import HashMap;
 
 pub fn instance_substitutions(ctx: ResolutionContext&, type_id: TypeId) -> Result<HashMap<TypeId, TypeId>, AnalysisError> {

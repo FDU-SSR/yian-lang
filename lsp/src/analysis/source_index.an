@@ -943,49 +943,50 @@ impl SourceIndex {
         }
     }
 
+    fn module_declaration(source: UnitId, name: str, names: TextPool&) -> Option<u64> {
+        let name_id = names.intern(name);
+        let id = self.module_names[source.id].get(&name_id)?;
+        let declaration = self.decls[*id];
+        if declaration.source == source && declaration.name.as_str() == name {
+            return Option<u64>.Some(*id);
+        }
+
+        Option<u64>.None
+    }
+
     fn resolve_imports(names: TextPool&) {
-        let rounds = self.paths.len() + 2u64;
-        let round = 0u64;
-        while round < rounds {
-            let changed = false;
-            let source = 0u64;
-            while source < self.paths.len() {
-                match &self.asts[source] {
-                    Some(tree) => {
-                        for item in tree.root.data.items {
-                            match &item.data {
-                                Import(paths, target, alias, _) => {
-                                    match self.module_source(paths) {
-                                        Some(provider) => {
-                                            let name_id = names.intern(target.data.name.as_str());
-                                            match self.module_names[provider.id].get(&name_id) {
-                                                Some(found) => {
-                                                    let binding_name = match alias {
-                                                        Some(value) => value.data.name.as_str(),
-                                                        None => target.data.name.as_str(),
-                                                    };
-                                                    let binding_id = names.intern(binding_name);
-                                                    if self.module_names[source].get(&binding_id).is_none() {
-                                                        self.module_names[source].insert(binding_id, *found);
-                                                        changed = true;
-                                                    }
-                                                },
-                                                None => {},
-                                            }
-                                        },
-                                        None => {},
-                                    }
-                                },
-                                _ => {},
-                            }
+        let source = 0u64;
+        while source < self.paths.len() {
+            match &self.asts[source] {
+                Some(tree) => {
+                    for item in tree.root.data.items {
+                        match &item.data {
+                            Import(paths, target, alias, _) => {
+                                let provider = match self.module_source(paths) {
+                                    Some(value) => value,
+                                    None => continue,
+                                };
+                                let name = target.data.name.as_str();
+                                let declaration = match self.module_declaration(provider, name, names) {
+                                    Some(value) => value,
+                                    None => continue,
+                                };
+                                let binding = match alias {
+                                    Some(value) => value.data.name.as_str(),
+                                    None => name,
+                                };
+                                let binding_id = names.intern(binding);
+                                if self.module_names[source].get(&binding_id).is_none() {
+                                    self.module_names[source].insert(binding_id, declaration);
+                                }
+                            },
+                            _ => {},
                         }
-                    },
-                    None => {},
-                }
-                source += 1u64;
+                    }
+                },
+                None => {},
             }
-            if !changed { break; }
-            round += 1u64;
+            source += 1u64;
         }
     }
 
@@ -1011,8 +1012,8 @@ impl SourceIndex {
                             let found = self.source_for_path(canonical.as_str());
                             canonical.drop();
                             match found {
-                                Some(provider) => match self.module_names[provider.id].get(&name_id) {
-                                    Some(decl) => { self.module_names[source].insert(name_id, *decl); },
+                                Some(provider) => match self.module_declaration(provider, entry[1], names) {
+                                    Some(decl) => { self.module_names[source].insert(name_id, decl); },
                                     None => {},
                                 },
                                 None => {},
@@ -1074,10 +1075,8 @@ impl SourceIndex {
                             Import(paths, target, alias, _) => {
                                 match self.module_source(paths) {
                                     Some(provider) => {
-                                        let name_id = names.intern(target.data.name.as_str());
-                                        match self.module_names[provider.id].get(&name_id) {
-                                            Some(found) => {
-                                                let target_id = *found;
+                                        match self.module_declaration(provider, target.data.name.as_str(), names) {
+                                            Some(target_id) => {
                                                 self.add_occurrence(UnitId(source),
                                                     SourceSpan(UnitId(source), target.span), Option<u64>.Some(target_id),
                                                     self.decls[target_id].kind, false, Option<TypeId>.None,
