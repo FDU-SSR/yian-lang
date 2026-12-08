@@ -3,7 +3,7 @@ from yianc.analysis.session.output import ProcedureTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.text_pool import TextPool;
 from yianc.session import Session;
-from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
+from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig, OutputKind;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.telemetry.trace import CompilerTrace;
@@ -12,10 +12,12 @@ from yianc.types.space import TypeSpace;
 from yianc.diagnostics.model import UserDiagnostic, DiagnosticReporter;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
+from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.provenance import within;
 from yianc.common.ids import UnitId;
 from lsp.analysis.diagnostic import LspDiagnostic;
+from std.collections.hash_set import HashSet;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import PathBuf;
@@ -101,87 +103,156 @@ impl DiagnosticReporter for LspReporter {
     }
 }
 
-// The worker supplies the source table, so the analysis configuration has no
-// input paths, compiler resource root or artifact target.
-fn analysis_config(raw_mode: bool) -> Config {
+// The worker supplies the source table. The output kind only selects the
+// compiler's program or library checking rules.
+fn analysis_config(raw_mode: bool, kind: OutputKind) -> Config {
     Config(check=true, raw_mode=raw_mode, root=PathBuf.new(),
         input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None, false),
-        output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
+        output=OutputConfig(kind, PathBuf.new(), Vec<String>.new(), Vec<PathBuf>.new()),
+        debug=DebugConfig.new(), opt=OptConfig.new())
 }
+
+fn dependency_order(source_info: SourceInfo&, package: PackageSpec&, seen: HashSet<str>&, order: Vec<str>&) {
+    for dependency in package.dependencies {
+        let name = dependency.as_str();
+        if seen.contains(&name) { continue; }
+        seen.insert(name);
+        dependency_order(source_info, source_info.package(name).unwrap(), seen, order);
+        order.push(name);
+    }
+}
+
+fn library_source_info(project: SourceInfo&, root: str) -> SourceInfo {
+    let map = PackageMap.new();
+    map.root.drop();
+    map.root = String.from(root);
+    let index: u64 = 0;
+    while index < project.package_count() {
+        let package = project.package_at(index).unwrap();
+        let entry = match &package.entry {
+            Some(path) => Option<PathBuf>.Some(PathBuf.from(path.as_str())),
+            None => Option<PathBuf>.None,
+        };
+        let dependencies = Vec<String>.with_capacity(package.dependencies.len());
+        for name in package.dependencies { dependencies.push(String.from(name.as_str())); }
+        map.packages.push(PackageSpec(String.from(package.name.as_str()),
+            PathBuf.from(package.source_root.as_str()), String.from(package.kind.as_str()),
+            entry, dependencies, package.allows_ffi, package.allows_restricted,
+            Option<NativeLLVM>.None, Option<NativeC>.None));
+        index += 1;
+    }
+    SourceInfo.new(map)
+}
+
+fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: TextPool&,
+    project: SourceInfo&, target: NativeTarget&, raw_pointers: bool) -> Result<(), CompilerFailure> {
+        let seen = HashSet<str>.new();
+        defer seen.drop();
+        let order = Vec<str>.new();
+        defer order.drop();
+        dependency_order(project, project.root_package(), &seen, &order);
+
+        let config = analysis_config(raw_pointers, OutputKind.Lib);
+        defer config.drop();
+        for name in order {
+            // Reuse the parsed sources and their UnitIds. Each library check has
+            // its own semantic tables and no selected program entry.
+            let source_info = library_source_info(project, *name);
+            defer source_info.drop();
+            let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
+            defer release_diagnostics(&reporter.warnings);
+            let compilation = Session.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
+            defer compilation.drop();
+            let types = TypeSpace.new();
+            defer types.drop();
+            let symbols = SymbolSpace.new();
+            defer symbols.drop();
+            let codegen = CodegenSession.new(&types, &compilation, target);
+            defer codegen.drop();
+            let middle = MiddleEndDriver.new(units, &types, &symbols, &codegen, &compilation);
+            defer middle.drop();
+            match middle.run() {
+                Ok(output) => output.drop(),
+                Err(error) => {
+                    defer error.drop();
+                    return Result<(), CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
+                },
+            }
+        }
+        Result<(), CompilerFailure>.Ok(())
+    }
 
 // Convert diagnostics against the worker's captured source table.
 pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
     raw_pointers: bool, std_root: str) -> Result<CompilerAnalysis, CompilerFailure> {
-    let source_info_transferred = false;
-    defer { if !source_info_transferred { source_info.drop(); } };
-    let analysis_transferred = false;
-    let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
-    defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
-    let config = analysis_config(raw_pointers);
-    defer config.drop();
-    let compilation = Session.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
-    defer compilation.drop();
-    let frontend = FrontendDriver.new(input_sources, &compilation);
-    defer frontend.drop();
-    let units = match frontend.run() {
-        Ok(value) => value,
-        Err(error) => {
-            defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
-        },
-    };
-    defer { if !analysis_transferred { units.drop(); } };
+        let source_info_transferred = false;
+        defer { if !source_info_transferred { source_info.drop(); } };
+        let analysis_transferred = false;
+        let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
+        defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
+        let config = analysis_config(raw_pointers, OutputKind.Exe);
+        defer config.drop();
+        let compilation = Session.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
+        defer compilation.drop();
+        let frontend = FrontendDriver.new(input_sources, &compilation);
+        defer frontend.drop();
+        let units = match frontend.run() {
+            Ok(value) => value,
+            Err(error) => {
+                defer error.drop();
+                return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
+            },
+        };
+        defer { if !analysis_transferred { units.drop(); } };
 
-    // Each analysis owns the type and symbol tables; the middle end borrows them
-    // and transfers the HIR store it creates through the analysis output.
-    let types = dyn TypeSpace.new();
-    defer { if !analysis_transferred { types.drop(); del types; } };
-    let symbols = SymbolSpace.new();
-    defer {
-        if !analysis_transferred {
-            symbols.drop();
+        let target = match NativeTarget.new(compilation.config.opt.level.number()) {
+            Ok(value) => value,
+            Err(error) => {
+                defer error.drop();
+                return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
+            },
+        };
+        defer target.drop();
+        if source_info.standalone_entry().is_none() {
+            check_dependencies(input_sources, &units, names, &source_info, &target, raw_pointers)?;
         }
-    };
 
-    let target = match NativeTarget.new(compilation.config.opt.level.number()) {
-        Ok(value) => value,
-        Err(error) => {
-            defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
-        },
-    };
-    defer target.drop();
-    let codegen = CodegenSession.new(&*types, &compilation, &target);
-    let codegen_live = true;
-    defer { if codegen_live { codegen.drop(); } };
+        // The root's semantic tables and HIR supply the editor indexes.
+        let types = dyn TypeSpace.new();
+        defer { if !analysis_transferred { types.drop(); del types; } };
+        let symbols = SymbolSpace.new();
+        defer { if !analysis_transferred { symbols.drop(); } };
+        let codegen = CodegenSession.new(&*types, &compilation, &target);
+        let codegen_live = true;
+        defer { if codegen_live { codegen.drop(); } };
 
-    let middle = MiddleEndDriver.new(&units, &*types, &symbols, &codegen, &compilation);
-    let middle_live = true;
-    defer { if middle_live { middle.drop(); } };
-    let result = match middle.run() {
-        Ok(value) => value,
-        Err(error) => {
-            defer error.drop();
-            return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
-        },
-    };
-    // Copy source permissions in UnitId order before releasing their middle-end owner.
-    let stdlib = Vec<bool>.with_capacity(units.len());
-    let source_cursor = 0u64;
-    while source_cursor < units.len() {
-        let path = units.file(UnitId(source_cursor)).path().as_str();
-        stdlib.push(within(path, std_root));
-        source_cursor += 1u64;
+        let middle = MiddleEndDriver.new(&units, &*types, &symbols, &codegen, &compilation);
+        let middle_live = true;
+        defer { if middle_live { middle.drop(); } };
+        let result = match middle.run() {
+            Ok(value) => value,
+            Err(error) => {
+                defer error.drop();
+                return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
+            },
+        };
+        // Copy source permissions in UnitId order before releasing their middle-end owner.
+        let stdlib = Vec<bool>.with_capacity(units.len());
+        let source_cursor = 0u64;
+        while source_cursor < units.len() {
+            let path = units.file(UnitId(source_cursor)).path().as_str();
+            stdlib.push(within(path, std_root));
+            source_cursor += 1u64;
+        }
+        middle.drop();
+        middle_live = false;
+
+        // Release the codegen session before transferring the type table.
+        codegen.drop();
+        codegen_live = false;
+        let analysis = CompilerAnalysis(units, source_info, names, symbols, stdlib, result,
+            Option<Vec<LspDiagnostic>>.Some(reporter.warnings), types);
+        source_info_transferred = true;
+        analysis_transferred = true;
+        Result<CompilerAnalysis, CompilerFailure>.Ok(analysis)
     }
-    middle.drop();
-    middle_live = false;
-
-    // Release the codegen session before transferring the type table.
-    codegen.drop();
-    codegen_live = false;
-    let analysis = CompilerAnalysis(units, source_info, names, symbols, stdlib, result,
-        Option<Vec<LspDiagnostic>>.Some(reporter.warnings), types);
-    source_info_transferred = true;
-    analysis_transferred = true;
-    Result<CompilerAnalysis, CompilerFailure>.Ok(analysis)
-}
