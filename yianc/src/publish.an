@@ -25,7 +25,7 @@ from yianc.telemetry.trace import CompilerTrace;
 from std.core.io import IoError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
-from std.core.path import Path;
+from std.core.path import Path, PathBuf;
 from std.core.fs import create_dir_all, remove_dir, remove_file, rename, write;
 from std.core.process import temporary_directory;
 from json.value import Number, Object, Value;
