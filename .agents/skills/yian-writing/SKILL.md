@@ -7,6 +7,8 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 
 以下链接指向当前 checkout 的文档和源码。先读[仓库指引](../../../AGENTS.md)以及目标目录适用的 AGENTS.md。
 
+编写代码以简洁且职责明确为第一要务：类型和上下文已经表达清楚的意图，不再写重复的构造、转换或包装。
+
 ## 文件、命名与公开接口
 
 - 每个文件围绕一个主要职责命名。文件顶部放导入，每条 `from ... import ...;` 对应一个来源，按用途分组并清除未使用的导入。接着放常量、类型和实现。
@@ -23,16 +25,29 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 - 避免魔法数字：单位换算、超时、宽限和容量上限等写成模块级 `const`；类型界限用 `u64.max()`、`i64.max()` 等类型关联常量，不在表达式中重复字面量。
 - 条件写作 `if ready { ... }`。短函数和单语句分支可以单行。只有一个变体需要处理且其余变体无需执行任何操作时，优先用 `if let`，例如 `if let Some(warning) = self.trace.finalize(true) { ... }`。多个变体各有处理逻辑时用 `match`，按变体顺序写分支，短分支写表达式，长分支写块。
 - 可恢复的输入或 I/O 错误用 `Result<T, E>` 返回，使用 `?` 传播。调用者需要区分的错误用变体表示。用户输入路径用 `match`、`?` 或显式错误转换；只有构造过程已保证成功或夹具输入已知有效时才用 `.unwrap()`。
-- 当 `Result<T, E>` 的错误能按固定规则转换为当前函数返回的错误类型 `F` 时，实现 `impl From<E> for F`，在调用处直接使用 `?`。转换方法按值接收错误，负责转交或释放它持有的资源。需要根据调用位置、诊断码或其他上下文决定转换时，在调用处显式处理。见[标准库错误传播](../../../docs/grammar/14.standard_library.md#coretry--错误传播)。
+- 错误转换优先 `From` + `?`：当 `Result<T, E>` 的错误能按固定规则转换为当前函数返回的错误类型 `F` 时，实现 `impl From<E> for F`，调用处直接写 `?`。只为转换错误而写的 `match`——`Ok(value) => value, Err(problem) => return Err(convert(problem))`——应改写为 `expr?`。转换方法按值接收错误，负责转交或释放其资源。
+- 转换需要上下文（诊断码、位置）时，优先让错误来源携带上下文：按失败阶段定义错误包装类型并各自实现 `From`，调用处仍是 `?`；只有同一来源必须在调用点按调用者的选择决定诊断信息时才显式转换。`?` 会跳过其后的收尾，已开启的 trace pass 等应由 `defer` 或 `rollback` 覆盖。见[标准库错误传播](../../../docs/grammar/14.standard_library.md#coretry--错误传播)。
 - 内部不变量被破坏时在发现处直接调用 `@panic`，消息写明违反的条件。只有终止和格式化消息的分支直接写在调用处。遇到不可达状态应显式报错，返回默认值会掩盖问题。
 
 ## 语法与接口
 
 - 查语法时，从[语言参考](../../../docs/grammar/index.md)定位章节。独立程序参考[快速入门](../../../docs/grammar/00.quick_start.md)，具体用法可对照 [tests/basic](../../../tests/basic) 中最近似的用例。循环用 `while`、`loop` 或 `for ... in`，变量声明用 `let`。
-- 类型转换优先使用上下文协调（coerce），由参数类型、返回类型或类型标注提供期望类型。上下文无法完成所需转换时，再使用显式转换方法，或为字面量加必要的类型后缀。
+- 类型由上下文决定时的隐式转换、视图解引用与方法接收者查找见[上下文协调与自动解引用](#上下文协调与自动解引用)；显式转换只用于上下文无法表达类型的场合。
 - 字面量非必要不加类型后缀：类型标注、字段、参数、返回值或相邻已定型操作数已确定类型时写 `0`、`1000`，不写 `0u64`、`1000i32`，例如 `const ID: u64 = 0;` 和 `Duration.from_millis(1000)`。仅在上下文确实无法确定类型或语义依赖宽度、有符号性时保留后缀；需要固定类型但初始化表达式不带上下文时，优先写显式标注而不是后缀，例如 `let seconds: i64 = 0;`。类型转换的操作数需要保留原类型时保留其后缀，例如 `u64(9223372036854775807i64)`。
 - 调用标准库时，在 [lib/src](../../../lib/src) 查实际签名、导入路径、返回类型和资源约定。涉及包内或跨包导入时，先看项目的 `package.anx` 和[模块规则](../../../docs/grammar/13.modules.md)。
 - 遇到编译诊断，先定位报错对应的源表达式，按当前语法和类型修正。使用默认的指针检查模式。涉及外部 C 接口时，查阅 [FFI](../../../docs/grammar/17.ffi.md) 中的权限、类型和资源边界。
+
+## 上下文协调与自动解引用
+
+`coerce` 从期望类型出发。函数/方法实参、返回值、`let` 标注、字段和 `Option` 构造都会给出期望类型；表达式先按[上下文解引用转换](../../../docs/grammar/02.type_system.md#上下文解引用转换)逐层解引用 `T&`/`T*`，普通值类型再沿 `Deref<U>` 链继续，直到期望类型。
+
+- `PathBuf` 实现 `Deref<Path>`，`String` 实现 `Deref<str>`。期望 `Path` 时传 `&pathbuf`，期望 `str` 时传 `&string`：写 `NativeDriver.new(&checkout, …)` 而不是 `NativeDriver.new(checkout.as_path(), …)`，写 `f(&name)` 而不是 `f(name.as_str())`。
+- 同样的转换适用于 `let path: Path = &checkout`、`Holder(path=&checkout)` 和 `Option<Path>.Some(&checkout)`。
+- 值本身不会被自动借用：`PathBuf` 值不能直接当 `Path`（`f(checkout)` 编译报错），必须传 `&pathbuf` 或指针。`&PathBuf` 只解引用到 `Path`，不能继续到 `str`；需要 `str` 时仍写 `path.as_str()`。来源是 `str` 时也仍需 `Path.new(text)`，因为 `str` 没有到 `Path` 的 `Deref`。
+- 方法查找沿接收者的 `Deref` 链搜索（[方法调用与 Deref](../../../docs/grammar/05.methods.md#方法调用与-deref)）。写 `config.root.canonicalize()`、`unresolved.parent()`、`directory.join(&name)`，不写 `Path.new(config.root.as_str()).canonicalize()` 或 `unresolved.as_path().parent()`。
+- 显式转换只留给没有期望类型的场合：需要把 `Path` 作为独立值保存，或交给无法从上下文确定类型的泛型接口时才写 `as_path()`；实现 `Deref` 本身也要显式转换。不要用 `Path.new(x.as_str())` 重造接收者或实参。
+- 格式化插值不参与这些转换：[f-string](../../../docs/grammar/01.lexicon.md#f-string) 的表达式要求节点自身实现 `Format`，`T&`/`T*` 需要显式 `*`：`f"{*value}"`。
+- 这些转换只产生视图，不改变所有权和清理责任：`&pathbuf` 仍是借用，资源仍由原所有者释放，遵循[复制与资源清理](#复制与资源清理)。
 
 ## 复制与资源清理
 
