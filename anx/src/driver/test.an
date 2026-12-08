@@ -1,7 +1,7 @@
-from std.core.fs import create_dir_all, read_to_string;
+from std.core.fs import Directory, create_dir_all, read_to_string, remove_dir, remove_file, rename;
 from std.core.io import IoError, IoErrorKind;
 from std.core.path import Path, PathBuf;
-from std.core.process import Command, ExitStatus, ProcessOutput;
+from std.core.process import Command, ExitStatus, ProcessOutput, temporary_directory;
 from yianc.frontend.source import collect_sources;
 from anx.driver.build import TestLibraries;
 from anx.driver.compiler import compiler_program;
@@ -64,6 +64,85 @@ fn release_failures(values: Vec<TestFailure>&) {
     let index = 0u64;
     while index < values.len() { values[index].drop(); index += 1u64; }
     values.drop();
+}
+
+fn remove_tree(directory: Path) {
+    let listing = match Directory.open(directory) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return; },
+    };
+    defer listing.drop();
+    for item in listing.entries() {
+        match item {
+            Ok(entry) => {
+                defer entry.drop();
+                match remove_file(entry.path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
+            },
+            Err(problem) => problem.drop(),
+        }
+    }
+    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
+}
+
+fn link_executable(source: str, target: str) -> Result<(), String> {
+    let command = Command.new(Path.new("/usr/bin/ln"));
+    defer command.drop();
+    command.arg(source);
+    command.arg(target);
+    let executed = match command.output() {
+        Ok(value) => value,
+        Err(problem) => {
+            let message = String.from("cannot create the private test executable: ");
+            message.push_str(problem.msg());
+            problem.drop();
+            return Result<(), String>.Err(message);
+        },
+    };
+    defer executed.drop();
+    if executed.status.success() { return Result<(), String>.Ok(()); }
+    let message = String.from("cannot create the private test executable");
+    match str.from_slice(executed.stderr.as_slice()) {
+        Some(text) => {
+            if !text.trim().is_empty() {
+                message.push_str(": ");
+                message.push_str(text.trim());
+            }
+        },
+        None => {},
+    }
+    Result<(), String>.Err(message)
+}
+
+// Publishes the completed test executable at its public path, keeping the private copy for execution.
+fn publish_executable(private: str, public: str) -> Result<(), String> {
+    let public_path = Path.new(public);
+    let parent = match public_path.parent() {
+        Some(value) => value,
+        None => return Result<(), String>.Err(String.from("test executable has no parent directory")),
+    };
+    let staging = match temporary_directory(parent) {
+        Ok(value) => value,
+        Err(problem) => {
+            let message = String.from("cannot create a test executable staging directory: ");
+            message.push_str(problem.msg());
+            problem.drop();
+            return Result<(), String>.Err(message);
+        },
+    };
+    defer staging.drop();
+    defer remove_tree(staging.as_path());
+    let staged = staging.as_path().join("executable");
+    defer staged.drop();
+    link_executable(private, staged.as_str())?;
+    match rename(staged.as_path(), public_path) {
+        Ok(_) => Result<(), String>.Ok(()),
+        Err(problem) => {
+            let message = String.from("cannot publish the test executable: ");
+            message.push_str(problem.msg());
+            problem.drop();
+            Result<(), String>.Err(message)
+        },
+    }
 }
 
 fn source_name(path: str, root: str) -> String {
@@ -398,17 +477,19 @@ fn needs_libraries(tests: Vec<ProjectTest>&) -> bool {
 }
 
 fn run_one(project: Project&, test: ProjectTest&, libraries: TestLibraries&, build_dir: str,
-    compiler: str, options: CompileOptions&) -> Option<String> {
+    private_dir: str, compiler: str, options: CompileOptions&) -> Option<String> {
     if !test.load_error.is_empty() { return Option<String>.Some(String.from(test.load_error.as_str())); }
 
     let executable_leaf = executable_name(test.name.as_str());
     defer executable_leaf.drop();
     let executable = Path.new(build_dir).join(executable_leaf.as_str());
     defer executable.drop();
+    let private_executable = Path.new(private_dir).join(executable_leaf.as_str());
+    defer private_executable.drop();
     let target = if test.expect_error {
         Option<Path>.None
     } else {
-        Option<Path>.Some(executable.as_path())
+        Option<Path>.Some(private_executable.as_path())
     };
     let compiled = match libraries.compile(project, Path.new(compiler), test.source.as_path(), target, options) {
         Ok(value) => value,
@@ -443,7 +524,12 @@ fn run_one(project: Project&, test: ProjectTest&, libraries: TestLibraries&, bui
         return Option<String>.Some(detail);
     }
 
-    let runtime = Command.new(executable.as_path());
+    match publish_executable(private_executable.as_str(), executable.as_str()) {
+        Ok(_) => {},
+        Err(message) => return Option<String>.Some(message),
+    }
+
+    let runtime = Command.new(private_executable.as_path());
     defer runtime.drop();
     let parent = match test.source.as_path().parent() {
         Some(value) => value,
@@ -527,6 +613,17 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
             return 1i32;
         },
     }
+    let private_dir = match temporary_directory(build_dir.as_path()) {
+        Ok(value) => value,
+        Err(problem) => {
+            @print("error: could not create a test work directory: ");
+            @println(f"{problem.msg()}");
+            problem.drop();
+            return 1i32;
+        },
+    };
+    defer private_dir.drop();
+    defer remove_tree(private_dir.as_path());
     @println("");
     @print("Pointer mode: ");
     @println(f"{mode_name}");
@@ -552,7 +649,7 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
             Option<String>.Some(String.from(prepare_error.as_str()))
         } else {
             match &prepared {
-                Some(value) => run_one(project, test, value, build_dir.as_str(), compiler, &options),
+                Some(value) => run_one(project, test, value, build_dir.as_str(), private_dir.as_str(), compiler, &options),
                 None => Option<String>.Some(String.from("test libraries were not prepared")),
             }
         };

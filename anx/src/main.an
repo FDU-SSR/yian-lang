@@ -1,5 +1,5 @@
 from std.core.env import args;
-from std.core.fs import resolve;
+from std.core.fs import remove_dir, remove_file, resolve;
 from std.core.path import Path, PathBuf;
 from std.cli import ArgumentParser, Action, ArgMatches, Nargs, ParseOutcome, ValueType, CliError;
 from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic, release_diagnostics;
@@ -75,6 +75,22 @@ fn argument_level(arg_matches: ArgMatches&, name: str) -> Option<u8> {
     match arg_matches.get_u64(name) {
         Ok(Some(value)) => Option<u8>.Some(u8(value)),
         _ => Option<u8>.None,
+    }
+}
+
+// Run owns the private executable copy and removes it with its private directory.
+fn release_private_executable(path: PathBuf&) {
+    let file = Path.new(path.as_str());
+    match remove_file(file) {
+        Ok(_) => {},
+        Err(problem) => problem.drop(),
+    }
+    match file.parent() {
+        Some(parent) => match remove_dir(parent) {
+            Ok(_) => {},
+            Err(problem) => problem.drop(),
+        },
+        None => {},
     }
 }
 
@@ -171,7 +187,11 @@ fn build_command(argv: Vec<String>&, command: str, start: u64, end: u64, program
             if !succeeded { return 1i32; }
             if command == "run" {
                 let path = match executable.take() { Some(value) => value, None => { @eprintln("error: no executable was produced"); return 1i32; }, };
-                return run_executable(path, program_arguments);
+                let private = PathBuf.from(path.as_str());
+                let status = run_executable(path, program_arguments);
+                release_private_executable(&private);
+                private.drop();
+                return status;
             }
             match executable.take() { Some(path) => path.drop(), None => {}, }
             0i32

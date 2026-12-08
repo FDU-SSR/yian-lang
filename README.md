@@ -103,7 +103,10 @@ anx fmt --check
 anx graph --json
 ```
 
-Packages declare local dependencies in `package.anx` and import them by package name. See the [anx guide](docs/anx/index.md).
+Packages declare local dependencies in `package.anx` and import them by package name.
+`anx build`, `run`, `check`, and `test` reuse unchanged package artifacts from
+`<project>/build/.anx-cache/v1/` and recompile only affected packages; `--log` bypasses reuse.
+See the [anx guide](docs/anx/index.md).
 
 ## Run checks
 

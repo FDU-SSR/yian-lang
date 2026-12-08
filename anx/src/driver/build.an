@@ -11,7 +11,14 @@ from anx.project.model import LoadReport, Package, Project;
 from anx.project.paths import standard_library_package_root;
 from anx.driver.profile import BuildProfile, InvocationHandle;
 from anx.driver.options import CompileOptions, release_paths, write_diagnostic, profile_begin, profile_finish, status_code;
+from yianc.common.canonical import append_tagged, append_u64;
 from json.write import JsonWriter;
+
+const CACHE_RULE_VERSION: str = "anx-cache-1";
+const CACHE_LAYOUT_VERSION: str = "v1";
+const CACHE_ARTIFACT_NAME: str = "artifact";
+const CACHE_DIGEST_NAME: str = "sha256";
+const DIGEST_HEX_LENGTH: u64 = 64;
 
 fn report_diagnostics(report: LoadReport&) -> bool {
     let diagnostics = report.diagnostics();
@@ -160,12 +167,14 @@ fn unit_known_packages(project: Project&, unit: str) -> Vec<String> {
 struct Artifact {
     name: String,
     path: PathBuf,
+    digest: String,
 }
 
 impl Drop for Artifact {
     fn drop() {
         self.name.drop();
         self.path.drop();
+        self.digest.drop();
     }
 }
 
@@ -411,6 +420,14 @@ fn finish_invocation(profile: Option<BuildProfile&>, invocation: Option<Invocati
     finished
 }
 
+fn optimization_of(options: CompileOptions&) -> u8 {
+    match options.level { Some(value) => value, None => if options.release { 3u8 } else { 0u8 } }
+}
+
+fn pointer_mode(options: CompileOptions&) -> str {
+    if options.raw_pointers { "raw" } else { "fat" }
+}
+
 // One compiler process consumes the descriptor and the sources of a single package.
 fn invoke(compiler: str, project_root: str, descriptor: Path, action: str,
     output: Option<PathBuf>, sources: Vec<PathBuf>&, options: CompileOptions&,
@@ -454,8 +471,8 @@ fn invoke(compiler: str, project_root: str, descriptor: Path, action: str,
         match options.log_spec { Some(value) => { command.arg("--log-spec"); command.arg(value); }, None => {}, }
         match options.log_file { Some(value) => { command.arg("--log-file"); command.arg(value); }, None => {}, }
     }
-    let optimization: u8 = match options.level { Some(value) => value, None => if options.release { 3 } else { 0 } };
-    let mode = if options.raw_pointers { "raw" } else { "fat" };
+    let optimization: u8 = optimization_of(options);
+    let mode = pointer_mode(options);
     let invocation_target = if action == "check-library" { "check" } else { action };
     let invocation = match profile {
         Some(value) => Option<InvocationHandle>.Some(value.begin_invocation(Option<str>.None, mode, invocation_target, optimization, compiler)),
@@ -548,6 +565,469 @@ fn copy_artifact(source: Path, target: Path) -> Result<(), String> {
     }
 }
 
+struct BuildCache {
+    directory: PathBuf,
+    compatibility: String,
+}
+
+impl Drop for BuildCache {
+    fn drop() {
+        self.directory.drop();
+        self.compatibility.drop();
+    }
+}
+
+struct CompiledAction {
+    reused: bool,
+    silent: bool,
+    digest: String,
+}
+
+impl Drop for CompiledAction {
+    fn drop() {
+        self.digest.drop();
+    }
+}
+
+fn is_lower_hex(text: str) -> bool {
+    let bytes = text.as_slice();
+    let index = 0u64;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !((byte >= b'0' && byte <= b'9') || (byte >= b'a' && byte <= b'f')) { return false; }
+        index += 1u64;
+    }
+    true
+}
+
+// The compiler reports one lowercase digest line for the initialized target and options.
+fn compatibility_digest(text: u8[]) -> Option<String> {
+    let length = text.len();
+    if length != DIGEST_HEX_LENGTH + 1u64 { return Option<String>.None; }
+    if text[length - 1u64] != b'\n' { return Option<String>.None; }
+    let line = match str.from_slice(text[0u64..(length - 1u64)]) {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    if !is_lower_hex(line) { return Option<String>.None; }
+    Option<String>.Some(String.from(line))
+}
+
+fn query_compatibility(compiler: str, project_root: str, options: CompileOptions&) -> Option<String> {
+    let command = Command.new(Path.new(compiler));
+    defer command.drop();
+    command.current_dir(Path.new(project_root));
+    command.arg("--print-compatibility");
+    command.arg("-O");
+    let level = optimization_of(options).to_string();
+    defer level.drop();
+    command.arg(level.as_str());
+    if options.raw_pointers { command.arg("--raw-pointers"); }
+    let executed = match command.output() {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return Option<String>.None; },
+    };
+    defer executed.drop();
+    if !executed.status.success() { return Option<String>.None; }
+    compatibility_digest(executed.stdout.as_slice())
+}
+
+fn digest_file(path: str) -> Result<String, String> {
+    let bytes = match read(Path.new(path)) {
+        Ok(value) => value,
+        Err(problem) => {
+            let message = String.from("cannot read '");
+            message.push_str(path);
+            message.push_str("': ");
+            message.push_str(problem.msg());
+            problem.drop();
+            return Result<String, String>.Err(message);
+        },
+    };
+    defer bytes.drop();
+    Result<String, String>.Ok(sha256(bytes.as_slice()))
+}
+
+// A valid entry materializes one private copy; missing, truncated or mismatched entries are misses.
+fn cache_materialize(directory: str, key: str, destination: str) -> Option<String> {
+    let entry = Path.new(directory).join(key);
+    defer entry.drop();
+    let artifact = entry.as_path().join(CACHE_ARTIFACT_NAME);
+    defer artifact.drop();
+    let digest_path = entry.as_path().join(CACHE_DIGEST_NAME);
+    defer digest_path.drop();
+    let bytes = match read(artifact.as_path()) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return Option<String>.None; },
+    };
+    defer bytes.drop();
+    let recorded = match read(digest_path.as_path()) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return Option<String>.None; },
+    };
+    defer recorded.drop();
+    let text = match str.from_slice(recorded.as_slice()) {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    let recorded_text = text.trim();
+    if recorded_text.as_slice().len() != DIGEST_HEX_LENGTH || !is_lower_hex(recorded_text) { return Option<String>.None; }
+    let digest = sha256(bytes.as_slice());
+    defer digest.drop();
+    if digest.as_str() != recorded_text { return Option<String>.None; }
+    match write(Path.new(destination), bytes.as_slice()) {
+        Ok(_) => Option<String>.Some(String.from(digest.as_str())),
+        Err(problem) => { problem.drop(); Option<String>.None },
+    }
+}
+
+// Publishes a complete entry directory; cache failures never fail the build.
+fn cache_store(directory: str, key: str, source: str) {
+    let bytes = match read(Path.new(source)) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return; },
+    };
+    defer bytes.drop();
+    let digest = sha256(bytes.as_slice());
+    defer digest.drop();
+    let root = Path.new(directory);
+    match create_dir_all(root) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); return; },
+    }
+    let staging = match temporary_directory(root) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return; },
+    };
+    defer staging.drop();
+    defer remove_tree(staging.as_path());
+    let artifact = staging.as_path().join(CACHE_ARTIFACT_NAME);
+    defer artifact.drop();
+    match write(artifact.as_path(), bytes.as_slice()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); return; },
+    }
+    let digest_path = staging.as_path().join(CACHE_DIGEST_NAME);
+    defer digest_path.drop();
+    match write_string(digest_path.as_path(), digest.as_str()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); return; },
+    }
+    let final = root.join(key);
+    defer final.drop();
+    match rename(staging.as_path(), final.as_path()) {
+        Ok(_) => {},
+        // A concurrent publisher owns the entry; a damaged placeholder stays a miss on read.
+        Err(problem) => problem.drop(),
+    }
+}
+
+fn open_cache(compiler: str, project_root: str, options: CompileOptions&) -> Option<BuildCache> {
+    if options.log { return Option<BuildCache>.None; }
+    let compatibility = match query_compatibility(compiler, project_root, options) {
+        Some(value) => value,
+        None => return Option<BuildCache>.None,
+    };
+    defer compatibility.drop();
+    let build = Path.new(project_root).join("build");
+    defer build.drop();
+    let parent = build.as_path().join(".anx-cache");
+    defer parent.drop();
+    let directory = parent.as_path().join(CACHE_LAYOUT_VERSION);
+    defer directory.drop();
+    match create_dir_all(directory.as_path()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); return Option<BuildCache>.None; },
+    }
+    Option<BuildCache>.Some(BuildCache(directory=PathBuf.from(directory.as_str()), compatibility=String.from(compatibility.as_str())))
+}
+
+fn append_number(output: Vec<u8>&, tag: str, value: u64) {
+    append_u64(output, u64(tag.as_slice().len()));
+    output.extend_from_slice(tag.as_slice());
+    append_u64(output, value);
+}
+
+fn append_boolean(output: Vec<u8>&, tag: str, value: bool) {
+    append_tagged(output, tag, if value { "true" } else { "false" });
+}
+
+fn has_native(package: Package&) -> bool {
+    package.native_c().is_some() || package.native_llvm().is_some()
+}
+
+// The key covers every compiler input except random work paths. Sets keep their semantic order.
+fn action_key(project: Project&, package: Package&, action: str,
+    dependencies: Vec<String>&, known: Vec<String>&, sources: Vec<PathBuf>&,
+    artifacts: Vec<Artifact>&, options: CompileOptions&, compatibility: str) -> Result<String, String> {
+    let output = Vec<u8>.new();
+    defer output.drop();
+    append_tagged(&output, "cache-rule", CACHE_RULE_VERSION);
+    append_tagged(&output, "action", action);
+    append_tagged(&output, "compatibility", compatibility);
+    append_tagged(&output, "pointer-mode", pointer_mode(options));
+    append_number(&output, "optimization", u64(optimization_of(options)));
+
+    append_tagged(&output, "package", package.name());
+    append_tagged(&output, "kind", kind_name(package.kind()));
+    append_tagged(&output, "root", package.root());
+    append_tagged(&output, "source-root", package.source_root());
+    match package.entry() {
+        Some(value) => append_tagged(&output, "entry", value),
+        None => append_tagged(&output, "entry", ""),
+    }
+    append_boolean(&output, "ffi", package.allows_ffi());
+    append_boolean(&output, "allow-restricted", package.allows_restricted());
+
+    append_number(&output, "known-count", known.len());
+    for name in *known { append_tagged(&output, "known", name.as_str()); }
+
+    append_number(&output, "dependency-count", dependencies.len());
+    for name in *dependencies { append_tagged(&output, "dependency", name.as_str()); }
+
+    let order = build_order(project, dependencies.as_slice());
+    defer release_names(&order);
+    append_number(&output, "closure-count", order.len());
+    for name in *order {
+        append_tagged(&output, "closure", name.as_str());
+        match find_artifact(artifacts, name.as_str()) {
+            Some(index) => append_tagged(&output, "artifact", artifacts[index].digest.as_str()),
+            None => {
+                let message = String.from("dependency artifact is missing for '");
+                message.push_str(name.as_str());
+                message.push('\'');
+                return Result<String, String>.Err(message);
+            },
+        }
+    }
+
+    append_number(&output, "source-count", sources.len());
+    for source in *sources {
+        let path = source.as_str();
+        let canonical = match Path.new(path).canonicalize() {
+            Ok(value) => {
+                let text = String.from(value.as_str());
+                value.drop();
+                text
+            },
+            Err(problem) => { problem.drop(); String.from(path) },
+        };
+        append_tagged(&output, "canonical", canonical.as_str());
+        canonical.drop();
+        append_tagged(&output, "path", path);
+        let content = match read(Path.new(path)) {
+            Ok(value) => value,
+            Err(problem) => {
+                let message = String.from("cannot read source file '");
+                message.push_str(path);
+                message.push_str("': ");
+                message.push_str(problem.msg());
+                problem.drop();
+                return Result<String, String>.Err(message);
+            },
+        };
+        append_u64(&output, u64(content.len()));
+        output.extend_from_slice(content.as_slice());
+        content.drop();
+    }
+    Result<String, String>.Ok(sha256(output.as_slice()))
+}
+
+fn echo_process_output(output: ProcessOutput&) {
+    match str.from_slice(output.stdout.as_slice()) {
+        Some(text) => @print(f"{text}"),
+        None => {},
+    }
+    match str.from_slice(output.stderr.as_slice()) {
+        Some(text) => @eprint(f"{text}"),
+        None => {},
+    }
+}
+
+fn invoke_action(cache: Option<BuildCache&>, key: Option<str>, destination: Path,
+    compiler: str, project_root: str, descriptor: Path, action: str,
+    sources: Vec<PathBuf>&, options: CompileOptions&, profile: Option<BuildProfile&>)
+    -> Result<CompiledAction, String> {
+    match cache {
+        Some(entry) => match key {
+            Some(value) => match cache_materialize(entry.directory.as_str(), value, destination.as_str()) {
+                Some(digest) => return Result<CompiledAction, String>.Ok(
+                    CompiledAction(reused=true, silent=true, digest=digest)),
+                None => {},
+            },
+            None => {},
+        },
+        None => {},
+    }
+    let capture = cache.is_some();
+    let executed = invoke(compiler, project_root, descriptor, action,
+        Option<PathBuf>.Some(PathBuf.from(destination.as_str())), sources, options, profile, capture)?;
+    let output = match executed {
+        Some(value) => value,
+        None => return Result<CompiledAction, String>.Ok(CompiledAction(reused=false, silent=true, digest=String.new())),
+    };
+    let succeeded = output.status.success();
+    let dirty = output.stdout.as_slice().len() != 0u64 || output.stderr.as_slice().len() != 0u64;
+    echo_process_output(&output);
+    output.drop();
+    if !succeeded { return Result<CompiledAction, String>.Err(String.new()); }
+    if cache.is_none() {
+        return Result<CompiledAction, String>.Ok(CompiledAction(reused=false, silent=true, digest=String.new()));
+    }
+    match digest_file(destination.as_str()) {
+        Ok(digest) => Result<CompiledAction, String>.Ok(CompiledAction(reused=false, silent=!dirty, digest=digest)),
+        Err(message) => Result<CompiledAction, String>.Err(message),
+    }
+}
+
+fn changed_message(name: str) -> String {
+    let message = String.from("build inputs for package '");
+    message.push_str(name);
+    message.push_str("' changed during compilation; retry the command");
+    message
+}
+
+fn confirm_unchanged(project_start: str, name: str, action: str,
+    artifacts: Vec<Artifact>&, options: CompileOptions&, compatibility: str, expected: str) -> Result<(), String> {
+    let loaded = load_project_for_build(project_start, Option<BuildProfile&>.None);
+    let project = match loaded {
+        Some(value) => value,
+        None => return Result<(), String>.Err(changed_message(name)),
+    };
+    defer project.drop();
+    let index = match project.package_index(name) {
+        Some(value) => value,
+        None => return Result<(), String>.Err(changed_message(name)),
+    };
+    let package = project.package(index);
+    let dependencies = Vec<String>.new();
+    defer release_names(&dependencies);
+    let dependency_index = 0u64;
+    while dependency_index < package.dependency_count() {
+        dependencies.push(String.from(package.dependency(dependency_index)));
+        dependency_index += 1u64;
+    }
+    let sources = package_sources(&project, name);
+    defer release_paths(&sources);
+    let known = unit_known_packages(&project, name);
+    defer release_names(&known);
+    let actual = match action_key(&project, package, action, &dependencies, &known, &sources, artifacts, options, compatibility) {
+        Ok(value) => value,
+        Err(message) => return Result<(), String>.Err(message),
+    };
+    defer actual.drop();
+    if actual.as_str() != expected {
+        return Result<(), String>.Err(changed_message(name));
+    }
+    Result<(), String>.Ok(())
+}
+
+// Builds one action through the cache and returns the artifact consumed by later actions.
+fn build_package_action(cache: Option<BuildCache&>, project_start: str, project: Project&,
+    package: Package&, action: str, destination: Path, compiler: str, project_root: str,
+    descriptor: Path, dependencies: Vec<String>&, known: Vec<String>&, sources: Vec<PathBuf>&,
+    artifacts: Vec<Artifact>&, options: CompileOptions&, profile: Option<BuildProfile&>)
+    -> Result<Artifact, String> {
+    let reusable = match cache {
+        Some(entry) => action != "lib" || !has_native(package),
+        None => false,
+    };
+    let key = if reusable {
+        let compatibility = match cache { Some(entry) => entry.compatibility.as_str(), None => "" };
+        match action_key(project, package, action, dependencies, known, sources, artifacts, options, compatibility) {
+            Ok(value) => Option<String>.Some(value),
+            Err(message) => return Result<Artifact, String>.Err(message),
+        }
+    } else {
+        Option<String>.None
+    };
+    defer { match &key { Some(value) => value.drop(), None => {} } };
+    let active = if reusable { cache } else { Option<BuildCache&>.None };
+    let key_view = match &key { Some(value) => Option<str>.Some(value.as_str()), None => Option<str>.None };
+    let compiled = match invoke_action(active, key_view, destination, compiler, project_root,
+        descriptor, action, sources, options, profile) {
+        Ok(value) => value,
+        Err(message) => return Result<Artifact, String>.Err(message),
+    };
+    let reused = compiled.reused;
+    let silent = compiled.silent;
+    let digest = String.from(compiled.digest.as_str());
+    compiled.drop();
+    // Native libraries bypass reuse but their bytes still key every downstream action.
+    if cache.is_some() && digest.is_empty() {
+        match digest_file(destination.as_str()) {
+            Ok(value) => { digest.drop(); digest = value; },
+            Err(message) => { digest.drop(); return Result<Artifact, String>.Err(message); },
+        }
+    }
+    if reusable && !reused {
+        let expected = match &key { Some(value) => value.as_str(), None => "" };
+        let compatibility = match cache { Some(entry) => entry.compatibility.as_str(), None => "" };
+        match confirm_unchanged(project_start, package.name(), action, artifacts, options, compatibility, expected) {
+            Ok(_) => {},
+            Err(message) => { digest.drop(); return Result<Artifact, String>.Err(message); },
+        }
+        if silent {
+            match cache {
+                Some(entry) => cache_store(entry.directory.as_str(), expected, destination.as_str()),
+                None => {},
+            }
+        }
+    }
+    Result<Artifact, String>.Ok(Artifact(name=String.from(package.name()),
+        path=PathBuf.from(destination.as_str()), digest=digest))
+}
+
+fn link_executable(source: str, target: str) -> Result<(), String> {
+    let command = Command.new(Path.new("/usr/bin/ln"));
+    defer command.drop();
+    command.arg(source);
+    command.arg(target);
+    let executed = match command.output() {
+        Ok(value) => value,
+        Err(problem) => {
+            let message = String.from("cannot create the private executable: ");
+            message.push_str(problem.msg());
+            problem.drop();
+            return Result<(), String>.Err(message);
+        },
+    };
+    defer executed.drop();
+    if executed.status.success() { return Result<(), String>.Ok(()); }
+    let message = String.from("cannot create the private executable");
+    match str.from_slice(executed.stderr.as_slice()) {
+        Some(text) => {
+            if !text.trim().is_empty() {
+                message.push_str(": ");
+                message.push_str(text.trim());
+            }
+        },
+        None => {},
+    }
+    Result<(), String>.Err(message)
+}
+
+fn verify_published(final: Path, artifacts: Vec<Artifact>&) -> Result<(), String> {
+    for artifact in *artifacts {
+        let leaf = String.from(artifact.name.as_str());
+        defer leaf.drop();
+        leaf.push_str(".ylib");
+        let target = final.join(leaf.as_str());
+        defer target.drop();
+        let expected = digest_file(artifact.path.as_str())?;
+        defer expected.drop();
+        let actual = digest_file(target.as_str())?;
+        defer actual.drop();
+        if expected.as_str() != actual.as_str() {
+            let message = String.from("the existing dependency directory '");
+            message.push_str(final.as_str());
+            message.push_str("' does not match this build; remove it and retry");
+            return Result<(), String>.Err(message);
+        }
+    }
+    Result<(), String>.Ok(())
+}
+
 // Copy the complete dependency set beside the root library before publishing either path.
 fn publish_library(root: str, name: str, temp_library: PathBuf, artifacts: Vec<Artifact>&) -> Result<(), String> {
     let bytes = match read(temp_library.as_path()) {
@@ -635,6 +1115,8 @@ fn publish_library(root: str, name: str, temp_library: PathBuf, artifacts: Vec<A
             let message = String.from("cannot publish the dependency directory");
             return Result<(), String>.Err(message);
         }
+    } else {
+        verify_published(final.as_path(), artifacts)?;
     }
     let output_name = String.from(name);
     defer output_name.drop();
@@ -692,6 +1174,16 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
     };
     defer temp.drop();
     defer remove_tree(temp.as_path());
+
+    let cache = match open_cache(compiler.as_str(), root.root(), options) {
+        Some(value) => Option<BuildCache>.Some(value),
+        None => Option<BuildCache>.None,
+    };
+    defer { match cache.take() { Some(value) => value.drop(), None => {} } };
+    let cache_ref = match &cache {
+        Some(value) => Option<BuildCache&>.Some(value),
+        None => Option<BuildCache&>.None,
+    };
 
     let roots = [String.from(root.name())];
     let order = build_order(&project, roots.as_slice());
@@ -758,14 +1250,22 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                 output_name.push_str(".yli");
                 Option<PathBuf>.Some(temp.as_path().join(output_name.as_str()))
             };
-            match invoke(compiler.as_str(), root.root(), descriptor.as_path(), action,
-                output, &sources, options, profile, false) {
-                Ok(_) => {},
-                Err(message) => { if !message.is_empty() { @eprint("error: "); @eprintln(f"{message.as_str()}"); } message.drop(); return false; },
-            }
-            if action == "check-library" {
+            if action == "check" {
+                match invoke(compiler.as_str(), root.root(), descriptor.as_path(), "check",
+                    Option<PathBuf>.None, &sources, options, profile, false) {
+                    Ok(_) => {},
+                    Err(message) => { if !message.is_empty() { @eprint("error: "); @eprintln(f"{message.as_str()}"); } message.drop(); return false; },
+                }
+            } else {
                 let stored = output.unwrap();
-                artifacts.push(Artifact(name=String.from(name), path=stored));
+                defer stored.drop();
+                let built = match build_package_action(cache_ref, start, &project, package, "check-library",
+                    stored.as_path(), compiler.as_str(), root.root(), descriptor.as_path(),
+                    &dependencies, &known, &sources, &artifacts, options, profile) {
+                    Ok(value) => value,
+                    Err(message) => { if !message.is_empty() { @eprint("error: "); @eprintln(f"{message.as_str()}"); } message.drop(); return false; },
+                };
+                artifacts.push(built);
             }
         } elif name == root.name() && !library {
             match write_unit(package, &dependencies, &libraries, &known, false, descriptor.as_path()) {
@@ -779,11 +1279,13 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
             object_name.push_str(".o");
             let object = temp.as_path().join(object_name.as_str());
             defer object.drop();
-            match invoke(compiler.as_str(), root.root(), descriptor.as_path(), "obj",
-                Option<PathBuf>.Some(PathBuf.from(object.as_str())), &sources, options, profile, false) {
-                Ok(_) => {},
+            let object_artifact = match build_package_action(cache_ref, start, &project, package, "obj",
+                object.as_path(), compiler.as_str(), root.root(), descriptor.as_path(),
+                &dependencies, &known, &sources, &artifacts, options, profile) {
+                Ok(value) => value,
                 Err(message) => { if !message.is_empty() { @eprint("error: "); @eprintln(f"{message.as_str()}"); } message.drop(); return false; },
-            }
+            };
+            defer object_artifact.drop();
             let link_libraries = match closure_libraries(&project, &dependencies, &artifacts) {
                 Ok(value) => value,
                 Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
@@ -796,7 +1298,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
             link_name.push_str(".json");
             let link = temp.as_path().join(link_name.as_str());
             defer link.drop();
-            match write_link(package, PathBuf.from(object.as_str()), &link_libraries, true, link.as_path()) {
+            match write_link(package, PathBuf.from(object_artifact.path.as_str()), &link_libraries, true, link.as_path()) {
                 Ok(_) => {},
                 Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
             }
@@ -811,17 +1313,52 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
             }
             let final_executable = build_root.as_path().join("app");
             defer final_executable.drop();
-            match rename(executable.as_path(), final_executable.as_path()) {
-                Ok(_) => {},
-                Err(problem) => {
-                    @eprint("error: cannot publish the executable: ");
-                    @eprintln(f"{problem.msg()}");
-                    problem.drop();
-                    return false;
-                },
+            if command == "run" {
+                let private_dir = match temporary_directory(build_root.as_path()) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        @eprint("error: cannot create a private executable directory: ");
+                        @eprintln(f"{problem.msg()}");
+                        problem.drop();
+                        return false;
+                    },
+                };
+                defer private_dir.drop();
+                let private_path = private_dir.as_path().join("app");
+                defer private_path.drop();
+                match link_executable(executable.as_str(), private_path.as_str()) {
+                    Ok(_) => {},
+                    Err(message) => {
+                        remove_tree(private_dir.as_path());
+                        @eprint("error: ");
+                        @eprintln(f"{message.as_str()}");
+                        message.drop();
+                        return false;
+                    },
+                }
+                match rename(executable.as_path(), final_executable.as_path()) {
+                    Ok(_) => {},
+                    Err(problem) => {
+                        remove_tree(private_dir.as_path());
+                        @eprint("error: cannot publish the executable: ");
+                        @eprintln(f"{problem.msg()}");
+                        problem.drop();
+                        return false;
+                    },
+                };
+                *executable_out = Option<PathBuf>.Some(PathBuf.from(private_path.as_str()));
+            } else {
+                match rename(executable.as_path(), final_executable.as_path()) {
+                    Ok(_) => {},
+                    Err(problem) => {
+                        @eprint("error: cannot publish the executable: ");
+                        @eprintln(f"{problem.msg()}");
+                        problem.drop();
+                        return false;
+                    },
+                };
+                *executable_out = Option<PathBuf>.Some(PathBuf.from(final_executable.as_str()));
             }
-            let published_executable = PathBuf.from(final_executable.as_str());
-            *executable_out = Option<PathBuf>.Some(published_executable);
             return true;
         } else {
             match write_unit(package, &dependencies, &libraries, &known, true, descriptor.as_path()) {
@@ -835,19 +1372,20 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
             output_name.push_str(".ylib");
             let output = temp.as_path().join(output_name.as_str());
             defer output.drop();
-            match invoke(compiler.as_str(), root.root(), descriptor.as_path(), "lib",
-                Option<PathBuf>.Some(PathBuf.from(output.as_str())), &sources, options, profile, false) {
-                Ok(_) => {},
+            let built = match build_package_action(cache_ref, start, &project, package, "lib",
+                output.as_path(), compiler.as_str(), root.root(), descriptor.as_path(),
+                &dependencies, &known, &sources, &artifacts, options, profile) {
+                Ok(value) => value,
                 Err(message) => { if !message.is_empty() { @eprint("error: "); @eprintln(f"{message.as_str()}"); } message.drop(); return false; },
-            }
+            };
             if name == root.name() && library {
                 let published = publish_library(root.root(), name, PathBuf.from(output.as_str()), &artifacts);
                 match published {
-                    Ok(_) => return true,
-                    Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
+                    Ok(_) => { built.drop(); return true; },
+                    Err(message) => { built.drop(); @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
                 }
             }
-            artifacts.push(Artifact(name=String.from(name), path=PathBuf.from(output.as_str())));
+            artifacts.push(built);
         }
         index += 1u64;
     }
@@ -975,6 +1513,16 @@ impl TestLibraries {
         let artifacts = Vec<Artifact>.new();
         defer release_artifacts(&artifacts);
 
+        let cache = match open_cache(compiler.as_str(), root.root(), options) {
+            Some(value) => Option<BuildCache>.Some(value),
+            None => Option<BuildCache>.None,
+        };
+        defer { match cache.take() { Some(value) => value.drop(), None => {} } };
+        let cache_ref = match &cache {
+            Some(value) => Option<BuildCache&>.Some(value),
+            None => Option<BuildCache&>.None,
+        };
+
         let index = 0u64;
         while index < order.len() {
             let name = order[index].as_str();
@@ -1022,10 +1570,10 @@ impl TestLibraries {
             output_name.push_str(".ylib");
             let output = directory.as_path().join(output_name.as_str());
             defer output.drop();
-            match invoke(compiler.as_str(), root.root(), descriptor.as_path(), "lib",
-                Option<PathBuf>.Some(PathBuf.from(output.as_str())), &sources, options,
-                Option<BuildProfile&>.None, false) {
-                Ok(_) => {},
+            let built = match build_package_action(cache_ref, root.root(), project, package, "lib",
+                output.as_path(), compiler.as_str(), root.root(), descriptor.as_path(),
+                &package_dependencies, &known, &sources, &artifacts, options, Option<BuildProfile&>.None) {
+                Ok(value) => value,
                 Err(message) => {
                     if message.is_empty() {
                         let failure = String.from("test dependency '");
@@ -1035,8 +1583,8 @@ impl TestLibraries {
                     }
                     return Result<Self, String>.Err(message);
                 },
-            }
-            artifacts.push(Artifact(name=String.from(name), path=PathBuf.from(output.as_str())));
+            };
+            artifacts.push(built);
             index += 1u64;
         }
 

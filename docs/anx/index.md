@@ -50,7 +50,7 @@ demo/
 │   └── output/
 │       └── smoke.an.ans  # 期望 stdout
 ├── .gitignore            # 忽略 build/
-└── build/                # 构建后才出现：app（可执行包）、<包名>.ylib 与 <包名>.deps/（纯库）、test/
+└── build/                # 构建后才出现：app（可执行包）、<包名>.ylib 与 <包名>.deps/（纯库）、test/、.anx-cache/
 ```
 
 ## 常用命令速查
@@ -113,4 +113,5 @@ fn main() {
 
 
 纯库项目可以 `anx build` 为 `build/<包名>.ylib`，并在 `build/<包名>.deps/<根库SHA-256>/` 下得到本次使用的依赖产物组。
+重复构建按包图、源码内容和编译设置复用 `build/.anx-cache/v1/` 中未变的包产物；`build/` 可随时删除。
 详见 [项目与 kind](01.project.md) 与 [依赖](02.dependencies.md)。
