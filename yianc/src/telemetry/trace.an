@@ -21,7 +21,7 @@ impl CompilerTrace {
     static pub fn disabled() -> Self { Self(Option<CompilerLog>.None, Option<CompilerTiming>.None) }
     static pub fn new(config: Config&) -> Self {
         let log = match &config.debug.log_file {
-            Some(file) => match CompilerLog.new(config.debug.log_rules.as_slice(), file.as_str()) {
+            Some(file) => match CompilerLog.new(config.debug.log_rules.as_slice(), file) {
                 Ok(value) => Option<CompilerLog>.Some(value),
                 Err(problem) => exit_with_error(problem),
             },

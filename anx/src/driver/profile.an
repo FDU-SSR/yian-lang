@@ -3,7 +3,8 @@ from json.value import Value, Number;
 from json.write import JsonWriter;
 from std.core.convert import From;
 from std.core.fmt import ToString;
-from std.core.fs import canonicalize, create_dir_all, read_to_string, write_atomic;
+from std.core.fs import canonicalize, create_dir_all, read, read_to_string, write_atomic;
+from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.process import temporary_directory;
 from std.time import monotonic_nanos;
@@ -463,6 +464,46 @@ impl BuildProfile {
             String.from(compiler_program), Option<i32>.None, String.from(profile_path.as_str()), String.from(report_status),
             String.from("unavailable"), Vec<CompilerTiming>.new()));
         InvocationHandle(ordinal, profile_path)
+    }
+
+    pub fn collect_invocation_profile(handle: InvocationHandle&, output: Path) {
+        let report = output.join("profile");
+        defer report.drop();
+        let destination = *Path.new(handle.profile_path.as_str()).parent().unwrap();
+        let json = report.join("profile.json");
+        defer json.drop();
+        let json_bytes = match read(&json) {
+            Ok(bytes) => bytes,
+            Err(problem) => {
+                defer problem.drop();
+                if problem.kind() != IoErrorKind.NotFound { self.warning(problem.msg()); }
+                return;
+            },
+        };
+        defer json_bytes.drop();
+        if let Err(problem) = create_dir_all(destination) {
+            defer problem.drop();
+            self.warning(problem.msg());
+            return;
+        }
+        if let Err(problem) = write_atomic(Path.new(handle.profile_path.as_str()), json_bytes.as_slice()) {
+            defer problem.drop();
+            self.warning(problem.msg());
+            return;
+        }
+        let text = report.join("profile.txt");
+        defer text.drop();
+        let text_bytes = match read(&text) {
+            Ok(bytes) => bytes,
+            Err(problem) => { defer problem.drop(); self.warning(problem.msg()); return; },
+        };
+        defer text_bytes.drop();
+        let text_target = destination.join("profile.txt");
+        defer text_target.drop();
+        if let Err(problem) = write_atomic(&text_target, text_bytes.as_slice()) {
+            defer problem.drop();
+            self.warning(problem.msg());
+        }
     }
 
     pub fn finish_invocation(handle: InvocationHandle, status: Option<i32>) -> Option<i64> {

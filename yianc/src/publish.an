@@ -99,20 +99,13 @@ pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace
     defer checkout.drop();
     let driver = NativeDriver.new(&checkout, link.native_c.as_ref(), link.native_llvm.as_ref(), &images)?;
     defer driver.drop();
-    let artifact = driver.link_observed(link.object.as_str(), config.output.path.as_str(),
-        config.opt.level.number(), config.output.link_libraries.as_slice(),
-        config.output.link_searches.as_slice(), Option<CompilerTrace&>.Some(trace))?;
-    artifact.drop();
+    let directory = temporary_output_directory(&config.output.directory, &config.output.path)?;
+    defer directory.drop();
+    defer remove_temporary_directory(&directory);
+    driver.link_observed(&directory, &link.object, &config.output.path, config.opt.level, &config.output.link_libraries, &config.output.link_searches, trace)?;
     commit;
     trace.finish("native_pipeline");
     Result<(), Diagnostic>.Ok(())
-}
-
-fn output_parent(output: Path) -> Path {
-    match output.parent() {
-        Some(value) => if value.is_empty() { Path.new(".") } else { value },
-        None => Path.new("."),
-    }
 }
 
 fn output_failure(output: Path, problem: IoError) -> Diagnostic {
@@ -120,33 +113,37 @@ fn output_failure(output: Path, problem: IoError) -> Diagnostic {
     Diagnostic.output(output, problem.msg())
 }
 
+fn temporary_output_directory(root: Path, output: Path) -> Result<PathBuf, Diagnostic> {
+    if let Err(problem) = create_dir_all(root) {
+        return Result<PathBuf, Diagnostic>.Err(output_failure(output, problem));
+    }
+    match temporary_directory(root) {
+        Ok(directory) => Result<PathBuf, Diagnostic>.Ok(directory),
+        Err(problem) => Result<PathBuf, Diagnostic>.Err(output_failure(output, problem)),
+    }
+}
+
+fn remove_temporary_directory(directory: Path) {
+    if let Err(problem) = remove_dir(directory) { problem.drop(); }
+}
+
 fn publish_file(bytes: u8[], link: bool, session: Session&) -> Result<(), Diagnostic> {
     let trace = &session.trace;
     let output = session.config.output.path.as_path();
-    let parent = output_parent(output);
     trace.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool);
-    if let Err(problem) = create_dir_all(parent) {
-        trace.fail("io.artifact_publish");
-        return Result<(), Diagnostic>.Err(output_failure(output, problem));
-    }
-    let directory = match temporary_directory(parent) {
+    let directory = match temporary_output_directory(&session.config.output.directory, output) {
         Ok(value) => value,
         Err(problem) => {
             trace.fail("io.artifact_publish");
-            return Result<(), Diagnostic>.Err(output_failure(output, problem));
+            return Result<(), Diagnostic>.Err(problem);
         },
     };
     trace.finish("io.artifact_publish");
     defer directory.drop();
+    defer remove_temporary_directory(&directory);
     let input = directory.join(if link { "input.o" } else { "output" });
     defer input.drop();
-    let executable = directory.join("linked");
-    defer executable.drop();
-    defer {
-        match remove_file(input.as_path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
-        match remove_file(executable.as_path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
-        match remove_dir(directory.as_path()) { Ok(_) => {}, Err(problem) => problem.drop(), }
-    };
+    defer { if let Err(problem) = remove_file(&input) { problem.drop(); } };
 
     trace.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool);
     if let Err(problem) = write(input.as_path(), bytes) {
@@ -155,15 +152,11 @@ fn publish_file(bytes: u8[], link: bool, session: Session&) -> Result<(), Diagno
     }
     trace.finish("io.artifact_publish");
 
-    let artifact = if link {
-        link_executable(input.as_path(), executable.as_path(), session)?;
-        executable.as_path()
-    } else {
-        input.as_path()
-    };
-    let label = if link { "publish native artifact" } else { "publish compiler artifact" };
-    trace.start_pass("io.artifact_publish", "io", label, ProfileKind.Tool);
-    if let Err(problem) = rename(artifact, output) {
+    if link {
+        return link_executable(&directory, &input, output, session);
+    }
+    trace.start_pass("io.artifact_publish", "io", "publish compiler artifact", ProfileKind.Tool);
+    if let Err(problem) = rename(&input, output) {
         trace.fail("io.artifact_publish");
         return Result<(), Diagnostic>.Err(output_failure(output, problem));
     }
@@ -171,7 +164,7 @@ fn publish_file(bytes: u8[], link: bool, session: Session&) -> Result<(), Diagno
     Result<(), Diagnostic>.Ok(())
 }
 
-fn link_executable(object: Path, output: Path, session: Session&) -> Result<(), Diagnostic> {
+fn link_executable(directory: Path, object: Path, output: Path, session: Session&) -> Result<(), Diagnostic> {
     let config = session.config;
     let trace = &session.trace;
     trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
@@ -190,10 +183,8 @@ fn link_executable(object: Path, output: Path, session: Session&) -> Result<(), 
     trace.finish("native.prepare");
     commit;
     defer driver.drop();
-    let artifact = driver.link_observed(object.as_str(), output.as_str(), config.opt.level.number(),
-        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(),
-        Option<CompilerTrace&>.Some(trace))?;
-    artifact.drop();
+    driver.link_observed(directory, object, output, config.opt.level,
+        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(), trace)?;
     linked = true;
     Result<(), Diagnostic>.Ok(())
 }
@@ -272,7 +263,7 @@ fn cleanup_native(directory: Path, files: Vec<String>&) {
     for file in *files {
         match remove_file(Path.new(file.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
     }
-    match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
+    remove_temporary_directory(directory);
 }
 
 fn publish_package(
@@ -321,14 +312,7 @@ fn write_package(
     defer compatibility.drop();
 
     let output = config.output.path.as_path();
-    let parent = output_parent(output);
-    if let Err(problem) = create_dir_all(parent) {
-        return Result<(), Diagnostic>.Err(output_failure(output, problem));
-    }
-    let directory = match temporary_directory(parent) {
-        Ok(value) => value,
-        Err(problem) => return Result<(), Diagnostic>.Err(output_failure(output, problem)),
-    };
+    let directory = temporary_output_directory(&config.output.directory, output)?;
     defer directory.drop();
     let native_files = Vec<String>.new();
     defer release_strings(&native_files);

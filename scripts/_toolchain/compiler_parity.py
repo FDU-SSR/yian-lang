@@ -96,17 +96,16 @@ def __cases() -> list[Case]:
         Case("multiple-standalone-inputs", "cli", ("tests/basic/array/access.an", "tests/basic/literal/str.an"), ("--check",), expected_error="requires one .an file"),
         Case("default-roots", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False),
         Case("explicit-root-precedence", "cli", ("tests/basic/array/access.an",), ("--check",), environment=(("YIAN_ROOT", "/nonexistent/checkout"),)),
-        Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump", "build")),
+        Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump")),
         Case("missing-package-entry", "cli", ("tests/basic/array/access.an",), ("--check",), package=True),
         Case("profile", "observability", ("tests/basic/array/access.an",), ("--check", "--profile"), observability="profile"),
-        Case("log-file", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG", "--log-file", "requested.log"), observability="log"),
-        Case("log-off", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "all=OFF", "--log-file", "requested.log"), observability="off"),
-        Case("log-empty-spec", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "", "--log-file", "requested.log"), observability="off"),
+        Case("log-file", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG"), observability="log"),
+        Case("log-off", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "all=OFF"), observability="off"),
+        Case("log-empty-spec", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", ""), observability="off"),
         Case("log-invalid-spec", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "OFF")),
-        Case("log-empty-path", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-file", "")),
-        Case("log-file-environment", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG"), observability="log", environment=(("YIAN_LOG_FILE", "requested.log"),)),
-        Case("dump-none", "observability", ("tests/basic/array/access.an",), ("--check", "--dump", "build"), observability="dump"),
-        Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump", "build"), observability="dump"),
+        Case("empty-output-dir", "cli", ("tests/basic/array/access.an",), ("--check", "--output-dir", "")),
+        Case("dump-none", "observability", ("tests/basic/array/access.an",), ("--check", "--dump"), observability="dump"),
+        Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump"), observability="dump"),
         Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", ""),)),
         Case("checkout-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", str(__ROOT)),)),
         Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' requires package permission allow_restricted", expected_error_code="E501", expected_error_count=1),
@@ -114,7 +113,7 @@ def __cases() -> list[Case]:
         Case("invalid-option", "cli", (), ("--unknown-option",)),
         Case("invalid-optimization", "cli", (), ("-O4",)),
         Case("invalid-unit", "cli", ("tests/basic/array/access.an",), ("--check", "--unit", "unit.json"), expected_error="unknown unit field", preexisting=(("unit.json", '{"bad": 1}'),)),
-        Case("blocked-output-directory", "native", ("tests/basic/array/access.an",), ("-o", "result/app"), preexisting=(("result", "preserved output"),)),
+        Case("blocked-output-directory", "native", ("tests/basic/array/access.an",), ("--output-dir", "result", "-o", "app"), preexisting=(("result", "preserved output"),)),
         Case("invalid-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "bad/name")),
         Case("empty-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "")),
         Case("unicode-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "中²")),
@@ -333,6 +332,8 @@ def __run(
     }
     unit: dict[str, Json] | None = None
     arguments = list(case.arguments)
+    if "-o" in arguments and "--output-dir" not in arguments:
+        arguments.extend(("--output-dir", "."))
     if case.root_option:
         arguments.extend(("--compiler-root", str(default_library.parent.parent)))
     if case.package:
@@ -430,7 +431,7 @@ def __run(
             (profile_dir / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
         )
     elif case.observability in ("log", "off"):
-        log = directory / "requested.log"
+        log = directory / "build" / "compile.log"
         result["log_created"] = log.is_file()
         contents = log.read_text(encoding="utf-8") if log.is_file() else ""
         result["log_enabled"] = bool(contents)
@@ -438,11 +439,11 @@ def __run(
     elif case.observability == "dump":
         required = ("tokens.txt", "ast.txt", "hir.txt", "cfg.txt")
         result["dumps"] = {
-            name: (directory / "build" / name).is_file()
-            and (directory / "build" / name).stat().st_size > 0
+            name: (directory / "build" / "dump" / name).is_file()
+            and (directory / "build" / "dump" / name).stat().st_size > 0
             for name in required
         }
-        result["llvm_dump"] = (directory / "build/ir.ll").is_file()
+        result["llvm_dump"] = (directory / "build/dump/ir.ll").is_file()
 
     if case.run and process.returncode == 0:
         executable = directory / case.executable
@@ -633,6 +634,8 @@ def __run(
     }
     unit: dict[str, Json] | None = None
     arguments = list(case.arguments)
+    if "-o" in arguments and "--output-dir" not in arguments:
+        arguments.extend(("--output-dir", "."))
     if case.root_option:
         arguments.extend(("--compiler-root", str(default_library.parent.parent)))
     if case.package:
@@ -730,7 +733,7 @@ def __run(
             (profile_dir / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
         )
     elif case.observability in ("log", "off"):
-        log = directory / "requested.log"
+        log = directory / "build" / "compile.log"
         result["log_created"] = log.is_file()
         contents = log.read_text(encoding="utf-8") if log.is_file() else ""
         result["log_enabled"] = bool(contents)
@@ -738,11 +741,11 @@ def __run(
     elif case.observability == "dump":
         required = ("tokens.txt", "ast.txt", "hir.txt", "cfg.txt")
         result["dumps"] = {
-            name: (directory / "build" / name).is_file()
-            and (directory / "build" / name).stat().st_size > 0
+            name: (directory / "build" / "dump" / name).is_file()
+            and (directory / "build" / "dump" / name).stat().st_size > 0
             for name in required
         }
-        result["llvm_dump"] = (directory / "build/ir.ll").is_file()
+        result["llvm_dump"] = (directory / "build/dump/ir.ll").is_file()
 
     if case.run and process.returncode == 0:
         executable = directory / case.executable
@@ -779,7 +782,7 @@ __ANALYSIS_ERRORS = frozenset({
     "nested-witness", "character-witness",
 })
 __CLI_ERRORS = frozenset({
-    "strict-entry-first", "missing-package-entry", "log-invalid-spec", "log-empty-path",
+    "strict-entry-first", "missing-package-entry", "log-invalid-spec", "empty-output-dir",
     "no-input", "invalid-option", "invalid-optimization",
     "invalid-unit", "invalid-library", "empty-library", "unicode-library",
     "nonalnum-library", "no-main-exe", "no-main-ll", "no-main-bc",

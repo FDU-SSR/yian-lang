@@ -46,13 +46,8 @@ pub enum OutputKind {
 }
 
 impl OutputKind {
-    pub fn extension() -> str {
-        match self { Exe => "", Ll => "ll", Bc => "bc", Lib => "ylib", Obj => "o", }
-    }
-
-    fn default_path() -> PathBuf {
-        let extension = match self { Exe => "out", _ => self.extension(), };
-        Path.new("build/a").with_extension(extension)
+    fn default_name() -> str {
+        match self { Exe => "a.out", Ll => "a.ll", Bc => "a.bc", Lib => "a.ylib", Obj => "a.o", }
     }
 }
 
@@ -164,6 +159,8 @@ impl Drop for InputConfig {
 pub struct OutputConfig {
     // The output kind
     pub kind: OutputKind,
+    // The root for all outputs of this compiler invocation
+    pub directory: PathBuf,
     // The final path used when publishing an artifact
     pub path: PathBuf,
     // The native libraries to link
@@ -174,7 +171,8 @@ pub struct OutputConfig {
 
 impl OutputConfig {
     static pub fn new() -> Self {
-        Self(OutputKind.Exe, OutputKind.Exe.default_path(), Vec<String>.new(), Vec<PathBuf>.new())
+        let directory = PathBuf.from("build");
+        Self(OutputKind.Exe, directory, directory.join(OutputKind.Exe.default_name()), Vec<String>.new(), Vec<PathBuf>.new())
     }
 
     static fn from_matches(arg_matches: ArgMatches&, check: bool, unit: bool, link: bool) -> Result<Self, CliError> {
@@ -192,7 +190,7 @@ impl OutputConfig {
                 return Result<Self, CliError>.Err(CliError.command_line("cannot inspect the --target option"));
             },
         };
-        let output = *arg_matches.get_path("output").unwrap();
+        let output = *arg_matches.get_string("output").unwrap();
 
         if link {
             if explicit && kind != OutputKind.Exe {
@@ -201,11 +199,9 @@ impl OutputConfig {
             if check {
                 return Result<Self, CliError>.Err(CliError.command_line("--link cannot be combined with --check"));
             }
-            let path = match output {
-                Some(path) => path,
-                None => return Result<Self, CliError>.Err(CliError.command_line("--link requires -o PATH")),
-            };
-            return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
+            if output.is_none() {
+                return Result<Self, CliError>.Err(CliError.command_line("--link requires -o NAME"));
+            }
         }
 
         if kind == OutputKind.Lib && !unit {
@@ -218,22 +214,39 @@ impl OutputConfig {
             let message = "program compilation produces an object with -t obj and links with --link";
             return Result<Self, CliError>.Err(CliError.command_line(message));
         }
-        if check {
-            if kind == OutputKind.Obj {
-                return Result<Self, CliError>.Err(CliError.command_line("--check cannot be combined with -t obj"));
-            }
-            if kind == OutputKind.Lib {
-                let path = match output {
-                    Some(path) => path,
-                    None => return Result<Self, CliError>.Err(CliError.command_line("--check -t lib requires -o PATH")),
-                };
-                return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
-            }
-            let path = kind.default_path();
-            return Result<Self, CliError>.Ok(Self(kind, path, Vec<String>.new(), Vec<PathBuf>.new()));
+        if check && kind == OutputKind.Obj {
+            return Result<Self, CliError>.Err(CliError.command_line("--check cannot be combined with -t obj"));
+        }
+        if check && kind == OutputKind.Lib && output.is_none() {
+            return Result<Self, CliError>.Err(CliError.command_line("--check -t lib requires -o NAME"));
         }
 
-        let libraries = *arg_matches.get_strings("link-lib").unwrap().unwrap();
+        let directory = *arg_matches.get_path("output-dir").unwrap().unwrap();
+        rollback directory.drop();
+        if directory.is_empty() {
+            return Result<Self, CliError>.Err(CliError.command_line("--output-dir requires a non-empty directory"));
+        }
+
+        let name = if check && kind != OutputKind.Lib { kind.default_name() } else {
+            match output {
+                Some(name) => {
+                    if name.is_empty() || name == "." || name == ".." || name.contains_char('/') {
+                        return Result<Self, CliError>.Err(CliError.command_line("-o requires a file name inside --output-dir"));
+                    }
+                    let dump_conflict = name == "dump" && *arg_matches.get_bool("dump").unwrap().unwrap();
+                    let profile_conflict = name == "profile" && *arg_matches.get_bool("profile").unwrap().unwrap();
+                    let log_conflict = name == "compile.log" && *arg_matches.get_bool("log").unwrap().unwrap();
+                    if dump_conflict || profile_conflict || log_conflict {
+                        return Result<Self, CliError>.Err(CliError.command_line("-o conflicts with an enabled compiler output"));
+                    }
+                    name
+                },
+                None => kind.default_name(),
+            }
+        };
+        let path = directory.join(name);
+        rollback path.drop();
+        let libraries = if check { Vec<String>.new() } else { *arg_matches.get_strings("link-lib").unwrap().unwrap() };
         rollback {
             for library in libraries { library.drop(); }
             libraries.drop();
@@ -248,18 +261,15 @@ impl OutputConfig {
             }
         }
 
-        let path = match output {
-            Some(path) => path,
-            None => kind.default_path(),
-        };
-        let searches = *arg_matches.get_paths("link-search").unwrap().unwrap();
+        let searches = if check { Vec<PathBuf>.new() } else { *arg_matches.get_paths("link-search").unwrap().unwrap() };
         commit;
-        Result<Self, CliError>.Ok(Self(kind, path, libraries, searches))
+        Result<Self, CliError>.Ok(Self(kind, directory, path, libraries, searches))
     }
 }
 
 impl Drop for OutputConfig {
     fn drop() {
+        self.directory.drop();
         self.path.drop();
         for library in self.link_libraries { library.drop(); }
         for directory in self.link_searches { directory.drop(); }
@@ -284,7 +294,7 @@ impl DebugConfig {
         Self(Option<PathBuf>.None, Option<PathBuf>.None, Option<PathBuf>.None, Vec<LogRule>.new())
     }
 
-    static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
+    static fn from_matches(arg_matches: ArgMatches&, directory: Path) -> Result<Self, CliError> {
         let log_enabled = *arg_matches.get_bool("log").unwrap().unwrap();
         let requested_log_spec = *arg_matches.get_string("log-spec").unwrap();
         if !log_enabled && requested_log_spec.is_some() {
@@ -294,49 +304,11 @@ impl DebugConfig {
             Some(spec) => Self.parse_log_rules(spec)?,
             None => Vec<LogRule>.new(),
         };
-        rollback {
-            for rule in log_rules { rule.drop(); }
-            log_rules.drop();
-        };
-
-        let log_file = if log_enabled {
-            match *arg_matches.get_path("log-file").unwrap() {
-                Some(path) => Option<PathBuf>.Some(path),
-                None => Option<PathBuf>.Some(PathBuf.from("build/compile.log")),
-            }
-        } else {
-            if *arg_matches.was_provided("log-file").unwrap() {
-                return Result<Self, CliError>.Err(CliError.command_line("--log-file requires --log"));
-            }
-            Option<PathBuf>.None
-        };
-        rollback { if let Some(path) = &log_file { path.drop(); } };
-
-        let profile_output = match *arg_matches.get_path("profile-output").unwrap() {
-            Some(path) => {
-                if path.is_empty() {
-                    path.drop();
-                    return Result<Self, CliError>.Err(CliError.command_line("--profile-output DIR cannot be empty"));
-                }
-                Option<PathBuf>.Some(path)
-            },
-            None => if *arg_matches.get_bool("profile").unwrap().unwrap() {
-                Option<PathBuf>.Some(PathBuf.from("build/profile"))
-            } else {
-                Option<PathBuf>.None
-            },
-        };
-        rollback { if let Some(path) = &profile_output { path.drop(); } };
-
-        let dump = *arg_matches.get_path("dump").unwrap();
-        rollback { if let Some(path) = &dump { path.drop(); } };
-        if let Some(path) = &dump {
-            if path.is_empty() {
-                return Result<Self, CliError>.Err(CliError.command_line("--dump DIR cannot be empty"));
-            }
-        };
-
-        commit;
+        let log_file = if log_enabled { Option<PathBuf>.Some(directory.join("compile.log")) } else { Option<PathBuf>.None };
+        let profile = *arg_matches.get_bool("profile").unwrap().unwrap();
+        let profile_output = if profile { Option<PathBuf>.Some(directory.join("profile")) } else { Option<PathBuf>.None };
+        let dump_enabled = *arg_matches.get_bool("dump").unwrap().unwrap();
+        let dump = if dump_enabled { Option<PathBuf>.Some(directory.join("dump")) } else { Option<PathBuf>.None };
         Result<Self, CliError>.Ok(Self(dump, profile_output, log_file, log_rules))
     }
 
@@ -386,7 +358,7 @@ pub struct Config {
 impl Config {
     // A compatibility query reports one digest; options that select another action are rejected.
     static fn reject_query_options(arg_matches: ArgMatches&) -> Result<(), CliError> {
-        let names = ["check", "target", "output", "dump", "profile", "profile-output", "log", "log-spec", "log-file", "link-lib", "link-search"];
+        let names = ["check", "target", "output-dir", "output", "dump", "profile", "log", "log-spec", "link-lib", "link-search"];
         let index = 0u64;
         while index < names.as_slice().len() {
             match arg_matches.was_provided(names[index]) {
@@ -429,7 +401,7 @@ impl Config {
         rollback input.drop();
         let output = OutputConfig.from_matches(arg_matches, check, input.unit.is_some(), input.link.is_some())?;
         rollback output.drop();
-        let debug = DebugConfig.from_matches(arg_matches)?;
+        let debug = DebugConfig.from_matches(arg_matches, &output.directory)?;
         rollback debug.drop();
         let opt = OptConfig.from_matches(arg_matches)?;
 
@@ -483,25 +455,25 @@ pub fn parse_args() -> Result<Config, CliError> {
     .long("target").short('t').choices(["exe", "ll", "bc", "lib", "obj"].as_slice()).default_value("exe").metavar("TARGET")
     .help("output kind");
 
+    parser.add_argument("output-dir")
+    .long("output-dir").default_value("build").metavar("DIR")
+    .help("root directory for all compiler outputs");
+
     parser.add_argument("output")
-    .long("output").short('o').metavar("PATH")
-    .help("output path");
+    .long("output").short('o').metavar("NAME")
+    .help("artifact file name inside the output directory");
 
     parser.add_argument("optimization")
     .short('O').choices(["0", "1", "2", "3"].as_slice()).default_value("0")
     .help("optimization level");
 
     parser.add_argument("dump")
-    .long("dump").metavar("DIR")
-    .help("write completed stage observations under DIR");
+    .long("dump").action(Action.StoreTrue)
+    .help("write completed stage observations under the output directory");
 
     parser.add_argument("profile")
     .long("profile").action(Action.StoreTrue)
-    .help("write compiler stage timings under build/profile");
-
-    parser.add_argument("profile-output")
-    .long("profile-output").metavar("DIR")
-    .help("write compiler stage timings under DIR");
+    .help("write compiler stage timings under the output directory");
 
     parser.add_argument("log")
     .long("log").action(Action.StoreTrue)
@@ -510,10 +482,6 @@ pub fn parse_args() -> Result<Config, CliError> {
     parser.add_argument("log-spec")
     .long("log-spec")
     .help("channel=level logging configuration (requires --log)");
-
-    parser.add_argument("log-file")
-    .long("log-file")
-    .help("additional logging output file (requires --log)");
 
     parser.add_argument("link-lib")
     .long("link-lib").action(Action.Append)

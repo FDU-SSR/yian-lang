@@ -62,14 +62,14 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll`、`.bc`、程序对�
 ```bash
 PATH="$HOME/.local/bin:$PATH" YIAN_ROOT="$PWD" anx build yianc -O2
 yianc/build/app --check --compiler-root . tests/basic/array/access.an
-yianc/build/app --compiler-root . -O2 -o build/access tests/basic/array/access.an
+yianc/build/app --compiler-root . -O2 -o access tests/basic/array/access.an
 ```
 
 安装后的 `yianc` 直接接受相同的源码参数。Standalone 编译只接受一个 `.an` 文件，并按配置的资源根自动加入标准库：
 
 ```bash
 yianc tests/basic/array/assign.an
-yianc -t ll tests/basic/array/assign.an -o build/assign.ll
+yianc -t ll tests/basic/array/assign.an -o assign.ll
 yianc --check --compiler-root . tests/basic/array/access.an
 ```
 
@@ -78,9 +78,9 @@ yianc --check --compiler-root . tests/basic/array/access.an
 常用观察和配置入口：
 
 ```bash
-yianc --dump build --compiler-root . tests/basic/array/access.an
+yianc --dump --compiler-root . tests/basic/array/access.an
 yianc --log --log-spec "main=DEBUG" tests/basic/array/access.an
-yianc --profile-output build/profile tests/basic/array/access.an
+yianc --profile tests/basic/array/access.an
 ```
 
 格式化统一由独立的 `yian-fmt` 完成，`yianc` 不提供格式化参数：

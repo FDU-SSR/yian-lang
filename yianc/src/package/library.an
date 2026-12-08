@@ -2,7 +2,7 @@ from std.core.sha256 import sha256;
 from std.core.hex import decode as hex_decode;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import string as json_string, unsigned as json_unsigned;
-from std.core.fs import create_dir_all, read, write_atomic;
+from std.core.fs import read, write_atomic;
 from std.core.io import IoError;
 from std.core.ops import Index;
 from std.core.path import Path;
@@ -326,17 +326,6 @@ pub fn write_library(path: Path, metadata: Object&, sections: u8[][]) -> Result<
     output.extend_from_slice(text.as_slice());
     for section in sections { output.extend_from_slice(section); }
 
-    let parent = match path.parent() {
-        Some(value) => if value.is_empty() { Path.new(".") } else { value },
-        None => Path.new("."),
-    };
-    match create_dir_all(parent) {
-        Ok(_) => {},
-        Err(problem) => {
-            defer problem.drop();
-            return Result<(), Diagnostic>.Err(Diagnostic.output(path, problem.msg()));
-        },
-    }
     match write_atomic(path, output.as_slice()) {
         Ok(_) => {},
         Err(problem) => {

@@ -74,15 +74,18 @@ Standalone 的唯一位置参数必须是以 `.an` 结尾的普通文件。位�
 yianc -t ll tests/basic/array/assign.an
 ```
 
-### 2.3 `-o` / `--output` — 输出文件路径
+### 2.3 `--output-dir DIR` 与 `-o NAME` — 输出目录和产物名
 
-产物默认输出到 `build/` 目录。用 `-o` 覆盖：
+编译器把本次写出的成品、临时文件和观察结果放在同一个输出根目录下，缺省为当前目录下的 `build/`。指定 `--output-dir DIR` 可以选择其他目录：
 
 ```bash
-yianc -o my_prog tests/basic/array/assign.an
+yianc --output-dir dist -o my_prog tests/basic/array/assign.an
 ```
 
-默认路径为 `build/a.out`（exe）、`build/a.ll`（ll）、`build/a.bc`（bc）、`build/a.ylib`（lib）和 `build/a.o`（obj）。`--check -t lib` 与 `--link` 要求显式 `-o`。显式指定 `-o` 时，产物使用给定路径，文件名和后缀原样保留。`-t` 决定文件内容的格式。例如，`-t ll -o report.txt` 将 LLVM IR 写入 `report.txt`。
+成品是 `dist/my_prog`。`-o` 接受单个文件名，`--check -t lib` 与 `--link` 要求显式提供。缺省文件名为
+`a.out`（exe）、`a.ll`（ll）、`a.bc`（bc）、`a.ylib`（lib）和 `a.o`（obj）。`-t` 决定内容格式，显式指定的文件名和后缀原样保留。文件名与已启用的 `dump`、`profile` 或 `compile.log` 输出位置冲突时报告命令行错误。
+
+需要临时文件时，编译器在输出目录下创建本次调用专用的工作目录；生成成功后原子发布成品，退出发布阶段时清理工作文件。未请求文件输出的普通 `--check` 无需创建输出目录。
 
 ### 2.4 `-O` — 优化等级
 
@@ -99,13 +102,13 @@ yianc -O2 tests/basic/array/assign.an
 `-t ll` 输出始终为**未优化**的 IR（零优化保留，供调试）；`-t bc` 导出的是序列化后的 IR，
 按同一个 `-O` 档位处理。
 
-### 2.5 `--profile` / `--profile-output DIR` — 编译耗时报告
+### 2.5 `--profile` — 编译耗时报告
 
 ```bash
-yianc --profile-output build/profile tests/basic/array/assign.an
+yianc --output-dir build --profile tests/basic/array/assign.an
 ```
 
-`--profile` 开启计时，并将 `profile.json` 和 `profile.txt` 写入默认目录 `build/profile`。`--profile-output DIR` 也会开启计时，并将这两个文件写入指定目录。两者同时出现时使用指定目录。
+`--profile` 开启计时，把 `profile.json` 和 `profile.txt` 写到输出根下的 `profile/`。
 报告含目标、优化级别、指针模式、成功状态、每项的 `pass_id`、父项、类型、调用次数、
 累计耗时、自耗时、失败次数、不完整标记和统计错误。耗时为包含子项的总耗时，`self_ns` 扣除
 直接子项；重复执行的 pass 累计调用次数及耗时。
@@ -121,17 +124,17 @@ lower/验证/清理/check insertion、LLVM lowering/优化前后验证/优化/na
 以及 runtime、C shim、链接参数、最终链接和产物发布。优化等级 `-O0` 不运行 LLVM 优化；`--check` 在语义分析后结束，报告只列出实际执行的 pass，不合成未运行项。原生链接阶段仅在 Standalone `exe` 和 `--link` 运行；`-t obj` 只发射对象，`-t lib` 只打包本包原生成员。
 `--check` 和编译模式都将 `input.source_roots`、`input.collect_sources` 等输入预处理计时归入 `preprocessing` 阶段，前端 lex/parse/desugar 与转储归入 `frontend` 阶段；`analysis.classify_sources` 归入 `semantic_analysis`，并在 `analysis.restricted` 之前执行。
 
-`--profile-output` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"`、`"bc"`、`"lib"` 或 `"obj"`，`--link` 报告的目标为 `"link"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见
+`--profile` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"`、`"bc"`、`"lib"` 或 `"obj"`，`--link` 报告的目标为 `"link"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见
 [anx CLI](../../docs/anx/03.cli.md)。`anx run --profile` 在启动产物前发布编译报告。
 
 ### 2.6 `--unit` — 单包描述与依赖产物
 
 ```bash
-yianc --unit app.unit.json -t obj -o build/app.o src
+yianc --unit app.unit.json -t obj -o app.o src
 yianc --unit app.unit.json --check src
-yianc --unit math.unit.json -t lib -o build/math.ylib src
-yianc --unit math.unit.json --check -t lib -o build/math.yli src
-yianc --unit app.unit.json -t ll -o build/app.ll src
+yianc --unit math.unit.json -t lib -o math.ylib src
+yianc --unit math.unit.json --check -t lib -o math.yli src
+yianc --unit app.unit.json -t ll -o app.ll src
 ```
 
 `--unit FILE` 读取一个 JSON 对象，完整顶层字段为：
@@ -170,7 +173,7 @@ yianc --unit app.unit.json -t ll -o build/app.ll src
 ### 2.7 `--link` — 链接程序对象
 
 ```bash
-yianc --link app.link.json -o build/app
+yianc --link app.link.json -o app
 ```
 
 `--link FILE` 读取一个 JSON 对象：
@@ -186,7 +189,7 @@ yianc --link app.link.json -o build/app
 }
 ```
 
-- `object` 和 `libraries` 必填；`object` 是 `--unit -t obj` 生成的程序对象，`libraries` 是本次链接选定的全部库产物。`-o PATH` 必填。
+- `object` 和 `libraries` 必填；`object` 是 `--unit -t obj` 生成的程序对象，`libraries` 是本次链接选定的全部库产物。`-o NAME` 必填。
 - `--link` 不接受 YIAN 源码参数，也不能与 `--unit` 或 `--check` 组合。它不读取资源清单来获得标准库包，标准库身份来自选定的产物。
 - `ffi`、`nativeRoot`、`nativeC`、`nativeLLVM` 描述**本程序自己的**原生输入；库包的原生成员已在编库时打包进对应产物，链接不从生产者源码树重新发现头文件、C 源或归档。声明原生输入时必须提供 `nativeRoot`。
 - 链接验证每个产物的包身份、依赖键和内容摘要，以及产物中记录的编译器与配置兼容条件。任一失败报 `E399` 并指出文件或包名；平台链接器失败保留其输出。
@@ -195,15 +198,15 @@ yianc --link app.link.json -o build/app
 
 不传 `--unit`、`--link` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入标准库包下的模块；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或单包描述。Standalone 虚拟根包只拥有唯一显式输入；若入口被资源包拥有，按入口缺失退出。资源包的身份、种类和权限由 `<资源根>/lib/package.anx` 提供，`--compiler-root` 或 `YIAN_ROOT` 定位该资源根。
 
-### 2.8 `--dump DIR` — 写出中间产物
+### 2.8 `--dump` — 写出中间产物
 
 ```bash
-yianc --dump build tests/basic/array/assign.an
+yianc --dump tests/basic/array/assign.an
 ```
 
-前端整体成功后，编译器创建 `DIR` 及缺少的父目录。创建失败时报 `E603` 并退出。
+前端整体成功后，编译器在输出根下创建 `dump/`。创建失败时报 `E603` 并退出。
 
-编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到 `DIR`，运行代码生成时另写 `ir.ll`。`tokens.txt` 和 `ast.txt` 在前端整体成功后写出，`hir.txt` 在中端成功后写出，`cfg.txt` 和 `ir.ll` 在后端成功后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--dump` 的文件写入及仅为 dump 执行的 IR 序列化不产生独立的 profile pass。`--check --dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
+编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`tokens.txt` 和 `ast.txt` 在前端整体成功后写出，`hir.txt` 在中端成功后写出，`cfg.txt` 和 `ir.ll` 在后端成功后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--dump` 的文件写入及仅为 dump 执行的 IR 序列化不产生独立的 profile pass。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
 
 `cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
 
@@ -240,9 +243,9 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`--unit` 的 `bin`/`hybrid` 使用描述声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `void` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
 全部输入（含依赖产物中的模块）都参与声明校验、受限操作预检、签名解析和常量求值；本包源码另经完整前端。函数体的类型、模式覆盖与确定赋值检查按根包种类选择起点：`bin`、standalone 和合成测试根从入口可达的具体过程开始；`lib` 从根包公开非泛型顶层函数开始；`hybrid` 合并两组起点并按具体过程去重。方法、私有函数和泛型实例只在被具体调用时检查；standalone 也按使用检查标准库函数体。程序入口存在时，合并范围遇到另一个顶层 `main` 报 `E505`。
 
-`--check` 接受 `--unit`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump DIR`、
-`--profile`、`--profile-output` 和日志选项；`--check -t lib` 写接口产物并需要 `-o PATH`，`--check -t obj` 被拒绝。`-o`（`--output`）在普通检查模式下静默忽略，`--link-lib` 和 `--link-search` 也静默忽略，仍须按命令行语法提供参数值。
-`--dump DIR` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
+`--check` 接受 `--unit`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump`、
+`--profile`、`--output-dir` 和日志选项；`--check -t lib` 写接口产物并需要 `-o NAME`，`--check -t obj` 被拒绝。`-o`（`--output`）在普通检查模式下静默忽略，`--link-lib` 和 `--link-search` 也静默忽略，仍须按命令行语法提供参数值。
+`--dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
 
 ### 2.12 `--no-cfg-inline` 与 `--no-fat-check-elimination` — 关闭 CFG 优化
 
@@ -285,7 +288,7 @@ FFI 权限由源码所属包的 `ffi` 字段授予；Standalone 的虚拟单文�
 
 ### 2.15 前端观察
 
-`--dump DIR` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`。
+`--dump` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`。
 
 ### 2.16 `--print-compatibility` — 编译设置兼容摘要
 
@@ -300,14 +303,14 @@ LLVM 版本、指针模式、优化等级、CFG 内联和胖检查消除设置�
 域标签编码；同一编译器、资源根和选项得到同一行。
 
 查询不接受源码参数、`--unit`、`--link`、`--check`、`-t`、`-o`、`--dump`、`--profile`、
-`--profile-output`、`--log`、`--log-spec`、`--log-file`、`--link-lib` 和 `--link-search`。
+`--output-dir`、`--log`、`--log-spec`、`--link-lib` 和 `--link-search`。
 `--compiler-root`、`-O`、`--raw-pointers`、`--no-cfg-inline` 和 `--no-fat-check-elimination` 会被采用。
 `anx` 在复用包产物之前用它取得当前设置。
 
 ## 3. 日志与调试输出
 
-Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-spec` / `--log-file` 配置规则和路径，缺少 `--log` 时显式传入它们会报错，中间产物的完整转储
-由 `--dump DIR` 写出。`--token`、`--ast`、`--hir`、`--cfg`、`--emit-llvm` 不是命令行选项。
+Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-spec` 配置规则，缺少 `--log` 时显式传入会报错，中间产物的完整转储
+由 `--dump` 写出。`--token`、`--ast`、`--hir`、`--cfg`、`--emit-llvm` 不是命令行选项。
 
 ### 3.1 `--log-spec` — 配置日志级别
 
@@ -334,29 +337,22 @@ yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 | `DEBUG` | 增加阶段开始消息         |
 | `TRACE` | 增加具体过程检查消息     |
 
-### 3.3 `--log-file` — 覆盖默认日志路径
+### 3.3 日志文件
 
-通过筛选的日志写到 stderr 和已打开的日志文件。普通编译和 `--check` 启用日志时都默认打开 `build/compile.log`，`--log-file` 可覆盖该路径。
-
-```bash
-yianc --log --log-spec "all=DEBUG" --log-file /tmp/debug.log tests/basic/array/assign.an
-```
-
-### 3.4 环境变量
+通过筛选的日志写到 stderr 和输出根下的 `compile.log`。
 
 ```bash
-# Write an additional log to PATH.
-YIAN_LOG_FILE=/tmp/debug.log yianc --log tests/basic/array/assign.an
+yianc --output-dir out --log --log-spec "all=DEBUG" tests/basic/array/assign.an
 ```
 
-### 3.5 日志频道列表
+### 3.4 日志频道列表
 
-| 频道                | 说明                                    |
-| ------------------- | --------------------------------------- |
-| `main`              | 编译主流程、输入准备、语义分析与原生链接 |
-| `type_check`        | 具体过程检查                            |
-| `cfg`               | HIR 到 CFG                              |
-| `llvm`              | LLVM 下降与目标发射                     |
+| 频道 | 说明 |
+| --- | --- |
+| `main` | 编译主流程、输入准备、语义分析与原生链接 |
+| `type_check` | 具体过程检查 |
+| `cfg` | HIR 到 CFG |
+| `llvm` | LLVM 下降与目标发射 |
 
 ## 4. 常见工作流
 
@@ -450,10 +446,8 @@ python3 runtime/build.py --asan     # ASan/UBSan self-tests.
 
 ## 6. 日志输出位置
 
-- 启用 `--log` 时，通过筛选的日志输出到 stderr，默认另写 `build/compile.log`
+- 启用 `--log` 时，通过筛选的日志输出到 stderr 和输出根下的 `compile.log`
 - stderr 输出可以用 `2>/dev/null` 丢弃
-- `--log-file PATH`：覆盖默认路径
-- `YIAN_LOG_FILE=PATH`：环境变量方式指定额外文件
 - 日志不影响 stdout，编译产物（如 `-t exe`）正常输出
 
 ## 7. 相关文件

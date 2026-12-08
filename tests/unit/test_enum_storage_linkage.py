@@ -205,7 +205,7 @@ class NativeProbe(unittest.TestCase):
                    f"-O{optimization}"]
         if raw:
             command.append("--raw-pointers")
-        command.extend(["-t", "lib", "-o", str(output),
+        command.extend(["-t", "lib", "--output-dir", str(output.parent), "-o", output.name,
                         *(str(path) for path in sorted(source_root.rglob("*.an")))])
         completed = subprocess.run(command, cwd=cls.support, env=cls.environment, text=True,
                                    capture_output=True, check=False, timeout=600)
@@ -250,16 +250,16 @@ class NativeProbe(unittest.TestCase):
         if raw:
             base.append("--raw-pointers")
         if target in {"ll", "bc"}:
-            command = [*base, "-t", target, "-o", str(output)]
+            command = [*base, "-t", target, "--output-dir", str(output.parent), "-o", output.name]
             if dump:
-                command.extend(["--dump", str(output.parent / "build")])
+                command.append("--dump")
             command.append(str(source))
             completed = subprocess.run(command, cwd=output.parent, env=self.environment, text=True,
                                        capture_output=True, check=False, timeout=600)
         else:
             object_path = output.parent / f"{output.name}.o"
             compiled = subprocess.run(
-                [*base, "-t", "obj", "-o", str(object_path), str(source)],
+                [*base, "-t", "obj", "--output-dir", str(object_path.parent), "-o", object_path.name, str(source)],
                 cwd=output.parent, env=self.environment, text=True, capture_output=True,
                 check=False, timeout=600,
             )
@@ -276,7 +276,7 @@ class NativeProbe(unittest.TestCase):
                                 "--link", str(link_descriptor), f"-O{optimization}"]
                 if raw:
                     link_command.append("--raw-pointers")
-                link_command.extend(["-o", str(output)])
+                link_command.extend(["--output-dir", str(output.parent), "-o", output.name])
                 completed = subprocess.run(link_command, cwd=output.parent, env=self.environment,
                                            text=True, capture_output=True, check=False, timeout=600)
         self.assertEqual(completed.returncode, 0,
@@ -323,7 +323,7 @@ class EnumStorageTests(NativeProbe):
             self.compiler(source, output, target="ll", raw=raw, dump=True)
             ir = output.read_text(encoding="utf-8")
 
-            dump = json.loads((output.parent / "build" / "cfg.txt").read_text(encoding="utf-8"))
+            dump = json.loads((output.parent / "dump" / "cfg.txt").read_text(encoding="utf-8"))
             operations: set[str] = set()
             enums: set[int] = set()
             for function in dump:

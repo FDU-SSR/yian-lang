@@ -57,7 +57,7 @@ DEFAULT_CASES: dict[str, Case] = {
         "compiler/native/array-access",
         "compile",
         "tests/basic/array/access.an",
-        ("-O2", "-o", "result"),
+        ("-O2", "--output-dir", ".", "-o", "result"),
         run_program=True,
     ),
     "package/std_usage": Case(

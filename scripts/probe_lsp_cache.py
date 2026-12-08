@@ -274,7 +274,7 @@ def run_fingerprint(yianc: Path, timeout: float) -> dict[str, str]:
             [
                 str(yianc),
                 "--compiler-root", str(ROOT),
-                "-o", str(executable),
+                "--output-dir", str(executable.parent), "-o", executable.name,
                 str(probe_source),
             ],
             cwd=ROOT,

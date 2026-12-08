@@ -76,7 +76,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 - **独立程序**：使用 `yianc` 编译单个 `.an` 文件；标准库按配置的资源根自动加入。多文件程序使用 `anx build`；手工交接使用 `yianc --unit` 单包描述和 `--link`，依赖产物（含 std）由描述列出。下面的示例从 YIAN 仓库根目录编译并运行一个现有程序。见[编译器 CLI](../../../yianc/docs/compile_script.md)。
 
 ```bash
-yianc --compiler-root . -o build/access tests/basic/array/access.an
+yianc --compiler-root . -o access tests/basic/array/access.an
 ./build/access
 ```
 

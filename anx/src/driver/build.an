@@ -1,7 +1,7 @@
-from std.core.fs import Directory, canonicalize, create_dir_all, metadata, read, remove_dir, remove_file, rename, write, write_string;
-from std.core.io import IoErrorKind;
+from std.core.fs import Directory, append, canonicalize, create_dir_all, metadata, read, remove_dir, remove_file, rename, write, write_string;
+from std.core.io import IoError, IoErrorKind;
 from std.core.path import Path, PathBuf;
-from std.core.process import Command, ProcessOutput, temporary_directory;
+from std.core.process import Command, ExitStatus, ProcessOutput, temporary_directory;
 from std.core.sha256 import sha256;
 from anx.driver.compiler import compiler_program;
 from anx.project.load import discover, load;
@@ -401,16 +401,19 @@ fn write_link(package: Package&, object: PathBuf, libraries: Vec<PathBuf>&,
 }
 
 fn finish_invocation(profile: Option<BuildProfile&>, invocation: Option<InvocationHandle>,
-    token: u64, success: bool, report_requested: bool, code: Option<i32>) -> Option<i64> {
+    token: u64, success: bool, report_directory: Option<Path>, code: Option<i32>) -> Option<i64> {
     let finished = match invocation {
         Some(handle) => match profile {
-            Some(observer) => observer.finish_invocation(handle, code),
+            Some(observer) => {
+                if let Some(directory) = report_directory { observer.collect_invocation_profile(&handle, directory); }
+                observer.finish_invocation(handle, code)
+            },
             None => { handle.drop(); Option<i64>.None },
         },
         None => Option<i64>.None,
     };
     match profile {
-        Some(observer) => if report_requested {
+        Some(observer) => if report_directory.is_some() {
             observer.finish_at(token, success, finished);
         } else {
             observer.finish(token, success);
@@ -452,10 +455,6 @@ fn invoke(compiler: str, project_root: str, descriptor: Path, action: str,
         command.arg("-t");
         command.arg(action);
     }
-    match output {
-        Some(path) => { command.arg("-o"); command.arg(path.as_str()); },
-        None => {},
-    }
     match options.level {
         Some(value) => {
             command.arg("-O");
@@ -469,7 +468,6 @@ fn invoke(compiler: str, project_root: str, descriptor: Path, action: str,
     if options.log {
         command.arg("--log");
         match options.log_spec { Some(value) => { command.arg("--log-spec"); command.arg(value); }, None => {}, }
-        match options.log_file { Some(value) => { command.arg("--log-file"); command.arg(value); }, None => {}, }
     }
     let optimization: u8 = optimization_of(options);
     let mode = pointer_mode(options);
@@ -478,50 +476,106 @@ fn invoke(compiler: str, project_root: str, descriptor: Path, action: str,
         Some(value) => Option<InvocationHandle>.Some(value.begin_invocation(Option<str>.None, mode, invocation_target, optimization, compiler)),
         None => Option<InvocationHandle>.None,
     };
-    match &invocation {
-        Some(value) => if !value.profile_path.is_empty() {
-            let directory = Path.new(value.profile_path.as_str()).parent().unwrap();
-            command.arg("--profile-output");
-            command.arg(directory.as_str());
-        },
-        None => {},
-    }
-    for source in *sources { command.arg(source.as_str()); }
-    let report_requested = match &invocation { Some(handle) => !handle.profile_path.is_empty(), None => false };
-    let wait_token = profile_begin(profile, "anx.compiler_wait");
-    if capture {
-        let executed = match command.output() {
-            Ok(value) => value,
+    let parent = match &output {
+        Some(path) => *path.parent().unwrap(),
+        None => *descriptor.parent().unwrap(),
+    };
+    let wants_report = match &invocation { Some(handle) => !handle.profile_path.is_empty(), None => false };
+    let work = if wants_report || options.log {
+        match temporary_directory(parent) {
+            Ok(directory) => Option<PathBuf>.Some(directory),
             Err(problem) => {
-                profile_finish(profile, wait_token, false);
-                finish_invocation(profile, invocation, wait_token, false, report_requested, Option<i32>.None);
-                let message = String.from("could not start YIAN compiler: ");
-                message.push_str(problem.msg());
-                problem.drop();
-                return Result<Option<ProcessOutput>, String>.Err(message);
+                defer problem.drop();
+                @eprintln(f"warning: could not prepare compiler observation directory: {problem.msg()}");
+                Option<PathBuf>.None
             },
-        };
-        let code = Option<i32>.Some(status_code(executed.status));
-        finish_invocation(profile, invocation, wait_token, executed.status.success(), report_requested, code);
-        return Result<Option<ProcessOutput>, String>.Ok(Option<ProcessOutput>.Some(executed));
+        }
+    } else { Option<PathBuf>.None };
+    let directory = match &work { Some(path) => path.as_path(), None => parent };
+    defer {
+        if let Some(path) = &work {
+            let report_directory = path.join("profile");
+            remove_tree(&report_directory);
+            report_directory.drop();
+            remove_tree(path);
+            path.drop();
+        }
+    };
+    let report_requested = wants_report && work.is_some();
+    command.arg("--output-dir");
+    command.arg(directory.as_str());
+    if let Some(path) = &output {
+        command.arg("-o");
+        command.arg(path.file_name().unwrap());
     }
-    let status = match command.status() {
-        Ok(value) => value,
+    if report_requested { command.arg("--profile"); }
+    for source in *sources { command.arg(source.as_str()); }
+    let wait_token = profile_begin(profile, "anx.compiler_wait");
+    let executed = if capture {
+        match command.output() {
+            Ok(value) => Result<(ExitStatus, Option<ProcessOutput>), IoError>.Ok((value.status, Option<ProcessOutput>.Some(value))),
+            Err(problem) => Result<(ExitStatus, Option<ProcessOutput>), IoError>.Err(problem),
+        }
+    } else {
+        match command.status() {
+            Ok(status) => Result<(ExitStatus, Option<ProcessOutput>), IoError>.Ok((status, Option<ProcessOutput>.None)),
+            Err(problem) => Result<(ExitStatus, Option<ProcessOutput>), IoError>.Err(problem),
+        }
+    };
+    let (status, captured) = match executed {
+        Ok(result) => result,
         Err(problem) => {
-            profile_finish(profile, wait_token, false);
-            finish_invocation(profile, invocation, wait_token, false, report_requested, Option<i32>.None);
+            finish_invocation(profile, invocation, wait_token, false, Option<Path>.None, Option<i32>.None);
             let message = String.from("could not start YIAN compiler: ");
             message.push_str(problem.msg());
             problem.drop();
             return Result<Option<ProcessOutput>, String>.Err(message);
         },
     };
-    let code = Option<i32>.Some(status_code(status));
-    finish_invocation(profile, invocation, wait_token, status.success(), report_requested, code);
-    if status.success() {
-        Result<Option<ProcessOutput>, String>.Ok(Option<ProcessOutput>.None)
-    } else {
-        Result<Option<ProcessOutput>, String>.Err(String.new())
+    let report_directory = if report_requested { Option<Path>.Some(directory) } else { Option<Path>.None };
+    finish_invocation(profile, invocation, wait_token, status.success(), report_directory, Option<i32>.Some(status_code(status)));
+    rollback { if let Some(result) = &captured { result.drop(); } };
+    if work.is_some() && options.log { collect_compiler_log(directory, project_root, options.log_file); }
+    if status.success() && work.is_some() {
+        if let Some(path) = &output {
+            let artifact = directory.join(path.file_name().unwrap());
+            defer artifact.drop();
+            if let Err(problem) = rename(&artifact, path) {
+                defer problem.drop();
+                let message = String.from("cannot publish compiler output: ");
+                message.push_str(problem.msg());
+                return Result<Option<ProcessOutput>, String>.Err(message);
+            }
+        }
+    }
+    if !status.success() && !capture { return Result<Option<ProcessOutput>, String>.Err(String.new()); }
+    commit;
+    Result<Option<ProcessOutput>, String>.Ok(captured)
+}
+
+fn collect_compiler_log(directory: Path, project_root: str, destination: Option<str>) {
+    let source = directory.join("compile.log");
+    defer source.drop();
+    let content = match read(&source) {
+        Ok(bytes) => bytes,
+        Err(problem) => {
+            defer problem.drop();
+            if problem.kind() != IoErrorKind.NotFound { @eprintln(f"warning: {problem.msg()}"); }
+            return;
+        },
+    };
+    defer content.drop();
+    let name = match destination { Some(value) => value, None => "build/compile.log" };
+    let log = Path.new(project_root).join(name);
+    defer log.drop();
+    if let Err(problem) = create_dir_all(log.parent().unwrap()) {
+        defer problem.drop();
+        @eprintln(f"warning: {problem.msg()}");
+        return;
+    }
+    if let Err(problem) = append(&log, content.as_slice()) {
+        defer problem.drop();
+        @eprintln(f"warning: {problem.msg()}");
     }
 }
 

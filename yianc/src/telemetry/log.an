@@ -5,7 +5,6 @@ from std.core.io import File, OpenMode, Write;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path;
-from std.core.process import env_var;
 
 pub enum LogLevel { Off, Error, Warn, Info, Debug, Trace }
 
@@ -96,44 +95,28 @@ impl LogRule {
 
 impl Drop for LogRule { fn drop() { self.channel.drop(); self.filter.drop(); } }
 
-pub struct CompilerLog { rules: Vec<LogRule>, files: Vec<File> }
-
-fn environment(name: str) -> Result<Option<String>, String> {
-    match env_var(name) { Ok(value) => Result<Option<String>, String>.Ok(value), Err(problem) => { defer problem.drop(); Result<Option<String>, String>.Err(String.from(problem.msg())) }, }
-}
+pub struct CompilerLog { rules: Vec<LogRule>, file: File }
 
 impl CompilerLog {
-    static pub fn new(rules: LogRule[], file: str) -> Result<Self, LogConfigError> {
+    static pub fn new(rules: LogRule[], path: Path) -> Result<Self, LogConfigError> {
+        if let Some(parent) = path.parent() {
+            if let Err(problem) = create_dir_all(parent) {
+                defer problem.drop();
+                return Result<Self, LogConfigError>.Err(LogConfigError(String.from(problem.msg())));
+            }
+        }
+        let file = match File.open(path, OpenMode.Write) {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                return Result<Self, LogConfigError>.Err(LogConfigError(String.from(problem.msg())));
+            },
+        };
         let owned_rules = Vec<LogRule>.new();
         for rule in rules {
             owned_rules.push(LogRule.new(rule.channel.as_str(), rule.level, rule.filter.as_str()));
         }
-        let log = Self(owned_rules, Vec<File>.new());
-        match log.open_files(file) {
-            Ok(_) => Result<Self, LogConfigError>.Ok(log),
-            Err(problem) => { log.drop(); Result<Self, LogConfigError>.Err(LogConfigError(problem)) },
-        }
-    }
-
-    fn open_files(primary: str) -> Result<(), String> {
-        self.open(if primary == "" { "." } else { primary })?;
-        let file = environment("YIAN_LOG_FILE")?;
-        match &file { Some(value) => { defer value.drop(); if !value.is_empty() { self.open(value.as_str())?; } }, None => {}, }
-        Result<(), String>.Ok(())
-    }
-
-    fn open(path: str) -> Result<(), String> {
-        match Path.new(path).parent() {
-            Some(parent) => if parent.as_str() != "" {
-                match create_dir_all(parent) { Ok(_) => {}, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); }, }
-            },
-            None => {},
-        }
-        let file = match File.open(Path.new(path), OpenMode.Write) {
-            Ok(value) => value, Err(problem) => { defer problem.drop(); return Result<(), String>.Err(String.from(problem.msg())); },
-        };
-        self.files.push(file);
-        Result<(), String>.Ok(())
+        Result<Self, LogConfigError>.Ok(Self(owned_rules, file))
     }
 
     pub fn event(channel: str, severity: LogLevel, message: str, path: Option<str>) {
@@ -158,7 +141,7 @@ impl CompilerLog {
         text.push_str(message);
         text.push('\n');
         @eprint(text);
-        for file in self.files { match file.write_all(text.as_slice()) { Ok(_) => {}, Err(problem) => problem.drop(), } }
+        if let Err(problem) = self.file.write_all(text.as_slice()) { problem.drop(); }
     }
 
 }
@@ -166,8 +149,7 @@ impl CompilerLog {
 impl Drop for CompilerLog {
     fn drop() {
         for rule in self.rules { rule.drop(); }
-        for file in self.files { file.drop(); }
         self.rules.drop();
-        self.files.drop();
+        self.file.drop();
     }
 }

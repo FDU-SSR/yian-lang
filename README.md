@@ -64,7 +64,7 @@ artifacts, and `--link` links a program object against the selected artifacts:
 
 ```bash
 yianc tests/basic/array/assign.an
-yianc -t ll tests/basic/array/assign.an -o build/assign.ll
+yianc -t ll tests/basic/array/assign.an -o assign.ll
 yianc --log --log-spec "main=DEBUG" tests/basic/array/assign.an
 ```
 

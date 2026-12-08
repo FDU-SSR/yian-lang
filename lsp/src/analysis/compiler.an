@@ -108,7 +108,7 @@ impl DiagnosticReporter for LspReporter {
 fn analysis_config(raw_mode: bool, kind: OutputKind) -> Config {
     Config(check=true, raw_mode=raw_mode, root=PathBuf.new(),
         input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None, false),
-        output=OutputConfig(kind, PathBuf.new(), Vec<String>.new(), Vec<PathBuf>.new()),
+        output=OutputConfig(kind, PathBuf.new(), PathBuf.new(), Vec<String>.new(), Vec<PathBuf>.new()),
         debug=DebugConfig.new(), opt=OptConfig.new())
 }
 

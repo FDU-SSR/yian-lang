@@ -199,7 +199,6 @@ fn main() {
     };
     defer artifact.drop();
     if let Some(directory) = &config.debug.dump {
-        defer directory.drop();
         if let Err(problem) = cfg_dump(backend.cfg(), &directory) { session.report(&problem); exit(EXIT_FAILURE); }
         let ir = match backend.snapshot() {
             Ok(value) => value,

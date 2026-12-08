@@ -706,7 +706,7 @@ def __restricted_std_artifact(toolchain: "Toolchain", raw: bool, linkable: bool,
     else:
         output = directory / f"{stem}.yli"
         command.extend(["--check", "-t", "lib"])
-    command.extend(["-o", str(output), *sources])
+    command.extend(["--output-dir", str(output.parent), "-o", output.name, *sources])
     proc = subprocess.run(
         command,
         cwd=ROOT_DIR,
@@ -756,11 +756,13 @@ def run_test(
     elif run:
         exe_path = BUILD_DIR / "test_exe" / _suite_name / test.name
         exe_path.parent.mkdir(parents=True, exist_ok=True)
-        cmd += ["-t", "exe", "-o", str(exe_path)]
+        cmd += ["-t", "exe", "--output-dir", str(exe_path.parent), "-o", exe_path.name]
     else:
         cmd += ["--check"]
     if dump:
-        cmd += ["--dump", str(BUILD_DIR / "dump")]
+        cmd.append("--dump")
+        if exe_path is None:
+            cmd.extend(("--output-dir", str(BUILD_DIR)))
 
     start = time.monotonic()
     extra_output = ""
@@ -792,11 +794,17 @@ def run_test(
                 "-O", str(optimization),
                 *test.compiler_args,
             ]
+            if dump:
+                base.append("--dump")
+                if not needs_link:
+                    base.extend(("--output-dir", str(BUILD_DIR)))
             if needs_link:
                 assert exe_path is not None
                 object_path = directory / "fixture.o"
+                if dump:
+                    object_path = exe_path.with_name(f"{exe_path.name}.o")
                 compiled = subprocess.run(
-                    [*base, "-t", "obj", "-o", str(object_path), str(entry)],
+                    [*base, "-t", "obj", "--output-dir", str(object_path.parent), "-o", object_path.name, str(entry)],
                     cwd=ROOT_DIR, capture_output=True, encoding="utf-8",
                     errors="replace", check=False, env=toolchain.environment,
                 )
@@ -815,7 +823,7 @@ def run_test(
                     ]
                     if raw:
                         link_command.append("--raw-pointers")
-                    link_command.extend(["-o", str(exe_path)])
+                    link_command.extend(["--output-dir", str(exe_path.parent), "-o", exe_path.name])
                     proc = subprocess.run(
                         link_command,
                         cwd=ROOT_DIR, capture_output=True, encoding="utf-8",

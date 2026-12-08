@@ -98,7 +98,7 @@ class WarningDiagnosticTests(unittest.TestCase):
         sources = [str(path) for path in sorted(LIB.rglob("*.an"))]
         completed = subprocess.run(
             [str(cls.yianc), "--compiler-root", str(ROOT), "--unit", str(descriptor),
-             "-O0", "--check", "-t", "lib", "-o", str(output), *sources],
+             "-O0", "--check", "-t", "lib", "--output-dir", str(output.parent), "-o", output.name, *sources],
             cwd=cls.support, env=cls.environment, text=True, capture_output=True,
             check=False, timeout=600,
         )
@@ -159,7 +159,7 @@ class WarningDiagnosticTests(unittest.TestCase):
     def test_warning_block_and_non_fatal_executable(self) -> None:
         source = self.source("main.an", WARNING_SOURCE)
         output = self.work / "warning-app"
-        completed = self.compiler(source, "-t", "exe", "-o", str(output))
+        completed = self.compiler(source, "-t", "exe", "--output-dir", str(output.parent), "-o", output.name)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assert_warning_block(completed.stderr, source)
         ran = subprocess.run(
@@ -191,7 +191,7 @@ class WarningDiagnosticTests(unittest.TestCase):
     def test_check_and_compile_stop_at_the_same_first_error(self) -> None:
         source = self.source("multiple_errors.an", MULTIPLE_ERROR_SOURCE)
         checked = self.compiler(source, "--check")
-        compiled = self.compiler(source, "-t", "ll", "-o", str(self.work / "multiple.ll"))
+        compiled = self.compiler(source, "-t", "ll", "--output-dir", str(self.work), "-o", "multiple.ll")
         self.assertEqual(checked.returncode, 1, checked.stderr)
         self.assertEqual(compiled.returncode, 1, compiled.stderr)
         self.assertEqual(checked.stderr.count("error["), 1, checked.stderr)
@@ -201,7 +201,7 @@ class WarningDiagnosticTests(unittest.TestCase):
         source = self.source("warning_error.an", WARNING_ERROR_SOURCE)
         cases = {
             "check": ("--check",),
-            "compile": ("-t", "ll", "-o", str(self.work / "warning_error.ll")),
+            "compile": ("-t", "ll", "--output-dir", str(self.work), "-o", "warning_error.ll"),
         }
         for name, arguments in cases.items():
             with self.subTest(name=name):
