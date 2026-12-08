@@ -68,7 +68,7 @@ npm run compile
 npm run package
 ```
 
-生成文件为 `ide-support/vscode/yian-language-support-0.8.0.vsix`。可以将其安装到 VS Code 手动验收；仓库自动检查不会启动 VS Code。
+生成文件为 `ide-support/vscode/yian-language-support-0.8.1.vsix`。可以将其安装到 VS Code 手动验收；仓库自动检查不会启动 VS Code。
 
 ## 手动验收
 

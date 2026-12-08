@@ -341,30 +341,33 @@ impl ServerState {
 
     static fn append_watcher_pattern(bases: Vec<String>&, patterns: Vec<String>&,
         base_path: str, pattern: str) -> Result<(), IoError> {
-        let base_uri = match path_to_uri(base_path) {
-            Ok(value) => value,
-            Err(problem) => { let _ = problem.kind; return Result<(), IoError>.Err(
-                process_error("could not encode a watched input root")); },
-        };
-        let index = 0u64;
-        while index < bases.len() {
-            if bases[index].as_str() == base_uri.as_str() &&
+            let base_uri = match path_to_uri(base_path) {
+                Ok(value) => value,
+                Err(problem) => {
+                    let _ = problem.kind;
+                    return Result<(), IoError>.Err(
+                        process_error("could not encode a watched input root"));
+                },
+            };
+            let index = 0u64;
+            while index < bases.len() {
+                if bases[index].as_str() == base_uri.as_str() &&
                 patterns[index].as_str() == pattern {
-                base_uri.drop();
-                return Result<(), IoError>.Ok(());
+                    base_uri.drop();
+                    return Result<(), IoError>.Ok(());
+                }
+                index += 1u64;
             }
-            index += 1u64;
+            bases.push(base_uri);
+            patterns.push(String.from(pattern));
+            Result<(), IoError>.Ok(())
         }
-        bases.push(base_uri);
-        patterns.push(String.from(pattern));
-        Result<(), IoError>.Ok(())
-    }
 
     static fn append_legacy_watcher(bases: Vec<String>&, patterns: Vec<String>&, pattern: str) {
         let index = 0u64;
         while index < patterns.len() {
             if bases[index].as_str().as_slice().len() == 0u64 &&
-                patterns[index].as_str() == pattern { return; }
+            patterns[index].as_str() == pattern { return; }
             index += 1u64;
         }
         bases.push(String.new());
@@ -454,11 +457,11 @@ impl ServerState {
         }
 
         let same = bases.len() == self.watcher_bases.len() &&
-            patterns.len() == self.watcher_patterns.len();
+        patterns.len() == self.watcher_patterns.len();
         let index = 0u64;
         while same && index < bases.len() {
             if bases[index].as_str() != self.watcher_bases[index].as_str() ||
-                patterns[index].as_str() != self.watcher_patterns[index].as_str() {
+            patterns[index].as_str() != self.watcher_patterns[index].as_str() {
                 same = false;
             }
             index += 1u64;
@@ -936,13 +939,13 @@ impl ServerState {
         put(&payload, "unit_revisions", Value.Object(unit_revisions));
         match self.queue_internal("worker/sync", Value.Object(payload), PendingKind.Synchronize,
             self.revision, self.topology_revision, unit_key, unit_revision) {
-            Ok(_) => {
-                self.sync_in_flight = true;
-                self.trace_sync_queued(unit_key, unit_revision, refresh_all);
-                Result<(), IoError>.Ok(())
-            },
-            Err(problem) => Result<(), IoError>.Err(problem),
-        }
+                Ok(_) => {
+                    self.sync_in_flight = true;
+                    self.trace_sync_queued(unit_key, unit_revision, refresh_all);
+                    Result<(), IoError>.Ok(())
+                },
+                Err(problem) => Result<(), IoError>.Err(problem),
+            }
     }
 
     fn queue_current_sync() -> Result<(), IoError> {
@@ -1023,7 +1026,7 @@ impl ServerState {
                 None => String.from(self.deferred[index].unit_key.as_str()),
             };
             if self.deferred[index].route_provisional &&
-                current_key.as_str() != self.deferred[index].unit_key.as_str() {
+            current_key.as_str() != self.deferred[index].unit_key.as_str() {
                 self.deferred[index].unit_key.drop();
                 self.deferred[index].unit_key = String.from(current_key.as_str());
                 self.deferred[index].unit_revision = self.unit_revisions.revision(current_key.as_str());
@@ -1053,15 +1056,15 @@ impl ServerState {
                 request.unit_key.drop();
             } elif !success && (failed_unit_key.as_slice().len() == 0u64 ||
                 (self.deferred[index].unit_key.as_str() == failed_unit_key &&
-                    self.deferred[index].unit_revision == failed_unit_revision)) {
-                let request = self.deferred.remove(index);
-                self.error(request.id, -32603i64, "analysis failed before request could run")?;
-                request.method.drop();
-                request.unit_key.drop();
-                match request.params { Some(value) => value.drop(), None => {}, }
-            } else {
-                index += 1u64;
-            }
+                self.deferred[index].unit_revision == failed_unit_revision)) {
+                    let request = self.deferred.remove(index);
+                    self.error(request.id, -32603i64, "analysis failed before request could run")?;
+                    request.method.drop();
+                    request.unit_key.drop();
+                    match request.params { Some(value) => value.drop(), None => {}, }
+                } else {
+                    index += 1u64;
+                }
         }
         Result<(), IoError>.Ok(())
     }
@@ -1106,7 +1109,7 @@ impl ServerState {
 
         let server_info = Object.new();
         put(&server_info, "name", Value.String(String.from("yian-lsp")));
-        put(&server_info, "version", Value.String(String.from("0.8.0")));
+        put(&server_info, "version", Value.String(String.from("0.8.1")));
 
         let result = Object.new();
         put(&result, "capabilities", Value.Object(capabilities));
@@ -1139,7 +1142,7 @@ impl ServerState {
         let index = 0u64;
         while index < self.deferred.len() {
             if self.deferred[index].unit_key.as_str() == unit_key &&
-                !self.deferred[index].route_provisional {
+            !self.deferred[index].route_provisional {
                 let request = self.deferred.remove(index);
                 self.error(request.id, -32801i64, "document changed while request was running")?;
                 request.method.drop();
@@ -1217,12 +1220,12 @@ impl ServerState {
         };
         defer path.drop();
         let discovers_primary_member = self.workspace_units.routes_known() &&
-            Self.source_path_uri(uri) &&
-            self.workspace_units.is_primary_path(path.as_str()) &&
-            !self.workspace_units.is_primary_file_uri(uri);
+        Self.source_path_uri(uri) &&
+        self.workspace_units.is_primary_path(path.as_str()) &&
+        !self.workspace_units.is_primary_file_uri(uri);
         let topology = (!self.workspace_units.routes_known() && Self.source_path_uri(uri)) ||
-            discovers_primary_member ||
-            (Self.manifest_uri(uri) && self.workspace_units.is_primary_uri(uri));
+        discovers_primary_member ||
+        (Self.manifest_uri(uri) && self.workspace_units.is_primary_uri(uri));
         if topology { return self.update_revision("primary", true); }
         let key = self.workspace_units.key_for_uri(uri);
         defer key.drop();
@@ -1420,9 +1423,9 @@ impl ServerState {
                     return self.error(id, -32600i64, "initialize may only be requested once");
                 }
                 self.workspace_root = Self.workspace_root(match &params {
-                        Some(value) => Option<Value&>.Some(value),
-                        None => Option<Value&>.None,
-                    });
+                    Some(value) => Option<Value&>.Some(value),
+                    None => Option<Value&>.None,
+                });
                 self.supports_watchers = match &params {
                     Some(value) => Self.client_supports_watchers(Option<Value&>.Some(value)),
                     None => false,
@@ -1515,7 +1518,7 @@ impl ServerState {
         let response_id = match &id {
             RequestId.Signed(value) => Option<i64>.Some(*value),
             RequestId.Unsigned(value) if *value <= u64(i64.max()) =>
-                Option<i64>.Some(i64(*value)),
+            Option<i64>.Some(i64(*value)),
             _ => Option<i64>.None,
         };
         let matches_pending = match &self.watcher_pending_id {
@@ -1637,7 +1640,7 @@ impl ServerState {
     fn has_pending_unit_work(unit_key: str) -> bool {
         for pending in self.pending {
             if pending.kind == PendingKind.ClientRequest &&
-                pending.unit_key.as_str() == unit_key {
+            pending.unit_key.as_str() == unit_key {
                 return true;
             }
         }
@@ -1697,50 +1700,50 @@ impl ServerState {
 
     fn publish_sync_result(result: Value, routes_current: bool,
         sync_current: bool) -> Result<(), IoError> {
-        defer result.drop();
-        let object = match result.as_object() {
-            Some(value) => value,
-            None => return Result<(), IoError>.Err(process_error("worker sync result is invalid")),
-        };
-        if !routes_current { return Result<(), IoError>.Ok(()); }
-        self.replace_routes(object)?;
-        let unit_results = match object.get("unit_results") {
-            Some(value) => value.as_array(),
-            None => Option<Vec<Value>&>.None,
-        };
-        let published = false;
-        if let Some(results) = unit_results {
-            for item in *results {
-                let fields = match item.as_object() {
-                    Some(value) => value,
-                    None => continue,
-                };
-                let key = match field_string(fields, "key") {
-                    Some(value) => value,
-                    None => continue,
-                };
-                let revision = match field_u64(fields, "revision") {
-                    Some(value) => value,
-                    None => continue,
-                };
-                if !self.unit_revisions.mark_analyzed(key, revision) { continue; }
-                match fields.get("diagnostics") {
-                    Some(value) => match value.as_object() {
-                        Some(diagnostics) => {
-                            self.publish_unit_diagnostics(key, diagnostics)?;
+            defer result.drop();
+            let object = match result.as_object() {
+                Some(value) => value,
+                None => return Result<(), IoError>.Err(process_error("worker sync result is invalid")),
+            };
+            if !routes_current { return Result<(), IoError>.Ok(()); }
+            self.replace_routes(object)?;
+            let unit_results = match object.get("unit_results") {
+                Some(value) => value.as_array(),
+                None => Option<Vec<Value>&>.None,
+            };
+            let published = false;
+            if let Some(results) = unit_results {
+                for item in *results {
+                    let fields = match item.as_object() {
+                        Some(value) => value,
+                        None => continue,
+                    };
+                    let key = match field_string(fields, "key") {
+                        Some(value) => value,
+                        None => continue,
+                    };
+                    let revision = match field_u64(fields, "revision") {
+                        Some(value) => value,
+                        None => continue,
+                    };
+                    if !self.unit_revisions.mark_analyzed(key, revision) { continue; }
+                    match fields.get("diagnostics") {
+                        Some(value) => match value.as_object() {
+                            Some(diagnostics) => {
+                                self.publish_unit_diagnostics(key, diagnostics)?;
+                            },
+                            None => {},
                         },
                         None => {},
-                    },
-                    None => {},
+                    }
+                    published = true;
                 }
-                published = true;
             }
+            if routes_current && sync_current { self.prune_closed_standalone_units(); }
+            if published { self.send_semantic_refresh()?; }
+            if published { self.send_inlay_hint_refresh()?; }
+            Result<(), IoError>.Ok(())
         }
-        if routes_current && sync_current { self.prune_closed_standalone_units(); }
-        if published { self.send_semantic_refresh()?; }
-        if published { self.send_inlay_hint_refresh()?; }
-        Result<(), IoError>.Ok(())
-    }
 
     fn handle_worker_message(message: Message) -> Result<(), IoError> {
         match message {
@@ -1788,14 +1791,14 @@ impl ServerState {
                     ClientRequest => match pending.client_id {
                         Some(client_id) => {
                             if pending.topology_revision == self.topology_revision &&
-                                (pending.unit_key.as_str().as_slice().len() == 0u64 ||
+                            (pending.unit_key.as_str().as_slice().len() == 0u64 ||
                                 pending.unit_revision == self.unit_revisions.revision(pending.unit_key.as_str())) {
-                                self.success(client_id, result)?;
-                            } else {
-                                result.drop();
-                                self.error(client_id, -32801i64,
-                                    "document input or routing changed while request was running")?;
-                            }
+                                    self.success(client_id, result)?;
+                                } else {
+                                    result.drop();
+                                    self.error(client_id, -32801i64,
+                                        "document input or routing changed while request was running")?;
+                                }
                         },
                         None => result.drop(),
                     },
@@ -1821,7 +1824,7 @@ impl ServerState {
                             self.unit_revisions.set_deadline(pending.unit_key.as_str(), Option<Instant>.None);
                         }
                         if pending.unit_key.as_str() == "primary" && self.topology_pending &&
-                            pending.topology_revision == self.topology_revision {
+                        pending.topology_revision == self.topology_revision {
                             self.topology_retry_blocked = true;
                         }
                         @eprint("[yian-lsp ERROR] worker sync failed: ");
@@ -1831,13 +1834,13 @@ impl ServerState {
                     ClientRequest => match pending.client_id {
                         Some(client_id) => {
                             if pending.topology_revision == self.topology_revision &&
-                                (pending.unit_key.as_str().as_slice().len() == 0u64 ||
+                            (pending.unit_key.as_str().as_slice().len() == 0u64 ||
                                 pending.unit_revision == self.unit_revisions.revision(pending.unit_key.as_str())) {
-                                self.error(client_id, code, message.as_str())?;
-                            } else {
-                                self.error(client_id, -32801i64,
-                                    "document input or routing changed while request was running")?;
-                            }
+                                    self.error(client_id, code, message.as_str())?;
+                                } else {
+                                    self.error(client_id, -32801i64,
+                                        "document input or routing changed while request was running")?;
+                                }
                         },
                         None => {},
                     },
@@ -2147,9 +2150,9 @@ impl ServerState {
                 if self.pending.len() == 0u64 {
                     if let Err(problem) = self.queue_internal("worker/initialize", empty_object(),
                         PendingKind.Initialize, self.revision, self.topology_revision, "", 0u64) {
-                        problem.drop();
-                        return 1i32;
-                    }
+                            problem.drop();
+                            return 1i32;
+                        }
                 }
             }
 
