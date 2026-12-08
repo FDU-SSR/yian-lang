@@ -1,18 +1,17 @@
+from std.collections.hash_map import HashMap;
 from yianc.analysis.hir.node import HirKind, HirNode;
 from yianc.analysis.hir.pattern import PatternKind, PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor;
-from yianc.types.model import CallableDefinition;
+from yianc.types.model import CallableDefinition, NominalKind;
 from lsp.analysis.compiler import CompilerAnalysis;
 from yianc.types.callable import store_signature;
 from yianc.types.display import stored_type_text;
-from yianc.types.model import DefinitionBody, NominalKind, StructField, EnumVariant;
 from yianc.types.space import TypeSpace;
 from yianc.common.ids import DefId, HirId, NameId, PatternId, SymbolId, TypeId, UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.frontend.ast.node import Identifier;
-from lsp.analysis.source_index import DeclKind, DeclInfo, Occurrence, SourceIndex;
+from lsp.analysis.source_index import DeclKind, SourceIndex;
 
 // The semantic pass only adds links backed by compiler records; it never re-runs inference.
 pub struct SemanticIndex {
@@ -39,55 +38,6 @@ fn declaration_kind(kind: NominalKind) -> DeclKind {
         Function => DeclKind.Function,
         Method => DeclKind.Method,
     }
-}
-
-// The definition header records the whole item span, while the source index declares the name.
-// The defining symbol carries the name span, so use it first and keep the header as a fallback.
-fn definition_symbol_span(analysis: CompilerAnalysis&, definition: DefId) -> Option<SourceSpan> {
-    let cursor = 0u64;
-    while cursor < analysis.symbols.symbol_count() {
-        let symbol = match analysis.symbols.symbol_at(cursor) {
-            Some(value) => value,
-            None => { cursor += 1u64; continue; },
-        };
-        cursor += 1u64;
-        match &symbol.alias {
-            Some(value) => {
-                if *value == definition {
-                    match &symbol.span {
-                        Some(span) => return Option<SourceSpan>.Some(*span),
-                        None => {},
-                    }
-                }
-            },
-            None => {},
-        }
-    }
-    Option<SourceSpan>.None
-}
-
-fn definition_target(analysis: CompilerAnalysis&, index: SourceIndex&, type_id: TypeId) -> Option<u64> {
-    let definition = match analysis.type_space().get(type_id) {
-        Some(Nominal(value, _)) => *value,
-        _ => return Option<u64>.None,
-    };
-    let record = match analysis.type_space().definition(definition) {
-        Some(value) => value,
-        None => return Option<u64>.None,
-    };
-    let header = record.header();
-    match definition_symbol_span(analysis, definition) {
-        Some(span) => match index.find_decl_at_span(span.unit, span) {
-            Some(value) => return Option<u64>.Some(value),
-            None => {},
-        },
-        None => {},
-    }
-    let source = match unit_source(analysis, header.unit) {
-        Some(value) => value,
-        None => return Option<u64>.None,
-    };
-    index.find_decl_exact(source, header.span, declaration_kind(header.kind))
 }
 
 fn signature_text(analysis: CompilerAnalysis&, type_id: TypeId) -> Option<String> {
@@ -321,7 +271,7 @@ fn format_kind(kind: str, name: str) -> String {
     text
 }
 
-fn enrich_symbols(analysis: CompilerAnalysis&, index: SourceIndex&) {
+fn enrich_symbols(analysis: CompilerAnalysis&, index: SourceIndex&, definition_spans: HashMap<DefId, SourceSpan>&) {
     let cursor = 0u64;
     while cursor < analysis.symbols.symbol_count() {
         let symbol = match analysis.symbols.symbol_at(cursor) {
@@ -331,6 +281,9 @@ fn enrich_symbols(analysis: CompilerAnalysis&, index: SourceIndex&) {
         cursor += 1u64;
         if symbol.span.is_none() { continue; }
         let span = *symbol.span.unwrap();
+        if let Some(definition) = &symbol.alias {
+            if !definition_spans.contains(definition) { definition_spans.insert(*definition, span); }
+        }
         let found = match index.find_decl_at_span(span.unit, span) {
             Some(value) => Option<u64>.Some(value),
             None => index.find_decl_by_symbol_span(span.unit, span),
@@ -375,9 +328,34 @@ struct SemanticCollector {
     analysis: CompilerAnalysis&,
     index: SourceIndex&,
     semantic: SemanticIndex&,
+    definition_spans: HashMap<DefId, SourceSpan>&,
 }
 
 impl SemanticCollector {
+    fn definition_target(type_id: TypeId) -> Option<u64> {
+        let definition = match self.analysis.type_space().get(type_id) {
+            Some(Nominal(value, _)) => *value,
+            _ => return Option<u64>.None,
+        };
+        let record = match self.analysis.type_space().definition(definition) {
+            Some(value) => value,
+            None => return Option<u64>.None,
+        };
+        let header = record.header();
+        match self.definition_spans.get(&definition) {
+            Some(span) => match self.index.find_decl_at_span(span.unit, *span) {
+                Some(value) => return Option<u64>.Some(value),
+                None => {},
+            },
+            None => {},
+        }
+        let source = match unit_source(self.analysis, header.unit) {
+            Some(value) => value,
+            None => return Option<u64>.None,
+        };
+        self.index.find_decl_exact(source, header.span, declaration_kind(header.kind))
+    }
+
     fn symbol_target(symbol_id: SymbolId) -> Option<u64> {
         let symbol = match self.analysis.symbols.get(symbol_id) {
             Some(value) => value,
@@ -471,12 +449,12 @@ impl SemanticCollector {
             Ty => {
                 // A type item in value position lowers to a Ty node with the nominal type but no
                 // symbol identity, so resolve the definition from the type.
-                let target = definition_target(self.analysis, self.index, node.type_id);
+                let target = self.definition_target(node.type_id);
                 let signature = Option<String>.None;
                 self.add(target, node.span, Option<TypeId>.Some(node.type_id), signature, false);
             },
             Call(value) => {
-                let target = definition_target(self.analysis, self.index, value.func);
+                let target = self.definition_target(value.func);
                 let signature = signature_text(self.analysis, value.func);
                 match &value.name_span {
                     Some(span) => {
@@ -485,7 +463,7 @@ impl SemanticCollector {
                         // type item as the call span, so add a second occurrence for the type.
                         match self.static_receiver_type(value.func) {
                             Some(receiver_type) => {
-                                let receiver_target = definition_target(self.analysis, self.index, receiver_type);
+                                let receiver_target = self.definition_target(receiver_type);
                                 self.add(receiver_target, node.span, Option<TypeId>.Some(receiver_type),
                                     Option<String>.None, false);
                             },
@@ -496,7 +474,7 @@ impl SemanticCollector {
                 }
             },
             StructConstruct(value) => {
-                let target = definition_target(self.analysis, self.index, value.struct_id);
+                let target = self.definition_target(value.struct_id);
                 match &value.name_span {
                     Some(span) => {
                         let signature = Option<String>.None;
@@ -519,7 +497,7 @@ impl SemanticCollector {
                 }
             },
             MethodCall(value) => {
-                let target = definition_target(self.analysis, self.index, value.method_id);
+                let target = self.definition_target(value.method_id);
                 let signature = signature_text(self.analysis, value.method_id);
                 match &value.name_span {
                     Some(span) => self.add(target, *span, Option<TypeId>.Some(node.type_id), signature, false),
@@ -527,7 +505,7 @@ impl SemanticCollector {
                 }
             },
             TraitObjectMethodCall(value) => {
-                let target = definition_target(self.analysis, self.index, value.method_id);
+                let target = self.definition_target(value.method_id);
                 let signature = signature_text(self.analysis, value.method_id);
                 match &value.name_span {
                     Some(span) => self.add(target, *span, Option<TypeId>.Some(node.type_id), signature, false),
@@ -662,8 +640,11 @@ impl HirVisitor for SemanticCollector {
 pub fn build(index: SourceIndex&, analysis: CompilerAnalysis&) -> Result<SemanticIndex, String> {
     let semantic = SemanticIndex(procedure_count=analysis.output.len(), reference_count=0u64);
     enrich_definitions(analysis, index);
-    enrich_symbols(analysis, index);
-    let collector = SemanticCollector(analysis=analysis, index=index, semantic=&semantic);
+    let definition_spans = HashMap<DefId, SourceSpan>.new();
+    defer definition_spans.drop();
+    enrich_symbols(analysis, index, &definition_spans);
+    let collector = SemanticCollector(analysis=analysis, index=index, semantic=&semantic,
+        definition_spans=&definition_spans);
     for i in 0u64..analysis.output.len() {
         match analysis.output.walk_body(i, &collector) {
             Ok(_) => {},

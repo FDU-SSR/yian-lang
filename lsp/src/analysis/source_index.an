@@ -153,9 +153,6 @@ pub struct DeclInfo {
     // their type is already written at the declaration site.
     pub binding: bool,
     pub annotated: bool,
-    // The compiler records a closure capture symbol at the whole capture item rather than at its
-    // name, so the semantic pass needs the recorded span to find this declaration.
-    pub symbol_span: Option<SourceSpan>,
     // Type text for an inlay hint; set only for inferable, displayable binding types.
     pub type_hint: Option<String>,
 }
@@ -197,7 +194,8 @@ pub struct SourceIndex {
     stdlib: Vec<bool>,
     module_names: Vec<HashMap<NameId, u64>>,
     decl_keys: HashMap<DeclKey, u64>,
-    decl_spans: HashMap<SpanKey, bool>,
+    decl_spans: HashMap<SpanKey, u64>,
+    capture_spans: HashMap<SpanKey, u64>,
     occurrence_keys: HashMap<OccurrenceKey, bool>,
     covered_values: HashMap<SpanKey, bool>,
     std_root: String,
@@ -485,8 +483,8 @@ impl TryAstVisitor<String> for Binder {
         self.bind_value(interned, target);
         self.index.decls[target].binding = true;
         self.index.decls[target].annotated = false;
-        self.index.decls[target].symbol_span =
-        Option<SourceSpan>.Some(SourceSpan(self.source, node.span));
+        let key = span_key(self.source, SourceSpan(self.source, node.span));
+        self.index.capture_spans.insert(key, target);
         Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 
@@ -742,7 +740,8 @@ impl SourceIndex {
             stdlib=Vec<bool>.new(),
             module_names=Vec<HashMap<NameId, u64>>.new(),
             decl_keys=HashMap<DeclKey, u64>.new(),
-            decl_spans=HashMap<SpanKey, bool>.new(),
+            decl_spans=HashMap<SpanKey, u64>.new(),
+            capture_spans=HashMap<SpanKey, u64>.new(),
             occurrence_keys=HashMap<OccurrenceKey, bool>.new(),
             covered_values=HashMap<SpanKey, bool>.new(),
             std_root=String.from(std_root),
@@ -1150,10 +1149,11 @@ impl SourceIndex {
         };
         self.decls.push(DeclInfo(source=source, span=span, kind=kind, name=String.from(name),
             owner=owner_copy, type_text=Option<String>.None, detail=Option<String>.None,
-            binding=false, annotated=false, symbol_span=Option<SourceSpan>.None,
+            binding=false, annotated=false,
             type_hint=Option<String>.None));
         self.decl_keys.insert(key, id);
-        self.decl_spans.insert(span_key(source, span), true);
+        // Several declaration kinds can share a span. Lookup by span uses the first.
+        if !self.decl_spans.contains(&key.span) { self.decl_spans.insert(key.span, id); }
         self.add_occurrence(source, span, Option<u64>.Some(id), kind, true,
             Option<TypeId>.None, Option<String>.None, Option<String>.None, false);
         id
@@ -1205,29 +1205,25 @@ impl SourceIndex {
     }
 
     pub fn remove_covered_lexical() {
-        let index = self.occurrences.len();
-        while index != 0u64 {
-            index -= 1u64;
+        let kept: u64 = 0;
+        for index in 0u64..self.occurrences.len() {
             let occurrence = &self.occurrences[index];
             if occurrence.lexical && self.covered_values.contains(&span_key(occurrence.source, occurrence.span)) {
-                let removed = self.occurrences.remove(index);
-                removed.drop();
+                occurrence.drop();
+                continue;
             }
+            if kept != index { self.occurrences[kept] = *occurrence; }
+            kept += 1;
         }
+        // Retained records now own their strings in the compacted prefix.
+        self.occurrences.truncate(kept);
     }
 
     pub fn find_decl_at_span(source: UnitId, span: SourceSpan) -> Option<u64> {
-        let index = 0u64;
-        while index < self.decls.len() {
-            let decl = &self.decls[index];
-            if decl.source == source && decl.span.span.start.row == span.span.start.row &&
-            decl.span.span.start.column == span.span.start.column &&
-            decl.span.span.end.row == span.span.end.row && decl.span.span.end.column == span.span.end.column {
-                return Option<u64>.Some(index);
-            }
-            index += 1u64;
+        match self.decl_spans.get(&span_key(source, span)) {
+            Some(value) => Option<u64>.Some(*value),
+            None => Option<u64>.None,
         }
-        Option<u64>.None
     }
 
     pub fn find_decl_exact(source: UnitId, span: SourceSpan, kind: DeclKind) -> Option<u64> {
@@ -1241,25 +1237,10 @@ impl SourceIndex {
     // Closure captures are recorded by the compiler at the whole capture item; this lookup
     // connects that symbol span to the name declaration the binder created.
     pub fn find_decl_by_symbol_span(source: UnitId, span: SourceSpan) -> Option<u64> {
-        let index = 0u64;
-        while index < self.decls.len() {
-            let decl = &self.decls[index];
-            if decl.source == source {
-                match &decl.symbol_span {
-                    Some(value) => {
-                        if value.span.start.row == span.span.start.row &&
-                        value.span.start.column == span.span.start.column &&
-                        value.span.end.row == span.span.end.row &&
-                        value.span.end.column == span.span.end.column {
-                            return Option<u64>.Some(index);
-                        }
-                    },
-                    None => {},
-                }
-            }
-            index += 1u64;
+        match self.capture_spans.get(&span_key(source, span)) {
+            Some(value) => Option<u64>.Some(*value),
+            None => Option<u64>.None,
         }
-        Option<u64>.None
     }
 
     pub fn source_for_path(path: str) -> Option<UnitId> {
@@ -1407,6 +1388,7 @@ impl Drop for SourceIndex {
         self.module_names.drop();
         self.decl_keys.drop();
         self.decl_spans.drop();
+        self.capture_spans.drop();
         self.occurrence_keys.drop();
         self.covered_values.drop();
         self.std_root.drop();

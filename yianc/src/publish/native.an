@@ -5,7 +5,13 @@ from std.core.fs import read;
 from std.core.path import Path;
 from json.value import Number, Object, Value;
 
-fn append_sections(paths: Vec<String>&, kind: str, sections: Vec<Vec<u8>>&, section_values: Vec<Value>&) -> Result<Vec<Value>, Diagnostic> {
+fn append_sections(
+    paths: Vec<String>&,
+    kind: str,
+    sections: Vec<u8[]>&,
+    native_bytes: Vec<Vec<u8>>&,
+    section_values: Vec<Value>&
+) -> Result<Vec<Value>, Diagnostic> {
     let result = Vec<Value>.new();
     for path_text in *paths {
         let path = Path.new(path_text.as_str());
@@ -18,7 +24,8 @@ fn append_sections(paths: Vec<String>&, kind: str, sections: Vec<Vec<u8>>&, sect
             },
         };
         let section = sections.len();
-        sections.push(bytes);
+        native_bytes.push(bytes);
+        sections.push(&bytes);
         let descriptor = Object.new();
         descriptor.insert("kind", Value.string(kind));
         section_values.push(Value.Object(descriptor));
@@ -27,11 +34,17 @@ fn append_sections(paths: Vec<String>&, kind: str, sections: Vec<Vec<u8>>&, sect
     Result<Vec<Value>, Diagnostic>.Ok(result)
 }
 
-// Append native object/archive sections and return the library's native metadata.
-pub fn metadata(native_llvm: Option<NativeLLVM&>, native: NativeObjectSet&, sections: Vec<Vec<u8>>&, section_values: Vec<Value>&) -> Result<Object, Diagnostic> {
+// Native section slices refer to buffers held by native_bytes.
+pub fn metadata(
+    native_llvm: Option<NativeLLVM&>,
+    native: NativeObjectSet&,
+    sections: Vec<u8[]>&,
+    native_bytes: Vec<Vec<u8>>&,
+    section_values: Vec<Value>&
+) -> Result<Object, Diagnostic> {
     let result = Object.new();
-    let objects = append_sections(&native.objects, "native-object", sections, section_values)?;
-    let archives = append_sections(&native.archives, "native-archive", sections, section_values)?;
+    let objects = append_sections(&native.objects, "native-object", sections, native_bytes, section_values)?;
+    let archives = append_sections(&native.archives, "native-archive", sections, native_bytes, section_values)?;
     result.insert("objects", Value.Array(objects));
     result.insert("archives", Value.Array(archives));
     let major: u64 = match &native_llvm {

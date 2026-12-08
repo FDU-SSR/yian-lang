@@ -14,18 +14,20 @@ pub struct Session {
 }
 
 impl Session {
-    static pub fn new(trace: CompilerTrace, names: TextPool&, source_info: SourceInfo&,
-        config: Config&, reporter: DiagnosticReporter&) -> Self {
+    static pub fn new(
+        trace: CompilerTrace,
+        names: TextPool&,
+        source_info: SourceInfo&,
+        config: Config&,
+        reporter: DiagnosticReporter&
+    ) -> Self {
         Self(trace, names, source_info, config, reporter)
     }
 
     pub fn publish_profile() {
-        match self.trace.finalize(true) {
-            Some(warning) => {
-                self.reporter.report(&warning);
-                warning.drop();
-            },
-            None => {},
+        if let Some(warning) = self.trace.finalize(true) {
+            self.reporter.report(&warning);
+            warning.drop();
         }
     }
 }

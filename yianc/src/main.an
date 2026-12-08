@@ -38,14 +38,14 @@ impl DiagnosticReporter for CliReporter {
 
 fn main() {
     // Empty source table
-    let _sources = SourceTable.new();
+    let sources = SourceTable.new();
 
     // Parse command line arguments
     let config = match parse_args() {
         Ok(config) => config,
         Err(error) => {
             if let Some(usage) = &error.usage { @eprint(*usage); }
-            report(&error, &_sources);
+            report(&error, &sources);
             exit(EXIT_FAILURE);
         },
     };
@@ -61,7 +61,7 @@ fn main() {
     let target = match NativeTarget.new(config.opt.level.number()) {
         Ok(value) => value,
         Err(error) => {
-            report(&error, &_sources);
+            report(&error, &sources);
             exit(EXIT_FAILURE);
         },
     };
@@ -71,7 +71,7 @@ fn main() {
         let compatibility = match Compatibility.compute(&target, &config) {
             Ok(value) => value,
             Err(problem) => {
-                report(&problem, &_sources);
+                report(&problem, &sources);
                 exit(EXIT_FAILURE);
             },
         };
@@ -79,12 +79,12 @@ fn main() {
         let digest = match compatibility.digest() {
             Ok(value) => value,
             Err(problem) => {
-                report(&problem, &_sources);
+                report(&problem, &sources);
                 exit(EXIT_FAILURE);
             },
         };
         defer digest.drop();
-        @println(f"{digest.as_str()}");
+        @println(digest);
         return;
     }
 
@@ -92,16 +92,16 @@ fn main() {
     if config.input.link.is_some() {
         if let Err(problem) = publish_link(&config, &target, &trace) {
             trace.fail("compiler.total");
-            report(&problem, &_sources);
+            report(&problem, &sources);
             exit(EXIT_FAILURE);
         }
         trace.finish("compiler.total");
-        if let Some(warning) = trace.finalize(true) { report(&warning, &_sources); }
+        if let Some(warning) = trace.finalize(true) { report(&warning, &sources); }
         return;
     }
 
     // The empty source table no longer needs to be kept
-    _sources.drop();
+    sources.drop();
 
     // Run the preprocessor
     trace.start_pass("preprocessing", "main", "preprocessing", ProfileKind.Stage);

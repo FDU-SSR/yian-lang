@@ -235,7 +235,7 @@ fn insert_unsigned(object: Object&, name: str, value: u64) {
 }
 
 // The caller describes the sections in directory order; offsets and digests are computed here.
-pub fn write_library(path: Path, metadata: Object&, sections: Vec<u8>[]) -> Result<(), Diagnostic> {
+pub fn write_library(path: Path, metadata: Object&, sections: u8[][]) -> Result<(), Diagnostic> {
     let entries = match section_entries(metadata, path) {
         Ok(value) => value,
         Err(problem) => return Result<(), Diagnostic>.Err(problem),
@@ -276,7 +276,7 @@ pub fn write_library(path: Path, metadata: Object&, sections: Vec<u8>[]) -> Resu
         let end = cursor + length;
         offsets.push(cursor);
         lengths.push(length);
-        let digest = sha256(sections[index].as_slice());
+        let digest = sha256(sections[index]);
         digests.push(digest);
         cursor = end;
         index += 1u64;
@@ -324,7 +324,7 @@ pub fn write_library(path: Path, metadata: Object&, sections: Vec<u8>[]) -> Resu
     if raw.len() != DIGEST_BYTES { @panic("library metadata digest has an invalid length"); }
     output.extend_from_slice(raw.as_slice());
     output.extend_from_slice(text.as_slice());
-    for section in sections { output.extend_from_slice(section.as_slice()); }
+    for section in sections { output.extend_from_slice(section); }
 
     let parent = match path.parent() {
         Some(value) => if value.is_empty() { Path.new(".") } else { value },
