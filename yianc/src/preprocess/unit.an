@@ -5,16 +5,17 @@ from yianc.config import Config;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.source import SourceTable;
 from yianc.package.compat import Compatibility;
+from yianc.package.libraries import LoadedLibrary, LoadedLibraries;
 from yianc.package.library import LibraryImage;
-from yianc.package.metadata import LibraryDependency, allows_ffi, allows_restricted, artifact_entry,
+from yianc.package.metadata import allows_ffi, allows_restricted, artifact_entry,
 definitions, artifact_kind, compatibility, dependencies, drop_dependencies, drop_definitions, modules,
 drop_modules, package_key, package_name;
 from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
-from yianc.package.provenance import normalize_path, within;
+from yianc.package.provenance import within;
 from yianc.package.unit import UnitInput;
 from std.core.fs import read;
 from std.core.path import Path, PathBuf;
-from std.core.iter import Iterator, IntoIterator;
+from std.core.iter import Iterator, IntoIterator, IteratorExt;
 
 const UNVISITED: u8 = 0;
 const VISITING: u8 = 1;
@@ -22,41 +23,6 @@ const VISITED: u8 = 2;
 
 fn at_input(path: str, message: str) -> Diagnostic {
     Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
-}
-
-// A loaded library keeps its container and the metadata needed to build package records.
-pub struct LoadedLibrary {
-    pub path: PathBuf,
-    pub name: String,
-    pub key: String,
-    pub content: String,
-    pub kind: String,
-    pub allows_ffi: bool,
-    pub restricted: bool,
-    pub dependencies: Vec<LibraryDependency>,
-    pub image: LibraryImage,
-    pub owned: bool,
-}
-
-pub fn release_library(entry: LoadedLibrary&) {
-    entry.path.drop();
-    entry.name.drop();
-    entry.key.drop();
-    entry.content.drop();
-    entry.kind.drop();
-    drop_dependencies(&entry.dependencies);
-    if entry.owned { entry.image.drop(); }
-}
-
-fn find_library(entries: Vec<LoadedLibrary>&, name: str) -> Option<u64> {
-    let index: u64 = 0;
-    while index < entries.len() {
-        if entries[index].name.as_str() == name {
-            return Option<u64>.Some(index);
-        }
-        index += 1;
-    }
-    Option<u64>.None
 }
 
 fn file_digest(path: Path) -> Result<String, Diagnostic> {
@@ -72,9 +38,9 @@ fn file_digest(path: Path) -> Result<String, Diagnostic> {
     Result<String, Diagnostic>.Ok(sha256(bytes.as_slice()))
 }
 
-fn visit_library(index: u64, entries: Vec<LoadedLibrary>&, states: Vec<u8>&, descriptor: str) -> Result<(), Diagnostic> {
+fn visit_library(index: u64, libraries: LoadedLibraries&, states: Vec<u8>&, descriptor: str) -> Result<(), Diagnostic> {
     if states[index] == VISITING {
-        let message = String.from(f"library dependency cycle includes '{entries[index].name.as_str()}'");
+        let message = String.from(f"library dependency cycle includes '{libraries.entry(index).name()}'");
         let result = at_input(descriptor, message.as_str());
         message.drop();
         return Result<(), Diagnostic>.Err(result);
@@ -83,27 +49,27 @@ fn visit_library(index: u64, entries: Vec<LoadedLibrary>&, states: Vec<u8>&, des
         return Result<(), Diagnostic>.Ok(());
     }
     states[index] = VISITING;
-    let entry = &entries[index];
-    for declared in entry.dependencies {
-        let next = match find_library(entries, declared.name.as_str()) {
+    let entry = libraries.entry(index);
+    for declared in entry.dependencies() {
+        let next = match libraries.find(declared.name.as_str()) {
             Some(value) => value,
             None => {
-                let message = String.from(f"missing library package '{declared.name.as_str()}' required by '{entry.name.as_str()}'");
-                let result = at_input(entry.path.as_str(), message.as_str());
+                let message = String.from(f"missing library package '{declared.name.as_str()}' required by '{entry.name()}'");
+                let result = at_input(entry.path(), message.as_str());
                 message.drop();
                 return Result<(), Diagnostic>.Err(result);
             },
         };
-        visit_library(next, entries, &states, descriptor)?;
+        visit_library(next, libraries, &states, descriptor)?;
     }
     states[index] = VISITED;
     Result<(), Diagnostic>.Ok(())
 }
 
 // Direct dependencies are the only importable names; every artifact must be reachable from them.
-pub fn validate_closure(roots: Vec<String>&, entries: Vec<LoadedLibrary>&, descriptor: str) -> Result<(), Diagnostic> {
+pub fn validate_closure(roots: Vec<String>&, libraries: LoadedLibraries&, descriptor: str) -> Result<(), Diagnostic> {
     for declared in roots {
-        if find_library(entries, declared.as_str()).is_none() {
+        if libraries.find(declared.as_str()).is_none() {
             let message = String.from(f"missing library package '{declared.as_str()}' declared by the unit");
             let result = at_input(descriptor, message.as_str());
             message.drop();
@@ -111,65 +77,60 @@ pub fn validate_closure(roots: Vec<String>&, entries: Vec<LoadedLibrary>&, descr
         }
     }
 
-    let index: u64 = 0;
-    while index < entries.len() {
-        let entry = &entries[index];
-        for declared in entry.dependencies {
-            let next = match find_library(entries, declared.name.as_str()) {
+    for entry in libraries.iter() {
+        for declared in entry.dependencies() {
+            let next = match libraries.find(declared.name.as_str()) {
                 Some(value) => value,
                 None => {
                     let message = String.from("missing library package '");
                     message.push_str(declared.name.as_str());
                     message.push_str("' required by '");
-                    message.push_str(entry.name.as_str());
+                    message.push_str(entry.name());
                     message.push('\'');
-                    let result = at_input(entry.path.as_str(), message.as_str());
+                    let result = at_input(entry.path(), message.as_str());
                     message.drop();
                     return Result<(), Diagnostic>.Err(result);
                 },
             };
-            let target = &entries[next];
-            if declared.package_key.as_str() != target.key.as_str() {
+            let target = libraries.entry(next);
+            if declared.package_key.as_str() != target.key() {
                 let message = String.from("library package key differs for '");
                 message.push_str(declared.name.as_str());
                 message.push('\'');
-                let result = at_input(entry.path.as_str(), message.as_str());
+                let result = at_input(entry.path(), message.as_str());
                 message.drop();
                 return Result<(), Diagnostic>.Err(result);
             }
-            if declared.content.as_str() != target.content.as_str() {
+            if declared.content.as_str() != target.content() {
                 let message = String.from("library content differs for '");
                 message.push_str(declared.name.as_str());
                 message.push('\'');
-                let result = at_input(entry.path.as_str(), message.as_str());
+                let result = at_input(entry.path(), message.as_str());
                 message.drop();
                 return Result<(), Diagnostic>.Err(result);
             }
         }
-        index += 1;
     }
 
     let states = Vec<u8>.new();
-    for _ in 0..entries.len() { states.push(UNVISITED); }
+    for _ in 0..libraries.len() { states.push(UNVISITED); }
     defer states.drop();
     for declared in roots {
-        let next = match find_library(entries, declared.as_str()) {
+        let next = match libraries.find(declared.as_str()) {
             Some(value) => value,
             None => @panic("validated unit dependency disappeared"),
         };
-        visit_library(next, entries, &states, descriptor)?;
+        visit_library(next, libraries, &states, descriptor)?;
     }
-    index = 0;
-    while index < entries.len() {
+    for (index, entry) in libraries.iter().enumerate() {
         if states[index] == UNVISITED {
             let message = String.from("library '");
-            message.push_str(entries[index].name.as_str());
+            message.push_str(entry.name());
             message.push_str("' is not reachable from the root package");
-            let result = at_input(entries[index].path.as_str(), message.as_str());
+            let result = at_input(entry.path(), message.as_str());
             message.drop();
             return Result<(), Diagnostic>.Err(result);
         }
-        index += 1;
     }
     Result<(), Diagnostic>.Ok(())
 }
@@ -191,7 +152,7 @@ fn copy_strings(values: Vec<String>&) -> Vec<String> {
 
 fn dependency_names(entry: LoadedLibrary&) -> Vec<String> {
     let result = Vec<String>.new();
-    for dependency in entry.dependencies {
+    for dependency in entry.dependencies() {
         result.push(String.from(dependency.name.as_str()));
     }
     result
@@ -199,13 +160,13 @@ fn dependency_names(entry: LoadedLibrary&) -> Vec<String> {
 
 // A published entry is stored beside its module source; a recorded entry must name a module.
 fn restored_entry(entry: LoadedLibrary&, source_root: Path) -> Result<Option<PathBuf>, Diagnostic> {
-    let declared = artifact_entry(entry.image.metadata(), entry.path.as_str())?;
+    let declared = artifact_entry(entry.image().metadata(), entry.path())?;
     defer { if let Some(value) = &declared { value.drop(); } };
     let source = match &declared {
         Some(value) => value.as_str(),
         None => return Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.None),
     };
-    let listed = match modules(entry.image.metadata(), entry.path.as_str()) {
+    let listed = match modules(entry.image().metadata(), entry.path()) {
         Ok(value) => value,
         Err(problem) => return Result<Option<PathBuf>, Diagnostic>.Err(problem),
     };
@@ -215,18 +176,18 @@ fn restored_entry(entry: LoadedLibrary&, source_root: Path) -> Result<Option<Pat
         if module.source.as_str() == source { found = true; }
     }
     if !found {
-        return Result<Option<PathBuf>, Diagnostic>.Err(at_input(entry.path.as_str(),
+        return Result<Option<PathBuf>, Diagnostic>.Err(at_input(entry.path(),
             "library entry does not match a published module"));
     }
     if source.as_slice().len() <= 4u64 {
-        return Result<Option<PathBuf>, Diagnostic>.Err(at_input(entry.path.as_str(),
+        return Result<Option<PathBuf>, Diagnostic>.Err(at_input(entry.path(),
             "library entry path is invalid"));
     }
     let relative = str.from_slice_unchecked(source.as_slice()[4u64..source.as_slice().len()]);
     Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.Some(source_root.join(relative)))
 }
 
-pub fn build_unit_packages(unit: UnitInput&, entries: Vec<LoadedLibrary>&) -> Result<PackageMap, Diagnostic> {
+pub fn build_unit_packages(unit: UnitInput&, libraries: LoadedLibraries&) -> Result<PackageMap, Diagnostic> {
     let packages = PackageMap.new();
     packages.root = String.from(unit.name.as_str());
     let dependencies = copy_strings(&unit.dependencies);
@@ -242,17 +203,14 @@ pub fn build_unit_packages(unit: UnitInput&, entries: Vec<LoadedLibrary>&) -> Re
         PathBuf.from(unit.source_root.as_str()), String.from(unit.kind.as_str()), entry,
         dependencies, unit.allows_ffi, unit.allows_restricted, native_llvm, native_c));
 
-    let index: u64 = 0;
-    while index < entries.len() {
-        let library = &entries[index];
-        let name = library.name.as_str();
+    for library in libraries.iter() {
+        let name = library.name();
         let source_root = virtual_source_root(name);
         let restored = restored_entry(library, source_root.as_path())?;
         let dependencies = dependency_names(library);
         packages.packages.push(PackageSpec(String.from(name), source_root, String.from("lib"),
-            restored, dependencies, library.allows_ffi, library.restricted,
+            restored, dependencies, library.allows_ffi(), library.restricted(),
             Option<NativeLLVM>.None, Option<NativeC>.None));
-        index += 1;
     }
 
     // Known names are project packages without an artifact in this unit. They resolve as
@@ -268,12 +226,9 @@ pub fn build_unit_packages(unit: UnitInput&, entries: Vec<LoadedLibrary>&) -> Re
     Result<PackageMap, Diagnostic>.Ok(packages)
 }
 
-pub fn load_libraries(target: NativeTarget&, config: Config&, paths: Vec<PathBuf>) -> Result<Vec<LoadedLibrary>, Diagnostic> {
-    let entries = Vec<LoadedLibrary>.new();
-    rollback {
-        for entry in entries { release_library(entry); }
-        entries.drop();
-    };
+pub fn load_libraries(target: NativeTarget&, config: Config&, paths: Vec<PathBuf>) -> Result<LoadedLibraries, Diagnostic> {
+    let libraries = LoadedLibraries.new();
+    rollback libraries.drop();
     let current = Option<Compatibility>.None;
     if paths.len() != 0 {
         current = Option<Compatibility>.Some(Compatibility.compute(target, config)?);
@@ -282,10 +237,11 @@ pub fn load_libraries(target: NativeTarget&, config: Config&, paths: Vec<PathBuf
 
     for path in paths {
         let image = LibraryImage.open(path.as_path())?;
+        rollback image.drop();
         let metadata = image.metadata();
         let name = package_name(metadata, path.as_str())?;
-        if find_library(&entries, name.as_str()).is_some() {
-            return Result<Vec<LoadedLibrary>, Diagnostic>.Err(at_input(path.as_str(),
+        if libraries.find(name.as_str()).is_some() {
+            return Result<LoadedLibraries, Diagnostic>.Err(at_input(path.as_str(),
                 "duplicate library package name"));
         }
         let key = package_key(metadata, path.as_str())?;
@@ -303,7 +259,7 @@ pub fn load_libraries(target: NativeTarget&, config: Config&, paths: Vec<PathBuf
                     item.drop();
                     let result = at_input(path.as_str(), message.as_str());
                     message.drop();
-                    return Result<Vec<LoadedLibrary>, Diagnostic>.Err(result);
+                    return Result<LoadedLibraries, Diagnostic>.Err(result);
                 },
                 None => {},
             }
@@ -313,16 +269,19 @@ pub fn load_libraries(target: NativeTarget&, config: Config&, paths: Vec<PathBuf
             defer message.drop();
             message.push_str(name.as_str());
             message.push_str("' has no linkable YIAN object");
-            return Result<Vec<LoadedLibrary>, Diagnostic>.Err(at_input(path.as_str(), message.as_str()));
+            return Result<LoadedLibraries, Diagnostic>.Err(at_input(path.as_str(), message.as_str()));
         }
         let declared = dependencies(metadata, path.as_str())?;
+        rollback drop_dependencies(&declared);
         let declared_definitions = definitions(metadata, path.as_str())?;
         drop_definitions(&declared_definitions);
         let content = file_digest(path.as_path())?;
-        entries.push(LoadedLibrary(PathBuf.from(path.as_str()), name, key, content, kind, ffi, restricted, declared, image, true));
-    };
+        libraries.push(LoadedLibrary.new(PathBuf.from(path.as_str()), name, key, content, ffi,
+            restricted, declared, image));
+        commit;
+    }
     commit;
-    Result<Vec<LoadedLibrary>, Diagnostic>.Ok(entries)
+    Result<LoadedLibraries, Diagnostic>.Ok(libraries)
 }
 
 fn package_less(left: PathBuf&, right: PathBuf&) -> bool {
@@ -336,13 +295,13 @@ pub fn collect_unit_sources(config: Config&, names: TextPool&, unit: UnitInput&)
         paths.drop();
     };
     for input in config.input.paths {
-        let path = normalize_path(input.as_str())?;
+        let path = Path.new(input.as_str()).canonicalize()?;
         rollback path.drop();
         if !path.as_str().ends_with(".an") {
             return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(),
                 "unit sources must be .an files"));
         }
-        let is_file = match Path.new(path.as_str()).is_file() {
+        let is_file = match path.is_file() {
             Ok(value) => value,
             Err(problem) => {
                 defer problem.drop();

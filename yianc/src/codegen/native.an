@@ -3,7 +3,7 @@ from yianc.package.metadata import native as library_native, objects, package_na
 from yianc.package.model import NativeC, NativeLLVM;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
 from std.core.fs import Directory, canonicalize, create_dir_all, metadata, remove_file, remove_dir, rename, write;
@@ -65,6 +65,14 @@ impl UserDiagnostic for DriverError {
             None => {},
         }
         text
+    }
+}
+
+// Driver failures are native tool failures; UserDiagnostic fixes the code, location and message.
+impl From<DriverError> for Diagnostic {
+    static fn from(problem: DriverError) -> Self {
+        defer problem.drop();
+        Diagnostic(problem.code(), problem.location(), problem.message())
     }
 }
 

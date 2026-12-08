@@ -1,131 +1,79 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.libraries import LoadedLibrary, LoadedLibraries;
 from yianc.package.library import LibraryImage;
-from yianc.package.metadata import LibraryInstance, instances, package_key, package_name;
+from yianc.package.metadata import LibraryInstance, instances;
 from yianc.package.model import PackageMap, PackageSpec;
 from std.collections.hash_map import HashMap;
+from std.core.iter import IntoIterator, IteratorExt;
 
-struct LibraryRecord {
-    name: String,
-    key: String,
-    content: String,
-    image: LibraryImage,
-}
-
-impl Drop for LibraryRecord {
-    fn drop() {
-        self.name.drop();
-        self.key.drop();
-        self.content.drop();
-        self.image.drop();
-    }
-}
-
-// SourceInfo owns the package graph, library records and source trust for one compilation.
+// SourceInfo owns the package graph and the imported library artifacts for one compilation.
 // Callers receive borrowed queries and must not outlive this owner.
 pub struct SourceInfo {
     packages: PackageMap,
-    libraries: Vec<LibraryRecord>,
-    // Keys are views into record/instance strings; their heap buffers stay stable when Vec grows.
-    library_index: HashMap<str, u64>,
+    libraries: LoadedLibraries,
     instances: Vec<LibraryInstance>,
+    // Keys are views into instance strings; the instance table is complete before queries.
     instance_index: HashMap<str, u64>,
     root_key: Option<String>,
 }
 
 impl SourceInfo {
     static pub fn new(packages: PackageMap) -> Self {
-        Self(packages=packages, libraries=Vec<LibraryRecord>.new(),
-            library_index=HashMap<str, u64>.new(), instances=Vec<LibraryInstance>.new(),
-            instance_index=HashMap<str, u64>.new(), root_key=Option<String>.None)
+        Self(packages=packages, libraries=LoadedLibraries.new(),
+            instances=Vec<LibraryInstance>.new(), instance_index=HashMap<str, u64>.new(),
+            root_key=Option<String>.None)
     }
 
-    // The package map owns the package record; the record owns the imported artifact.
-    pub fn add_library(image: LibraryImage) -> Result<(), Diagnostic> {
-        rollback image.drop();
-        let name = package_name(image.metadata(), "library")?;
-        defer name.drop();
-        if self.library_index.get(&name.as_str()).is_some() {
-            return Result<(), Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global,
-                "duplicate library package name"));
+    // The two inputs are validated before ownership moves into the result; a rejected set
+    // stays with the caller, whose rollback releases it.
+    static pub fn with_libraries(packages: PackageMap, libraries: LoadedLibraries) -> Result<Self, Diagnostic> {
+        let instances = import_instances(&packages, &libraries)?;
+        let info = Self(packages=packages, libraries=libraries, instances=instances,
+            instance_index=HashMap<str, u64>.new(), root_key=Option<String>.None);
+        info.build_instance_index();
+        Result<Self, Diagnostic>.Ok(info)
+    }
+
+    fn build_instance_index() {
+        for (index, instance) in self.instances.into_iter().enumerate() {
+            self.instance_index.insert(instance.key.as_str(), index);
         }
-        if self.packages.find(name.as_str()).is_none() {
-            return Result<(), Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global,
-                "library package is not declared by the package graph"));
-        }
-        let key = package_key(image.metadata(), name.as_str())?;
-        rollback key.drop();
-        let declared = instances(image.metadata(), name.as_str())?;
-        rollback {
-            for instance in declared { instance.drop(); }
-            declared.drop();
-        };
-        let index: u64 = 0;
-        while index < declared.len() {
-            let instance = &declared[index];
-            match self.instance_index.get(&instance.key.as_str()) {
-                Some(existing) => {
-                    let record = &self.instances[existing];
-                    let same = record.symbol.as_str() == instance.symbol.as_str() &&
-                    record.signature.as_str() == instance.signature.as_str() &&
-                    record.linkage.as_str() == instance.linkage.as_str();
-                    if !same {
-                        return Result<(), Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global,
-                            "conflicting library instance key"));
-                    }
-                },
-                None => {
-                    let position = self.instances.len();
-                    self.instances.push(LibraryInstance(
-                        String.from(instance.key.as_str()),
-                        String.from(instance.symbol.as_str()),
-                        String.from(instance.signature.as_str()),
-                        String.from(instance.linkage.as_str()),
-                        instance.object));
-                    let stored = self.instances.last().unwrap();
-                    self.instance_index.insert(stored.key.as_str(), position);
-                },
-            }
-            index += 1;
-        }
-        let position = self.libraries.len();
-        self.libraries.push(LibraryRecord(name=String.from(name.as_str()), key=key,
-            content=String.new(), image=image));
-        let stored = self.libraries.last().unwrap();
-        self.library_index.insert(stored.name.as_str(), position);
-        commit;
-        Result<(), Diagnostic>.Ok(())
     }
 
     pub fn library(name: str) -> Option<LibraryImage&> {
-        match self.library_index.get(&name) {
-            Some(index) => Option<LibraryImage&>.Some(&self.libraries[*index].image),
+        match self.libraries.find(name) {
+            Some(index) => Option<LibraryImage&>.Some(self.libraries.entry(index).image()),
             None => Option<LibraryImage&>.None,
         }
     }
 
     pub fn library_count() -> u64 { self.libraries.len() }
 
-    pub fn set_library_content(name: str, content: String) {
-        match self.library_index.get(&name) {
-            Some(index) => {
-                self.libraries[*index].content.drop();
-                self.libraries[*index].content = content;
-            },
-            None => content.drop(),
-        }
-    }
-
     pub fn library_content(name: str) -> Option<str> {
-        match self.library_index.get(&name) {
-            Some(index) => Option<str>.Some(self.libraries[*index].content.as_str()),
+        match self.libraries.find(name) {
+            Some(index) => Option<str>.Some(self.libraries.entry(index).content()),
             None => Option<str>.None,
         }
     }
 
     pub fn library_package_key(name: str) -> Option<str> {
-        match self.library_index.get(&name) {
-            Some(index) => Option<str>.Some(self.libraries[*index].key.as_str()),
+        match self.libraries.find(name) {
+            Some(index) => Option<str>.Some(self.libraries.entry(index).key()),
             None => Option<str>.None,
+        }
+    }
+
+    pub fn library_name(index: u64) -> Option<str> {
+        match self.libraries.at(index) {
+            Some(entry) => Option<str>.Some(entry.name()),
+            None => Option<str>.None,
+        }
+    }
+
+    pub fn library_at(index: u64) -> Option<LibraryImage&> {
+        match self.libraries.at(index) {
+            Some(entry) => Option<LibraryImage&>.Some(entry.image()),
+            None => Option<LibraryImage&>.None,
         }
     }
 
@@ -145,20 +93,6 @@ impl SourceInfo {
         match &self.root_key {
             Some(value) => value.as_str(),
             None => self.root_name(),
-        }
-    }
-
-    pub fn library_name(index: u64) -> Option<str> {
-        match self.libraries.as_slice().get(index) {
-            Some(value) => Option<str>.Some(value.name.as_str()),
-            None => Option<str>.None,
-        }
-    }
-
-    pub fn library_at(index: u64) -> Option<LibraryImage&> {
-        match self.libraries.as_slice().get(index) {
-            Some(value) => Option<LibraryImage&>.Some(&value.image),
-            None => Option<LibraryImage&>.None,
         }
     }
 
@@ -203,13 +137,69 @@ impl SourceInfo {
     pub fn package_at(index: u64) -> Option<PackageSpec&> { self.packages.at(index) }
 }
 
+// Imported artifacts must be declared by the package graph, and each instance key must
+// describe one symbol; identical duplicates are accepted.
+fn import_instances(packages: PackageMap&, libraries: LoadedLibraries&) -> Result<Vec<LibraryInstance>, Diagnostic> {
+    let result = Vec<LibraryInstance>.new();
+    rollback {
+        for instance in result { instance.drop(); }
+        result.drop();
+    };
+    let seen = HashMap<str, u64>.new();
+    defer seen.drop();
+    for entry in libraries.iter() {
+        if packages.find(entry.name()).is_none() {
+            return Result<Vec<LibraryInstance>, Diagnostic>.Err(Diagnostic.input(
+                DiagnosticLocation.Global, "library package is not declared by the package graph"));
+        }
+        append_instances(entry, &result, &seen)?;
+    }
+    commit;
+    Result<Vec<LibraryInstance>, Diagnostic>.Ok(result)
+}
+
+// Parse one artifact's instances and move them into the shared table. The parsed temporary
+// is released here; only entries already moved into the table reach the caller's rollback.
+fn append_instances(entry: LoadedLibrary&, result: Vec<LibraryInstance>&, seen: HashMap<str, u64>&)
+-> Result<(), Diagnostic> {
+    let declared = instances(entry.image().metadata(), entry.path())?;
+    rollback {
+        for pending in declared { pending.drop(); }
+        declared.drop();
+    };
+    while declared.len() != 0 {
+        let instance = declared.remove(0);
+        match seen.get(&instance.key.as_str()) {
+            Some(existing) => {
+                let record = &result[*existing];
+                let same = record.symbol.as_str() == instance.symbol.as_str() &&
+                record.signature.as_str() == instance.signature.as_str() &&
+                record.linkage.as_str() == instance.linkage.as_str();
+                if !same {
+                    instance.drop();
+                    return Result<(), Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global,
+                        "conflicting library instance key"));
+                }
+                instance.drop();
+            },
+            None => {
+                let position = result.len();
+                result.push(instance);
+                let stored = result.last().unwrap();
+                seen.insert(stored.key.as_str(), position);
+            },
+        }
+    }
+    commit;
+    declared.drop();
+    Result<(), Diagnostic>.Ok(())
+}
+
 impl Drop for SourceInfo {
     fn drop() {
         self.packages.drop();
-        self.library_index.drop();
-        self.instance_index.drop();
-        for record in self.libraries { record.drop(); }
         self.libraries.drop();
+        self.instance_index.drop();
         for instance in self.instances { instance.drop(); }
         self.instances.drop();
         match &self.root_key { Some(value) => value.drop(), None => {} }

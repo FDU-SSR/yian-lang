@@ -4,7 +4,6 @@ from yianc.config import Config;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import string_global as json_string, boolean_global as json_boolean, unsigned_global as json_unsigned;
 from yianc.host import NativeTarget;
-from yianc.package.provenance import normalize_path;
 from std.core.fs import Directory, DirectoryWalk, read;
 from std.core.io import IoError;
 from std.core.iter import Iterator, IntoIterator;
@@ -151,7 +150,7 @@ fn compiler_digest() -> Result<String, Diagnostic> {
 
 impl Compatibility {
     static pub fn compute(target: NativeTarget&, config: Config&) -> Result<Self, Diagnostic> {
-        let root = normalize_path(config.root.as_str())?;
+        let root = config.root.canonicalize()?;
         defer root.drop();
         let (major, minor, patch) = target.llvm_version;
         let version = String.new();

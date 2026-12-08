@@ -2,7 +2,7 @@ from yianc.host import NativeTarget;
 from yianc.common.ids import UnitId;
 from yianc.codegen.session import GeneratedArtifact;
 from yianc.config import Config, OutputKind;
-from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.artifact import encode_module;
 from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
 from yianc.frontend.unit import UnitTable;
@@ -14,11 +14,10 @@ from yianc.package.library import LibraryImage, write_library;
 from yianc.package.link import LinkInput;
 
 from yianc.package.model import NativeC, NativeLLVM, PackageSpec;
-from yianc.package.provenance import normalize_path;
 from yianc.package.source_info import SourceInfo;
 from yianc.types.model import ProcedureLinkage;
-from yianc.codegen.native import NativeDriver, DriverError, NativeObjectSet, prepare_native_inputs;
-from yianc.preprocess.unit import release_library, load_libraries, validate_closure;
+from yianc.codegen.native import NativeDriver, NativeObjectSet, prepare_native_inputs;
+from yianc.preprocess.unit import load_libraries, validate_closure;
 from yianc.publish.native import metadata as native_metadata;
 from yianc.session import Session;
 from yianc.telemetry.profile import ProfileKind;
@@ -78,62 +77,35 @@ pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace
     let link = LinkInput.load(descriptor)?;
     defer link.drop();
 
-    let entries = load_libraries(target, config, link.libraries)?;
-    rollback {
-        for entry in entries { release_library(entry); }
-        entries.drop();
-    };
+    let libraries = load_libraries(target, config, link.libraries)?;
+    rollback libraries.drop();
     let roots = Vec<String>.new();
     defer {
         for name in roots { name.drop(); }
         roots.drop();
     };
-    let index = 0u64;
-    while index < entries.len() {
-        roots.push(String.from(entries[index].name.as_str()));
-        index += 1u64;
+    for entry in libraries.iter() {
+        roots.push(String.from(entry.name()));
     }
-    validate_closure(&roots, &entries, descriptor)?;
+    validate_closure(&roots, &libraries, descriptor)?;
 
     let images = Vec<LibraryImage&>.new();
     defer images.drop();
-    let image_index = 0u64;
-    while image_index < entries.len() {
-        images.push(&entries[image_index].image);
-        image_index += 1u64;
+    for entry in libraries.iter() {
+        images.push(entry.image());
     }
 
-    let checkout = normalize_path(config.root.as_str())?;
+    let checkout = config.root.canonicalize()?;
     defer checkout.drop();
-    let driver = match NativeDriver.new(checkout.as_path(), native_c_of_optional(&link.native_c),
-        native_llvm_of_optional(&link.native_llvm), images.as_slice()) {
-            Ok(value) => value,
-            Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool)),
-        };
+    let driver = NativeDriver.new(&checkout, link.native_c.as_ref(), link.native_llvm.as_ref(), &images)?;
     defer driver.drop();
-    match driver.link_observed(link.object.as_str(), config.output.path.as_str(),
+    let artifact = driver.link_observed(link.object.as_str(), config.output.path.as_str(),
         config.opt.level.number(), config.output.link_libraries.as_slice(),
-        config.output.link_searches.as_slice(), Option<CompilerTrace&>.Some(trace)) {
-            Ok(artifact) => artifact.drop(),
-            Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool)),
-        }
+        config.output.link_searches.as_slice(), Option<CompilerTrace&>.Some(trace))?;
+    artifact.drop();
     commit;
     trace.finish("native_pipeline");
     Result<(), Diagnostic>.Ok(())
-}
-
-fn native_c_of_optional(value: Option<NativeC>&) -> Option<NativeC&> {
-    match value {
-        Some(inner) => Option<NativeC&>.Some(inner),
-        None => Option<NativeC&>.None,
-    }
-}
-
-fn native_llvm_of_optional(value: Option<NativeLLVM>&) -> Option<NativeLLVM&> {
-    match value {
-        Some(inner) => Option<NativeLLVM&>.Some(inner),
-        None => Option<NativeLLVM&>.None,
-    }
 }
 
 fn output_parent(output: Path) -> Path {
@@ -208,32 +180,20 @@ fn link_executable(object: Path, output: Path, session: Session&) -> Result<(), 
         if linked { trace.finish("native_pipeline"); } else { trace.fail("native_pipeline"); }
     };
     trace.start_pass("native.prepare", "native", "native configuration", ProfileKind.Pass);
-    let root = match normalize_path(config.root.as_str()) {
-        Ok(value) => value,
-        Err(problem) => {
-            trace.fail("native.prepare");
-            return Result<(), Diagnostic>.Err(problem);
-        },
-    };
+    rollback trace.fail("native.prepare");
+    let root = config.root.canonicalize()?;
     defer root.drop();
     let package = session.source_info.root_package();
     let images = Vec<LibraryImage&>.new();
     defer images.drop();
-    let driver = match NativeDriver.new(root.as_path(), package.native_c.as_ref(), package.native_llvm.as_ref(), images.as_slice()) {
-        Ok(value) => value,
-        Err(problem) => {
-            trace.fail("native.prepare");
-            return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool));
-        },
-    };
+    let driver = NativeDriver.new(&root, package.native_c.as_ref(), package.native_llvm.as_ref(), &images)?;
     trace.finish("native.prepare");
+    commit;
     defer driver.drop();
-    match driver.link_observed(object.as_str(), output.as_str(), config.opt.level.number(),
+    let artifact = driver.link_observed(object.as_str(), output.as_str(), config.opt.level.number(),
         config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(),
-        Option<CompilerTrace&>.Some(trace)) {
-            Ok(artifact) => artifact.drop(),
-            Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.NativeTool)),
-        }
+        Option<CompilerTrace&>.Some(trace))?;
+    artifact.drop();
     linked = true;
     Result<(), Diagnostic>.Ok(())
 }
@@ -315,11 +275,6 @@ fn cleanup_native(directory: Path, files: Vec<String>&) {
     match remove_dir(directory) { Ok(_) => {}, Err(problem) => problem.drop(), }
 }
 
-fn driver_failure(problem: DriverError, code: DiagnosticCode) -> Diagnostic {
-    defer problem.drop();
-    Diagnostic(code, DiagnosticLocation.Global, problem.message())
-}
-
 fn publish_package(
     target: NativeTarget&,
     units: UnitTable&,
@@ -387,18 +342,12 @@ fn write_package(
     };
     let driver = match &package {
         Interface => Option<NativeDriver>.None,
-        Library(_, _, _) => match NativeDriver.new(Path.new(config.root.as_str()), root_package.native_c.as_ref(),
-            llvm, empty_images.as_slice()) {
-                Ok(value) => Option<NativeDriver>.Some(value),
-                Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
-            },
+        Library(_, _, _) => Option<NativeDriver>.Some(NativeDriver.new(&config.root,
+            root_package.native_c.as_ref(), llvm, &empty_images)?),
     };
     defer { match &driver { Some(value) => value.drop(), None => {}, } };
     let native_set = match &driver {
-        Some(value) => match prepare_native_inputs(value, directory.as_path(), &native_files) {
-            Ok(value) => value,
-            Err(problem) => return Result<(), Diagnostic>.Err(driver_failure(problem, DiagnosticCode.Source)),
-        },
+        Some(value) => prepare_native_inputs(value, &directory, &native_files)?,
         None => NativeObjectSet(Vec<String>.new(), Vec<String>.new()),
     };
     defer native_set.drop();

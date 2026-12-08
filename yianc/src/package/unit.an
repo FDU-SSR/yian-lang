@@ -2,7 +2,7 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import non_empty_string, optional_boolean, strings;
 from yianc.package.load import load_native_c, load_native_llvm;
 from yianc.package.model import NativeC, NativeLLVM;
-from yianc.package.provenance import normalize_path, within;
+from yianc.package.provenance import within;
 from std.core.fs import metadata, read_to_string;
 from std.core.io import IoError;
 from std.core.path import Path, PathBuf;
@@ -139,11 +139,11 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
         }
         let joined = resolve(base, value.as_str());
         defer joined.drop();
-        let path = match normalize_path(joined.as_str()) {
+        let path = match joined.canonicalize() {
             Ok(value) => value,
             Err(problem) => {
                 let message = String.from("unit library path is invalid: ");
-                message.push_str(problem.message.as_str());
+                message.push_str(problem.msg());
                 problem.drop();
                 let result = invalid(file, message.as_str());
                 message.drop();
@@ -255,11 +255,11 @@ impl UnitInput {
         defer raw_root.drop();
         let joined_root = resolve(base, raw_root.as_str());
         defer joined_root.drop();
-        let source_root = match normalize_path(joined_root.as_str()) {
+        let source_root = match joined_root.canonicalize() {
             Ok(value) => value,
             Err(problem) => {
                 let message = String.from("unit sourceRoot is invalid: ");
-                message.push_str(problem.message.as_str());
+                message.push_str(problem.msg());
                 problem.drop();
                 name.drop();
                 kind.drop();
@@ -288,11 +288,11 @@ impl UnitInput {
                     }
                     let joined = resolve(base, text.as_str());
                     defer joined.drop();
-                    let resolved = match normalize_path(joined.as_str()) {
+                    let resolved = match joined.canonicalize() {
                         Ok(value) => value,
                         Err(problem) => {
                             let message = String.from("unit entry is invalid: ");
-                            message.push_str(problem.message.as_str());
+                            message.push_str(problem.msg());
                             problem.drop();
                             name.drop();
                             kind.drop();
@@ -387,11 +387,11 @@ impl UnitInput {
                     }
                     let joined = resolve(base, text.as_str());
                     defer joined.drop();
-                    let resolved = match normalize_path(joined.as_str()) {
+                    let resolved = match joined.canonicalize() {
                         Ok(value) => value,
                         Err(problem) => {
                             let message = String.from("unit nativeRoot is invalid: ");
-                            message.push_str(problem.message.as_str());
+                            message.push_str(problem.msg());
                             problem.drop();
                             return Result<Self, Diagnostic>.Err(invalid(path, message.as_str()));
                         },

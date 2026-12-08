@@ -2,7 +2,6 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import non_empty_string, optional_boolean, strings;
 from yianc.package.load import load_native_c, load_native_llvm;
 from yianc.package.model import NativeC, NativeLLVM;
-from yianc.package.provenance import normalize_path;
 from std.core.fs import metadata, read_to_string;
 from std.core.path import Path, PathBuf;
 from json.parse import parse;
@@ -109,11 +108,11 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
         }
         let joined = resolve(base, value.as_str());
         defer joined.drop();
-        let path = match normalize_path(joined.as_str()) {
+        let path = match joined.canonicalize() {
             Ok(value) => value,
             Err(problem) => {
                 let message = String.from("link library path is invalid: ");
-                message.push_str(problem.message.as_str());
+                message.push_str(problem.msg());
                 problem.drop();
                 let result = invalid(file, message.as_str());
                 message.drop();
@@ -197,7 +196,7 @@ impl LinkInput {
         defer raw_object.drop();
         let joined = resolve(base, raw_object.as_str());
         defer joined.drop();
-        let object = normalize_path(joined.as_str())?;
+        let object = joined.canonicalize()?;
         if let Err(problem) = require_file(object.as_str(), "link object") {
             object.drop();
             return Result<Self, Diagnostic>.Err(problem);
@@ -224,7 +223,7 @@ impl LinkInput {
                     }
                     let joined = resolve(base, text.as_str());
                     defer joined.drop();
-                    let resolved = normalize_path(joined.as_str())?;
+                    let resolved = joined.canonicalize()?;
                     if let Err(problem) = require_directory(resolved.as_str(), "link nativeRoot") {
                         resolved.drop();
                         return Result<Self, Diagnostic>.Err(problem);

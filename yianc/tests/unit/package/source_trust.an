@@ -1,7 +1,6 @@
 from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
-from yianc.package.provenance import normalize_path;
 from yianc.package.source_info import SourceInfo;
-from std.core.path import PathBuf;
+from std.core.path import Path, PathBuf;
 
 fn package(name: str, root: PathBuf, ffi: bool, restricted: bool, dependencies: Vec<String>) -> PackageSpec {
     return PackageSpec(String.from(name), root, String.from("lib"), Option<PathBuf>.None,
@@ -9,11 +8,11 @@ fn package(name: str, root: PathBuf, ffi: bool, restricted: bool, dependencies: 
 }
 
 fn main() {
-    let std_root = normalize_path("../../../../lib/src").unwrap();
+    let std_root = Path.new("../../../../lib/src").canonicalize().unwrap();
     defer std_root.drop();
-    let std_source = normalize_path("../../../../lib/src/core/slice.an").unwrap();
+    let std_source = Path.new("../../../../lib/src/core/slice.an").canonicalize().unwrap();
     defer std_source.drop();
-    let fixture = normalize_path("../../../../tests/basic/std/core/slice_prim.an").unwrap();
+    let fixture = Path.new("../../../../tests/basic/std/core/slice_prim.an").canonicalize().unwrap();
     defer fixture.drop();
     let app_root = match fixture.as_path().parent() {
         Some(value) => PathBuf.from(value.as_str()),
@@ -44,5 +43,5 @@ fn main() {
     defer outside.drop();
     assert sources.owner(outside.as_str()).is_none(): "prefix lookalikes are not owned";
     assert !sources.allows_restricted("/tmp/lib/src/restricted.an"):
-        "a similarly named source directory does not inherit restricted-operation permission";
+    "a similarly named source directory does not inherit restricted-operation permission";
 }

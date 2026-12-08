@@ -1,16 +1,4 @@
-from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from std.core.ops import Index;
-from std.core.path import Path, PathBuf;
-
-pub fn normalize_path(path: str) -> Result<PathBuf, Diagnostic> {
-    match Path.new(path).canonicalize() {
-        Ok(value) => Result<PathBuf, Diagnostic>.Ok(value),
-        Err(error) => {
-            defer error.drop();
-            Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, error.msg()))
-        },
-    }
-}
 
 // Paths must be canonical. Prefix matches stop at a path-component boundary.
 pub fn within(path: str, root: str) -> bool {
