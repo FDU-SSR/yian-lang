@@ -1162,12 +1162,17 @@ impl ServerState {
         self.clear_unit_diagnostics(unit_key)
     }
 
+    // Routing changes require the next synchronization to carry every open document.
+    fn mark_topology_change() {
+        self.topology_revision += 1u64;
+        self.topology_pending = true;
+    }
+
     fn update_revision(unit_key: str, topology: bool) -> Result<(), IoError> {
         self.revision += 1u64;
         self.topology_retry_blocked = false;
         if topology {
-            self.topology_revision += 1u64;
-            self.topology_pending = true;
+            self.mark_topology_change();
         }
         self.ensure_unit_revisions();
         let deadline = Instant.now()?;
@@ -1426,6 +1431,9 @@ impl ServerState {
                     Some(value) => Option<Value&>.Some(value),
                     None => Option<Value&>.None,
                 });
+                // The worker may have synchronized before this root arrived; routing based on
+                // the previous state must be replaced by a complete input refresh.
+                if self.workspace_root.is_some() { self.mark_topology_change(); }
                 self.supports_watchers = match &params {
                     Some(value) => Self.client_supports_watchers(Option<Value&>.Some(value)),
                     None => false,
@@ -1823,10 +1831,10 @@ impl ServerState {
                         if self.unit_revisions.revision(pending.unit_key.as_str()) == pending.unit_revision {
                             self.unit_revisions.set_deadline(pending.unit_key.as_str(), Option<Instant>.None);
                         }
-                        if pending.unit_key.as_str() == "primary" && self.topology_pending &&
-                        pending.topology_revision == self.topology_revision {
-                            self.topology_retry_blocked = true;
-                        }
+                        // A rejected synchronization leaves the worker on its previous routing
+                        // state; only a complete input refresh can recover it.
+                        self.mark_topology_change();
+                        if pending.unit_key.as_str() == "primary" { self.topology_retry_blocked = true; }
                         @eprint("[yian-lsp ERROR] worker sync failed: ");
                         @eprintln(f"{message.as_str()}");
                         self.flush_deferred(false, pending.unit_key.as_str(), pending.unit_revision)?;

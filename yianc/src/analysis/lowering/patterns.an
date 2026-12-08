@@ -9,7 +9,7 @@ from yianc.analysis.constant.evaluate import ConstantEvaluator;
 from yianc.analysis.constant.interval import Boundary, scalar_key;
 from yianc.common.ids import PatternId, TypeId, HirId, ScopeId, SymbolId, NameId, DefId;
 from yianc.common.location import SourceSpan;
-from yianc.frontend.ast.node import Pattern, PatternArguments, PatternLet as SyntaxPatternLet, Literal;
+from yianc.frontend.ast.node import Pattern, PatternArguments, PatternLet as SyntaxPatternLet, Literal, Identifier;
 from yianc.frontend.source import Span;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
@@ -170,6 +170,15 @@ impl ExprChecker {
         self.ctx.hir.add_pattern(PatternNode(self.ctx.span(self.unit, span), type_id, kind))
     }
 
+    // Desugared construct patterns have no source token of their own; only a spelled name locates a variant.
+    fn variant_span(name: Identifier&) -> Option<SourceSpan> {
+        if name.data.synthetic {
+            Option<SourceSpan>.None
+        } else {
+            Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span))
+        }
+    }
+
     pub fn pattern_tests_value(syntax: Pattern&) -> bool {
         match &syntax.data {
             BindPattern(_, inner) => self.pattern_tests_value(*inner),
@@ -238,7 +247,7 @@ impl ExprChecker {
                             Enum(body) => {
                                 for variant in body.variants {
                                     if variant.name == interned {
-                                        return Result<PatternId, AnalysisError>.Ok(self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(*variant, Option<Vec<(u64, PatternId)>>.None, Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)), Option<Vec<Option<SourceSpan>>>.None))));
+                                        return Result<PatternId, AnalysisError>.Ok(self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(*variant, Option<Vec<(u64, PatternId)>>.None, self.variant_span(name), Option<Vec<Option<SourceSpan>>>.None))));
                                     }
                                 }
                             },
@@ -413,7 +422,7 @@ impl ExprChecker {
                             }
 
                             accepted = true;
-                            selected = Option<PatternId>.Some(self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(*variant, Option<Vec<(u64, PatternId)>>.Some(fields), Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)), Option<Vec<Option<SourceSpan>>>.Some(field_spans)))));
+                            selected = Option<PatternId>.Some(self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(*variant, Option<Vec<(u64, PatternId)>>.Some(fields), self.variant_span(name), Option<Vec<Option<SourceSpan>>>.Some(field_spans)))));
                         }
 
                         match selected {
