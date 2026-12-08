@@ -1,6 +1,5 @@
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
-from std.core.fs import create_dir_all;
 from std.core.io import File, OpenMode, Write;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
@@ -99,12 +98,6 @@ pub struct CompilerLog { rules: Vec<LogRule>, file: File }
 
 impl CompilerLog {
     static pub fn new(rules: LogRule[], path: Path) -> Result<Self, LogConfigError> {
-        if let Some(parent) = path.parent() {
-            if let Err(problem) = create_dir_all(parent) {
-                defer problem.drop();
-                return Result<Self, LogConfigError>.Err(LogConfigError(String.from(problem.msg())));
-            }
-        }
         let file = match File.open(path, OpenMode.Write) {
             Ok(value) => value,
             Err(problem) => {

@@ -7,7 +7,7 @@ from yianc.telemetry.profile import ProfileKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
-from std.core.fs import Directory, canonicalize, metadata, remove_file, rename, write;
+from std.core.fs import Directory, canonicalize, metadata, rename, write;
 from std.core.io import File, OpenMode, Read, IoError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
@@ -194,13 +194,6 @@ fn less(left: String&, right: String&) -> bool {
         index += 1;
     }
     a.len() < b.len()
-}
-
-fn clean_files(paths: Vec<String>&) {
-    for path in *paths {
-        match remove_file(Path.new(path.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
-    }
-    release_strings(paths);
 }
 
 struct NativeInputs {
@@ -464,7 +457,7 @@ impl NativeDriver {
         Result<(), DriverError>.Ok(())
     }
 
-    fn native_objects(directory: str, temporary: Vec<String>&, trace: CompilerTrace&) -> Result<NativeObjectSet, DriverError> {
+    fn native_objects(directory: Path, trace: CompilerTrace&) -> Result<NativeObjectSet, DriverError> {
         trace.start_pass("native.prepare", "native", "native input discovery", ProfileKind.Pass);
         let inputs_result = self.native_inputs();
         let inputs = match inputs_result {
@@ -498,9 +491,8 @@ impl NativeDriver {
                 defer number.drop();
                 name.push_str(number.as_str());
                 name.push_str(".o");
-                let output = Path.new(directory).join(name.as_str());
+                let output = directory.join(name.as_str());
                 defer output.drop();
-                temporary.push(String.from(output.as_str()));
                 let arguments = copied(&flags);
                 defer release_strings(&arguments);
                 arguments.push(String.from("-O2"));
@@ -527,9 +519,8 @@ impl NativeDriver {
             defer number.drop();
             name.push_str(number.as_str());
             name.push_str(".o");
-            let output = Path.new(directory).join(name.as_str());
+            let output = directory.join(name.as_str());
             defer output.drop();
-            temporary.push(String.from(output.as_str()));
             let arguments = Vec<String>.new();
             defer release_strings(&arguments);
             arguments.push(String.from("-O2"));
@@ -661,8 +652,6 @@ impl NativeDriver {
     pub fn link_observed(directory: Path, object: Path, output: Path, level: OptimizationLevel,
         libraries: String[], searches: PathBuf[],
         trace: CompilerTrace&) -> Result<(), DriverError> {
-            let temporary = Vec<String>.new();
-            defer clean_files(&temporary);
             let sources = Vec<String>.new();
             defer release_strings(&sources);
             let source_root = self.root.as_path().join("runtime/src");
@@ -690,7 +679,6 @@ impl NativeDriver {
             include_flag.push_str(include.as_str());
             let runtime_object = directory.join("runtime.o");
             defer runtime_object.drop();
-            temporary.push(String.from(runtime_object.as_str()));
             arguments.push(String.from("-O2"));
             arguments.push(String.from("-fno-strict-aliasing"));
             arguments.push(String.from(include_flag.as_str()));
@@ -708,7 +696,6 @@ impl NativeDriver {
             arguments = Vec<String>.new();
             let archive = directory.join("runtime.a");
             defer archive.drop();
-            temporary.push(String.from(archive.as_str()));
             arguments.push(String.from("rcs"));
             arguments.push(String.from(archive.as_str()));
             arguments.push(String.from(runtime_object.as_str()));
@@ -727,7 +714,6 @@ impl NativeDriver {
             };
             defer { for member in members { member.drop(); }
             members.drop(); };
-            for member in members { temporary.push(String.from(member.as_str())); }
             let archive_indices = Vec<u64>.new();
             defer archive_indices.drop();
             let member_index = 0u64;
@@ -735,7 +721,7 @@ impl NativeDriver {
                 if members[member_index].as_str().ends_with(".a") { archive_indices.push(member_index); }
                 member_index += 1u64;
             }
-            let native = self.native_objects(directory.as_str(), &temporary, trace)?;
+            let native = self.native_objects(directory, trace)?;
             defer native.drop();
             trace.start_pass("native.link_flags", "native", "resolve native link flags", ProfileKind.Pass);
             let flags_result = self.link_flags(trace);
@@ -746,7 +732,6 @@ impl NativeDriver {
             defer release_strings(&flags);
             let destination = directory.join("output");
             defer destination.drop();
-            temporary.push(String.from(destination.as_str()));
             arguments.push(String.from(object.as_str()));
             member_index = 0u64;
             while member_index < members.len() {
@@ -808,10 +793,9 @@ impl Drop for NativeDriver {
 }
 
 // Library packaging compiles this package's native inputs without linking an executable.
-pub fn prepare_native_inputs(driver: NativeDriver&, directory: Path,
-    temporary: Vec<String>&) -> Result<NativeObjectSet, DriverError> {
+pub fn prepare_native_inputs(driver: NativeDriver&, directory: Path) -> Result<NativeObjectSet, DriverError> {
         let trace = CompilerTrace.disabled();
-        driver.native_objects(directory.as_str(), temporary, &trace)
+        driver.native_objects(directory, &trace)
     }
 
 fn write_member(directory: Path, prefix: str, package: str, index: u64, suffix: str,

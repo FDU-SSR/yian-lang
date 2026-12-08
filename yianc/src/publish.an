@@ -22,12 +22,10 @@ from yianc.publish.native import metadata as native_metadata;
 from yianc.session import Session;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
-from std.core.io import IoError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
-from std.core.path import Path, PathBuf;
-from std.core.fs import create_dir_all, remove_dir, remove_file, rename, write;
-from std.core.process import temporary_directory;
+from std.core.path import Path;
+from std.core.process import TemporaryDirectory;
 from json.value import Number, Object, Value;
 
 const PRIMARY_OBJECT: u64 = 0;
@@ -46,11 +44,12 @@ pub fn publish(
     session: Session&
 ) -> Result<(), Diagnostic> {
     match artifact {
-        Ir(text) => publish_file(text.as_slice(), false, session),
-        Bitcode(bytes) => publish_file(bytes, false, session),
-        ExecutableObject(bytes) => {
-            let link = session.config.output.kind != OutputKind.Obj;
-            publish_file(bytes, link, session)
+        Ir(text) => publish_file(text.as_slice(), session),
+        Bitcode(bytes) => publish_file(bytes, session),
+        ExecutableObject(bytes) => if session.config.output.kind == OutputKind.Obj {
+            publish_file(bytes, session)
+        } else {
+            publish_executable(bytes, session)
         },
         LibraryObject(bytes) => publish_package(
             target,
@@ -99,69 +98,49 @@ pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace
     defer checkout.drop();
     let driver = NativeDriver.new(&checkout, link.native_c.as_ref(), link.native_llvm.as_ref(), &images)?;
     defer driver.drop();
-    let directory = temporary_output_directory(&config.output.directory, &config.output.path)?;
+    let directory = TemporaryDirectory.new(&config.output.directory)?;
     defer directory.drop();
-    defer remove_temporary_directory(&directory);
     driver.link_observed(&directory, &link.object, &config.output.path, config.opt.level, &config.output.link_libraries, &config.output.link_searches, trace)?;
     commit;
     trace.finish("native_pipeline");
     Result<(), Diagnostic>.Ok(())
 }
 
-fn output_failure(output: Path, problem: IoError) -> Diagnostic {
-    defer problem.drop();
-    Diagnostic.output(output, problem.msg())
-}
-
-fn temporary_output_directory(root: Path, output: Path) -> Result<PathBuf, Diagnostic> {
-    if let Err(problem) = create_dir_all(root) {
-        return Result<PathBuf, Diagnostic>.Err(output_failure(output, problem));
-    }
-    match temporary_directory(root) {
-        Ok(directory) => Result<PathBuf, Diagnostic>.Ok(directory),
-        Err(problem) => Result<PathBuf, Diagnostic>.Err(output_failure(output, problem)),
-    }
-}
-
-fn remove_temporary_directory(directory: Path) {
-    if let Err(problem) = remove_dir(directory) { problem.drop(); }
-}
-
-fn publish_file(bytes: u8[], link: bool, session: Session&) -> Result<(), Diagnostic> {
+fn publish_file(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
     let trace = &session.trace;
-    let output = session.config.output.path.as_path();
-    trace.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool);
-    let directory = match temporary_output_directory(&session.config.output.directory, output) {
-        Ok(value) => value,
-        Err(problem) => {
-            trace.fail("io.artifact_publish");
-            return Result<(), Diagnostic>.Err(problem);
-        },
-    };
-    trace.finish("io.artifact_publish");
-    defer directory.drop();
-    defer remove_temporary_directory(&directory);
-    let input = directory.join(if link { "input.o" } else { "output" });
-    defer input.drop();
-    defer { if let Err(problem) = remove_file(&input) { problem.drop(); } };
-
-    trace.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool);
-    if let Err(problem) = write(input.as_path(), bytes) {
-        trace.fail("io.artifact_publish");
-        return Result<(), Diagnostic>.Err(output_failure(output, problem));
-    }
-    trace.finish("io.artifact_publish");
-
-    if link {
-        return link_executable(&directory, &input, output, session);
-    }
+    let output: Path = &session.config.output.path;
     trace.start_pass("io.artifact_publish", "io", "publish compiler artifact", ProfileKind.Tool);
-    if let Err(problem) = rename(&input, output) {
-        trace.fail("io.artifact_publish");
-        return Result<(), Diagnostic>.Err(output_failure(output, problem));
-    }
+    rollback trace.fail("io.artifact_publish");
+    output.write_atomic(bytes)?;
+    commit;
     trace.finish("io.artifact_publish");
     Result<(), Diagnostic>.Ok(())
+}
+
+fn publish_executable(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
+    let trace = &session.trace;
+    let output: Path = &session.config.output.path;
+    let directory = {
+        trace.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool);
+        rollback trace.fail("io.artifact_publish");
+        let prepared = TemporaryDirectory.new(&session.config.output.directory)?;
+        commit;
+        trace.finish("io.artifact_publish");
+        prepared
+    };
+    defer directory.drop();
+    let input = directory.join("input.o");
+    defer input.drop();
+
+    {
+        trace.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool);
+        rollback trace.fail("io.artifact_publish");
+        input.write(bytes)?;
+        commit;
+        trace.finish("io.artifact_publish");
+    }
+
+    link_executable(&directory, &input, output, session)
 }
 
 fn link_executable(directory: Path, object: Path, output: Path, session: Session&) -> Result<(), Diagnostic> {
@@ -254,18 +233,6 @@ fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> 
     Result<Vec<PendingModule>, Diagnostic>.Ok(modules)
 }
 
-fn release_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
-fn cleanup_native(directory: Path, files: Vec<String>&) {
-    for file in *files {
-        match remove_file(Path.new(file.as_str())) { Ok(_) => {}, Err(problem) => problem.drop(), }
-    }
-    remove_temporary_directory(directory);
-}
-
 fn publish_package(
     target: NativeTarget&,
     units: UnitTable&,
@@ -311,27 +278,24 @@ fn write_package(
     let compatibility = Compatibility.compute(target, config)?;
     defer compatibility.drop();
 
-    let output = config.output.path.as_path();
-    let directory = temporary_output_directory(&config.output.directory, output)?;
-    defer directory.drop();
-    let native_files = Vec<String>.new();
-    defer release_strings(&native_files);
-    defer cleanup_native(directory.as_path(), &native_files);
-
-    let empty_images = Vec<LibraryImage&>.new();
-    defer empty_images.drop();
+    let output: Path = &config.output.path;
     let (artifact_kind, llvm) = match &package {
         Interface => ("interface", Option<NativeLLVM&>.None),
         Library(_, _, _) => ("library", root_package.native_llvm.as_ref()),
     };
-    let driver = match &package {
-        Interface => Option<NativeDriver>.None,
-        Library(_, _, _) => Option<NativeDriver>.Some(NativeDriver.new(&config.root,
-            root_package.native_c.as_ref(), llvm, &empty_images)?),
+    let directory = match &package {
+        Interface => Option<TemporaryDirectory>.None,
+        Library(_, _, _) => Option<TemporaryDirectory>.Some(TemporaryDirectory.new(&config.output.directory)?),
     };
-    defer { match &driver { Some(value) => value.drop(), None => {}, } };
-    let native_set = match &driver {
-        Some(value) => prepare_native_inputs(value, &directory, &native_files)?,
+    defer { if let Some(work) = &directory { work.drop(); } };
+    let native_set = match &directory {
+        Some(work) => {
+            let images = Vec<LibraryImage&>.new();
+            defer images.drop();
+            let driver = NativeDriver.new(&config.root, root_package.native_c.as_ref(), llvm, &images)?;
+            defer driver.drop();
+            prepare_native_inputs(&driver, work)?
+        },
         None => NativeObjectSet(Vec<String>.new(), Vec<String>.new()),
     };
     defer native_set.drop();

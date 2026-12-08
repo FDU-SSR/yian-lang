@@ -5,7 +5,7 @@ from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
 from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.session import Session;
-from yianc.config import parse_args, OutputKind;
+from yianc.config import parse_args, Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
 from yianc.frontend.dump import dump_ast, dump_tokens;
@@ -36,6 +36,15 @@ impl DiagnosticReporter for CliReporter {
     }
 }
 
+fn prepare_output_directory(config: Config&) -> Result<(), Diagnostic> {
+    let writes_artifact = !config.check || config.output.kind == OutputKind.Lib;
+    let writes_observations = config.debug.log_file.is_some() || config.debug.dump.is_some();
+    if !config.input.print_compatibility && (writes_artifact || writes_observations) {
+        config.output.directory.create_dir_all()?;
+    }
+    Result<(), Diagnostic>.Ok(())
+}
+
 fn main() {
     // Empty source table
     let sources = SourceTable.new();
@@ -49,6 +58,11 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
+
+    if let Err(problem) = prepare_output_directory(&config) {
+        report(&problem, &sources);
+        exit(EXIT_FAILURE);
+    }
 
     // Initialize the compiler trace for telemetry and profiling
     let trace = CompilerTrace.new(&config);

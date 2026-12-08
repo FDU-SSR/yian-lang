@@ -1,4 +1,5 @@
 from std.core.drop import Drop;
+from std.core.fs import Directory, DirEntryKind, canonicalize, remove_dir, remove_file, symlink_metadata;
 from std.core.io import IoError, IoErrorKind, Read, Write;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.option import Option;
@@ -595,4 +596,53 @@ pub ffi fn temporary_directory(parent: Path) -> Result<PathBuf, IoError> {
         None => return Result<PathBuf, IoError>.Err(IoError.other("temporary directory path is not UTF-8")),
     };
     Result<PathBuf, IoError>.Ok(PathBuf.from(text))
+}
+
+// Owns a private directory and its contents.
+pub struct TemporaryDirectory { path: PathBuf }
+
+impl TemporaryDirectory {
+    static pub fn new(parent: Path) -> Result<Self, IoError> {
+        let absolute = canonicalize(parent)?;
+        defer absolute.drop();
+        Result<Self, IoError>.Ok(Self(temporary_directory(&absolute)?))
+    }
+}
+
+impl Deref<Path> for TemporaryDirectory {
+    fn deref() -> Path { self.path.as_path() }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop() {
+        let path: Path = &self.path;
+        match symlink_metadata(path) {
+            Ok(info) => remove_temporary_tree(path, info.file_type()),
+            Err(problem) => problem.drop(),
+        }
+        self.path.drop();
+    }
+}
+
+fn remove_temporary_tree(path: Path, kind: DirEntryKind) {
+    if kind != DirEntryKind.Directory {
+        if let Err(problem) = remove_file(path) { problem.drop(); }
+        return;
+    }
+
+    let directory = match Directory.open(path) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return; },
+    };
+    for result in directory.entries() {
+        match result {
+            Ok(entry) => {
+                defer entry.drop();
+                remove_temporary_tree(entry.path(), entry.kind());
+            },
+            Err(problem) => problem.drop(),
+        }
+    }
+    directory.drop();
+    if let Err(problem) = remove_dir(path) { problem.drop(); }
 }
