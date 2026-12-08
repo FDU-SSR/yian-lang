@@ -54,7 +54,7 @@ fn load_source(text: str, names: TextPool&) -> SourceTable {
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
     Config(check=true, raw_mode=raw, root=PathBuf.new(),
-        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None, false),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 

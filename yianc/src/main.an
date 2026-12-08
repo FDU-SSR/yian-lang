@@ -66,6 +66,28 @@ fn main() {
         },
     };
 
+    // A compatibility query describes the initialized target and settings without reading sources.
+    if config.input.print_compatibility {
+        let compatibility = match Compatibility.compute(&target, &config) {
+            Ok(value) => value,
+            Err(problem) => {
+                report(&problem, &_sources);
+                exit(EXIT_FAILURE);
+            },
+        };
+        defer compatibility.drop();
+        let digest = match compatibility.digest() {
+            Ok(value) => value,
+            Err(problem) => {
+                report(&problem, &_sources);
+                exit(EXIT_FAILURE);
+            },
+        };
+        defer digest.drop();
+        @println(f"{digest.as_str()}");
+        return;
+    }
+
     // Final linking consumes one object and the selected artifacts without source inputs.
     if config.input.link.is_some() {
         if let Err(problem) = publish_link(&config, &target, &trace) {

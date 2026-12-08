@@ -105,7 +105,7 @@ impl DiagnosticReporter for LspReporter {
 // input paths, compiler resource root or artifact target.
 fn analysis_config(raw_mode: bool) -> Config {
     Config(check=true, raw_mode=raw_mode, root=PathBuf.new(),
-        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None),
+        input=InputConfig(Vec<PathBuf>.new(), Option<PathBuf>.None, Option<PathBuf>.None, false),
         output=OutputConfig.new(), debug=DebugConfig.new(), opt=OptConfig.new())
 }
 

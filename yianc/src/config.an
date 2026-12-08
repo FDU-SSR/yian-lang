@@ -98,10 +98,13 @@ pub struct InputConfig {
     pub unit: Option<PathBuf>,
     // The JSON descriptor for linking one program object with artifacts
     pub link: Option<PathBuf>,
+    // True when the invocation only reports the compatibility digest of its settings
+    pub print_compatibility: bool,
 }
 
 impl InputConfig {
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
+        let print_compatibility = *arg_matches.get_bool("print-compatibility").unwrap().unwrap();
         let paths = *arg_matches.get_paths("inputs").unwrap().unwrap();
         rollback {
             for path in paths { path.drop(); }
@@ -110,6 +113,19 @@ impl InputConfig {
 
         let unit = *arg_matches.get_path("unit").unwrap();
         let link = *arg_matches.get_path("link").unwrap();
+        if print_compatibility {
+            if !paths.is_empty() {
+                return Result<Self, CliError>.Err(CliError.command_line("--print-compatibility does not accept YIAN source inputs"));
+            }
+            if unit.is_some() {
+                return Result<Self, CliError>.Err(CliError.command_line("--print-compatibility cannot be combined with --unit"));
+            }
+            if link.is_some() {
+                return Result<Self, CliError>.Err(CliError.command_line("--print-compatibility cannot be combined with --link"));
+            }
+            commit;
+            return Result<Self, CliError>.Ok(Self(paths, unit, link, true));
+        }
         if unit.is_some() && link.is_some() {
             return Result<Self, CliError>.Err(CliError.command_line("--unit cannot be combined with --link"));
         }
@@ -132,7 +148,7 @@ impl InputConfig {
         }
 
         commit;
-        Result<Self, CliError>.Ok(Self(paths, unit, link))
+        Result<Self, CliError>.Ok(Self(paths, unit, link, false))
     }
 }
 
@@ -368,9 +384,35 @@ pub struct Config {
 }
 
 impl Config {
+    // A compatibility query reports one digest; options that select another action are rejected.
+    static fn reject_query_options(arg_matches: ArgMatches&) -> Result<(), CliError> {
+        let names = ["check", "target", "output", "dump", "profile", "profile-output", "log", "log-spec", "log-file", "link-lib", "link-search"];
+        let index = 0u64;
+        while index < names.as_slice().len() {
+            match arg_matches.was_provided(names[index]) {
+                Ok(provided) => if provided {
+                    let message = String.from("--print-compatibility does not accept --");
+                    message.push_str(names[index]);
+                    let result = CliError.command_line(message.as_str());
+                    message.drop();
+                    return Result<(), CliError>.Err(result);
+                },
+                Err(_) => {
+                    return Result<(), CliError>.Err(CliError.command_line("cannot inspect a compiler option"));
+                },
+            }
+            index += 1u64;
+        }
+        Result<(), CliError>.Ok(())
+    }
+
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let check = *arg_matches.get_bool("check").unwrap().unwrap();
         let raw = *arg_matches.get_bool("raw-pointers").unwrap().unwrap();
+        let print_compatibility = *arg_matches.get_bool("print-compatibility").unwrap().unwrap();
+        if print_compatibility {
+            Config.reject_query_options(arg_matches)?;
+        }
         let root = if let Ok(Some(path)) = arg_matches.get_string("compiler-root") {
             PathBuf.from(path)
         } else {
@@ -416,6 +458,10 @@ pub fn parse_args() -> Result<Config, CliError> {
     parser.add_argument("check")
     .long("check").action(Action.StoreTrue)
     .help("analyze sources; with -t lib, write an interface artifact");
+
+    parser.add_argument("print-compatibility")
+    .long("print-compatibility").action(Action.StoreTrue)
+    .help("print the compatibility digest of these compiler settings");
 
     parser.add_argument("compiler-root")
     .long("compiler-root").metavar("PATH")

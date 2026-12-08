@@ -285,6 +285,23 @@ FFI 权限由源码所属包的 `ffi` 字段授予；Standalone 的虚拟单文�
 
 `--dump DIR` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`。
 
+### 2.16 `--print-compatibility` — 编译设置兼容摘要
+
+```bash
+yianc --print-compatibility [--compiler-root PATH] [-O LEVEL] [--raw-pointers]
+yianc --print-compatibility --no-cfg-inline --no-fat-check-elimination
+```
+
+在不读取源码、不生成产物的前提下，输出当前编译器 ELF、资源根 runtime 输入、target triple、data layout、
+LLVM 版本、指针模式、优化等级、CFG 内联和胖检查消除设置的版本化 SHA-256。成功时 stdout 只有一行
+64 个小写十六进制字符，失败时退出非零并把诊断写到 stderr。摘要按固定字段顺序和 `compatibility-v1`
+域标签编码；同一编译器、资源根和选项得到同一行。
+
+查询不接受源码参数、`--unit`、`--link`、`--check`、`-t`、`-o`、`--dump`、`--profile`、
+`--profile-output`、`--log`、`--log-spec`、`--log-file`、`--link-lib` 和 `--link-search`。
+`--compiler-root`、`-O`、`--raw-pointers`、`--no-cfg-inline` 和 `--no-fat-check-elimination` 会被采用。
+`anx` 在复用包产物之前用它取得当前设置。
+
 ## 3. 日志与调试输出
 
 Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-spec` / `--log-file` 配置规则和路径，缺少 `--log` 时显式传入它们会报错，中间产物的完整转储

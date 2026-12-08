@@ -1,5 +1,5 @@
 from std.core.sha256 import sha256;
-from yianc.common.canonical import append_u64;
+from yianc.common.canonical import append_tagged, append_u64;
 from yianc.config import Config;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import string_global as json_string, boolean_global as json_boolean, unsigned_global as json_unsigned;
@@ -11,7 +11,9 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path;
 from std.core.process import executable_path;
 from json.value import Number, Object, Value;
-from json.write import JsonWriter;
+from json.write import JsonWriter, stringify;
+
+const COMPATIBILITY_DIGEST_VERSION: str = "compatibility-v1";
 
 // Compatibility records the build settings that must agree between a producer and the
 // compiler that reads its library. Digests cover the executed compiler and the resource
@@ -181,6 +183,22 @@ impl Compatibility {
             cfg_inline=config.opt.cfg_inline,
             fat_check_elimination=config.opt.fat_check_elimination,
             ))
+    }
+
+    // Returns a versioned digest of the same fields a library records, in insertion order.
+    pub fn digest() -> Result<String, Diagnostic> {
+        let value = self.to_value();
+        defer value.drop();
+        let fields = match stringify(&value) {
+            Ok(text) => text,
+            Err(_) => return Result<String, Diagnostic>.Err(failure("cannot serialize compiler compatibility")),
+        };
+        defer fields.drop();
+        let output = Vec<u8>.new();
+        defer output.drop();
+        append_tagged(&output, "compatibility", COMPATIBILITY_DIGEST_VERSION);
+        append_tagged(&output, "fields", fields.as_str());
+        Result<String, Diagnostic>.Ok(sha256(output.as_slice()))
     }
 
     // Returns the first differing setting, or None when both records describe the same toolchain.
