@@ -86,6 +86,8 @@ fn typed_bindings() {
     let closure = |captured = bias| (value: i32) -> i32 { captured + value };
     inferred; flag; letter; text; widget; annotated; first; second; closure;
 }
+
+fn main() { typed_bindings(); }
 """
 
 PROBE_MANIFEST = """\
@@ -335,6 +337,19 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                     "reverted text did not regain its type hint")
             report["semantic_token_fallback"] = True
 
+            save_mark = len(client.messages)
+            client.notify("textDocument/didSave", {"textDocument": document})
+            save_barrier = client.request_message("yian-probe/save-barrier", {})
+            require(save_barrier.get("error", {}).get("code") == -32601,
+                    "the save processing barrier did not reject the probe method")
+            require(request("textDocument/semanticTokens/full", {"textDocument": document}) == tokens,
+                    "a save without edits cleared the semantic tokens")
+            require(not any(message.get("method") in {
+                "workspace/semanticTokens/refresh", "workspace/inlayHint/refresh",
+            } for message in client.messages[save_mark:]),
+                "a save without edits refreshed the decorations")
+            report["unchanged_save"] = True
+
             closed = {
                 "completion": ("textDocument/completion", {
                     "textDocument": document,
@@ -519,7 +534,8 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                     "UTF-16 position did not resolve the imported alias")
             report["utf16_character"] = expected_character
 
-            typed = source_root / "typed.an"
+            # The typed fixture is its own program so its bindings are reachable.
+            typed = workspace / "typed.an"
             typed.write_text(TYPED_MAIN, encoding="utf-8", newline="")
             typed_uri = typed.as_uri()
             typed_document = {"uri": typed_uri}
