@@ -38,10 +38,10 @@ fn file_digest(path: Path) -> Result<String, Diagnostic> {
     Result<String, Diagnostic>.Ok(sha256(bytes.as_slice()))
 }
 
-fn visit_library(index: u64, libraries: LoadedLibraries&, states: Vec<u8>&, descriptor: str) -> Result<(), Diagnostic> {
+fn visit_library(index: u64, libraries: LoadedLibraries&, states: Vec<u8>&, descriptor: Path) -> Result<(), Diagnostic> {
     if states[index] == VISITING {
         let message = String.from(f"library dependency cycle includes '{libraries.entry(index).name()}'");
-        let result = at_input(descriptor, message.as_str());
+        let result = at_input(descriptor.as_str(), message.as_str());
         message.drop();
         return Result<(), Diagnostic>.Err(result);
     }
@@ -67,11 +67,11 @@ fn visit_library(index: u64, libraries: LoadedLibraries&, states: Vec<u8>&, desc
 }
 
 // Direct dependencies are the only importable names; every artifact must be reachable from them.
-pub fn validate_closure(roots: Vec<String>&, libraries: LoadedLibraries&, descriptor: str) -> Result<(), Diagnostic> {
+pub fn validate_closure(roots: Vec<String>&, libraries: LoadedLibraries&, descriptor: Path) -> Result<(), Diagnostic> {
     for declared in roots {
         if libraries.find(declared.as_str()).is_none() {
             let message = String.from(f"missing library package '{declared.as_str()}' declared by the unit");
-            let result = at_input(descriptor, message.as_str());
+            let result = at_input(descriptor.as_str(), message.as_str());
             message.drop();
             return Result<(), Diagnostic>.Err(result);
         }

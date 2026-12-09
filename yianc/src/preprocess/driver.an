@@ -186,7 +186,7 @@ impl Preprocessor {
         }
         let libraries = load_unit_libraries(self.target, self.config, unit.libraries)?;
         rollback libraries.drop();
-        validate_closure(&unit.dependencies, &libraries, descriptor.as_str())?;
+        validate_closure(&unit.dependencies, &libraries, descriptor)?;
         let packages = build_unit_packages(&unit, &libraries)?;
         rollback packages.drop();
         let sources = collect_unit_sources(self.config, self.names, &unit)?;

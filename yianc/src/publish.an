@@ -86,7 +86,7 @@ pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace
     for entry in libraries.iter() {
         roots.push(String.from(entry.name()));
     }
-    validate_closure(&roots, &libraries, descriptor.as_str())?;
+    validate_closure(&roots, &libraries, descriptor)?;
 
     let images = Vec<LibraryImage&>.new();
     defer images.drop();
