@@ -277,7 +277,7 @@ fn trace_finish_with_timings(config: Config&, operation: str, method: Option<Str
     }
 }
 
-fn trace_unit_results(config: Config&, result: Value&) {
+fn report_unit_results(config: Config&, result: Value&) {
     let object = match result.as_object() {
         Some(value) => value,
         None => { return; },
@@ -312,6 +312,24 @@ fn trace_unit_results(config: Config&, result: Value&) {
                 Some(Value.Boolean(value)) => Option<bool>.Some(*value),
                 _ => Option<bool>.None,
             };
+            let level = if full || reuse == "disk" || reuse == "failed" { "INFO" } else { "DEBUG" };
+            if level == "INFO" || config.log_level.as_str() == "DEBUG" {
+                let status = match ready {
+                    Some(value) => if value { "ready" } else { "unavailable" },
+                    None => "unknown",
+                };
+                let origin = match reuse {
+                    "analyzed" => "fresh analysis",
+                    "disk" => "disk cache",
+                    "memory" | "failed_memory" => "memory cache",
+                    _ => reuse,
+                };
+                let message = f"analysis {status} for {key} (revision {revision}, {origin})";
+                defer message.drop();
+                log(config, level, message.as_str());
+            }
+            if config.trace_file.is_none() { continue; }
+
             let strict_count = trace_field_u64(fields, "strict_analysis_count");
             let source_index_count = trace_field_u64(fields, "source_index_build_count");
             let semantic_index_count = trace_field_u64(fields, "semantic_index_build_count");
@@ -401,7 +419,7 @@ fn handle_message(output: Stdout&, message: Message, state: WorkerState&, config
                         Ok(value) => {
                             trace_finish_with_timings(config, "analysis", &trace_method,
                                 revision, started_ns, -1i32, false, response_timings(&value));
-                            trace_unit_results(config, &value);
+                            report_unit_results(config, &value);
                             response(output, id, value)
                         },
                         Err(problem) => {
@@ -419,6 +437,13 @@ fn handle_message(output: Stdout&, message: Message, state: WorkerState&, config
                     let revision = trace_revision(&params);
                     let trace_method = trace_method(&params);
                     defer { match &trace_method { Some(value) => value.drop(), None => {}, } };
+                    if config.log_level.as_str() == "DEBUG" {
+                        if let Some(request) = &trace_method {
+                            let message = f"query {request.as_str()}";
+                            defer message.drop();
+                            log(config, "DEBUG", message.as_str());
+                        }
+                    }
                     let started_ns = trace_start(config, "query", &trace_method, revision);
                     match state.query(params) {
                         Ok(value) => {

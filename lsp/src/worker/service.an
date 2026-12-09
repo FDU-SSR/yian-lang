@@ -638,6 +638,13 @@ fn document_symbols_value(query: QuerySnapshot&, file: u64) -> Value {
     Value.Array(values)
 }
 
+fn decoration_value(text: str, value: Value) -> Value {
+    let result = Object.new();
+    json_put(&result, "source_sha256", Value.String(sha256(text.as_slice())));
+    json_put(&result, "value", value);
+    Value.Object(result)
+}
+
 fn semantic_tokens_value(query: QuerySnapshot&, file: u64) -> Value {
     let source = match query.file(file) {
         Some(value) => value,
@@ -650,7 +657,7 @@ fn semantic_tokens_value(query: QuerySnapshot&, file: u64) -> Value {
     }
     let result = Object.new();
     json_put(&result, "data", Value.Array(values));
-    Value.Object(result)
+    decoration_value(source.text.as_str(), Value.Object(result))
 }
 
 fn position_in_range(range: Range&, line: u64, character: u64) -> bool {
@@ -687,7 +694,7 @@ fn inlay_hint_value(query: QuerySnapshot&, file: u64, range: Range) -> Value {
         json_put(&item, "kind", Value.Number(Number.Unsigned(1u64)));
         values.push(Value.Object(item));
     }
-    Value.Array(values)
+    decoration_value(source.text.as_str(), Value.Array(values))
 }
 
 fn stdlib_path(config: Config&) -> Result<PathBuf, String> {

@@ -1,4 +1,5 @@
 from std.core.fs import append;
+from std.core.io import Stderr, Write;
 from std.core.path import Path;
 from std.core.process import env_var;
 
@@ -40,15 +41,9 @@ pub fn log(config: Config&, level: str, message: str) {
     line.push_str(message);
     line.push('\n');
 
-    match &config.log_file {
-        Some(path) => match append(Path.new(path.as_str()), line.as_slice()) {
-            Ok(_) => {},
-            Err(problem) => {
-                problem.drop();
-                @eprint(f"{line.as_str()}");
-            },
-        },
-        None => @eprint(f"{line.as_str()}"),
+    if let Err(problem) = Stderr.new().write_all(line.as_slice()) { problem.drop(); }
+    if let Some(path) = &config.log_file {
+        if let Err(problem) = append(Path.new(path.as_str()), line.as_slice()) { problem.drop(); }
     }
     line.drop();
 }

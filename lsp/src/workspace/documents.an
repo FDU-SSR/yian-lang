@@ -1,6 +1,8 @@
 pub struct OpenDocument {
     pub uri: String,
     pub text: String,
+    pub semantic_tokens_sent: bool,
+    pub inlay_hints_sent: bool,
 }
 
 impl Drop for OpenDocument {
@@ -30,14 +32,24 @@ impl Documents {
         Option<u64>.None
     }
 
-    pub fn set(uri: str, text: str) {
+    // Editing invalidates previously sent semantic tokens and inlay hints, in that order.
+    pub fn set(uri: str, text: str) -> (bool, bool) {
         match self.find(uri) {
             Some(index) => {
-                self.entries[index].text.drop();
-                self.entries[index].text = String.from(text);
+                let document = &self.entries[index];
+                if document.text.as_str() == text { return (false, false); }
+                let refresh = (document.semantic_tokens_sent, document.inlay_hints_sent);
+                document.text.drop();
+                document.text = String.from(text);
+                document.semantic_tokens_sent = false;
+                document.inlay_hints_sent = false;
+                refresh
             },
-            None => self.entries.push(OpenDocument(
-                uri=String.from(uri), text=String.from(text))),
+            None => {
+                self.entries.push(OpenDocument(
+                    uri=String.from(uri), text=String.from(text), semantic_tokens_sent=false, inlay_hints_sent=false));
+                (false, false)
+            },
         }
     }
 

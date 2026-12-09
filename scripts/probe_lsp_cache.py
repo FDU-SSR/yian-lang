@@ -341,8 +341,20 @@ def run_unchanged(native: Path, timeout: float) -> dict[str, Any]:
                     assert_zero_rebuild(event, label)
                 events = updated
 
+            token_method = "textDocument/semanticTokens/full"
+            token_params = {"textDocument": {"uri": main.as_uri()}}
+            before_preview = client.request(token_method, token_params)
+            require(isinstance(before_preview, dict) and bool(before_preview.get("data")),
+                    "the project had no semantic tokens before the preview")
+            preview_mark = len(client.messages)
             provider_diagnostics = open_document(client, provider, provider_text)
             unchanged_after("opening an existing provider", provider_diagnostics)
+            require(client.request(token_method, token_params) == before_preview,
+                    "opening an existing provider cleared the current semantic tokens")
+            require(not any(message.get("method") in {
+                "workspace/semanticTokens/refresh", "workspace/inlayHint/refresh",
+            } for message in client.messages[preview_mark:]),
+                "opening an existing provider refreshed the decorations for an unchanged snapshot")
 
             client.notify("textDocument/didSave", {
                 "textDocument": {"uri": provider.as_uri()},

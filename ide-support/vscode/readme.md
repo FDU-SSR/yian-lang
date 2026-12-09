@@ -48,6 +48,8 @@ scripts/refresh_toolchain.sh --anx "$HOME/.local/bin/anx" --yianc "$HOME/.local/
 
 服务器支持 `--stdio`、`--compiler-root PATH`、`--raw-pointers`、`--log-level LEVEL`、`--log-file PATH` 和 `--version`。扩展启动失败、服务器版本不匹配和 stderr 日志会显示在 `YIAN Language Server` 输出通道。
 
+默认 `INFO` 级别会显示分析结果和磁盘缓存恢复。要同时查看内存缓存复用和悬停、重命名等查询，把 `yian.languageServer.logLevel` 和输出通道的日志级别都设为 `DEBUG`，然后重载窗口。`yian.languageServer.logFile` 可将日志同时写入文件。
+
 ## 功能
 
 - 诊断、定义、悬停、文档符号、语义 token、引用、文档高亮、重命名符号、无注解变量的类型提示（inlay hints）和整文件格式化。
@@ -56,6 +58,8 @@ scripts/refresh_toolchain.sh --anx "$HOME/.local/bin/anx" --yianc "$HOME/.local/
 - 提示使用 VS Code 内建的 `editor.inlayHints.enabled`；可按语言设置 `"[yian]": {"editor.inlayHints.enabled": "off"}` 关闭。
 - 工作区文档同步和文件变更更新。
 - 诊断、导航和类型提示基于磁盘源码；保存文件或收到相关文件变更通知后更新。
+- 当前文件的内容与分析结果不一致，或保存后仍在分析时，编辑器使用基础语法高亮并隐藏类型提示。分析完成且内容匹配后同时恢复语义高亮和类型提示。
+- Ctrl 悬停预览已纳入分析的项目文件时，当前文件继续使用已有的语义高亮和类型提示。
 - Format Document 使用当前未保存文本，通过已安装的 `yian-fmt` 子进程返回整文档编辑；已格式化、无法解析或格式化工具不可用的文本不产生修改。
 - 补全、签名帮助和代码操作请求由服务器以 `MethodNotFound` 拒绝。
 - 任一输入错误使当前分析单元不可导航并发布首错；修复后重新分析自动恢复，不返回旧导航。
@@ -75,7 +79,7 @@ npm run package
 
 1. 安装上面的 VSIX，并把 `yian.languageServer.command` 配置为 `yian-lsp` 的绝对路径。
 2. 打开单文件工作区和带 `package.anx` 的多文件项目，检查版本信息和诊断。
-3. 修改并保存文件，检查悬停、定义、引用、文档高亮和语义高亮是否反映保存后的内容；确认无注解变量显示 `: 类型` 提示、注解变量不重复，并用 `editor.inlayHints.enabled` 验证开关。
+3. 修改文件时检查编辑器是否回退到基础语法高亮并隐藏类型提示。保存并等分析完成后，检查语义高亮、类型提示、悬停、定义、引用和文档高亮是否反映保存后的内容。确认无注解变量显示 `: 类型` 提示、注解变量不重复，并用 `editor.inlayHints.enabled` 验证开关。
 4. 在多文件项目中用 **F2** 重命名在另一文件引用的符号，确认声明、导入和引用一起更新，再确认 Format Document 反映当前未保存的缓冲区。
 5. 连续输入、保存、新增/删除源码并修复无效清单，确认诊断更新、失败期间没有旧导航，且修复后导航恢复。
 6. 将 `yian.languageServer.args` 改为 `["--raw-pointers"]`，重启服务并重复代表性操作。

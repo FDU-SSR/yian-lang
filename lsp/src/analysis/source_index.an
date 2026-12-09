@@ -385,6 +385,18 @@ impl Binder {
         }
     }
 
+    // Variant construction lowers the receiver away, so retain the type name from the source.
+    fn record_member_receiver(receiver: Expr&) {
+        match &receiver.data {
+            Identifier(name) | TypeItem(name, _) => {
+                if self.resolve_value(self.names.intern(name.data.name.as_str())).is_none() {
+                    self.record_type_reference(*name);
+                }
+            },
+            _ => {},
+        }
+    }
+
     fn record_value_reference(name: Identifier&) {
         let span = SourceSpan(self.source, name.span);
         if self.index.value_is_covered(span) { return; }
@@ -667,8 +679,10 @@ impl TryAstVisitor<String> for Binder {
                 self.pattern_modes.push(1u64);
             },
             ClosureExpr(_, _, _, _) => self.push_scope(),
-            MethodCall(_, name, _, _) => self.skip_identifier(name.span),
-            FieldAccess(_, name) => self.skip_identifier(name.span),
+            MethodCall(receiver, name, _, _) | FieldAccess(receiver, name) => {
+                self.record_member_receiver(*receiver);
+                self.skip_identifier(name.span);
+            },
             TypeItem(name, _) => self.skip_identifier(name.span),
             TraitCall(_, _, _, name, _) => self.skip_identifier(name.span),
             If(condition, _, _, _) => match condition {

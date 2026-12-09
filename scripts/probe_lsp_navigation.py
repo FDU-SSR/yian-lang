@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -51,7 +52,7 @@ fn inspect() {
     match tag { Tag.One => {}, Tag.Two => {}, }
     b;
 }
-fn main() { inspect(); }
+fn main() { inspect(); let hint_probe = 1; hint_probe; }
 """
 
 UTF16_MAIN = """\
@@ -308,6 +309,32 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                     "semantic tokens are missing or malformed")
             report["semantic_token_values"] = len(data)
 
+            hint_params = {"textDocument": document, "range": {
+                "start": {"line": 0, "character": 0},
+                "end": {"line": len(lines), "character": 0},
+            }}
+            initial_hints = request("textDocument/inlayHint", hint_params)
+            require(isinstance(initial_hints, list) and len(initial_hints) == 1
+                    and initial_hints[0].get("label") == ": i32", "missing initial type hint")
+
+            def edit_main_buffer(version: int, text: str) -> None:
+                client.notify("textDocument/didChange", {
+                    "textDocument": {"uri": main_uri, "version": version},
+                    "contentChanges": [{"text": text}],
+                })
+
+            edit_main_buffer(2, "\n" + MAIN)
+            require(request("textDocument/semanticTokens/full", {"textDocument": document}) == {"data": []},
+                    "unsaved edits received semantic tokens for the saved source")
+            require(request("textDocument/inlayHint", hint_params) == [],
+                    "unsaved edits received type hints for the saved source")
+            edit_main_buffer(3, MAIN)
+            require(request("textDocument/semanticTokens/full", {"textDocument": document}) == tokens,
+                    "reverted text did not regain its semantic tokens")
+            require(request("textDocument/inlayHint", hint_params) == initial_hints,
+                    "reverted text did not regain its type hint")
+            report["semantic_token_fallback"] = True
+
             closed = {
                 "completion": ("textDocument/completion", {
                     "textDocument": document,
@@ -344,6 +371,26 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
             require(all(len(edits) == 1 and edits[0].get("newText") == "RenamedA"
                         for edits in changes.values()), "rename edited the import alias or its uses")
             report["cross_file_rename"] = True
+
+            enum_name = "Tag"
+            enum_changes = request("textDocument/rename", {
+                "textDocument": {"uri": provider_uri},
+                "position": position(PROVIDER.splitlines(), 4, enum_name),
+                "newName": "RenamedTag",
+            })
+            expected_enum_changes = {
+                uri: [
+                    {"range": {"start": {"line": row, "character": token.start()},
+                               "end": {"line": row, "character": token.end()}},
+                     "newText": "RenamedTag"}
+                    for row, line in enumerate(text.splitlines())
+                    for token in re.finditer(r"\bTag\b", line)
+                ]
+                for uri, text in ((main_uri, MAIN), (provider_uri, PROVIDER))
+            }
+            require(enum_changes == {"changes": expected_enum_changes},
+                    f"enum rename did not include variant qualifiers: {enum_changes!r}")
+            report["enum_rename"] = True
 
             format_uri = (source_root / "format.an").as_uri()
             format_source = "fn main(){\nlet x:i32=1;\nx;\n}\n"

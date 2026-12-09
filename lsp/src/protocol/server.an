@@ -4,13 +4,14 @@ from std.core.path import Path;
 from std.core.process import Command, Child, SpawnOptions, StdioMode, executable_path;
 from std.time import Duration, Instant, monotonic_nanos;
 from std.core.poller import PollEvent, PollInterests, Poller, PollSource, PollToken;
+from std.core.sha256 import sha256;
 from json.value import Value, Number, Object;
 from json.write import stringify;
 from jsonrpc.frame import FrameDecoder, FrameError, WriteQueue;
 from jsonrpc.message import Message, ProtocolError, RequestId, RpcError, encode, parse;
 from lsp.config import Config;
 from lsp.formatting import document_edits;
-from lsp.workspace.documents import Documents;
+from lsp.workspace.documents import Documents, OpenDocument;
 from lsp.workspace.units import UnitRevisions, WorkspaceUnits;
 from lsp_protocol.sync import DidOpenParams, DidChangeParams, DidSaveParams, DidCloseParams;
 from lsp_protocol.sync import DidChangeWatchedFilesParams, FileChangeType;
@@ -18,8 +19,32 @@ from lsp_protocol.uri import path_to_uri, uri_to_path;
 
 const STARTUP_TIMEOUT_SECONDS: u64 = 10;
 const MAX_WAIT_MILLISECONDS: u64 = 100;
-
 enum PendingKind { Initialize, Synchronize, ClientRequest }
+
+enum DecorationKind { SemanticTokens, InlayHints }
+
+impl DecorationKind {
+    static fn for_method(method: str) -> Option<Self> {
+        match method {
+            "textDocument/semanticTokens/full" => Option<Self>.Some(Self.SemanticTokens),
+            "textDocument/inlayHint" => Option<Self>.Some(Self.InlayHints),
+            _ => Option<Self>.None,
+        }
+    }
+
+    fn empty() -> Value {
+        match self {
+            SemanticTokens => {
+                let object = Object.new();
+                put(&object, "data", empty_array());
+                Value.Object(object)
+            },
+            InlayHints => empty_array(),
+        }
+    }
+}
+
+struct DecorationRequest { kind: DecorationKind, uri: String }
 
 struct PendingRequest {
     internal_id: u64,
@@ -30,6 +55,7 @@ struct PendingRequest {
     kind: PendingKind,
     client_id: Option<RequestId>,
     rename: bool,
+    decoration: Option<DecorationRequest>,
 }
 
 struct DeferredRequest {
@@ -62,9 +88,19 @@ impl Drop for DeferredRequest {
     }
 }
 
+impl PendingRequest {
+    fn decoration_kind() -> Option<DecorationKind> {
+        match &self.decoration {
+            Some(request) => Option<DecorationKind>.Some(request.kind),
+            None => Option<DecorationKind>.None,
+        }
+    }
+}
+
 impl Drop for PendingRequest {
     fn drop() {
         match &self.client_id { Some(value) => value.drop(), None => {}, }
+        if let Some(request) = &self.decoration { request.uri.drop(); }
         self.unit_key.drop();
     }
 }
@@ -119,6 +155,17 @@ fn process_error(message: str) -> IoError { IoError.other(message) }
 
 fn empty_array() -> Value { Value.Array(Vec<Value>.new()) }
 fn empty_object() -> Value { Value.Object(Object.new()) }
+
+fn editor_matches_disk(document: OpenDocument&) -> bool {
+    let path = match uri_to_path(document.uri.as_str()) { Ok(value) => value, Err(_) => return false, };
+    defer path.drop();
+    let disk = match read_to_string(Path.new(path.as_str())) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); return false; },
+    };
+    defer disk.drop();
+    disk.as_str() == document.text.as_str()
+}
 
 fn release_strings(values: Vec<String>&) {
     for value in *values { value.drop(); }
@@ -579,6 +626,11 @@ impl ServerState {
         self.send_refresh("workspace/inlayHint/refresh", self.supports_inlay_hint_refresh)
     }
 
+    fn refresh_decorations() -> Result<(), IoError> {
+        self.send_semantic_refresh()?;
+        self.send_inlay_hint_refresh()
+    }
+
     static fn client_supports_watchers(params: Option<Value&>) -> bool {
         let root = match params { Some(value) => value.as_object(), None => Option<Object&>.None };
         let capabilities = match root {
@@ -818,6 +870,7 @@ impl ServerState {
             kind=kind,
             client_id=Option<RequestId>.None,
             rename=false,
+            decoration=Option<DecorationRequest>.None,
             ));
         Result<(), IoError>.Ok(())
     }
@@ -986,6 +1039,23 @@ impl ServerState {
             if let Some(value) = params { value.drop(); }
             return self.error(id, -32803i64, "save the open source files in this analysis unit before renaming");
         }
+        let decoration = match DecorationKind.for_method(method.as_str()) {
+            Some(kind) => match Self.request_document_uri(params.as_ref()) {
+                Some(uri) => Option<DecorationRequest>.Some(DecorationRequest(kind, uri)),
+                None => Option<DecorationRequest>.None,
+            },
+            None => Option<DecorationRequest>.None,
+        };
+        rollback { if let Some(request) = &decoration { request.uri.drop(); } };
+        if let Some(request) = &decoration {
+            if let Some(index) = self.documents.find(request.uri.as_str()) {
+                if !editor_matches_disk(self.documents.at(index)) {
+                    method.drop();
+                    if let Some(value) = params { value.drop(); }
+                    return self.success(id, request.kind.empty());
+                }
+            }
+        }
         let payload = Object.new();
         put(&payload, "method", Value.String(method));
         put(&payload, "unit_key", Value.String(String.from(unit_key)));
@@ -1000,6 +1070,8 @@ impl ServerState {
         let index = self.pending.len() - 1u64;
         self.pending[index].client_id = Option<RequestId>.Some(id);
         self.pending[index].rename = rename;
+        self.pending[index].decoration = decoration;
+        commit;
         Result<(), IoError>.Ok(())
     }
 
@@ -1010,16 +1082,39 @@ impl ServerState {
             let key = self.workspace_units.key_for_uri(uri);
             defer key.drop();
             if key.as_str() != unit_key { continue; }
-            let path = match uri_to_path(uri) { Ok(value) => value, Err(_) => continue, };
-            defer path.drop();
-            let disk = match read_to_string(Path.new(path.as_str())) {
-                Ok(value) => value,
-                Err(problem) => { problem.drop(); return false; },
-            };
-            defer disk.drop();
-            if disk.as_str() != document.text.as_str() { return false; }
+            if !editor_matches_disk(document) { return false; }
         }
         true
+    }
+
+    fn checked_decoration(request: DecorationRequest&, result: Value) -> Value {
+        let object = match result.as_object() { Some(value) => value, None => return result, };
+        let value = match object.remove("value") { Some(value) => value, None => return result, };
+        defer result.drop();
+        if let Some(index) = self.documents.find(request.uri.as_str()) {
+            let document = self.documents.at(index);
+            let current = sha256(document.text.as_slice());
+            defer current.drop();
+            if current.as_str() != *field_string(object, "source_sha256").unwrap() {
+                value.drop();
+                return request.kind.empty();
+            }
+            match request.kind {
+                SemanticTokens => {
+                    let tokens = value.as_object().unwrap().get("data").unwrap().as_array().unwrap();
+                    if !tokens.is_empty() { document.semantic_tokens_sent = true; }
+                },
+                InlayHints => {
+                    if !value.as_array().unwrap().is_empty() { document.inlay_hints_sent = true; }
+                },
+            }
+        }
+        value
+    }
+
+    fn unavailable_query(id: RequestId, decoration: Option<DecorationKind>, code: i64, message: str) -> Result<(), IoError> {
+        if let Some(kind) = decoration { return self.success(id, kind.empty()); }
+        self.error(id, code, message)
     }
 
     fn defer_query(id: RequestId, method: String, params: Option<Value>,
@@ -1062,7 +1157,8 @@ impl ServerState {
             } elif current_key.as_str() != self.deferred[index].unit_key.as_str() {
                 current_key.drop();
                 let request = self.deferred.remove(index);
-                self.error(request.id, -32801i64, "document routing changed while request was running")?;
+                self.unavailable_query(request.id, DecorationKind.for_method(request.method.as_str()), -32801i64,
+                    "document routing changed while request was running")?;
                 request.method.drop();
                 request.unit_key.drop();
                 match request.params { Some(value) => value.drop(), None => {}, }
@@ -1073,7 +1169,8 @@ impl ServerState {
             let current_revision = self.unit_revisions.revision(key);
             if current_revision != self.deferred[index].unit_revision {
                 let request = self.deferred.remove(index);
-                self.error(request.id, -32801i64, "document changed while request was running")?;
+                self.unavailable_query(request.id, DecorationKind.for_method(request.method.as_str()), -32801i64,
+                    "document changed while request was running")?;
                 request.method.drop();
                 request.unit_key.drop();
                 match request.params { Some(value) => value.drop(), None => {}, }
@@ -1086,7 +1183,8 @@ impl ServerState {
                 (self.deferred[index].unit_key.as_str() == failed_unit_key &&
                 self.deferred[index].unit_revision == failed_unit_revision)) {
                     let request = self.deferred.remove(index);
-                    self.error(request.id, -32603i64, "analysis failed before request could run")?;
+                    self.unavailable_query(request.id, DecorationKind.for_method(request.method.as_str()),
+                        -32603i64, "analysis failed before request could run")?;
                     request.method.drop();
                     request.unit_key.drop();
                     match request.params { Some(value) => value.drop(), None => {}, }
@@ -1188,7 +1286,8 @@ impl ServerState {
             if self.deferred[index].unit_key.as_str() == unit_key &&
             !self.deferred[index].route_provisional {
                 let request = self.deferred.remove(index);
-                self.error(request.id, -32801i64, "document changed while request was running")?;
+                self.unavailable_query(request.id, DecorationKind.for_method(request.method.as_str()), -32801i64,
+                    "document changed while request was running")?;
                 request.method.drop();
                 request.unit_key.drop();
                 match request.params { Some(value) => value.drop(), None => {}, }
@@ -1199,7 +1298,8 @@ impl ServerState {
         for pending in self.pending {
             if pending.kind == PendingKind.ClientRequest && pending.unit_key.as_str() == unit_key {
                 if let Some(id) = pending.client_id.take() {
-                    self.error(id, -32801i64, "document changed while request was running")?;
+                    self.unavailable_query(id, pending.decoration_kind(), -32801i64,
+                        "document changed while request was running")?;
                 }
             }
         }
@@ -1213,6 +1313,8 @@ impl ServerState {
     }
 
     fn update_revision(unit_key: str, topology: bool) -> Result<(), IoError> {
+        let refresh = self.has_current_analysis(unit_key) ||
+        (topology && self.has_current_analysis("primary"));
         self.revision += 1u64;
         self.topology_retry_blocked = false;
         if topology {
@@ -1226,6 +1328,7 @@ impl ServerState {
             self.unit_revisions.mark_changed("primary", deadline);
             self.invalidate_unit_requests("primary")?;
         }
+        if refresh { self.refresh_decorations()?; }
         Result<(), IoError>.Ok(())
     }
 
@@ -1235,13 +1338,16 @@ impl ServerState {
         self.ensure_unit_revisions();
         let deadline = Instant.now()?;
         let index = 0u64;
+        let refresh = false;
         while index < self.unit_revisions.count() {
             let key = String.from(self.unit_revisions.key_at(index));
+            if self.has_current_analysis(key.as_str()) { refresh = true; }
             self.unit_revisions.mark_changed(key.as_str(), deadline);
             self.invalidate_unit_requests(key.as_str())?;
             key.drop();
             index += 1u64;
         }
+        if refresh { self.refresh_decorations()?; }
         Result<(), IoError>.Ok(())
     }
 
@@ -1258,8 +1364,18 @@ impl ServerState {
         let document = decoded.text_document;
         defer document.drop();
         self.documents.set(document.uri.as_str(), document.text.as_str());
-        self.schedule_disk_input(document.uri.as_str())?;
+        if self.workspace_units.is_primary_file_uri(document.uri.as_str()) {
+            self.schedule_primary_documents()?;
+        } else {
+            self.schedule_disk_input(document.uri.as_str())?;
+        }
         self.register_file_watchers()
+    }
+
+    // Known project files are already inputs. A view change only updates the open-document set.
+    fn schedule_primary_documents() -> Result<(), IoError> {
+        self.unit_revisions.set_deadline("primary", Option<Instant>.Some(Instant.now()?));
+        Result<(), IoError>.Ok(())
     }
 
     fn schedule_disk_input(uri: str) -> Result<(), IoError> {
@@ -1294,7 +1410,9 @@ impl ServerState {
         defer decoded.drop();
         if decoded.content_changes.len() > 0u64 {
             let latest = &decoded.content_changes[decoded.content_changes.len() - 1u64];
-            self.documents.set(decoded.text_document.uri.as_str(), latest.text.as_str());
+            let (tokens, hints) = self.documents.set(decoded.text_document.uri.as_str(), latest.text.as_str());
+            if tokens { self.send_semantic_refresh()?; }
+            if hints { self.send_inlay_hint_refresh()?; }
         }
         Result<(), IoError>.Ok(())
     }
@@ -1318,7 +1436,11 @@ impl ServerState {
         put(&clear, "diagnostics", empty_array());
         self.notification("textDocument/publishDiagnostics", Value.Object(clear))?;
         self.remove_published_diagnostic(uri.as_str());
-        let result = self.update_revision(key.as_str(), false);
+        let result = if key.as_str() == "primary" {
+            self.schedule_primary_documents()
+        } else {
+            self.update_revision(key.as_str(), false)
+        };
         key.drop();
         uri.drop();
         match result {
@@ -1526,7 +1648,22 @@ impl ServerState {
                 match unit_key {
                     Some(key) => {
                         let unit_revision = self.unit_revisions.revision(key.as_str());
-                        if self.has_current_analysis(key.as_str()) {
+                        let current = self.has_current_analysis(key.as_str());
+                        if !current || self.topology_pending {
+                            if let Some(kind) = DecorationKind.for_method(method.as_str()) {
+                                let refresh_supported = match kind {
+                                    SemanticTokens => self.supports_semantic_refresh,
+                                    InlayHints => self.supports_inlay_hint_refresh,
+                                };
+                                if refresh_supported {
+                                    key.drop();
+                                    method.drop();
+                                    if let Some(value) = params { value.drop(); }
+                                    return self.success(id, kind.empty());
+                                }
+                            }
+                        }
+                        if current {
                             let result = self.queue_query(id, method, params, key.as_str(), unit_revision);
                             key.drop();
                             result
@@ -1768,7 +1905,7 @@ impl ServerState {
                 Some(value) => value.as_array(),
                 None => Option<Vec<Value>&>.None,
             };
-            let published = false;
+            let refresh = false;
             if let Some(results) = unit_results {
                 for item in *results {
                     let fields = match item.as_object() {
@@ -1783,6 +1920,7 @@ impl ServerState {
                         Some(value) => value,
                         None => continue,
                     };
+                    let was_current = self.has_current_analysis(key);
                     if !self.unit_revisions.mark_analyzed(key, revision) { continue; }
                     match fields.get("diagnostics") {
                         Some(value) => match value.as_object() {
@@ -1793,12 +1931,15 @@ impl ServerState {
                         },
                         None => {},
                     }
-                    published = true;
+                    let reused = match field_string(fields, "reuse_kind") {
+                        Some(value) => value == "memory" || value == "failed_memory",
+                        None => false,
+                    };
+                    if !was_current || !reused { refresh = true; }
                 }
             }
             if routes_current && sync_current { self.prune_closed_standalone_units(); }
-            if published { self.send_semantic_refresh()?; }
-            if published { self.send_inlay_hint_refresh()?; }
+            if refresh { self.refresh_decorations()?; }
             Result<(), IoError>.Ok(())
         }
 
@@ -1854,12 +1995,14 @@ impl ServerState {
                                         result.drop();
                                         self.error(client_id, -32803i64,
                                             "save the open source files in this analysis unit before renaming")?;
+                                    } elif let Some(request) = &pending.decoration {
+                                        self.success(client_id, self.checked_decoration(request, result))?;
                                     } else {
                                         self.success(client_id, result)?;
                                     }
                                 } else {
                                     result.drop();
-                                    self.error(client_id, -32801i64,
+                                    self.unavailable_query(client_id, pending.decoration_kind(), -32801i64,
                                         "document input or routing changed while request was running")?;
                                 }
                         },
@@ -1899,9 +2042,13 @@ impl ServerState {
                             if pending.topology_revision == self.topology_revision &&
                             (pending.unit_key.as_str().as_slice().len() == 0u64 ||
                                 pending.unit_revision == self.unit_revisions.revision(pending.unit_key.as_str())) {
-                                    self.error(client_id, code, message.as_str())?;
+                                    if code == -32801i64 {
+                                        self.unavailable_query(client_id, pending.decoration_kind(), code, message.as_str())?;
+                                    } else {
+                                        self.error(client_id, code, message.as_str())?;
+                                    }
                                 } else {
-                                    self.error(client_id, -32801i64,
+                                    self.unavailable_query(client_id, pending.decoration_kind(), -32801i64,
                                         "document input or routing changed while request was running")?;
                                 }
                         },
