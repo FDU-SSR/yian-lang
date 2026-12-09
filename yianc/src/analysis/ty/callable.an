@@ -1,9 +1,10 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.definition.registry import Procedure;
 from yianc.types.callable import CallableSignature, store_signature, store_substitutions;
-from yianc.types.model import ProcedureLinkage, ProcedureSymbol;
+from yianc.types.model import NominalKind, ProcedureLinkage, ProcedureSymbol;
 from yianc.common.ids import TypeId;
-from yianc.diagnostics.model import AnalysisError;
+from yianc.common.location import SourceSpan;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.identity.types import instance_key, signature_key, symbol_name;
 from std.collections.hash_map import HashMap;
 
@@ -32,6 +33,13 @@ pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), Analysis
     let key = instance_key(ctx.types, ctx.units, ctx.source_info, ctx.names, type_id);
     defer key.drop();
     if let Some(imported) = ctx.source_info.imported_symbol(key.as_str()) {
+        if ctx.program && definition_header.kind == NominalKind.Function &&
+        ctx.names.text(definition_header.name) == "main" {
+            let error = AnalysisError.user(DiagnosticCode.MultipleMain,
+                Option<SourceSpan>.Some(definition_header.span),
+                "Multiple 'main' functions found");
+            return Result<(), AnalysisError>.Err(error);
+        }
         ctx.types.bind_procedure_symbol(type_id, ProcedureSymbol(
             String.from(imported.symbol.as_str()), String.from(imported.signature.as_str()),
             ProcedureLinkage.Imported))?;

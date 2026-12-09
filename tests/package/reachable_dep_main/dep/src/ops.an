@@ -1,3 +1,1 @@
-pub fn main() {
-    missing_in_dep();
-}
+pub fn main() {}

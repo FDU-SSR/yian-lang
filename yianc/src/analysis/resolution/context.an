@@ -55,6 +55,8 @@ pub struct ResolutionContext {
     pub worklist: DefinitionWorklist&,
     pub impls: ImplRegistry&,
     pub raw_pointers: bool,
+    // Set once a program entry is selected; library-only builds have no entry.
+    pub program: bool,
     pub scopes: Vec<ScopeId>,
     declarations: Arena<Declaration>,
     pub callable_scopes: HashMap<DefId, ScopeId>,
@@ -91,7 +93,7 @@ impl ResolutionContext {
 
             accepted = true;
             Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
-                permissions, definitions, worklist, impls, raw_pointers, scopes,
+                permissions, definitions, worklist, impls, raw_pointers, false, scopes,
                 Arena<Declaration>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
                 HashMap<DefId, Vec<SymbolId>>.new(), evaluator, Vec<SymbolId>.new(),
                 Vec<SymbolId>.new(), reporter))

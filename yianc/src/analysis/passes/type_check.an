@@ -68,33 +68,34 @@ fn schedule_library_roots(ctx: ResolutionContext&, entry: Option<TypeId>) -> Res
 
 pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: bool,
     target: OutputKind) -> Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError> {
-    let kind = ctx.source_info.root_package().kind.as_str();
-    let library_target = target == OutputKind.Lib;
-    let library_roots = library_target || (check && (kind == "lib" || kind == "hybrid"));
-    let entry = Option<TypeId>.None;
-    if !library_target && !(check && kind == "lib") {
-        trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
-        let selected = select_entry(ctx);
-        match &selected {
-            Ok(_) => trace.finish("analysis.select_entry"),
-            Err(_) => trace.fail("analysis.select_entry"),
+        let kind = ctx.source_info.root_package().kind.as_str();
+        let library_target = target == OutputKind.Lib;
+        let library_roots = library_target || (check && (kind == "lib" || kind == "hybrid"));
+        let entry = Option<TypeId>.None;
+        if !library_target && !(check && kind == "lib") {
+            trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
+            let selected = select_entry(ctx);
+            match &selected {
+                Ok(_) => trace.finish("analysis.select_entry"),
+                Err(_) => trace.fail("analysis.select_entry"),
+            }
+            entry = Option<TypeId>.Some(selected?);
         }
-        entry = Option<TypeId>.Some(selected?);
-    }
+        ctx.program = entry.is_some();
 
-    // Constant initializers can visit call expressions before the roots are selected.
-    ctx.worklist.clear();
-    if library_roots {
-        schedule_library_roots(ctx, entry)?;
+        // Constant initializers can visit call expressions before the roots are selected.
+        ctx.worklist.clear();
+        if library_roots {
+            schedule_library_roots(ctx, entry)?;
+        }
+        if let Some(value) = entry {
+            schedule(ctx, value)?;
+        }
+        let procedures = Vec<AnalyzedProcedure>.new();
+        defer drop_procedures(&procedures);
+        drain(ctx, trace, &procedures, entry)?;
+        Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError>.Ok((procedures.take(), entry))
     }
-    if let Some(value) = entry {
-        schedule(ctx, value)?;
-    }
-    let procedures = Vec<AnalyzedProcedure>.new();
-    defer drop_procedures(&procedures);
-    drain(ctx, trace, &procedures, entry)?;
-    Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError>.Ok((procedures.take(), entry))
-}
 
 fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<AnalyzedProcedure>&, entry: Option<TypeId>) -> Result<(), AnalysisError> {
     while true {
