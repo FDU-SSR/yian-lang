@@ -167,6 +167,16 @@ fn editor_matches_disk(document: OpenDocument&) -> bool {
     disk.as_str() == document.text.as_str()
 }
 
+// A save or change event whose text is the analyzed text carries no new input.
+fn has_unchanged_text(documents: Documents&, uri: str) -> bool {
+    let index = match documents.find(uri) { Some(value) => value, None => return false, };
+    let document = documents.at(index);
+    if !editor_matches_disk(document) { return false; }
+    let current = sha256(document.text.as_slice());
+    defer current.drop();
+    document.analyzed_source_matches(current.as_str())
+}
+
 fn release_strings(values: Vec<String>&) {
     for value in *values { value.drop(); }
     values.drop();
@@ -1095,7 +1105,9 @@ impl ServerState {
             let document = self.documents.at(index);
             let current = sha256(document.text.as_slice());
             defer current.drop();
-            if current.as_str() != *field_string(object, "source_sha256").unwrap() {
+            let analyzed = *field_string(object, "source_sha256").unwrap();
+            document.record_analyzed_source(analyzed);
+            if current.as_str() != analyzed {
                 value.drop();
                 return request.kind.empty();
             }
@@ -1473,7 +1485,11 @@ impl ServerState {
         value.drop();
 
         defer decoded.drop();
-        self.schedule_disk_input(decoded.text_document.uri.as_str())
+        let uri = decoded.text_document.uri.as_str();
+        if has_unchanged_text(&self.documents, uri) {
+            return Result<(), IoError>.Ok(());
+        }
+        self.schedule_disk_input(uri)
     }
 
     fn process_watched_files(params: Option<Value>) -> Result<(), IoError> {
@@ -1500,13 +1516,17 @@ impl ServerState {
             } elif primary && (manifest || source) {
                 let topology = manifest || (source &&
                     (event.kind.value() == 1u64 || event.kind.value() == 3u64));
-                let key = String.from("primary");
-                self.update_revision(key.as_str(), topology)?;
-                key.drop();
+                if topology || !has_unchanged_text(&self.documents, uri) {
+                    let key = String.from("primary");
+                    self.update_revision(key.as_str(), topology)?;
+                    key.drop();
+                }
             } elif open && source {
-                let key = self.workspace_units.key_for_uri(uri);
-                self.update_revision(key.as_str(), false)?;
-                key.drop();
+                if !has_unchanged_text(&self.documents, uri) {
+                    let key = self.workspace_units.key_for_uri(uri);
+                    self.update_revision(key.as_str(), false)?;
+                    key.drop();
+                }
             }
             event.drop();
         }

@@ -1,14 +1,32 @@
 pub struct OpenDocument {
     pub uri: String,
     pub text: String,
+    // The analyzed source digest reported for this document, if a decoration query has returned.
+    analyzed_sha256: Option<String>,
     pub semantic_tokens_sent: bool,
     pub inlay_hints_sent: bool,
+}
+
+impl OpenDocument {
+    // Records the digest the worker reported for the analyzed text of this document.
+    pub fn record_analyzed_source(sha: str) {
+        match &self.analyzed_sha256 { Some(value) => value.drop(), None => {}, }
+        self.analyzed_sha256 = Option<String>.Some(String.from(sha));
+    }
+
+    pub fn analyzed_source_matches(sha: str) -> bool {
+        match &self.analyzed_sha256 {
+            Some(value) => value.as_str() == sha,
+            None => false,
+        }
+    }
 }
 
 impl Drop for OpenDocument {
     fn drop() {
         self.uri.drop();
         self.text.drop();
+        match &self.analyzed_sha256 { Some(value) => value.drop(), None => {}, }
     }
 }
 
@@ -47,7 +65,8 @@ impl Documents {
             },
             None => {
                 self.entries.push(OpenDocument(
-                    uri=String.from(uri), text=String.from(text), semantic_tokens_sent=false, inlay_hints_sent=false));
+                    uri=String.from(uri), text=String.from(text), analyzed_sha256=Option<String>.None,
+                    semantic_tokens_sent=false, inlay_hints_sent=false));
                 (false, false)
             },
         }
