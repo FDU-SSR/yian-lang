@@ -10,6 +10,7 @@ from lsp.analysis.cache import CacheIdentity, cache_path, gather_identity, load 
 from std.core.sha256 import sha256;
 from lsp.analysis.inputs import SourceDocument;
 from lsp.analysis.query_index import QuerySnapshot;
+from lsp.analysis.rename import rename as rename_symbol;
 from lsp.analysis.source_index import DeclKind;
 from lsp.config import Config;
 from lsp.line_index import LineIndex;
@@ -958,7 +959,8 @@ fn query_document_uri(params: Value&) -> Option<String> {
 
 fn empty_query_result(method: str) -> Value {
     match method {
-        "textDocument/definition" | "textDocument/hover" => Value.Null,
+        "textDocument/definition" | "textDocument/hover" |
+        "textDocument/prepareRename" | "textDocument/rename" => Value.Null,
         "textDocument/semanticTokens/full" => empty_semantic_tokens(),
         _ => empty_array(),
     }
@@ -1898,6 +1900,34 @@ impl WorkerState {
                 let column = position_column(query, file, decoded.position);
                 Result<Value, WorkerFailure>.Ok(references_value(query, file, row, column,
                     decoded.context.include_declaration))
+            },
+            "textDocument/prepareRename" | "textDocument/rename" => {
+                if !ready {
+                    return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32803i64, "rename requires a successful analysis of the saved sources"));
+                }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let position = position_params(query, query_params)?;
+                let new_name = Option<str>.None;
+                if method == "textDocument/rename" {
+                    new_name = field_string(query_params.as_object().unwrap(), "newName");
+                    if new_name.is_none() {
+                        return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "newName must be a string"));
+                    }
+                }
+                let package = if primary_route {
+                    match &self.project { Some(project) => Option<str>.Some(project.root_package()), None => Option<str>.None }
+                } else {
+                    Option<str>.None
+                };
+                match rename_symbol(query, position.file, SourcePosition(position.row, position.column), package, new_name) {
+                    Ok(value) => Result<Value, WorkerFailure>.Ok(value),
+                    Err(message) => Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32803i64, message)),
+                }
             },
             "textDocument/documentHighlight" => {
                 if !ready { return Result<Value, WorkerFailure>.Ok(empty_array()); }

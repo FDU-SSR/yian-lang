@@ -51,6 +51,7 @@ fn inspect() {
     match tag { Tag.One => {}, Tag.Two => {}, }
     b;
 }
+fn main() { inspect(); }
 """
 
 UTF16_MAIN = """\
@@ -172,10 +173,11 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
             for closed in (
                 "completionProvider",
                 "signatureHelpProvider",
-                "renameProvider",
                 "codeActionProvider",
             ):
                 require(closed not in capabilities, f"closed capability {closed} is still declared")
+            require(capabilities.get("renameProvider") == {"prepareProvider": True},
+                    "rename preparation was not advertised")
             report["capabilities"] = sorted(capabilities)
 
             for path, text in ((provider, PROVIDER), (main, MAIN)):
@@ -314,12 +316,6 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                 "signature_help": ("textDocument/signatureHelp", {
                     "textDocument": document, "position": {"line": 6, "character": 20},
                 }),
-                "prepare_rename": ("textDocument/prepareRename", {
-                    "textDocument": document, "position": at(6, "a"),
-                }),
-                "rename": ("textDocument/rename", {
-                    "textDocument": document, "position": at(6, "a"), "newName": "renamed",
-                }),
                 "code_action": ("textDocument/codeAction", {
                     "textDocument": document,
                     "range": {"start": at(6, "a"), "end": {"line": 6, "character": 9}},
@@ -333,6 +329,21 @@ def run_probe(lsp: Path, compiler_root: Path, timeout: float) -> dict[str, Any]:
                 require(isinstance(error, dict) and error.get("code") == -32601,
                         f"closed method {name} was not rejected with MethodNotFound")
                 report["closed_methods"][name] = error["code"]
+
+            import_start = lines[0].index("A as")
+            rename_at = {
+                "textDocument": document, "position": {"line": 0, "character": import_start},
+            }
+            prepared = request("textDocument/prepareRename", rename_at)
+            require(isinstance(prepared, dict) and prepared.get("placeholder") == "A",
+                    f"the imported name could not be prepared for rename: {prepared!r}")
+            renamed = request("textDocument/rename", {**rename_at, "newName": "RenamedA"})
+            changes = renamed.get("changes") if isinstance(renamed, dict) else None
+            require(isinstance(changes, dict) and set(changes) == {main_uri, provider_uri},
+                    f"rename did not include both edited files: {renamed!r}")
+            require(all(len(edits) == 1 and edits[0].get("newText") == "RenamedA"
+                        for edits in changes.values()), "rename edited the import alias or its uses")
+            report["cross_file_rename"] = True
 
             format_uri = (source_root / "format.an").as_uri()
             format_source = "fn main(){\nlet x:i32=1;\nx;\n}\n"

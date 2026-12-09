@@ -1,4 +1,4 @@
-from std.core.fs import append;
+from std.core.fs import append, read_to_string;
 from std.core.io import IoError, IoErrorKind, NonblockingGuard, Read, Stderr, Stdin, Stdout, Write;
 from std.core.path import Path;
 from std.core.process import Command, Child, SpawnOptions, StdioMode, executable_path;
@@ -29,6 +29,7 @@ struct PendingRequest {
     unit_revision: u64,
     kind: PendingKind,
     client_id: Option<RequestId>,
+    rename: bool,
 }
 
 struct DeferredRequest {
@@ -816,6 +817,7 @@ impl ServerState {
             unit_revision=unit_revision,
             kind=kind,
             client_id=Option<RequestId>.None,
+            rename=false,
             ));
         Result<(), IoError>.Ok(())
     }
@@ -978,6 +980,12 @@ impl ServerState {
     fn queue_query(id: RequestId, method: String, params: Option<Value>,
         unit_key: str, unit_revision: u64)
     -> Result<(), IoError> {
+        let rename = method.as_str() == "textDocument/rename" || method.as_str() == "textDocument/prepareRename";
+        if rename && !self.rename_documents_saved(unit_key) {
+            method.drop();
+            if let Some(value) = params { value.drop(); }
+            return self.error(id, -32803i64, "save the open source files in this analysis unit before renaming");
+        }
         let payload = Object.new();
         put(&payload, "method", Value.String(method));
         put(&payload, "unit_key", Value.String(String.from(unit_key)));
@@ -991,7 +999,27 @@ impl ServerState {
             self.topology_revision, unit_key, unit_revision)?;
         let index = self.pending.len() - 1u64;
         self.pending[index].client_id = Option<RequestId>.Some(id);
+        self.pending[index].rename = rename;
         Result<(), IoError>.Ok(())
+    }
+
+    fn rename_documents_saved(unit_key: str) -> bool {
+        for index in 0u64..self.documents.len() {
+            let document = self.documents.at(index);
+            let uri = document.uri.as_str();
+            let key = self.workspace_units.key_for_uri(uri);
+            defer key.drop();
+            if key.as_str() != unit_key { continue; }
+            let path = match uri_to_path(uri) { Ok(value) => value, Err(_) => continue, };
+            defer path.drop();
+            let disk = match read_to_string(Path.new(path.as_str())) {
+                Ok(value) => value,
+                Err(problem) => { problem.drop(); return false; },
+            };
+            defer disk.drop();
+            if disk.as_str() != document.text.as_str() { return false; }
+        }
+        true
     }
 
     fn defer_query(id: RequestId, method: String, params: Option<Value>,
@@ -1069,7 +1097,16 @@ impl ServerState {
         Result<(), IoError>.Ok(())
     }
 
-    fn initialize_result() -> Value {
+    static fn prepare_rename_support(params: Value&) -> Option<bool> {
+        let capabilities = params.as_object()?.get("capabilities")?.as_object()?;
+        let rename = capabilities.get("textDocument")?.as_object()?.get("rename")?.as_object()?;
+        match rename.get("prepareSupport")? {
+            Boolean(value) => Option<bool>.Some(*value),
+            _ => Option<bool>.None,
+        }
+    }
+
+    fn initialize_result(prepare_rename: bool) -> Value {
         let capabilities = Object.new();
         let sync = Object.new();
         put(&sync, "openClose", Value.Boolean(true));
@@ -1081,6 +1118,13 @@ impl ServerState {
         put(&capabilities, "hoverProvider", Value.Boolean(true));
         put(&capabilities, "documentSymbolProvider", Value.Boolean(true));
         put(&capabilities, "referencesProvider", Value.Boolean(true));
+        if prepare_rename {
+            let rename = Object.new();
+            put(&rename, "prepareProvider", Value.Boolean(true));
+            put(&capabilities, "renameProvider", Value.Object(rename));
+        } else {
+            put(&capabilities, "renameProvider", Value.Boolean(true));
+        }
         put(&capabilities, "documentHighlightProvider", Value.Boolean(true));
         put(&capabilities, "inlayHintProvider", Value.Boolean(true));
         put(&capabilities, "documentFormattingProvider", Value.Boolean(true));
@@ -1450,9 +1494,13 @@ impl ServerState {
                     Some(value) => Self.client_supports_inlay_hint_refresh(Option<Value&>.Some(value)),
                     None => false,
                 };
+                let prepare_rename = match &params {
+                    Some(value) => match Self.prepare_rename_support(value) { Some(enabled) => enabled, None => false, },
+                    None => false,
+                };
                 if let Some(value) = params { value.drop(); }
                 self.initialized = true;
-                self.success(id, self.initialize_result())?;
+                self.success(id, self.initialize_result(prepare_rename))?;
                 if self.worker_initialized { self.queue_current_sync()?; }
                 Result<(), IoError>.Ok(())
             },
@@ -1464,6 +1512,7 @@ impl ServerState {
             "textDocument/formatting" => self.process_formatting(id, params),
             "textDocument/definition" | "textDocument/hover" | "textDocument/documentSymbol" |
             "textDocument/semanticTokens/full" | "textDocument/references" |
+            "textDocument/prepareRename" | "textDocument/rename" |
             "textDocument/documentHighlight" | "textDocument/inlayHint" => {
                 if !self.initialized { return self.error(id, -32002i64, "server is not initialized"); }
                 if self.pending.len() + self.deferred.len() >= 128u64 {
@@ -1801,7 +1850,13 @@ impl ServerState {
                             if pending.topology_revision == self.topology_revision &&
                             (pending.unit_key.as_str().as_slice().len() == 0u64 ||
                                 pending.unit_revision == self.unit_revisions.revision(pending.unit_key.as_str())) {
-                                    self.success(client_id, result)?;
+                                    if pending.rename && !self.rename_documents_saved(pending.unit_key.as_str()) {
+                                        result.drop();
+                                        self.error(client_id, -32803i64,
+                                            "save the open source files in this analysis unit before renaming")?;
+                                    } else {
+                                        self.success(client_id, result)?;
+                                    }
                                 } else {
                                     result.drop();
                                     self.error(client_id, -32801i64,

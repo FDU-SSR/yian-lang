@@ -169,6 +169,7 @@ class StdioSession:
             "processId": os.getpid(),
             "rootUri": None if root is None else root.as_uri(),
             "capabilities": {
+                "textDocument": {"rename": {"prepareSupport": True}},
                 "workspace": {
                     "didChangeWatchedFiles": {
                         "dynamicRegistration": True,
@@ -455,15 +456,6 @@ def __observe(client: StdioSession, scenario: Scenario) -> dict[str, Json]:
         "signature_help": ("textDocument/signatureHelp", {
             "textDocument": document,
             "position": {"line": 5, "character": signature_position},
-        }),
-        "prepare_rename": ("textDocument/prepareRename", {
-            "textDocument": document,
-            "position": {"line": 6, "character": local_use},
-        }),
-        "rename": ("textDocument/rename", {
-            "textDocument": document,
-            "position": {"line": 6, "character": local_use},
-            "newName": "renamed_local",
         }),
         "code_action": ("textDocument/codeAction", {
             "textDocument": document,

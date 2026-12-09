@@ -1417,26 +1417,13 @@ def run_cache_primitives(native: Path, timeout: float) -> dict[str, Any]:
             manifest_text = (ROOT / "lsp" / "package.anx").read_text()
             require("ffi = true" not in manifest_text,
                     "the language-server manifest enables FFI")
-            server_sources = "\n".join(path.read_text(errors="replace")
-                                        for path in (ROOT / "lsp" / "src").rglob("*.an"))
-            require("textDocument/rename" not in server_sources
-                    and "prepareRename" not in server_sources,
-                    "the language server implements rename")
             require(diagnostics["params"].get("diagnostics") == [] or
                     any(item.get("code") == "W501"
                         for item in diagnostics["params"].get("diagnostics", [])),
                     "the primitive fixture published unexpected diagnostics")
-            for method in ("textDocument/rename", "textDocument/prepareRename"):
-                rejected = client.request_message(method, {
-                    "textDocument": {"uri": main.as_uri()},
-                    "position": source_position_utf16(RESTART_MAIN_TEXT, "answer", 1),
-                    "newName": "renamed",
-                })
-                require(rejected.get("error", {}).get("code") == -32601,
-                        f"{method} was not rejected with method-not-found: {rejected!r}")
             return {"tool_identity": True, "target_identity": True,
                     "atomic_temporaries_cleaned": True,
-                    "no_ffi": True, "rename_disabled": True,
+                    "no_ffi": True,
                     "target_triple": target, "llvm_version": version,
                     "data_layout": layout}
         finally:
