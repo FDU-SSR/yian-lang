@@ -49,7 +49,7 @@ impl Preprocessor {
     // Input preparation is one ordered pass; errors terminate the process inside this driver.
     pub fn run() -> (SourceInfo, SourceTable) {
         match &self.config.input.unit {
-            Some(path) => match self.run_unit(path.as_str()) {
+            Some(path) => match self.run_unit(path) {
                 Ok(value) => value,
                 Err(problem) => exit_with_error(self.trace, problem),
             },
@@ -172,7 +172,7 @@ fn command_line(message: str) -> Diagnostic {
 }
 
 impl Preprocessor {
-    fn run_unit(descriptor: str) -> Result<(SourceInfo, SourceTable), Diagnostic> {
+    fn run_unit(descriptor: Path) -> Result<(SourceInfo, SourceTable), Diagnostic> {
         let unit = UnitInput.load(descriptor)?;
         let target = self.config.output.kind;
         let kind = unit.kind.as_str();
@@ -186,7 +186,7 @@ impl Preprocessor {
         }
         let libraries = load_unit_libraries(self.target, self.config, unit.libraries)?;
         rollback libraries.drop();
-        validate_closure(&unit.dependencies, &libraries, descriptor)?;
+        validate_closure(&unit.dependencies, &libraries, descriptor.as_str())?;
         let packages = build_unit_packages(&unit, &libraries)?;
         rollback packages.drop();
         let sources = collect_unit_sources(self.config, self.names, &unit)?;

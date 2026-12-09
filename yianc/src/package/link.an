@@ -36,8 +36,8 @@ fn invalid(path: str, message: str) -> Diagnostic {
     Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
 }
 
-fn description_base(path: str) -> Path {
-    match Path.new(path).parent() {
+fn description_base(path: Path) -> Path {
+    match path.parent() {
         Some(value) => value,
         None => Path.new("."),
     }
@@ -168,31 +168,32 @@ fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
 }
 
 impl LinkInput {
-    static pub fn load(path: str) -> Result<Self, Diagnostic> {
-        let content = match read_to_string(Path.new(path)) {
+    static pub fn load(path: Path) -> Result<Self, Diagnostic> {
+        let file = path.as_str();
+        let content = match read_to_string(path) {
             Ok(value) => value,
             Err(problem) => {
                 defer problem.drop();
-                return Result<Self, Diagnostic>.Err(invalid(path, problem.msg()));
+                return Result<Self, Diagnostic>.Err(invalid(file, problem.msg()));
             },
         };
         defer content.drop();
         let document = match parse(content.as_str()) {
             Ok(value) => value,
             Err(problem) => {
-                return Result<Self, Diagnostic>.Err(invalid(path, "link descriptor is not valid JSON"));
+                return Result<Self, Diagnostic>.Err(invalid(file, "link descriptor is not valid JSON"));
             },
         };
         let transferred = false;
         defer { if !transferred { document.drop(); } };
         let data = match &document {
             Object(value) => value,
-            _ => return Result<Self, Diagnostic>.Err(invalid(path, "link descriptor is not an object")),
+            _ => return Result<Self, Diagnostic>.Err(invalid(file, "link descriptor is not an object")),
         };
-        check_fields(data, path)?;
+        check_fields(data, file)?;
         let base = description_base(path);
 
-        let raw_object = non_empty_string(data, "object", "link descriptor", path)?;
+        let raw_object = non_empty_string(data, "object", "link descriptor", file)?;
         defer raw_object.drop();
         let joined = resolve(base, raw_object.as_str());
         defer joined.drop();
@@ -204,14 +205,14 @@ impl LinkInput {
         let failed = false;
         defer { if !failed { object.drop(); } };
 
-        let libraries = path_array(data, "libraries", path, base)?;
+        let libraries = path_array(data, "libraries", file, base)?;
         defer {
             if !failed {
                 for path in libraries { path.drop(); }
                 libraries.drop();
             }
         };
-        let allows_ffi = optional_boolean(data, "ffi", "link descriptor", path)?;
+        let allows_ffi = optional_boolean(data, "ffi", "link descriptor", file)?;
 
         let native_root = match data.get("nativeRoot") {
             None => Option<PathBuf>.None,
@@ -219,7 +220,7 @@ impl LinkInput {
                 Null => Option<PathBuf>.None,
                 String(text) => {
                     if text.as_slice().len() == 0 {
-                        return Result<Self, Diagnostic>.Err(invalid(path, "link nativeRoot must not be empty"));
+                        return Result<Self, Diagnostic>.Err(invalid(file, "link nativeRoot must not be empty"));
                     }
                     let joined = resolve(base, text.as_str());
                     defer joined.drop();
@@ -230,14 +231,14 @@ impl LinkInput {
                     }
                     Option<PathBuf>.Some(resolved)
                 },
-                _ => return Result<Self, Diagnostic>.Err(invalid(path, "link nativeRoot must be a string")),
+                _ => return Result<Self, Diagnostic>.Err(invalid(file, "link nativeRoot must be a string")),
             },
         };
         defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
 
         let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
         if has_native && native_root.is_none() {
-            return Result<Self, Diagnostic>.Err(invalid(path, "link native inputs require nativeRoot"));
+            return Result<Self, Diagnostic>.Err(invalid(file, "link native inputs require nativeRoot"));
         };
         let root = match &native_root {
             Some(value) => value.as_path(),

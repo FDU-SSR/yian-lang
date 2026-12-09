@@ -69,8 +69,8 @@ pub fn publish_check_library(target: NativeTarget&, units: UnitTable&, session: 
 pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace&) -> Result<(), Diagnostic> {
     trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
     rollback trace.fail("native_pipeline");
-    let descriptor = match &config.input.link {
-        Some(path) => path.as_str(),
+    let descriptor: Path = match &config.input.link {
+        Some(path) => path,
         None => @panic("link action has no descriptor"),
     };
     let link = LinkInput.load(descriptor)?;
@@ -86,7 +86,7 @@ pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace
     for entry in libraries.iter() {
         roots.push(String.from(entry.name()));
     }
-    validate_closure(&roots, &libraries, descriptor)?;
+    validate_closure(&roots, &libraries, descriptor.as_str())?;
 
     let images = Vec<LibraryImage&>.new();
     defer images.drop();

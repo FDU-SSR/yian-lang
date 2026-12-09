@@ -60,8 +60,8 @@ fn drop_strings(values: Vec<String>&) {
     values.drop();
 }
 
-fn description_base(path: str) -> Path {
-    match Path.new(path).parent() {
+fn description_base(path: Path) -> Path {
+    match path.parent() {
         Some(value) => value,
         None => Path.new("."),
     }
@@ -219,39 +219,40 @@ fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
 }
 
 impl UnitInput {
-    static pub fn load(path: str) -> Result<Self, Diagnostic> {
-        let content = match read_to_string(Path.new(path)) {
+    static pub fn load(path: Path) -> Result<Self, Diagnostic> {
+        let file = path.as_str();
+        let content = match read_to_string(path) {
             Ok(value) => value,
             Err(problem) => {
                 defer problem.drop();
-                return Result<Self, Diagnostic>.Err(invalid(path, problem.msg()));
+                return Result<Self, Diagnostic>.Err(invalid(file, problem.msg()));
             },
         };
         defer content.drop();
         let document = match parse(content.as_str()) {
             Ok(value) => value,
             Err(problem) => {
-                return Result<Self, Diagnostic>.Err(invalid(path, "unit descriptor is not valid JSON"));
+                return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not valid JSON"));
             },
         };
         let transferred = false;
         defer { if !transferred { document.drop(); } };
         let data = match &document {
             Object(value) => value,
-            _ => return Result<Self, Diagnostic>.Err(invalid(path, "unit descriptor is not an object")),
+            _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not an object")),
         };
-        check_fields(data, path)?;
+        check_fields(data, file)?;
 
-        let name = required_string(data, "name", path)?;
-        let kind = required_string(data, "kind", path)?;
+        let name = required_string(data, "name", file)?;
+        let kind = required_string(data, "kind", file)?;
         if kind.as_str() != "lib" && kind.as_str() != "bin" && kind.as_str() != "hybrid" {
             name.drop();
             kind.drop();
-            return Result<Self, Diagnostic>.Err(invalid(path, "unit kind must be lib, bin, or hybrid"));
+            return Result<Self, Diagnostic>.Err(invalid(file, "unit kind must be lib, bin, or hybrid"));
         }
         let base = description_base(path);
 
-        let raw_root = required_string(data, "sourceRoot", path)?;
+        let raw_root = required_string(data, "sourceRoot", file)?;
         defer raw_root.drop();
         let joined_root = resolve(base, raw_root.as_str());
         defer joined_root.drop();
@@ -263,7 +264,7 @@ impl UnitInput {
                 problem.drop();
                 name.drop();
                 kind.drop();
-                let result = invalid(path, message.as_str());
+                let result = invalid(file, message.as_str());
                 message.drop();
                 return Result<Self, Diagnostic>.Err(result);
             },
@@ -284,7 +285,7 @@ impl UnitInput {
                         name.drop();
                         kind.drop();
                         source_root.drop();
-                        return Result<Self, Diagnostic>.Err(invalid(path, "unit entry must not be empty"));
+                        return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must not be empty"));
                     }
                     let joined = resolve(base, text.as_str());
                     defer joined.drop();
@@ -297,7 +298,7 @@ impl UnitInput {
                             name.drop();
                             kind.drop();
                             source_root.drop();
-                            let result = invalid(path, message.as_str());
+                            let result = invalid(file, message.as_str());
                             message.drop();
                             return Result<Self, Diagnostic>.Err(result);
                         },
@@ -307,7 +308,7 @@ impl UnitInput {
                         name.drop();
                         kind.drop();
                         source_root.drop();
-                        return Result<Self, Diagnostic>.Err(invalid(path, "unit entry must be under sourceRoot"));
+                        return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must be under sourceRoot"));
                     }
                     if let Err(problem) = require_file(resolved.as_str(), "unit entry") {
                         resolved.drop();
@@ -322,7 +323,7 @@ impl UnitInput {
                     name.drop();
                     kind.drop();
                     source_root.drop();
-                    return Result<Self, Diagnostic>.Err(invalid(path, "unit entry must be a string"));
+                    return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must be a string"));
                 },
             },
         };
@@ -330,17 +331,17 @@ impl UnitInput {
             name.drop();
             kind.drop();
             source_root.drop();
-            return Result<Self, Diagnostic>.Err(invalid(path, "unit program target requires an entry"));
+            return Result<Self, Diagnostic>.Err(invalid(file, "unit program target requires an entry"));
         }
         if kind.as_str() == "lib" && entry.is_some() {
             name.drop();
             kind.drop();
             source_root.drop();
             if let Some(value) = &entry { value.drop(); }
-            return Result<Self, Diagnostic>.Err(invalid(path, "library unit must omit entry"));
+            return Result<Self, Diagnostic>.Err(invalid(file, "library unit must omit entry"));
         }
 
-        let dependencies = match string_array(data, "dependencies", path) {
+        let dependencies = match string_array(data, "dependencies", file) {
             Ok(value) => value,
             Err(problem) => {
                 name.drop();
@@ -360,22 +361,22 @@ impl UnitInput {
                 drop_strings(&dependencies);
             }
         };
-        unique_names(&dependencies, path, "dependency")?;
+        unique_names(&dependencies, file, "dependency")?;
 
-        let libraries = path_array(data, "libraries", path, base)?;
+        let libraries = path_array(data, "libraries", file, base)?;
         defer {
             if !failed {
                 for value in libraries { value.drop(); }
                 libraries.drop();
             }
         };
-        unique_paths(&libraries, path)?;
+        unique_paths(&libraries, file)?;
 
-        let known_packages = string_array(data, "knownPackages", path)?;
+        let known_packages = string_array(data, "knownPackages", file)?;
         defer { if !failed { drop_strings(&known_packages); } };
 
-        let allows_ffi = optional_bool(data, "ffi", path)?;
-        let allows_restricted = optional_bool(data, "allowRestricted", path)?;
+        let allows_ffi = optional_bool(data, "ffi", file)?;
+        let allows_restricted = optional_bool(data, "allowRestricted", file)?;
 
         let native_root = match data.get("nativeRoot") {
             None => Option<PathBuf>.None,
@@ -383,7 +384,7 @@ impl UnitInput {
                 Null => Option<PathBuf>.None,
                 String(text) => {
                     if text.as_slice().len() == 0 {
-                        return Result<Self, Diagnostic>.Err(invalid(path, "unit nativeRoot must not be empty"));
+                        return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must not be empty"));
                     }
                     let joined = resolve(base, text.as_str());
                     defer joined.drop();
@@ -393,7 +394,7 @@ impl UnitInput {
                             let message = String.from("unit nativeRoot is invalid: ");
                             message.push_str(problem.msg());
                             problem.drop();
-                            return Result<Self, Diagnostic>.Err(invalid(path, message.as_str()));
+                            return Result<Self, Diagnostic>.Err(invalid(file, message.as_str()));
                         },
                     };
                     if let Err(problem) = require_directory(resolved.as_str(), "unit nativeRoot") {
@@ -402,14 +403,14 @@ impl UnitInput {
                     }
                     Option<PathBuf>.Some(resolved)
                 },
-                _ => return Result<Self, Diagnostic>.Err(invalid(path, "unit nativeRoot must be a string")),
+                _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must be a string")),
             },
         };
         defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
 
         let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
         if has_native && native_root.is_none() {
-            return Result<Self, Diagnostic>.Err(invalid(path, "unit native inputs require nativeRoot"));
+            return Result<Self, Diagnostic>.Err(invalid(file, "unit native inputs require nativeRoot"));
         }
         let root = match &native_root {
             Some(value) => value.as_path(),
