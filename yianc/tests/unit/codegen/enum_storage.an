@@ -4,7 +4,7 @@ from yianc.host import NativeTarget;
 // The probe builds a valid graph with EnumInitAt, EnumTagAt, EnumFieldAt and
 // EnumCopyAt, then rejects malformed graphs before LLVM lowering.
 
-from yianc.analysis.session.output import ProcedureTable;
+from yianc.analysis.session.output import ProcTable;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.frontend.unit import UnitTable;
 from yianc.telemetry.trace import CompilerTrace;
@@ -343,7 +343,7 @@ fn probe_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     units
 }
 
-fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: Session&) -> ProcedureTable {
+fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: Session&) -> ProcTable {
     let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(types, compilation, &target);

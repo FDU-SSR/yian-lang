@@ -1,4 +1,4 @@
-from yianc.analysis.session.output import ProcedureTable, AnalyzedProcedure;
+from yianc.analysis.session.output import ProcTable, AnalyzedProcedure;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.types import BackendTypes;
 from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
@@ -35,7 +35,7 @@ impl Drop for LoopTarget {
 
 // Lowering borrows the HIR and symbol tables and owns per-function lowering state.
 pub struct Lowering {
-    pub table: ProcedureTable&,
+    pub table: ProcTable&,
     pub symbols: SymbolSpace&,
     pub types: BackendTypes&,
     pub function: CfgFunction&,
@@ -47,11 +47,11 @@ pub struct Lowering {
 }
 
 impl Lowering {
-    static pub fn new(table: ProcedureTable&, symbols: SymbolSpace&, types: BackendTypes&,
+    static pub fn new(table: ProcTable&, symbols: SymbolSpace&, types: BackendTypes&,
         function: CfgFunction&) -> Self {
-        Self(table, symbols, types, function, Option<BlockId>.Some(function.add_block()),
-            HashMap<SymbolId, LocalId>.new(), HashMap<SymbolId, ValueId>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new())
-    }
+            Self(table, symbols, types, function, Option<BlockId>.Some(function.add_block()),
+                HashMap<SymbolId, LocalId>.new(), HashMap<SymbolId, ValueId>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new())
+        }
 
     pub fn zero(type_id: TypeId) -> ValueId {
         assert_cfg_type(self.types.semantic_store(), type_id);
@@ -186,46 +186,46 @@ impl Drop for Lowering {
     }
 }
 
-pub fn lower_module(table: ProcedureTable&, symbols: SymbolSpace&, types: BackendTypes&,
+pub fn lower_module(table: ProcTable&, symbols: SymbolSpace&, types: BackendTypes&,
     names: TextPool&) -> Result<CfgModule, CodegenError> {
-    let module = CfgModule.new(types.semantic_store(), table.entry);
-    let accepted = false;
-    defer { if !accepted { module.drop(); } };
-    for i in 0u64..table.len() {
-        let body = &table[i];
-        let callable = body.type_id;
-        let signature = types.signature(callable)?;
+        let module = CfgModule.new(types.semantic_store(), table.entry);
+        let accepted = false;
+        defer { if !accepted { module.drop(); } };
+        for i in 0u64..table.len() {
+            let body = &table[i];
+            let callable = body.type_id;
+            let signature = types.signature(callable)?;
 
-        let parameters = Vec<TypeId>.new();
-        let start = 0u64;
-        match types.closure_environment(callable) {
-            Some(environment) => {
-                parameters.push(types.semantic_store().reference(environment));
-                start = body.captures.len();
-            },
-            None => {},
-        }
-        for index in start..body.parameters.len() {
-            parameters.push(symbols.get(body.parameters[index]).unwrap().type_id);
-        }
-        assert_cfg_type(types.semantic_store(), callable);
-        assert_cfg_type(types.semantic_store(), signature.result);
+            let parameters = Vec<TypeId>.new();
+            let start = 0u64;
+            match types.closure_environment(callable) {
+                Some(environment) => {
+                    parameters.push(types.semantic_store().reference(environment));
+                    start = body.captures.len();
+                },
+                None => {},
+            }
+            for index in start..body.parameters.len() {
+                parameters.push(symbols.get(body.parameters[index]).unwrap().type_id);
+            }
+            assert_cfg_type(types.semantic_store(), callable);
+            assert_cfg_type(types.semantic_store(), signature.result);
 
-        for parameter in parameters {
-            assert_cfg_type(types.semantic_store(), *parameter);
+            for parameter in parameters {
+                assert_cfg_type(types.semantic_store(), *parameter);
+            }
+
+            let function = CfgFunction.new(callable, signature.result, parameters);
+            let owns_function = true;
+            defer { if owns_function { function.drop(); } };
+            let lowering = Lowering.new(table, symbols, types, &function);
+            defer lowering.drop();
+            lowering.finish(body)?;
+            // Module receives the function after lowering has relinquished its borrowed state.
+            owns_function = false;
+            module.add(function)?;
         }
 
-        let function = CfgFunction.new(callable, signature.result, parameters);
-        let owns_function = true;
-        defer { if owns_function { function.drop(); } };
-        let lowering = Lowering.new(table, symbols, types, &function);
-        defer lowering.drop();
-        lowering.finish(body)?;
-        // Module receives the function after lowering has relinquished its borrowed state.
-        owns_function = false;
-        module.add(function)?;
+        accepted = true;
+        Result<CfgModule, CodegenError>.Ok(module)
     }
-
-    accepted = true;
-    Result<CfgModule, CodegenError>.Ok(module)
-}

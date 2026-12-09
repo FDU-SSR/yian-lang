@@ -1,7 +1,7 @@
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor;
-from yianc.analysis.session.output import ProcedureTable;
+from yianc.analysis.session.output import ProcTable;
 from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError, Diagnostic;
@@ -11,10 +11,10 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path;
 
-struct HirDump { table: ProcedureTable&, output: JsonWriter& }
-struct ProcedureDump { table: ProcedureTable&, index: u64 }
-struct ExprDump { table: ProcedureTable&, id: HirId, node: HirNode& }
-struct PatternDump { table: ProcedureTable&, id: PatternId, node: PatternNode& }
+struct HirDump { table: ProcTable&, output: JsonWriter& }
+struct ProcedureDump { table: ProcTable&, index: u64 }
+struct ExprDump { table: ProcTable&, id: HirId, node: HirNode& }
+struct PatternDump { table: ProcTable&, id: PatternId, node: PatternNode& }
 
 impl HirVisitor for HirDump {
     fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
@@ -114,7 +114,7 @@ fn check_walk(result: Result<(), AnalysisError>) {
     if result.is_err() { @panic("invalid HIR while dumping"); }
 }
 
-pub fn hir_dump(table: ProcedureTable&, directory: Path) -> Result<(), Diagnostic> {
+pub fn hir_dump(table: ProcTable&, directory: Path) -> Result<(), Diagnostic> {
     let path = directory.join("hir.txt");
     defer path.drop();
     let output = JsonWriter.with_max_depth(512u64);

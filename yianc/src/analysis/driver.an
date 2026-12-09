@@ -6,7 +6,7 @@ from yianc.analysis.definition.worklist import DefinitionWorklist;
 from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.ty.impl_registry import ImplRegistry;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.analysis.session.output import drop_procedures, ProcedureTable;
+from yianc.analysis.session.output import drop_procedures, ProcTable;
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import collect_declarations;
 from yianc.analysis.resolution.imports import resolve_imports;
@@ -63,10 +63,10 @@ impl MiddleEndDriver {
     static pub fn new(units: UnitTable&,
         types: TypeSpace&, symbols: SymbolSpace&, sizes: TypeSizeProvider&,
         compilation: Session&) -> Self {
-        Self(units, types, symbols, sizes,
-            Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
-            ImplRegistry.new(), compilation)
-    }
+            Self(units, types, symbols, sizes,
+                Vec<SourcePermissions>.new(), DefinitionRegistry.new(), DefinitionWorklist.new(),
+                ImplRegistry.new(), compilation)
+        }
 
     fn classify_sources() {
         let count = self.units.len();
@@ -82,7 +82,7 @@ impl MiddleEndDriver {
     }
 
     // The pass sequence is the middle-end contract; the first error terminates it.
-    pub fn run() -> Result<ProcedureTable, AnalysisError> {
+    pub fn run() -> Result<ProcTable, AnalysisError> {
         let trace = &self.compilation.trace;
         let reporter: DiagnosticReporter& = self.compilation;
 
@@ -132,7 +132,7 @@ impl MiddleEndDriver {
         }
         let (procedures, entry) = match checked {
             Ok(value) => value,
-            Err(problem) => return Result<ProcedureTable, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
+            Err(problem) => return Result<ProcTable, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
         };
         defer {
             if !transferred {
@@ -152,7 +152,7 @@ impl MiddleEndDriver {
         }
 
         transferred = true;
-        Result<ProcedureTable, AnalysisError>.Ok(ProcedureTable.new(procedures, hir, entry))
+        Result<ProcTable, AnalysisError>.Ok(ProcTable.new(procedures, hir, entry))
     }
 }
 

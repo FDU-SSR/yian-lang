@@ -1,5 +1,5 @@
 from yianc.host import NativeTarget;
-from yianc.analysis.session.output import ProcedureTable;
+from yianc.analysis.session.output import ProcTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.text_pool import TextPool;
 from yianc.session import Session;
@@ -31,7 +31,7 @@ pub struct CompilerAnalysis {
     pub names: TextPool&,
     pub symbols: SymbolSpace,
     pub stdlib: Vec<bool>,
-    pub output: ProcedureTable,
+    pub output: ProcTable,
     warnings: Option<Vec<LspDiagnostic>>,
     types: TypeSpace*,
 }

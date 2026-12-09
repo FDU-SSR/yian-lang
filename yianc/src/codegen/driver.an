@@ -1,7 +1,7 @@
-from yianc.analysis.session.output import ProcedureTable;
+from yianc.analysis.session.output import ProcTable;
 from yianc.session import Session;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.codegen.session import CodegenSession, GeneratedArtifact;
+from yianc.codegen.session import CodegenSession, Artifact;
 from yianc.codegen.cfg.model import CfgModule;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.error import CodegenError;
@@ -12,7 +12,7 @@ from llvm.error import LlvmError;
 // The backend driver owns the CFG used to generate the artifact.
 pub struct BackendDriver {
     // The orchestrator owns these inputs for the driver's lifetime.
-    table: ProcedureTable&,
+    table: ProcTable&,
     symbols: SymbolSpace&,
     session: CodegenSession&,
     compilation: Session&,
@@ -21,14 +21,14 @@ pub struct BackendDriver {
 }
 
 impl BackendDriver {
-    static pub fn new(table: ProcedureTable&,
+    static pub fn new(table: ProcTable&,
         symbols: SymbolSpace&, session: CodegenSession&,
         compilation: Session&) -> Self {
-        let opt = compilation.config.opt;
-        let pass_options = CfgPassOptions(opt.cfg_inline, opt.fat_check_elimination);
-        Self(table, symbols, session, compilation,
-            Option<CfgModule>.None, pass_options)
-    }
+            let opt = compilation.config.opt;
+            let pass_options = CfgPassOptions(opt.cfg_inline, opt.fat_check_elimination);
+            Self(table, symbols, session, compilation,
+                Option<CfgModule>.None, pass_options)
+        }
 
     pub fn cfg() -> CfgModule& {
         match &self.cfg {
@@ -53,7 +53,7 @@ impl BackendDriver {
         self.session.ir_text(Option<CompilerTrace&>.None)
     }
 
-    pub fn run() -> Result<GeneratedArtifact, LlvmError> {
+    pub fn run() -> Result<Artifact, LlvmError> {
         let target = self.compilation.config.output.kind;
         let trace = Option<CompilerTrace&>.Some(&self.compilation.trace);
         match trace { Some(value) => value.start_pass("cfg_pipeline", "cfg", "HIR to CFG", ProfileKind.Stage), None => {}, };

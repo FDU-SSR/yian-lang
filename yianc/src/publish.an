@@ -1,13 +1,13 @@
 from yianc.host import NativeTarget;
 from yianc.common.ids import UnitId;
-from yianc.codegen.session import GeneratedArtifact;
+from yianc.codegen.session import Artifact;
 from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.artifact import encode_module;
 from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
 from yianc.frontend.unit import UnitTable;
 from yianc.identity.types import instance_key;
-from yianc.analysis.session.output import ProcedureTable;
+from yianc.analysis.session.output import ProcTable;
 from yianc.types.space import TypeSpace;
 from yianc.package.compat import Compatibility;
 from yianc.package.library import LibraryImage, write_library;
@@ -30,31 +30,31 @@ from json.value import Number, Object, Value;
 
 const PRIMARY_OBJECT: u64 = 0;
 
-enum PackageOutput {
+enum PkgOutput {
     Interface,
-    Library { object: u8[], procedures: ProcedureTable&, types: TypeSpace& },
+    Library { object: u8[], procedures: ProcTable&, types: TypeSpace& },
 }
 
 pub fn publish(
     target: NativeTarget&,
     units: UnitTable&,
-    artifact: GeneratedArtifact&,
-    procedures: ProcedureTable&,
+    artifact: Artifact&,
+    procedures: ProcTable&,
     types: TypeSpace&,
     session: Session&
 ) -> Result<(), Diagnostic> {
     match artifact {
         Ir(text) => publish_file(text.as_slice(), session),
         Bitcode(bytes) => publish_file(bytes, session),
-        ExecutableObject(bytes) => if session.config.output.kind == OutputKind.Obj {
+        ExeObj(bytes) => if session.config.output.kind == OutputKind.Obj {
             publish_file(bytes, session)
         } else {
             publish_executable(bytes, session)
         },
-        LibraryObject(bytes) => publish_package(
+        LibObj(bytes) => publish_package(
             target,
             units,
-            PackageOutput.Library(bytes, procedures, types),
+            PkgOutput.Library(bytes, procedures, types),
             session
         ),
     }
@@ -62,7 +62,7 @@ pub fn publish(
 
 // A check artifact keeps the module trees and definition index but no objects or native members.
 pub fn publish_check_library(target: NativeTarget&, units: UnitTable&, session: Session&) -> Result<(), Diagnostic> {
-    publish_package(target, units, PackageOutput.Interface, session)
+    publish_package(target, units, PkgOutput.Interface, session)
 }
 
 // Final linking validates the object and the selected artifacts without source inputs.
@@ -224,7 +224,7 @@ fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> 
 fn publish_package(
     target: NativeTarget&,
     units: UnitTable&,
-    package: PackageOutput,
+    package: PkgOutput,
     session: Session&
 ) -> Result<(), Diagnostic> {
     let label = match &package {
@@ -243,7 +243,7 @@ fn publish_package(
 fn write_package(
     target: NativeTarget&,
     units: UnitTable&,
-    package: PackageOutput,
+    package: PkgOutput,
     session: Session&
 ) -> Result<(), Diagnostic> {
     let config = session.config;

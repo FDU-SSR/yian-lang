@@ -32,14 +32,14 @@ pub fn drop_procedures(procedures: Vec<AnalyzedProcedure>&) {
 }
 
 // A completed analysis transfers the checked procedures and their HIR together.
-pub struct ProcedureTable {
+pub struct ProcTable {
     procedures: Vec<AnalyzedProcedure>,
     hir: HirStore,
     // The selected program entry; a library or a check without a program leaves it empty.
     pub entry: Option<TypeId>,
 }
 
-impl ProcedureTable {
+impl ProcTable {
     static pub fn new(procedures: Vec<AnalyzedProcedure>, hir: HirStore, entry: Option<TypeId>) -> Self {
         Self(procedures, hir, entry)
     }
@@ -67,11 +67,11 @@ impl ProcedureTable {
     }
 }
 
-impl Index<u64, AnalyzedProcedure&> for ProcedureTable {
+impl Index<u64, AnalyzedProcedure&> for ProcTable {
     fn index(i: u64&) -> AnalyzedProcedure& { &self.procedures[*i] }
 }
 
-impl Drop for ProcedureTable {
+impl Drop for ProcTable {
     fn drop() {
         drop_procedures(&self.procedures);
         self.hir.drop();
