@@ -195,7 +195,6 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
         let compilation = Session.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
         defer compilation.drop();
         let frontend = FrontendDriver.new(input_sources, &compilation);
-        defer frontend.drop();
         let units = match frontend.run() {
             Ok(value) => value,
             Err(error) => {

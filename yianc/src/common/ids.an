@@ -1,164 +1,35 @@
 from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
 
+macro define_id($name: ident, $field: ident) {
+    pub struct $name {
+        pub $field: u64
+    }
+
+    impl PartialEq<$name> for $name {
+        fn eq(other: $name&) -> bool {
+            self.$field == other.$field
+        }
+    }
+
+    impl Hash<Murmur3Hasher> for $name {
+        fn hash(hasher: Murmur3Hasher&) {
+            self.$field.hash(hasher);
+        }
+    }
+}
+
 // IDs identify append-only records within one analysis session.
-pub struct UnitId {
-    pub id: u64
-}
-
-impl PartialEq<UnitId> for UnitId {
-    fn eq(other: UnitId&) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Hash<Murmur3Hasher> for UnitId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.id.hash(hasher);
-    }
-}
+define_id!(UnitId, id);
 
 // Identifies an append-only record within one loaded library set.
-pub struct LibId {
-    pub index: u64
-}
+define_id!(LibId, index);
 
-impl PartialEq<LibId> for LibId {
-    fn eq(other: LibId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for LibId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct NameId {
-    pub index: u64
-}
-
-impl PartialEq<NameId> for NameId {
-    fn eq(other: NameId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for NameId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct TypeId {
-    pub index: u64
-}
-
-impl PartialEq<TypeId> for TypeId {
-    fn eq(other: TypeId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for TypeId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct SymbolId {
-    pub index: u64
-}
-
-impl PartialEq<SymbolId> for SymbolId {
-    fn eq(other: SymbolId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for SymbolId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct DefId {
-    pub index: u64
-}
-
-impl PartialEq<DefId> for DefId {
-    fn eq(other: DefId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for DefId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct ScopeId {
-    pub index: u64
-}
-
-impl PartialEq<ScopeId> for ScopeId {
-    fn eq(other: ScopeId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for ScopeId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct ImplId {
-    pub index: u64
-}
-
-impl PartialEq<ImplId> for ImplId {
-    fn eq(other: ImplId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for ImplId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct HirId {
-    pub index: u64
-}
-
-impl PartialEq<HirId> for HirId {
-    fn eq(other: HirId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for HirId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
-
-pub struct PatternId {
-    pub index: u64
-}
-
-impl PartialEq<PatternId> for PatternId {
-    fn eq(other: PatternId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for PatternId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
+define_id!(NameId, index);
+define_id!(TypeId, index);
+define_id!(SymbolId, index);
+define_id!(DefId, index);
+define_id!(ScopeId, index);
+define_id!(ImplId, index);
+define_id!(HirId, index);
+define_id!(PatternId, index);

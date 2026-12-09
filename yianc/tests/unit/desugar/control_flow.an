@@ -1,7 +1,6 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.atoms import MatchArmOrigin;
 from std.core.ops import Index;
@@ -10,9 +9,7 @@ fn main() {
     let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f() { if let Some(x) = next() { x; } elif ready() { y; } else { z; } while let Some(y) = next() { y; } while ready() { step(); } }", &names).run().unwrap();
-    defer tokens.drop();
-    let parser = Parser.new(&tokens, &names); defer parser.drop();
-    let tree = *parse_program(&parser).unwrap(); defer tree.drop();
+    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
     desugar(&tree, "control.an", &names).unwrap();
     let body = match &tree.root.data.items[0].data { FuncDef(_, _, _, _, _, body) => *body, _ => @panic("function") };
     match &body.data.stmts[0].data { Match(value, arms) => {

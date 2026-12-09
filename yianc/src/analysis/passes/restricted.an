@@ -48,10 +48,11 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
     let index = 0u64;
 
     while index < units.len() {
-        let unit = *units.get(UnitId(index)).unwrap();
+        let id = UnitId(index);
+        let unit = *units.get(id).unwrap();
 
-        if !permissions.get(unit.id.id).unwrap().allows_restricted {
-            let visitor = RestrictedVisitor(unit.id);
+        if !permissions.get(index).unwrap().allows_restricted {
+            let visitor = RestrictedVisitor(id);
             match try_walk_program<AnalysisError>(unit.tree.root, &visitor) {
                 Ok(_) => {},
                 Err(error) => return Result<(), AnalysisError>.Err(error.with_stage(AnalysisStage.Restricted)),

@@ -1,8 +1,14 @@
-from yianc.common.text_pool import TextPool;
 from yianc.common.ids import UnitId;
+from yianc.common.location import SourceSpan;
 from yianc.session import Session;
-from yianc.frontend.prepare import FrontendStageError;
-from yianc.frontend.preparation import FrontendPreparation, PreparationObserver;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.prepare import DesugarDiagnostic, FrontendStageError, LexDiagnostic, ParseDiagnostic;
+from yianc.frontend.preparation import PreparationObserver;
+from yianc.frontend.desugar import desugar;
+from yianc.frontend.diagnostics import lex_code, parse_code;
+from yianc.frontend.lex.lexer import Lexer;
+from yianc.frontend.observe import append_token_file;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.source import SourceFile, SourceTable;
 from yianc.frontend.unit import UnitTable;
 from yianc.frontend.lex.token import Token;
@@ -11,8 +17,12 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.metadata import drop_modules;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
-from std.core.path import Path;
+from json.error import WriteFileError;
+from json.write import JsonWriter;
+from std.core.convert import From;
+from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator;
+from std.core.ops import Index;
 
 struct FrontendTrace {
     trace: CompilerTrace&,
@@ -28,62 +38,14 @@ impl PreparationObserver for FrontendTrace {
     }
 }
 
-// Each stage processes the entire frozen input set before the next stage starts.
-fn prepare_session(preparation: FrontendPreparation&, observer: PreparationObserver&, names: TextPool&) -> Result<(), FrontendStageError> {
-    let index: u64 = 0;
-    while index < preparation.source_count() {
-        let unit = UnitId(index);
-        observer.begin("frontend.lex");
-        let result = preparation.prepare_source(unit, names);
-        observer.finish("frontend.lex", match &result { Ok(_) => true, Err(_) => false });
-        let prepared = match result {
-            Ok(value) => value,
-            Err(error) => return Result<(), FrontendStageError>.Err(error),
-        };
-        preparation.accept(unit, prepared);
-        index += 1;
-    }
-
-    index = 0;
-    while index < preparation.len() {
-        let unit = UnitId(index);
-        let staged = preparation.unit(unit).unwrap();
-        observer.begin("frontend.parse");
-        let result = staged.parse(unit, names);
-        observer.finish("frontend.parse", match &result { Ok(_) => true, Err(_) => false });
-        match preparation.finish_preparation(result, unit) {
-            Ok(_) => {},
-            Err(error) => return Result<(), FrontendStageError>.Err(error),
-        }
-        index += 1;
-    }
-
-    index = 0;
-    while index < preparation.len() {
-        let unit = UnitId(index);
-        let staged = preparation.unit(unit).unwrap();
-        let file = preparation.source(unit);
-        observer.begin("frontend.desugar");
-        let result = staged.desugar(unit, file.path().as_str(), names);
-        observer.finish("frontend.desugar", match &result { Ok(_) => true, Err(_) => false });
-        match preparation.finish_preparation(result, unit) {
-            Ok(_) => {},
-            Err(error) => return Result<(), FrontendStageError>.Err(error),
-        }
-        index += 1;
-    }
-    Result<(), FrontendStageError>.Ok(())
-}
-
 pub struct FrontendDriver {
-    preparation: Option<FrontendPreparation>,
     sources: SourceTable&,
     compilation: Session&,
 }
 
 impl FrontendDriver {
     static pub fn new(sources: SourceTable&, compilation: Session&) -> Self {
-        Self(Option<FrontendPreparation>.Some(FrontendPreparation.new(sources)), sources, compilation)
+        Self(sources, compilation)
     }
 
     // Artifact units append after local sources so both tables share one unit order.
@@ -120,35 +82,112 @@ impl FrontendDriver {
                         return Result<(), FrontendStageError>.Err(FrontendStageError.Input(diagnostic));
                     },
                 };
-                units.add(id, *self.sources.file(id), Vec<Token>.new(), tree);
+                units.add(id, *self.sources.file(id), tree);
             }
         }
         Result<(), FrontendStageError>.Ok(())
     }
 
-    // A failed run leaves staged units available for cleanup by drop().
+    // Complete each pass for the entire source set before starting the next.
     pub fn run() -> Result<UnitTable, FrontendStageError> {
         let observer = FrontendTrace(&self.compilation.trace);
-        {
-            let preparation = match &self.preparation {
-                Some(value) => value,
-                None => @panic("frontend preparation is not available"),
-            };
-            prepare_session(preparation, &observer, self.compilation.names)?;
-        }
-        let units = match self.preparation.take() {
-            Some(value) => {
-                let completed = value.finish();
-                value.drop();
-                completed
-            },
-            None => @panic("prepared frontend preparation is not available"),
+        let names = self.compilation.names;
+        let count = self.sources.len();
+        let dump: Option<PathBuf>& = &self.compilation.config.debug.dump;
+        let observation = JsonWriter.with_max_depth(512u64);
+        defer observation.drop();
+        if dump.is_some() { observation.begin_array(); }
+
+        // Each counter marks the prefix whose contents have already transferred.
+        let scanned = Vec<Vec<Token>>.with_capacity(count);
+        let parsed_count = 0u64;
+        defer {
+            for i in parsed_count..scanned.len() { scanned[i].drop(); }
+            scanned.drop();
         };
+        for i in 0u64..count {
+            let file = self.sources.file(UnitId(i));
+            observer.begin("frontend.lex");
+            let result = Lexer.new(file.text(), names).run();
+            observer.finish("frontend.lex", result.is_ok());
+            match result {
+                Ok(tokens) => {
+                    if dump.is_some() { append_token_file(&observation, file.path(), &tokens); }
+                    scanned.push(tokens);
+                },
+                Err(problem) => {
+                    defer problem.drop();
+                    let source = SourceSpan(UnitId(i), problem.span());
+                    let diagnostic = LexDiagnostic(lex_code(problem.message()), source, String.from(problem.message()));
+                    return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Lex(diagnostic));
+                },
+            }
+        }
+        if let Some(directory) = dump {
+            observation.end_array();
+            let path = directory.join("tokens.txt");
+            defer path.drop();
+            if let Err(problem) = observation.finish_to_file(&path) {
+                let diagnostic = From<WriteFileError>.from<Diagnostic>(problem);
+                return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Input(diagnostic));
+            }
+        }
+
+        let parsed = Vec<AstTree>.with_capacity(count);
+        let desugared_count = 0u64;
+        defer {
+            for i in desugared_count..parsed.len() { parsed[i].drop(); }
+            parsed.drop();
+        };
+        for i in 0u64..count {
+            observer.begin("frontend.parse");
+            parsed_count += 1;
+            let result = parse_source(scanned[i], names);
+            observer.finish("frontend.parse", result.is_ok());
+            match result {
+                Ok(tree) => parsed.push(tree),
+                Err(problem) => {
+                    defer problem.drop();
+                    let source = SourceSpan(UnitId(i), problem.span());
+                    let diagnostic = ParseDiagnostic(parse_code(problem.message()), source, String.from(problem.message()));
+                    return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Parse(diagnostic));
+                },
+            }
+        }
+
+        let desugared = Vec<AstTree>.with_capacity(count);
+        defer {
+            for i in 0u64..desugared.len() { desugared[i].drop(); }
+            desugared.drop();
+        };
+        for i in 0u64..count {
+            let file = self.sources.file(UnitId(i));
+            observer.begin("frontend.desugar");
+            let result = desugar(&parsed[i], file.path().as_str(), names);
+            observer.finish("frontend.desugar", result.is_ok());
+            match result {
+                Ok(_) => {
+                    desugared.push(parsed[i]);
+                    desugared_count += 1;
+                },
+                Err(problem) => {
+                    defer problem.drop();
+                    let source = SourceSpan(UnitId(i), problem.span());
+                    let diagnostic = DesugarDiagnostic(parse_code(problem.message()), source, String.from(problem.message()));
+                    return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Desugar(diagnostic));
+                },
+            }
+        }
+
+        let units = UnitTable.new();
+        rollback units.drop();
+        for i in 0u64..count {
+            let id = UnitId(i);
+            units.add(id, *self.sources.file(id), desugared[i]);
+        }
+        desugared.clear();
         self.append_artifacts(&units)?;
+        commit;
         Result<UnitTable, FrontendStageError>.Ok(units)
     }
-}
-
-impl Drop for FrontendDriver {
-    fn drop() { match &self.preparation { Some(value) => value.drop(), None => {}, } }
 }

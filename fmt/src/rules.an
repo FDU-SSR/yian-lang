@@ -47,7 +47,7 @@ pub fn hug_before(token: Token&) -> bool {
 }
 
 pub fn hug_after(token: Token&) -> bool {
-    match token.kind() { Punctuator(kind) => match kind { LParen | LBracket | Dot | At | Tilde => true, _ => false, }, _ => false, }
+    match token.kind() { Punctuator(kind) => match kind { LParen | LBracket | Dot | At | Tilde | Dollar => true, _ => false, }, _ => false, }
 }
 
 pub fn binary(token: Token&) -> bool {

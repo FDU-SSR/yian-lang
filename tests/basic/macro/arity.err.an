@@ -1,0 +1,2 @@
+macro bad($name:ident) { struct $name {} }
+bad!();

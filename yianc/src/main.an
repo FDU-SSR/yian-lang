@@ -8,7 +8,7 @@ from yianc.session import Session;
 from yianc.config import parse_args, Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
-from yianc.frontend.dump import dump_ast, dump_tokens;
+from yianc.frontend.dump import dump_ast;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.preprocess.driver import Preprocessor;
@@ -127,6 +127,14 @@ fn main() {
     let reporter = CliReporter(&sources);
     let session = Session.new(trace, &names, &source_info, &config, &reporter);
 
+    if let Some(directory) = &config.debug.dump {
+        if let Err(problem) = directory.create_dir_all() {
+            let diagnostic = From<IoError>.from<Diagnostic>(problem);
+            session.report(&diagnostic);
+            exit(EXIT_FAILURE);
+        }
+    }
+
     // Run the frontend
     session.trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
     let frontend = FrontendDriver.new(&sources, &session);
@@ -139,12 +147,6 @@ fn main() {
         },
     };
     if let Some(directory) = &config.debug.dump {
-        if let Err(problem) = directory.create_dir_all() {
-            let diagnostic = From<IoError>.from<Diagnostic>(problem);
-            session.report(&diagnostic);
-            exit(EXIT_FAILURE);
-        }
-        if let Err(problem) = dump_tokens(&units, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
         if let Err(problem) = dump_ast(&units, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
     session.trace.finish("frontend");

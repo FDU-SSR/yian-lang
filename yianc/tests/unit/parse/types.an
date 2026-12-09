@@ -1,16 +1,13 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from std.core.ops import Index;
 
 fn main() {
     let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("typedef A<T, const N: u64> = Vec<(T&, u8[N + 1])>; typedef B = fn(i32*, u8[]) -> cptr<c_char>;", &names).run().unwrap();
-    defer tokens.drop();
-    let parser = Parser.new(&tokens, &names);
-    let tree = *parse_program(&parser).unwrap(); defer tree.drop();
+    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
     assert tree.root.data.items.len() == 2: "aliases";
     match &tree.root.data.items[0].data { Alias(_, name, generics, target) => {
         assert name.data.name.as_str() == "A" && generics.len() == 2: "generic alias";

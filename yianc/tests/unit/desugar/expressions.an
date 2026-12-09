@@ -1,7 +1,6 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.node import Expr;
@@ -26,9 +25,7 @@ fn main() {
     let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f() { 1..4; x in values; assert ready(): \"message\"; assert ready(); value()?; }", &names).run().unwrap();
-    defer tokens.drop();
-    let parser = Parser.new(&tokens, &names); defer parser.drop();
-    let tree = *parse_program(&parser).unwrap(); defer tree.drop();
+    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
     desugar(&tree, "expressions.an", &names).unwrap();
     let body = function_body(&tree);
     match &body.data.stmts[0].data { Semi(expr) => match &expr.data {

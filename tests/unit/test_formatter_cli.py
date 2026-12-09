@@ -55,6 +55,32 @@ class FormatterCliTests(unittest.TestCase):
             completed.stderr.decode("utf-8"),
         )
 
+    def test_macro_template(self) -> None:
+        binary = _formatter_binary()
+        source = (
+            "macro make($ name:ident;$ ( $ field:ident ), *){\n"
+            "// Keep the template comment.\n"
+            "struct $name{$(pub $field:Vec<u8>), *}\n"
+            "impl $name{pub fn smaller()->bool{1 < 2}}\n"
+            "}\n"
+            "make ! (Demo;bytes,other);\n"
+            "fn main(){}\n"
+        )
+        expected = (
+            "macro make($name: ident; $($field: ident),*) {\n"
+            "    // Keep the template comment.\n"
+            "    struct $name { $(pub $field: Vec<u8>),* }\n"
+            "    impl $name { pub fn smaller() -> bool { 1 < 2 } }\n"
+            "}\n"
+            "make!(Demo; bytes, other);\n"
+            "fn main() {}\n"
+        )
+        args = ["--stdin", "--stdin-filepath", "macro.an"]
+        first = self.__run(binary, args, input_bytes=source.encode("utf-8"))
+        self.assertEqual(first, (0, expected, ""))
+        second = self.__run(binary, args, input_bytes=first[1].encode("utf-8"))
+        self.assertEqual(second, first)
+
     def test_modes_and_stdin(self) -> None:
         binary = _formatter_binary()
         with tempfile.TemporaryDirectory(prefix="yian-fmt modes ") as temporary:

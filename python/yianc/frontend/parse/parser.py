@@ -6,9 +6,10 @@ from yianc.frontend.lex.token import (Keyword, KeywordKind, Punctuator, StrLiter
                                          PunctuatorKind, Token)
 from yianc.frontend.parse import ast as AST
 from yianc.frontend.parse.error import ParseError
+from yianc.frontend.parse.macro import _Macro, _expand_declaration
 from yianc.frontend.parse.parser_expr import ExprParser
 from yianc.frontend.parse.parser_type import TypeParser
-from yianc.frontend.parse.stream import (EMPTY_SET, SEMI_OR_COMMA,
+from yianc.frontend.parse.stream import (EMPTY_SET,
                                             SEP_COMMA, SEP_DOT, TERM_RANGLE,
                                             TERM_RBRACE, TERM_RPAREN,
                                             TERM_SEMICOLON, TokenStream)
@@ -30,15 +31,28 @@ class Parser:
         return tuple(self.__stream.errors)
 
     def parse(self) -> AST.Program:
-        """
-        Parses the token stream into an AST.
-        """
+        items = self.__parse_items({})
+        return AST.Program(span=SrcSpan.combine_all([item.span for item in items]), items=items)
+
+    def __parse_items(self, macros: dict[str, _Macro] | None) -> list[AST.ProgramItem]:
         items: list[AST.ProgramItem] = []
 
         while not self.__stream.at_end():
             mark = self.__stream.mark()
             try:
                 attrs = self.__stream.consume_attrs()
+                if macros is not None:
+                    expanded = _expand_declaration(self.__stream, macros, attrs[0].span if attrs else None)
+                    if expanded is not None:
+                        if expanded:
+                            eof = Punctuator(PunctuatorKind.EOF, expanded[-1].span)
+                            items.extend(Parser([*expanded, eof]).__parse_items(None))
+                        continue
+                else:
+                    token = self.__stream.peek()
+                    if not isinstance(token, Keyword) or token.kind not in (
+                            KeywordKind.Struct, KeywordKind.Enum, KeywordKind.Fn, KeywordKind.Impl, KeywordKind.Const):
+                        raise ParseError("macro template must generate struct, enum, fn, impl or const declarations", token.span)
                 match self.__stream.peek():
                     case Keyword(KeywordKind.Import, _):
                         if attrs:
@@ -82,10 +96,7 @@ class Parser:
             if items:
                 ch_parse().trace(lambda: f"parsed {type(items[-1]).__name__}")
 
-        return AST.Program(
-            span=SrcSpan.combine_all([item.span for item in items]),
-            items=items
-        )
+        return items
 
     def __parse_opaque_type(self, attrs: list[AST.Attr]) -> AST.OpaqueTypeDef:
         start = self.__stream.consume_keyword(KeywordKind.Opaque)
@@ -134,15 +145,10 @@ class Parser:
                         alias = self.__stream.consume_identifier()
                     case _:
                         pass
-                last = alias if alias is not None else target
-                # consume any trailing semicolons/commas between imports
-                token = self.__stream.peek()
-                if isinstance(token, Punctuator) and token.kind in SEMI_OR_COMMA:
-                    self.__stream.advance()
-                    last = token
+                end = self.__stream.consume_punctuator(PunctuatorKind.Semicolon).span.end
                 result = [
                     AST.Import(
-                        span=span, paths=paths, target=target, alias=alias, end=last.span.end.clone()
+                        span=span, paths=paths, target=target, alias=alias, end=end.clone()
                     )
                 ]
                 return result
@@ -167,15 +173,10 @@ class Parser:
                 targets, aliases = zip(*targets_and_aliases)
 
                 # The statement's end belongs to every target it introduced.
-                last = aliases[-1] if aliases[-1] is not None else targets[-1]
-                # consume trailing semicolon
-                token = self.__stream.peek()
-                if isinstance(token, Punctuator) and token.kind == PunctuatorKind.Semicolon:
-                    self.__stream.advance()
-                    last = token
+                end = self.__stream.consume_punctuator(PunctuatorKind.Semicolon).span.end
 
                 # each target corresponds to a separate import stmt
-                result = [AST.Import(span=span, paths=paths, target=target, alias=alias, end=last.span.end.clone()) for target, alias in zip(targets, aliases)]
+                result = [AST.Import(span=span, paths=paths, target=target, alias=alias, end=end.clone()) for target, alias in zip(targets, aliases)]
                 return result
 
             case _:

@@ -63,11 +63,8 @@ fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
             parser.ready()?;
         }
 
-        let end = match alias { Some(value) => value.span, None => target.span };
-        if parser.at_punct(PunctuatorKind.Semicolon) || parser.at_punct(PunctuatorKind.Comma) {
-            end = parser.peek().span;
-            parser.advance();
-        }
+        let end = parser.take_punct(PunctuatorKind.Semicolon);
+        parser.ready()?;
         items.push(parser.arena.alloc_item(ItemData.Import(paths=paths.take(), target=target, alias=alias, end=Option<Position>.Some(val=end.end)), span));
     } else {
         parser.take_keyword(KeywordKind.Import);
@@ -93,12 +90,8 @@ fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
             parser.advance();
         }
 
-        let last = targets.len() - 1;
-        let end = match &aliases[last] { Some(value) => value.span, None => targets[last].span };
-        if parser.at_punct(PunctuatorKind.Semicolon) {
-            end = parser.peek().span;
-            parser.advance();
-        }
+        let end = parser.take_punct(PunctuatorKind.Semicolon);
+        parser.ready()?;
 
         let i: u64 = 0;
 

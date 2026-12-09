@@ -1,22 +1,18 @@
 from yianc.common.ids import UnitId;
 from yianc.frontend.source import SourceFile;
-from yianc.frontend.lex.token import Token;
 from yianc.frontend.ast.arena import AstTree;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
-// A completed compilation unit owns its source, its tokens and its desugared AST.
+// A completed compilation unit holds its source record and owns its desugared AST.
 pub struct UnitData {
-    pub id: UnitId,
     pub source: SourceFile,
-    pub tokens: Vec<Token>,
     pub tree: AstTree,
 }
 
 impl Drop for UnitData {
     fn drop() {
         self.tree.drop();
-        self.tokens.drop();
     }
 }
 
@@ -31,9 +27,9 @@ impl UnitTable {
     }
 
     // The next index must equal the ID; only the frontend builds the table.
-    pub fn add(id: UnitId, source: SourceFile, tokens: Vec<Token>, tree: AstTree) {
+    pub fn add(id: UnitId, source: SourceFile, tree: AstTree) {
         if id.id != self.units.len() { @panic("invalid unit table order"); }
-        self.units.push(UnitData(id, source, tokens, tree));
+        self.units.push(UnitData(source, tree));
     }
 
     pub fn get(id: UnitId) -> Option<UnitData&> {

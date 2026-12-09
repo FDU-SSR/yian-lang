@@ -56,42 +56,53 @@ pub fn write_builtin_kind(kind: BuiltinKind, writer: ByteWriter&) {
     }
 }
 
-pub fn write_binary_operator(op: BinaryOperator, writer: ByteWriter&) {
-    match op {
-        Add => writer.byte(BINARY_ADD),
-        Sub => writer.byte(BINARY_SUB),
-        Mul => writer.byte(BINARY_MUL),
-        Div => writer.byte(BINARY_DIV),
-        Mod => writer.byte(BINARY_MOD),
-        BitAnd => writer.byte(BINARY_BIT_AND),
-        BitOr => writer.byte(BINARY_BIT_OR),
-        BitXor => writer.byte(BINARY_BIT_XOR),
-        Shl => writer.byte(BINARY_SHL),
-        Shr => writer.byte(BINARY_SHR),
-        Eq => writer.byte(BINARY_EQ),
-        Neq => writer.byte(BINARY_NEQ),
-        Lt => writer.byte(BINARY_LT),
-        Gt => writer.byte(BINARY_GT),
-        Leq => writer.byte(BINARY_LEQ),
-        Geq => writer.byte(BINARY_GEQ),
-        LogicalAnd => writer.byte(BINARY_LOGICAL_AND),
-        LogicalOr => writer.byte(BINARY_LOGICAL_OR),
-        Assign => writer.byte(BINARY_ASSIGN),
-        AddAssign => writer.byte(BINARY_ADD_ASSIGN),
-        SubAssign => writer.byte(BINARY_SUB_ASSIGN),
-        MulAssign => writer.byte(BINARY_MUL_ASSIGN),
-        DivAssign => writer.byte(BINARY_DIV_ASSIGN),
-        ModAssign => writer.byte(BINARY_MOD_ASSIGN),
-        BitAndAssign => writer.byte(BINARY_BIT_AND_ASSIGN),
-        BitOrAssign => writer.byte(BINARY_BIT_OR_ASSIGN),
-        BitXorAssign => writer.byte(BINARY_BIT_XOR_ASSIGN),
-        ShlAssign => writer.byte(BINARY_SHL_ASSIGN),
-        ShrAssign => writer.byte(BINARY_SHR_ASSIGN),
-        Index => writer.byte(BINARY_INDEX),
-        In => writer.byte(BINARY_IN),
-        Range => writer.byte(BINARY_RANGE),
+macro binary_operator_io($operator: ident, $write: ident, $read: ident, $message: strlit;
+    $($variant: ident => $tag: ident),*) {
+    pub fn $write(op: $operator, writer: ByteWriter&) {
+        match op { $($variant => writer.byte($tag)),* }
+    }
+
+    pub fn $read(reader: ByteReader&) -> Result<$operator, Diagnostic> {
+        let tag = reader.byte()?;
+        $(if tag == $tag { return Result<$operator, Diagnostic>.Ok($operator.$variant); })*
+        return Result<$operator, Diagnostic>.Err(invalid($message));
     }
 }
+
+binary_operator_io!(BinaryOperator, write_binary_operator, decode_binary_operator, "unknown binary operator tag";
+    Add => BINARY_ADD,
+    Sub => BINARY_SUB,
+    Mul => BINARY_MUL,
+    Div => BINARY_DIV,
+    Mod => BINARY_MOD,
+    BitAnd => BINARY_BIT_AND,
+    BitOr => BINARY_BIT_OR,
+    BitXor => BINARY_BIT_XOR,
+    Shl => BINARY_SHL,
+    Shr => BINARY_SHR,
+    Eq => BINARY_EQ,
+    Neq => BINARY_NEQ,
+    Lt => BINARY_LT,
+    Gt => BINARY_GT,
+    Leq => BINARY_LEQ,
+    Geq => BINARY_GEQ,
+    LogicalAnd => BINARY_LOGICAL_AND,
+    LogicalOr => BINARY_LOGICAL_OR,
+    Assign => BINARY_ASSIGN,
+    AddAssign => BINARY_ADD_ASSIGN,
+    SubAssign => BINARY_SUB_ASSIGN,
+    MulAssign => BINARY_MUL_ASSIGN,
+    DivAssign => BINARY_DIV_ASSIGN,
+    ModAssign => BINARY_MOD_ASSIGN,
+    BitAndAssign => BINARY_BIT_AND_ASSIGN,
+    BitOrAssign => BINARY_BIT_OR_ASSIGN,
+    BitXorAssign => BINARY_BIT_XOR_ASSIGN,
+    ShlAssign => BINARY_SHL_ASSIGN,
+    ShrAssign => BINARY_SHR_ASSIGN,
+    Index => BINARY_INDEX,
+    In => BINARY_IN,
+    Range => BINARY_RANGE
+);
 
 pub fn write_unary_operator(op: UnaryOperator, writer: ByteWriter&) {
     match op {
@@ -184,42 +195,6 @@ pub fn decode_builtin_kind(reader: ByteReader&) -> Result<BuiltinKind, Diagnosti
     if tag == BUILTIN_EPRINT { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Eprint); }
     if tag == BUILTIN_EPRINTLN { return Result<BuiltinKind, Diagnostic>.Ok(BuiltinKind.Eprintln); }
     return Result<BuiltinKind, Diagnostic>.Err(invalid("unknown builtin kind tag"));
-}
-pub fn decode_binary_operator(reader: ByteReader&) -> Result<BinaryOperator, Diagnostic> {
-    let tag = reader.byte()?;
-    if tag == BINARY_ADD { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Add); }
-    if tag == BINARY_SUB { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Sub); }
-    if tag == BINARY_MUL { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Mul); }
-    if tag == BINARY_DIV { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Div); }
-    if tag == BINARY_MOD { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Mod); }
-    if tag == BINARY_BIT_AND { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitAnd); }
-    if tag == BINARY_BIT_OR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitOr); }
-    if tag == BINARY_BIT_XOR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitXor); }
-    if tag == BINARY_SHL { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Shl); }
-    if tag == BINARY_SHR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Shr); }
-    if tag == BINARY_EQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Eq); }
-    if tag == BINARY_NEQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Neq); }
-    if tag == BINARY_LT { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Lt); }
-    if tag == BINARY_GT { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Gt); }
-    if tag == BINARY_LEQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Leq); }
-    if tag == BINARY_GEQ { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Geq); }
-    if tag == BINARY_LOGICAL_AND { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.LogicalAnd); }
-    if tag == BINARY_LOGICAL_OR { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.LogicalOr); }
-    if tag == BINARY_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Assign); }
-    if tag == BINARY_ADD_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.AddAssign); }
-    if tag == BINARY_SUB_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.SubAssign); }
-    if tag == BINARY_MUL_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.MulAssign); }
-    if tag == BINARY_DIV_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.DivAssign); }
-    if tag == BINARY_MOD_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.ModAssign); }
-    if tag == BINARY_BIT_AND_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitAndAssign); }
-    if tag == BINARY_BIT_OR_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitOrAssign); }
-    if tag == BINARY_BIT_XOR_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.BitXorAssign); }
-    if tag == BINARY_SHL_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.ShlAssign); }
-    if tag == BINARY_SHR_ASSIGN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.ShrAssign); }
-    if tag == BINARY_INDEX { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Index); }
-    if tag == BINARY_IN { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.In); }
-    if tag == BINARY_RANGE { return Result<BinaryOperator, Diagnostic>.Ok(BinaryOperator.Range); }
-    return Result<BinaryOperator, Diagnostic>.Err(invalid("unknown binary operator tag"));
 }
 pub fn decode_unary_operator(reader: ByteReader&) -> Result<UnaryOperator, Diagnostic> {
     let tag = reader.byte()?;

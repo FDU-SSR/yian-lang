@@ -1,14 +1,12 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 
 fn reject(source: str, part: str) {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new(source, &names).run().unwrap(); defer tokens.drop();
-    let parser = Parser.new(&tokens, &names);
-    match parse_program(&parser) {
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    match parse_source(tokens, &names) {
         Err(error) => { assert error.message().contains(part): error.message(); assert error.span().start.row == 0: "error position"; error.drop(); },
         Ok(tree) => { tree.drop(); @panic("invalid program accepted"); },
     }
@@ -22,4 +20,9 @@ fn main() {
     reject("fn f() { match x { Pair(a, field=b) => 0 } }", "Cannot mix");
     reject("extern \"Rust\" {}", "extern C");
     reject("pub import pkg.item;", "Attributes");
+    reject("import pkg.item fn f() {}", "Expected punctuator 'PunctuatorKind.Semicolon' but got 'fn'");
+    reject("import pkg.item, fn f() {}", "Expected punctuator 'PunctuatorKind.Semicolon' but got ','");
+    reject("from pkg import item as alias", "Expected punctuator 'PunctuatorKind.Semicolon' but got '<eof>'");
+    reject("from pkg import item as alias macro item() {} item!(); item!();",
+        "Expected punctuator 'PunctuatorKind.Semicolon' but got 'macro'");
 }

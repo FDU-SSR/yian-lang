@@ -1,5 +1,4 @@
 from yianc.frontend.lex.token import Token;
-from yianc.frontend.lex.token import KeywordKind;
 from std.num.f64 import to_bits;
 from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;

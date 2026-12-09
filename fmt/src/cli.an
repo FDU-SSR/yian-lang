@@ -164,7 +164,7 @@ fn run_stdin(options: Options&) -> i32 {
     };
     defer text.drop();
 
-    let formatted = match format_text(text.as_str(), label) {
+    let formatted = match format_text(text.as_str()) {
         Ok(Some(value)) => value,
         Ok(None) => return EXIT_SYNTAX,
         Err(problem) => {
@@ -217,7 +217,7 @@ fn run_sources(options: Options&) -> i32 {
         };
         defer source.drop();
 
-        let formatted = match format_text(source.as_str(), path.as_str()) {
+        let formatted = match format_text(source.as_str()) {
             Ok(Some(value)) => value,
             Ok(None) => {
                 @eprint("skip ");

@@ -7,7 +7,14 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.text import line_break_width;
 
-struct Flags { inline_: bool, postfix: bool, tight: bool, closure_open: bool, closure_close: bool }
+struct Flags {
+    inline_: bool,
+    postfix: bool,
+    tight: bool,
+    closure_open: bool,
+    closure_close: bool,
+    repeat_star: bool,
+}
 
 // These annotations depend only on lexical neighbourhoods, never on semantic analysis.
 fn annotations(tokens: Vec<Token>&, count: u64) -> Vec<Flags> {
@@ -22,7 +29,7 @@ fn annotations(tokens: Vec<Token>&, count: u64) -> Vec<Flags> {
         operand_end = if marker { postfix } else { ends_operand(token) };
         let tight = token.is_punct(PunctuatorKind.Equal) && index >= 2 && tokens[index - 1].is_identifier() &&
         (tokens[index - 2].is_punct(PunctuatorKind.LParen) || tokens[index - 2].is_punct(PunctuatorKind.Comma));
-        flags.push(Flags(false, postfix, tight, false, false));
+        flags.push(Flags(false, postfix, tight, false, false, false));
 
         if token.is_punct(PunctuatorKind.LBrace) { braces.push(index); } elif token.is_punct(PunctuatorKind.RBrace) && !braces.is_empty() {
             let opening = *braces.pop().unwrap();
@@ -33,9 +40,21 @@ fn annotations(tokens: Vec<Token>&, count: u64) -> Vec<Flags> {
     }
 
     let opening = Option<u64>.None;
+    let parens = Vec<u64>.new();
+    defer parens.drop();
     operand_end = false;
     for index in 0u64..count {
         let token = &tokens[index];
+        if token.is_punct(PunctuatorKind.LParen) {
+            parens.push(index);
+        } elif token.is_punct(PunctuatorKind.RParen) && !parens.is_empty() {
+            let start = *parens.pop().unwrap();
+            if start > 0 && tokens[start - 1].is_punct(PunctuatorKind.Dollar) {
+                let suffix = index + 1;
+                if suffix < count && tokens[suffix].is_punct(PunctuatorKind.Comma) { suffix += 1; }
+                if suffix < count && tokens[suffix].is_punct(PunctuatorKind.Star) { flags[suffix].repeat_star = true; }
+            }
+        }
         if token.is_punct(PunctuatorKind.Pipe) {
             if opening.is_none() && !operand_end { opening = Option<u64>.Some(index); flags[index].closure_open = true; } elif opening.is_some() { opening = Option<u64>.None; flags[index].closure_close = true; }
             operand_end = false;
@@ -121,6 +140,9 @@ impl Layout {
     fn space(index: u64) -> bool {
         let token = &self.tokens[index];
         let previous = &self.tokens[index - 1];
+        if self.flags[index].repeat_star { return false; }
+        if token.is_punct(PunctuatorKind.Exclamation) && previous.is_identifier() && index + 1 < self.count &&
+            self.tokens[index + 1].is_punct(PunctuatorKind.LParen) { return false; }
         if self.flags[index].closure_close || self.flags[index - 1].closure_open { return false; }
         if self.flags[index - 1].closure_close { return true; }
         if (token.is_punct(PunctuatorKind.Equal) && self.flags[index].tight) || (previous.is_punct(PunctuatorKind.Equal) && self.flags[index - 1].tight) { return false; }
@@ -133,7 +155,7 @@ impl Layout {
         if token.is_punct(PunctuatorKind.LBracket) { return !bracket_hugs(previous, self.flags[index - 1].postfix); }
         if token.is_punct(PunctuatorKind.LParen) {
             return !((word(previous) && !paren_space(previous)) || prefix(previous, self.tokens, index - 1) ||
-                match previous.kind() { Punctuator(kind) => match kind { RParen | RBracket | RAngle | LParen | LBracket | Dot | Question => true, _ => false, }, _ => false, });
+                match previous.kind() { Punctuator(kind) => match kind { RParen | RBracket | RAngle | LParen | LBracket | Dot | Question | Dollar | Exclamation => true, _ => false, }, _ => false, });
         }
         if hug_after(previous) { return false; }
         if previous.is_punct(PunctuatorKind.AmpersandAmpersand) && prefix(previous, self.tokens, index - 1) {

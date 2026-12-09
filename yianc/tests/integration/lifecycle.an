@@ -4,7 +4,7 @@ from std.core.process import temporary_directory;
 from yianc.common.ids import UnitId;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.ast.node import Identifier;
@@ -51,11 +51,8 @@ fn success() {
     names.intern("owned");
     names.intern("中😀");
     assert names.len() == distinct: "identifier and decoded literal are already interned";
-    let parser = Parser.new(&tokens, &names);
-    defer parser.drop();
-    let tree = *parse_program(&parser).unwrap();
+    let tree = *parse_source(tokens, &names).unwrap();
     defer tree.drop();
-    tokens.drop();
     let counter = Counter(0u64);
     walk_program(tree.root, &counter);
     assert counter.owned_names == 1: "AST names survive token release";
@@ -86,10 +83,7 @@ fn parse_failure() {
     let source = String.from("struct Owned { field: str } fn broken() { let text = \"owned\"; call(");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
     source.drop();
-    let parser = Parser.new(&tokens, &names);
-    defer parser.drop();
-    let result = parse_program(&parser);
-    tokens.drop();
+    let result = parse_source(tokens, &names);
     match result {
         Err(error) => { assert error.message().as_slice().len() != 0: "parse error survives token release"; error.drop(); },
         Ok(tree) => { tree.drop(); @panic("parse failure accepted"); },
@@ -101,10 +95,7 @@ fn desugar_failure() {
     let source = String.from("const VALUE: i32 = source()?;");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
     source.drop();
-    let parser = Parser.new(&tokens, &names);
-    defer parser.drop();
-    let tree = *parse_program(&parser).unwrap();
-    tokens.drop();
+    let tree = *parse_source(tokens, &names).unwrap();
     let result = desugar(&tree, "owned.an", &names);
     tree.drop();
     match result {
@@ -156,7 +147,6 @@ fn analysis_config(raw: bool) -> Config {
 
 fn prepare_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
-    defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("fixture preparation failed"); },
@@ -276,10 +266,8 @@ fn unit_table_contract() {
     let second = UnitId(1u64);
     assert sources.len() == 2u64: "the caller's source table remains intact";
     assert table.len() == 2u64: "the table holds one unit per source";
-    assert table[first].id.id == 0u64: "the first unit keeps its ID";
-    assert table[second].id.id == 1u64: "the second unit keeps its ID";
-    assert table[first].tokens.len() > 0u64: "the first unit keeps its tokens";
     assert table[first].tree.root.data.items.len() == 1u64: "the first unit keeps its AST";
+    assert table[second].tree.root.data.items.len() == 1u64: "the second unit keeps its AST";
     assert table.file(first).text() == "fn first() {}\n": "the table serves the first source";
     assert table.file(second).text() == "fn second() {}\n": "the table serves the second source";
 }

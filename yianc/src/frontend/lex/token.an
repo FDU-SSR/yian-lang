@@ -249,6 +249,7 @@ pub enum PunctuatorKind {
     GreaterGreaterEqual,
     DotDot,
     At,
+    Dollar,
     EOF,
 }
 
@@ -303,6 +304,7 @@ impl PunctuatorKind {
             GreaterGreaterEqual => "GreaterGreaterEqual",
             DotDot => "DotDot",
             At => "At",
+            Dollar => "Dollar",
             EOF => "EOF",
         }
     }
@@ -357,6 +359,7 @@ impl PunctuatorKind {
             GreaterGreaterEqual => ">>=",
             DotDot => "..",
             At => "@",
+            Dollar => "$",
             EOF => "<eof>",
         }
     }
@@ -411,6 +414,7 @@ impl PunctuatorKind {
             ">>=" => Option<Self>.Some(val=Self.GreaterGreaterEqual),
             ".." => Option<Self>.Some(val=Self.DotDot),
             "@" => Option<Self>.Some(val=Self.At),
+            "$" => Option<Self>.Some(val=Self.Dollar),
             "<eof>" => Option<Self>.Some(val=Self.EOF),
             _ => Option<Self>.None,
         };

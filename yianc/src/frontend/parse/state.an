@@ -8,6 +8,8 @@ from std.core.ops import Index;
 
 pub struct ParseError { message: String, span: Span }
 impl ParseError {
+    static pub fn new(message: String, span: Span) -> Self { Self(message, span) }
+
     pub fn message() -> str { self.message.as_str() }
 
     pub fn span() -> Span { self.span }

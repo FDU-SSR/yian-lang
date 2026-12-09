@@ -25,7 +25,7 @@ impl Drop for SemanticIndex {
 
 fn unit_source(analysis: CompilerAnalysis&, unit: UnitId) -> Option<UnitId> {
     match analysis.units.get(unit) {
-        Some(value) => Option<UnitId>.Some(value.id),
+        Some(_) => Option<UnitId>.Some(unit),
         None => Option<UnitId>.None,
     }
 }

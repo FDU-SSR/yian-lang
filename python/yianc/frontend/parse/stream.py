@@ -21,7 +21,6 @@ TERM_RBRACE = frozenset({Tok.PunctuatorKind.RBrace})
 TERM_RANGLE = frozenset({Tok.PunctuatorKind.RAngle})
 TERM_RBRACKET = frozenset({Tok.PunctuatorKind.RBracket})
 TERM_FAT_ARROW = frozenset({Tok.PunctuatorKind.FatArrow})
-SEMI_OR_COMMA = frozenset({Tok.PunctuatorKind.Semicolon, Tok.PunctuatorKind.Comma})
 EMPTY_SET: frozenset[Tok.PunctuatorKind] = frozenset()
 
 

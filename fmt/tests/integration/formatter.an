@@ -70,13 +70,13 @@ fn check_fixture(input_path: str, expected_path: str) -> String {
     defer input.drop();
     let expected = Path.new(expected_path).read_to_string().unwrap();
     defer expected.drop();
-    let formatted = *format_text(input.as_str(), input_path).unwrap().unwrap();
+    let formatted = *format_text(input.as_str()).unwrap().unwrap();
 
     assert formatted.as_str() == expected.as_str(): "native formatter matches the fixed fixture expectation";
     assert layout_is_clean(formatted.as_str()):
         "formatted fixture has clean layout and exactly one final newline";
 
-    let formatted_again = format_text(formatted.as_str(), input_path).unwrap().unwrap();
+    let formatted_again = format_text(formatted.as_str()).unwrap().unwrap();
     assert formatted_again.as_str() == formatted.as_str(): "formatting is idempotent";
     formatted_again.drop();
 
@@ -107,7 +107,7 @@ fn main() {
     fields.drop();
 
     let mixed = "/* first \r\nsecond \rthird */\rfn main(){\r// before x\r\nlet x=\"one\r\ntwo\rthree\";\rlet y=f\"one\r\ntwo{1}\rthree\";\r}\n";
-    let normalized = format_text(mixed, "mixed.an").unwrap().unwrap();
+    let normalized = format_text(mixed).unwrap().unwrap();
     defer normalized.drop();
     assert normalized.as_str() == "/* first\nsecond\nthird */\nfn main() {\n    // before x\n    let x = \"one\r\ntwo\rthree\";\n    let y = f\"one\r\ntwo{1}\rthree\";\n}\n":
     "mixed line endings are formatted while original literal bytes are retained";

@@ -1,7 +1,6 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.node import Expr, Pattern;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
@@ -67,9 +66,7 @@ fn main() {
     let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f((x,y): (i32,i32)) { source()?; source()??; (&source())?; let run = |captured = source()?| () { source()? }; false && source()? == 1; source()?.field; source()?[0]; source()?(); defer cleanup(); }", &names).run().unwrap();
-    defer tokens.drop();
-    let parser = Parser.new(&tokens, &names); defer parser.drop();
-    let tree = *parse_program(&parser).unwrap(); defer tree.drop();
+    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
     desugar(&tree, "propagation.an", &names).unwrap();
     let check = Check(0u64, 0u64, 0u64, 0u64, Vec<str>.new()); defer check.bindings.drop();
     walk_program(tree.root, &check);

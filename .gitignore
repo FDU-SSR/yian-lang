@@ -396,3 +396,6 @@ ide-support/vscode/node_modules/
 bench/native/*/include/
 bench/native/*/lib/
 tests/fixtures/native_c_chain/vendor/*/lib/
+
+# Local editor/agent configuration.
+.codebuddy/

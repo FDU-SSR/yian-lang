@@ -1,7 +1,6 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.ast.node import Expr;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
@@ -9,9 +8,8 @@ from yianc.frontend.desugar import desugar;
 from std.core.ops import Index;
 
 fn parsed(source: str, names: TextPool&) -> AstTree {
-    let tokens = *Lexer.new(source, names).run().unwrap(); defer tokens.drop();
-    let parser = Parser.new(&tokens, names); defer parser.drop();
-    *parse_program(&parser).unwrap()
+    let tokens = *Lexer.new(source, names).run().unwrap();
+    *parse_source(tokens, names).unwrap()
 }
 struct Counter { tries: u64 }
 impl AstVisitor for Counter {

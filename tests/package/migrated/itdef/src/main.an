@@ -1,9 +1,9 @@
 // Cross-module typedef sharing (like struct/enum): named, scalar, and generic aliases.
 // Expected output: (exit 0)
 
-from tdeftest.shapes import Point
-from tdeftest.shapes import Meters
-from tdeftest.shapes import Ptr
+from tdeftest.shapes import Point;
+from tdeftest.shapes import Meters;
+from tdeftest.shapes import Ptr;
 
 struct WP { p: i32* }
 

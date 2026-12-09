@@ -159,6 +159,7 @@ class PunctuatorKind(Enum):
     GreaterGreaterEqual = ">>="
     DotDot = ".."
     At = "@"
+    Dollar = "$"
     Question = "?"
     EOF = "<eof>"
 

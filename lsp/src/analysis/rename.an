@@ -6,10 +6,12 @@ from lsp_protocol.uri import path_to_uri;
 from std.core.fs import read_to_string;
 from std.core.path import Path;
 from yianc.common.text_pool import TextPool;
+from yianc.common.traversal import WalkControl;
+from yianc.frontend.ast.node import Identifier;
+from yianc.frontend.ast.walk import TryAstVisitor, try_walk_program;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.lex.token import KeywordKind, Token;
-from yianc.frontend.parse.items import parse_program;
-from yianc.frontend.parse.state import Parser;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.source import Position as SourcePosition, Span;
 from yianc.frontend.text import SourceText;
 
@@ -88,13 +90,30 @@ fn target_at(query: QuerySnapshot&, file: u64, position: SourcePosition) -> Resu
     Result<(u64, Span), str>.Err("no renameable symbol at this position")
 }
 
-fn check_procedure(tokens: Vec<Token>&, declaration: QueryDecl&, names: TextPool&) -> Result<(), str> {
-    if declaration.kind == DeclKind.Method && declaration.owner.is_some() {
-        return Result<(), str>.Err("renaming a trait method requires updating its implementations");
+struct RenameOccurrence { span: Span, seen: bool }
+
+struct RenameOccurrences { names: Vec<RenameOccurrence>& }
+
+impl TryAstVisitor<str> for RenameOccurrences {
+    fn enter_identifier(node: Identifier&) -> Result<WalkControl, str> {
+        let index = 0u64;
+        while index < self.names.len() {
+            let occurrence = &self.names[index];
+            index += 1;
+            if occurrence.span.start != node.span.start || occurrence.span.end != node.span.end { continue; }
+            if occurrence.seen {
+                return Result<WalkControl, str>.Err("a name resolves to more than one declaration");
+            }
+            occurrence.seen = true;
+            break;
+        }
+        Result<WalkControl, str>.Ok(WalkControl.Continue)
     }
-    let parser = Parser.new(tokens, names);
-    defer parser.drop();
-    let tree = match parse_program(&parser) {
+}
+
+fn check_procedure(tokens: Vec<Token>, procedure: Option<QueryDecl&>, occurrences: Vec<RenameOccurrence>&,
+    names: TextPool&) -> Result<(), str> {
+    let tree = match parse_source(tokens, names) {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();
@@ -102,6 +121,18 @@ fn check_procedure(tokens: Vec<Token>&, declaration: QueryDecl&, names: TextPool
         },
     };
     defer tree.drop();
+    if !occurrences.is_empty() {
+        // The query index coalesces declarations sharing a source span.
+        let visitor = RenameOccurrences(occurrences);
+        try_walk_program<str>(tree.root, &visitor)?;
+    }
+    let declaration = match procedure {
+        Some(value) => value,
+        None => return Result<(), str>.Ok(()),
+    };
+    if declaration.kind == DeclKind.Method && declaration.owner.is_some() {
+        return Result<(), str>.Err("renaming a trait method requires updating its implementations");
+    }
     for item in tree.root.data.items {
         match &item.data {
             ExternBlock(_, _, functions) => {
@@ -140,9 +171,17 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
         }
         let tokens = lex(text.as_str(), names)?;
         defer tokens.drop();
-        if file == declaration.file && (declaration.kind == DeclKind.Function || declaration.kind == DeclKind.Method) {
-            check_procedure(&tokens, declaration, names)?;
+        let macro_source = false;
+        let after_macro = false;
+        for token in tokens {
+            if after_macro && token.is_identifier() {
+                macro_source = true;
+                break;
+            }
+            after_macro = token.is_identifier() && token.value() == "macro";
         }
+        let occurrences = Vec<RenameOccurrence>.new();
+        defer occurrences.drop();
         let edits = Vec<Value>.new();
         rollback {
             for edit in edits { edit.drop(); }
@@ -168,6 +207,7 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
             if alias {
                 return Result<Value, str>.Err("rename would change an explicit import alias");
             }
+            if macro_source { occurrences.push(RenameOccurrence(token.span, false)); }
             if file == declaration.file && token.span.start == declaration.span.start { found = true; }
             if let Some(name) = new_name {
                 if name == old_name { continue; }
@@ -176,6 +216,12 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
                 edit.insert("newText", Value.string(name));
                 edits.push(Value.Object(edit));
             }
+        }
+        let procedure = if file == declaration.file && (declaration.kind == DeclKind.Function || declaration.kind == DeclKind.Method) {
+            Option<QueryDecl&>.Some(declaration)
+        } else { Option<QueryDecl&>.None };
+        if procedure.is_some() || !occurrences.is_empty() {
+            check_procedure(tokens.take(), procedure, &occurrences, names)?;
         }
         if file == declaration.file && !found {
             return Result<Value, str>.Err("the declaration has no editable identifier");

@@ -335,7 +335,6 @@ fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
 // The probe document supplies source metadata; the hand-built CFG is the tested graph.
 fn probe_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
-    defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("enum storage probe preparation failed"); },

@@ -72,7 +72,6 @@ impl Drop for AliasSymbols {
 
 fn parse_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
-    defer frontend.drop();
     let units = match frontend.run() {
         Ok(value) => value,
         Err(error) => { error.drop(); @panic("strict fixture preparation failed"); },

@@ -1,0 +1,514 @@
+from yianc.frontend.lex.token import KeywordKind, PunctuatorKind, Token, TokenPayload;
+from yianc.frontend.source import Span;
+from std.collections.hash_map import HashMap;
+from std.core.iter import IntoIterator, Iterator;
+from std.core.ops import Index;
+
+pub struct ExpandError {
+    pub message: String,
+    pub span: Span,
+}
+
+fn error(message: str, span: Span) -> ExpandError { ExpandError(String.from(message), span) }
+
+enum Category { Ident, StrLit }
+
+impl Category {
+    fn accepts(token: Token&) -> bool {
+        match self {
+            Ident => token.is_identifier(),
+            StrLit => match token.kind() { StringLiteral(_) => true, _ => false },
+        }
+    }
+}
+
+struct Parameter {
+    name: str,
+    category: Category,
+}
+
+enum ListItem {
+    Parameter { index: u64 },
+    Fixed { token: Token },
+}
+
+enum Piece {
+    Text { token: Token },
+    Fixed { index: u64 },
+    List { index: u64 },
+    Repeat { end: u64, separator: Option<Token> },
+}
+
+struct Macro {
+    parameters: Vec<Parameter>,
+    fixed_count: u64,
+    list: Vec<ListItem>,
+    template: Vec<Piece>,
+}
+
+impl Macro {
+    fn find(name: str) -> Option<u64> {
+        for i in 0u64..self.parameters.len() {
+            if self.parameters[i].name == name { return Option<u64>.Some(i); }
+        }
+        Option<u64>.None
+    }
+}
+
+impl Drop for Macro {
+    fn drop() {
+        self.template.drop();
+        self.list.drop();
+        self.parameters.drop();
+    }
+}
+
+struct Cursor {
+    tokens: Token[],
+    index: u64,
+}
+
+impl Cursor {
+    fn peek(ahead: u64) -> Token& { &self.tokens[self.index + ahead] }
+    fn at(kind: PunctuatorKind) -> bool { self.peek(0).is_punct(kind) }
+
+    fn next() -> Token {
+        let token = *self.peek(0);
+        self.index += 1;
+        token
+    }
+
+    fn take(kind: PunctuatorKind, message: str) -> Result<Token, ExpandError> {
+        if !self.at(kind) { return Result<Token, ExpandError>.Err(error(message, self.peek(0).span)); }
+        Result<Token, ExpandError>.Ok(self.next())
+    }
+
+    fn definition() -> bool {
+        self.peek(0).is_identifier() && self.peek(0).value() == "macro" && self.peek(1).is_identifier()
+    }
+
+    fn invocation() -> bool {
+        self.peek(0).is_identifier() && self.at_call_suffix()
+    }
+
+    fn at_call_suffix() -> bool {
+        self.peek(1).is_punct(PunctuatorKind.Exclamation) && self.peek(2).is_punct(PunctuatorKind.LParen)
+    }
+
+    fn group_end() -> Result<u64, ExpandError> {
+        let pending = Vec<PunctuatorKind>.new();
+        defer pending.drop();
+        let i = self.index;
+        while !self.tokens[i].is_eof() {
+            let token = &self.tokens[i];
+            if let Punctuator(kind) = token.kind() {
+                match *kind {
+                    LParen => pending.push(PunctuatorKind.RParen),
+                    LBracket => pending.push(PunctuatorKind.RBracket),
+                    LBrace => pending.push(PunctuatorKind.RBrace),
+                    RParen | RBracket | RBrace => {
+                        let closing = *pending.pop().unwrap();
+                        if !token.is_punct(closing) {
+                            return Result<u64, ExpandError>.Err(error("mismatched delimiter in macro group", token.span));
+                        }
+                        if pending.len() == 0 { return Result<u64, ExpandError>.Ok(i); }
+                    },
+                    _ => {},
+                }
+            }
+            i += 1;
+        }
+        Result<u64, ExpandError>.Err(error("unclosed macro group", self.tokens[i].span))
+    }
+
+    fn attributes() {
+        while is_attribute(self.peek(0)) {
+            let word = self.next();
+            if word.is_keyword(KeywordKind.Pub) && self.at(PunctuatorKind.LParen) {
+                self.skip_group();
+            }
+        }
+    }
+
+    fn skip_group() {
+        match self.group_end() {
+            Ok(end) => self.index = end + 1,
+            Err(problem) => {
+                problem.message.drop();
+                self.index = self.tokens.len() - 1;
+            },
+        }
+    }
+
+    fn at_import_name() -> bool {
+        let token = self.peek(0);
+        token.is_identifier() || token.is_keyword_token()
+    }
+
+    fn skip_alias() {
+        if self.peek(0).is_keyword(KeywordKind.As) {
+            self.next();
+            if self.at_import_name() { self.next(); }
+        }
+    }
+
+    fn skip_import() -> bool {
+        let direct = self.peek(0).is_keyword(KeywordKind.Import);
+        self.next();
+        while self.at_import_name() {
+            self.next();
+            if !self.at(PunctuatorKind.Dot) { break; }
+            self.next();
+        }
+        if direct {
+            self.skip_alias();
+        } elif self.peek(0).is_keyword(KeywordKind.Import) {
+            self.next();
+            while self.at_import_name() {
+                self.next();
+                self.skip_alias();
+                if !self.at(PunctuatorKind.Comma) { break; }
+                self.next();
+            }
+        }
+        if !self.at(PunctuatorKind.Semicolon) { return false; }
+        self.next();
+        true
+    }
+
+    // Locate the next declaration boundary. Syntax inside ordinary items belongs to the parser.
+    fn skip_declaration() -> bool {
+        let head = self.peek(0);
+        if head.is_eof() { return false; }
+        if head.is_keyword(KeywordKind.Import) || head.is_keyword(KeywordKind.From) {
+            return self.skip_import();
+        }
+        let braced = match head.kind() {
+            Keyword(kind) => match *kind { Fn | Struct | Enum | Impl | Trait | Extern => true, _ => false },
+            _ => false,
+        };
+        while !self.peek(0).is_eof() {
+            let token = self.peek(0);
+            if self.at(PunctuatorKind.Semicolon) {
+                self.next();
+                return true;
+            }
+            if self.at(PunctuatorKind.LParen) || self.at(PunctuatorKind.LBracket) || self.at(PunctuatorKind.LBrace) {
+                self.skip_group();
+                if braced && token.is_punct(PunctuatorKind.LBrace) { return true; }
+            } else {
+                self.next();
+            }
+        }
+        false
+    }
+}
+
+fn is_attribute(token: Token&) -> bool {
+    match token.kind() { Keyword(kind) => match *kind { Pub | Ffi | Static => true, _ => false }, _ => false }
+}
+
+fn read_parameter(cursor: Cursor&, definition: Macro&) -> Result<u64, ExpandError> {
+    cursor.take(PunctuatorKind.Dollar, "expected '$' before macro parameter")?;
+    let name = cursor.peek(0);
+    if !name.is_identifier() {
+        return Result<u64, ExpandError>.Err(error("expected a macro parameter name", name.span));
+    }
+    if definition.find(name.value()).is_some() {
+        let spelling = name.value();
+        return Result<u64, ExpandError>.Err(ExpandError(f"macro parameter '${spelling}' is declared more than once", name.span));
+    }
+    cursor.next();
+    cursor.take(PunctuatorKind.Colon, "expected ':' after macro parameter name")?;
+    let token = cursor.peek(0);
+    let category = match token.value() {
+        "ident" => Category.Ident,
+        "strlit" => Category.StrLit,
+        _ => return Result<u64, ExpandError>.Err(error("expected macro parameter category 'ident' or 'strlit'", token.span)),
+    };
+    if !token.is_identifier() {
+        return Result<u64, ExpandError>.Err(error("expected macro parameter category 'ident' or 'strlit'", token.span));
+    }
+    cursor.next();
+    let index = definition.parameters.len();
+    definition.parameters.push(Parameter(name.value(), category));
+    Result<u64, ExpandError>.Ok(index)
+}
+
+fn read_list(cursor: Cursor&, definition: Macro&) -> Result<(), ExpandError> {
+    cursor.take(PunctuatorKind.Dollar, "expected '$' before macro list declaration")?;
+    let end = if cursor.at(PunctuatorKind.LParen) { cursor.group_end()? } else {
+        return Result<(), ExpandError>.Err(error("expected '(' in macro list declaration", cursor.peek(0).span));
+    };
+    let opening = cursor.next();
+    let separated = true;
+    while cursor.index < end {
+        let token = cursor.peek(0);
+        if cursor.at(PunctuatorKind.Dollar) {
+            if !separated {
+                return Result<(), ExpandError>.Err(error("macro list parameters must be separated by punctuation", token.span));
+            }
+            let index = read_parameter(cursor, definition)?;
+            definition.list.push(ListItem.Parameter(index));
+            separated = false;
+        } else {
+            if cursor.at(PunctuatorKind.Comma) {
+                return Result<(), ExpandError>.Err(error("a comma cannot appear inside a macro list pattern", token.span));
+            }
+            if token.is_punctuator() { separated = true; }
+            definition.list.push(ListItem.Fixed(cursor.next()));
+        }
+    }
+    if definition.parameters.len() == definition.fixed_count {
+        return Result<(), ExpandError>.Err(error("macro list pattern must declare a parameter", opening.span));
+    }
+    cursor.take(PunctuatorKind.RParen, "expected ')' in macro list declaration")?;
+    cursor.take(PunctuatorKind.Comma, "expected ',' after macro list pattern")?;
+    cursor.take(PunctuatorKind.Star, "expected '*' after macro list separator")?;
+    Result<(), ExpandError>.Ok(())
+}
+
+fn read_template(cursor: Cursor&, end: u64, definition: Macro&, repeating: bool) -> Result<bool, ExpandError> {
+    let used_list = false;
+    while cursor.index < end {
+        let token = cursor.next();
+        if !token.is_punct(PunctuatorKind.Dollar) {
+            definition.template.push(Piece.Text(token));
+            continue;
+        }
+        if cursor.at(PunctuatorKind.LParen) {
+            if repeating {
+                return Result<bool, ExpandError>.Err(error("nested macro repetition is not supported", token.span));
+            }
+            let stop = cursor.group_end()?;
+            cursor.next();
+            let start = definition.template.len();
+            definition.template.push(Piece.Text(token));
+            if !read_template(cursor, stop, definition, true)? {
+                return Result<bool, ExpandError>.Err(error("macro repetition must reference a list parameter", token.span));
+            }
+            cursor.next();
+            let separator = if cursor.at(PunctuatorKind.Comma) { Option<Token>.Some(cursor.next()) } else { Option<Token>.None };
+            cursor.take(PunctuatorKind.Star, "expected '*' after macro repetition")?;
+            definition.template[start] = Piece.Repeat(definition.template.len(), separator);
+            continue;
+        }
+        if !cursor.peek(0).is_identifier() {
+            return Result<bool, ExpandError>.Err(error("expected a macro parameter or repetition after '$'", token.span));
+        }
+        let reference = cursor.next();
+        let name = reference.value();
+        let span = token.span + reference.span;
+        let index = match definition.find(name) {
+            Some(value) => value,
+            None => return Result<bool, ExpandError>.Err(ExpandError(f"undefined macro parameter '${name}'", span)),
+        };
+        if index < definition.fixed_count {
+            definition.template.push(Piece.Fixed(index));
+        } else {
+            if !repeating {
+                return Result<bool, ExpandError>.Err(ExpandError(f"macro parameter '${name}' may not appear outside a repetition group", span));
+            }
+            used_list = true;
+            definition.template.push(Piece.List(index - definition.fixed_count));
+        }
+    }
+    Result<bool, ExpandError>.Ok(used_list)
+}
+
+fn read_definition(cursor: Cursor&) -> Result<Macro, ExpandError> {
+    let definition = Macro(Vec<Parameter>.new(), 0, Vec<ListItem>.new(), Vec<Piece>.new());
+    rollback definition.drop();
+    cursor.take(PunctuatorKind.LParen, "expected '(' after macro name")?;
+    if !cursor.at(PunctuatorKind.Semicolon) && !cursor.at(PunctuatorKind.RParen) {
+        loop {
+            read_parameter(cursor, &definition)?;
+            if !cursor.at(PunctuatorKind.Comma) { break; }
+            cursor.next();
+        }
+    }
+    definition.fixed_count = definition.parameters.len();
+    if cursor.at(PunctuatorKind.Semicolon) {
+        cursor.next();
+        read_list(cursor, &definition)?;
+    }
+    cursor.take(PunctuatorKind.RParen, "expected ')' after macro parameters")?;
+    if !cursor.at(PunctuatorKind.LBrace) {
+        return Result<Macro, ExpandError>.Err(error("expected '{' before macro template", cursor.peek(0).span));
+    }
+    let end = cursor.group_end()?;
+    cursor.next();
+    read_template(cursor, end, &definition, false)?;
+    cursor.next();
+    commit;
+    Result<Macro, ExpandError>.Ok(definition)
+}
+
+fn read_fixed(cursor: Cursor&, definition: Macro&, name: Token&, values: Vec<Token>&) -> Result<(), ExpandError> {
+    if !cursor.at(PunctuatorKind.Semicolon) && !cursor.at(PunctuatorKind.RParen) {
+        loop {
+            let token = cursor.peek(0);
+            if token.is_eof() || cursor.at(PunctuatorKind.RParen) || cursor.at(PunctuatorKind.Semicolon) {
+                return Result<(), ExpandError>.Err(error("expected a macro argument", token.span));
+            }
+            values.push(cursor.next());
+            if !cursor.at(PunctuatorKind.Comma) { break; }
+            cursor.next();
+        }
+    }
+    let expected = definition.fixed_count;
+    let actual = values.len();
+    if actual != expected {
+        let spelling = name.value();
+        let span = if actual > expected { values[expected].span } else { cursor.peek(0).span };
+        return Result<(), ExpandError>.Err(ExpandError(f"macro '{spelling}' expects {expected} arguments, got {actual}", span));
+    }
+    for i in 0u64..actual {
+        if !definition.parameters[i].category.accepts(&values[i]) {
+            let number = i + 1;
+            return Result<(), ExpandError>.Err(ExpandError(f"macro argument ${number} has the wrong category", values[i].span));
+        }
+    }
+    Result<(), ExpandError>.Ok(())
+}
+
+fn read_groups(cursor: Cursor&, definition: Macro&, values: Vec<Token>&) -> Result<u64, ExpandError> {
+    let count = 0u64;
+    if !cursor.at(PunctuatorKind.RParen) {
+        loop {
+            for item in *definition.list {
+                let token = cursor.peek(0);
+                let accepted = match item {
+                    Parameter(index) => definition.parameters[index].category.accepts(token),
+                    Fixed(expected) => expected.raw == token.raw && expected.value() == token.value(),
+                };
+                if !accepted || token.is_eof() {
+                    return Result<u64, ExpandError>.Err(error("macro list argument has the wrong shape", token.span));
+                }
+                if let Parameter(_) = item { values.push(*token); }
+                cursor.next();
+            }
+            count += 1;
+            if cursor.at(PunctuatorKind.RParen) { break; }
+            cursor.take(PunctuatorKind.Comma, "macro list argument has the wrong shape")?;
+        }
+    }
+    Result<u64, ExpandError>.Ok(count)
+}
+
+fn emit(template: Vec<Piece>&, start: u64, stop: u64, arguments: Vec<Token>&,
+        row: u64, row_width: u64, count: u64, output: Vec<Token>&) {
+    let i = start;
+    while i < stop {
+        match &template[i] {
+            Text(token) => output.push(*token),
+            Fixed(index) => output.push(arguments[*index]),
+            List(index) => output.push(arguments[row + *index]),
+            Repeat(end, separator) => {
+                for j in 0u64..count {
+                    if j != 0 {
+                        if let Some(token) = separator { output.push(*token); }
+                    }
+                    emit(template, i + 1, *end, arguments, row + j * row_width, row_width, count, output);
+                }
+                i = *end;
+                continue;
+            },
+        }
+        i += 1;
+    }
+}
+
+fn expand_call(cursor: Cursor&, name: Token&, definition: Macro&, output: Vec<Token>&) -> Result<(), ExpandError> {
+    let arguments = Vec<Token>.new();
+    defer arguments.drop();
+    read_fixed(cursor, definition, name, &arguments)?;
+    let count = 0u64;
+    if definition.list.len() != 0 && cursor.at(PunctuatorKind.Semicolon) {
+        cursor.next();
+        count = read_groups(cursor, definition, &arguments)?;
+    }
+    cursor.take(PunctuatorKind.RParen, "expected ')' after macro arguments")?;
+    cursor.take(PunctuatorKind.Semicolon, "expected ';' after macro call")?;
+
+    let start = output.len();
+    let row_width = definition.parameters.len() - definition.fixed_count;
+    emit(&definition.template, 0, definition.template.len(), &arguments, definition.fixed_count, row_width, count, output);
+    if start == output.len() { return Result<(), ExpandError>.Ok(()); }
+    let last = output[output.len() - 1].span;
+    output.push(Token.new(TokenPayload.EndOfFile, last));
+    let generated = Cursor(output.as_slice(), start);
+    while !generated.peek(0).is_eof() {
+        generated.attributes();
+        let token = generated.peek(0);
+        let valid = match token.kind() {
+            Keyword(kind) => match *kind { Struct | Enum | Fn | Impl | Const => true, _ => false },
+            _ => false,
+        };
+        if !valid {
+            return Result<(), ExpandError>.Err(error("macro template must generate struct, enum, fn, impl or const declarations", token.span));
+        }
+        if !generated.skip_declaration() {
+            return Result<(), ExpandError>.Err(error("incomplete declaration in macro template", token.span));
+        }
+    }
+    output.pop();
+    Result<(), ExpandError>.Ok(())
+}
+
+// Consume one file's token list. Template and argument tokens keep their original positions.
+pub fn expand_macro(tokens: Vec<Token>) -> Result<Vec<Token>, ExpandError> {
+    let cursor = Cursor(tokens.as_slice(), 0);
+    while !cursor.peek(0).is_eof() && !cursor.definition() && !cursor.invocation() {
+        cursor.next();
+    }
+    if cursor.peek(0).is_eof() { return Result<Vec<Token>, ExpandError>.Ok(tokens); }
+
+    defer tokens.drop();
+    let definitions = HashMap<str, Macro>.new();
+    defer {
+        for definition in definitions.values() { definition.drop(); }
+        definitions.drop();
+    };
+    let output = Vec<Token>.new();
+    defer output.drop();
+    cursor.index = 0;
+    while !cursor.peek(0).is_eof() {
+        let start = cursor.index;
+        cursor.attributes();
+        let definition = cursor.definition();
+        if definition || cursor.invocation() {
+            if start != cursor.index {
+                return Result<Vec<Token>, ExpandError>.Err(error("attributes are not allowed on macros", tokens[start].span));
+            }
+            if definition {
+                cursor.next();
+                let token = cursor.next();
+                let name = token.value();
+                if definitions.contains(&name) {
+                    return Result<Vec<Token>, ExpandError>.Err(ExpandError(f"macro '{name}' is already defined", token.span));
+                }
+                definitions.insert(name, read_definition(&cursor)?);
+            } else {
+                let token = cursor.next();
+                let name = token.value();
+                let value = match definitions.get(&name) {
+                    Some(found) => found,
+                    None => return Result<Vec<Token>, ExpandError>.Err(ExpandError(f"unknown macro '{name}'", token.span)),
+                };
+                cursor.next();
+                cursor.next();
+                expand_call(&cursor, &token, value, &output)?;
+            }
+        } else {
+            if !cursor.skip_declaration() {
+                // Preserve the unfinished declaration and its following token for parser diagnostics.
+                output.extend_from_slice(tokens.as_slice()[start..tokens.len()]);
+                return Result<Vec<Token>, ExpandError>.Ok(output.take());
+            }
+            output.extend_from_slice(tokens.as_slice()[start..cursor.index]);
+        }
+    }
+    output.push(*cursor.peek(0));
+    Result<Vec<Token>, ExpandError>.Ok(output.take())
+}

@@ -1,7 +1,6 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.lex.lexer import Lexer;
-from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.entry import parse_source;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.node import Expr;
 from yianc.frontend.ast.traversal import AstVisitor, walk_program;
@@ -25,9 +24,7 @@ fn main() {
     let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new("fn f((x, y): (u64, u64)) { for (a, b) in make() { use(a, b); } let c = ||((m, n): (u64, u64)) -> u64 { m + n }; } impl Pair { fn sum((a, b): (u64, u64)) -> u64 { a + b } }", &names).run().unwrap();
-    defer tokens.drop();
-    let parser = Parser.new(&tokens, &names); defer parser.drop();
-    let tree = *parse_program(&parser).unwrap(); defer tree.drop();
+    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
     desugar(&tree, "bindings.an", &names).unwrap();
     match &tree.root.data.items[0].data { FuncDef(_, _, _, params, _, body) => {
         assert params.len() == 1 && body.data.parameter_bindings.len() == 1: "parameter normalization";
