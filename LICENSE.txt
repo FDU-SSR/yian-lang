@@ -1,4 +1,4 @@
-Copyright (c) 2024-present Guangliang Yang and contributors
+Copyright (c) 2024-present Haoxiang Zhang, Guangliang Yang and contributors
 
 The Yian language is licensed under the Apache 2.0 license or the MIT license, at your option.
 
