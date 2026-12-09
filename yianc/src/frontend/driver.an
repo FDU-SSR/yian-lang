@@ -8,10 +8,11 @@ from yianc.frontend.unit import UnitTable;
 from yianc.frontend.lex.token import Token;
 from yianc.frontend.artifact import decode_module;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
-from yianc.package.metadata import modules, drop_modules;
+from yianc.package.metadata import drop_modules;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.path import Path;
+from std.core.iter import Iterator;
 
 struct FrontendTrace {
     trace: CompilerTrace&,
@@ -89,29 +90,26 @@ impl FrontendDriver {
     fn append_artifacts(units: UnitTable&) -> Result<(), FrontendStageError> {
         let info = self.compilation.source_info;
         let names = self.compilation.names;
-        let count = info.library_count();
-        let index = 0u64;
-        while index < count {
-            let name = match info.library_name(index) {
-                Some(value) => value,
-                None => @panic("library package name is missing"),
-            };
-            let image = match info.library_at(index) {
-                Some(value) => value,
-                None => @panic("library image is missing"),
-            };
-            let declared = match modules(image.metadata(), name) {
+        for library in info.libraries().iter() {
+            let name = library.name();
+            let declared = match library.modules() {
                 Ok(value) => value,
-                Err(problem) => return Result<(), FrontendStageError>.Err(FrontendStageError.Input(problem)),
+                Err(problem) => {
+                    problem.location.drop();
+                    problem.location = DiagnosticLocation.File(String.from(name));
+                    return Result<(), FrontendStageError>.Err(FrontendStageError.Input(problem));
+                },
             };
+            defer drop_modules(&declared);
             for module in declared {
                 let path = String.from(name);
+                defer path.drop();
                 path.push('/');
                 path.push_str(module.source.as_str());
                 let file = SourceFile.new(Path.new(path.as_str()), "", names);
                 let id = self.sources.add(file);
                 if id.id != units.len() { @panic("artifact unit order is invalid"); }
-                let tree = match decode_module(image.section(module.section), names) {
+                let tree = match decode_module(library.module_tree(module), names) {
                     Ok(value) => value,
                     Err(problem) => {
                         let message = String.from("library module tree is invalid: ");
@@ -124,8 +122,6 @@ impl FrontendDriver {
                 };
                 units.add(id, *self.sources.file(id), Vec<Token>.new(), tree);
             }
-            drop_modules(&declared);
-            index += 1u64;
         }
         Result<(), FrontendStageError>.Ok(())
     }

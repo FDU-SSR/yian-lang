@@ -1,6 +1,5 @@
 from yianc.config import OptimizationLevel;
-from yianc.package.library import LibraryImage;
-from yianc.package.metadata import native as library_native, objects, package_name;
+from yianc.package.library import Library;
 from yianc.package.model import NativeC, NativeLLVM;
 from yianc.telemetry.trace import CompilerTrace;
 from yianc.telemetry.profile import ProfileKind;
@@ -9,7 +8,7 @@ from std.collections.sort import sort_by;
 from std.core.convert import From;
 from std.core.fs import Directory, canonicalize, metadata, rename, write;
 from std.core.io import File, OpenMode, Read, IoError;
-from std.core.iter import Iterator, IntoIterator;
+from std.core.iter import Iterator, IntoIterator, IteratorExt;
 from std.core.ops import Index;
 from std.core.fmt import ToString;
 from std.core.path import Path, PathBuf;
@@ -274,13 +273,13 @@ fn is_regular_archive(path: str) -> bool {
     }
 }
 
-// The caller owns the native declarations and library images for this driver's lifetime.
+// The caller keeps the native declarations and the completed library collection alive.
 pub struct NativeDriver {
     root: PathBuf,
     compiler: String,
     native_c: Option<NativeC&>,
     native_llvm: Option<NativeLLVM&>,
-    libraries: Vec<LibraryImage&>,
+    libraries: Library[],
 }
 
 fn select_compiler() -> Result<String, DriverError> {
@@ -312,7 +311,7 @@ fn select_compiler() -> Result<String, DriverError> {
 
 impl NativeDriver {
     static pub fn new(checkout: Path, native_c: Option<NativeC&>, native_llvm: Option<NativeLLVM&>,
-        libraries: LibraryImage&[]) -> Result<Self, DriverError> {
+        libraries: Library[]) -> Result<Self, DriverError> {
             let root = match canonicalize(checkout) {
                 Ok(value) => value,
                 Err(problem) => return Result<Self, DriverError>.Err(io_error("runtime", problem)),
@@ -321,9 +320,7 @@ impl NativeDriver {
             defer { if !accepted { root.drop(); } };
             let compiler = select_compiler()?;
             accepted = true;
-            let images = Vec<LibraryImage&>.new();
-            for image in libraries { images.push(image); }
-            let driver = Self(root, compiler, native_c, native_llvm, images);
+            let driver = Self(root, compiler, native_c, native_llvm, libraries);
             let ready = false;
             defer { if !ready { driver.drop(); } };
             driver.validate_compiler()?;
@@ -379,17 +376,8 @@ impl NativeDriver {
             },
             None => {},
         }
-        for image in self.libraries {
-            let name = match package_name(image.metadata(), "library") {
-                Ok(value) => value,
-                Err(problem) => {
-                    problem.drop();
-                    return Result<NativeInputs, DriverError>.Err(
-                        DriverError.message("library", "invalid library package name"));
-                },
-            };
-            defer name.drop();
-            let native = match library_native(image.metadata(), name.as_str()) {
+        for library in self.libraries {
+            let native = match library.native() {
                 Ok(value) => value,
                 Err(problem) => {
                     problem.drop();
@@ -578,62 +566,41 @@ impl NativeDriver {
     fn library_members(directory: Path) -> Result<Vec<PathBuf>, DriverError> {
         let members = Vec<PathBuf>.new();
         let transferred = false;
-        defer { if !transferred { for member in members { member.drop(); }
-        members.drop(); } };
-        let index = 0u64;
-        while index < self.libraries.len() {
-            let image = self.libraries[index];
-            let name = match package_name(image.metadata(), "library") {
-                Ok(value) => value,
-                Err(problem) => {
-                    problem.drop();
-                    return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid library package name"));
-                },
-            };
-            defer name.drop();
-            let declared = match objects(image.metadata(), name.as_str()) {
+        defer {
+            if !transferred {
+                for member in members { member.drop(); }
+                members.drop();
+            }
+        };
+        for library in self.libraries {
+            let name = library.name();
+            let declared = match library.objects() {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid YIAN object directory")); },
             };
+            defer declared.drop();
             if declared.len() == 0 {
                 return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "library has no YIAN object"));
             }
-            let object_index = 0u64;
-            while object_index < declared.len() {
-                let path = match write_member(directory, "library-object-", name.as_str(), object_index, ".o",
-                    image.section(declared[object_index].section)) {
-                        Ok(value) => value,
-                        Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
-                    };
-                members.push(path);
-                object_index += 1u64;
+            for (index, object) in declared.into_iter().enumerate() {
+                members.push(write_member(directory, "library-object-", name, index, ".o",
+                    library.object_bytes(object))?);
             }
-            let native = match library_native(image.metadata(), name.as_str()) {
+            let native = match library.native() {
                 Ok(value) => value,
                 Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid native input directory")); },
             };
-            let native_index = 0u64;
-            while native_index < native.objects.len() {
-                let path = match write_member(directory, "library-native-", name.as_str(), native_index, ".o",
-                    image.section(native.objects[native_index])) {
-                        Ok(value) => value,
-                        Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
-                    };
-                members.push(path);
-                native_index += 1u64;
+            defer native.drop();
+            let objects = library.native_objects(&native);
+            defer objects.drop();
+            for (index, bytes) in objects.into_iter().enumerate() {
+                members.push(write_member(directory, "library-native-", name, index, ".o", *bytes)?);
             }
-            native_index = 0u64;
-            while native_index < native.archives.len() {
-                let path = match write_member(directory, "library-archive-", name.as_str(), native_index, ".a",
-                    image.section(native.archives[native_index])) {
-                        Ok(value) => value,
-                        Err(problem) => return Result<Vec<PathBuf>, DriverError>.Err(problem),
-                    };
-                members.push(path);
-                native_index += 1u64;
+            let archives = library.native_archives(&native);
+            defer archives.drop();
+            for (index, bytes) in archives.into_iter().enumerate() {
+                members.push(write_member(directory, "library-archive-", name, index, ".a", *bytes)?);
             }
-            native.drop();
-            index += 1u64;
         }
         transferred = true;
         Result<Vec<PathBuf>, DriverError>.Ok(members)
@@ -702,8 +669,10 @@ impl NativeDriver {
                 Ok(value) => value,
                 Err(problem) => return Result<(), DriverError>.Err(problem),
             };
-            defer { for member in members { member.drop(); }
-            members.drop(); };
+            defer {
+                for member in members { member.drop(); }
+                members.drop();
+            };
             let archive_indices = Vec<u64>.new();
             defer archive_indices.drop();
             let member_index = 0u64;
@@ -778,15 +747,14 @@ impl Drop for NativeDriver {
     fn drop() {
         self.root.drop();
         self.compiler.drop();
-        self.libraries.drop();
     }
 }
 
 // Library packaging compiles this package's native inputs without linking an executable.
 pub fn prepare_native_inputs(driver: NativeDriver&, directory: Path) -> Result<NativeObjectSet, DriverError> {
-        let trace = CompilerTrace.disabled();
-        driver.native_objects(directory, &trace)
-    }
+    let trace = CompilerTrace.disabled();
+    driver.native_objects(directory, &trace)
+}
 
 fn write_member(directory: Path, prefix: str, package: str, index: u64, suffix: str,
     data: u8[]) -> Result<PathBuf, DriverError> {

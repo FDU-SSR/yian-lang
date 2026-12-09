@@ -1,7 +1,7 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
-from yianc.package.libraries import LoadedLibrary, LoadedLibraries;
-from yianc.package.library import LibraryImage;
-from yianc.package.metadata import LibraryInstance, instances;
+from yianc.package.libraries import Libraries;
+from yianc.package.library import Library;
+from yianc.package.metadata import LibraryInstance;
 from yianc.package.model import PackageMap, PackageSpec;
 from std.collections.hash_map import HashMap;
 from std.core.iter import IntoIterator, IteratorExt;
@@ -10,7 +10,7 @@ from std.core.iter import IntoIterator, IteratorExt;
 // Callers receive borrowed queries and must not outlive this owner.
 pub struct SourceInfo {
     packages: PackageMap,
-    libraries: LoadedLibraries,
+    libraries: Libraries,
     instances: Vec<LibraryInstance>,
     // Keys are views into instance strings; the instance table is complete before queries.
     instance_index: HashMap<str, u64>,
@@ -19,14 +19,14 @@ pub struct SourceInfo {
 
 impl SourceInfo {
     static pub fn new(packages: PackageMap) -> Self {
-        Self(packages=packages, libraries=LoadedLibraries.new(),
+        Self(packages=packages, libraries=Libraries.new(),
             instances=Vec<LibraryInstance>.new(), instance_index=HashMap<str, u64>.new(),
             root_key=Option<String>.None)
     }
 
     // The two inputs are validated before ownership moves into the result; a rejected set
     // stays with the caller, whose rollback releases it.
-    static pub fn with_libraries(packages: PackageMap, libraries: LoadedLibraries) -> Result<Self, Diagnostic> {
+    static pub fn with_libraries(packages: PackageMap, libraries: Libraries) -> Result<Self, Diagnostic> {
         let instances = import_instances(&packages, &libraries)?;
         let info = Self(packages=packages, libraries=libraries, instances=instances,
             instance_index=HashMap<str, u64>.new(), root_key=Option<String>.None);
@@ -40,42 +40,7 @@ impl SourceInfo {
         }
     }
 
-    pub fn library(name: str) -> Option<LibraryImage&> {
-        match self.libraries.find(name) {
-            Some(index) => Option<LibraryImage&>.Some(self.libraries.entry(index).image()),
-            None => Option<LibraryImage&>.None,
-        }
-    }
-
-    pub fn library_count() -> u64 { self.libraries.len() }
-
-    pub fn library_content(name: str) -> Option<str> {
-        match self.libraries.find(name) {
-            Some(index) => Option<str>.Some(self.libraries.entry(index).content()),
-            None => Option<str>.None,
-        }
-    }
-
-    pub fn library_package_key(name: str) -> Option<str> {
-        match self.libraries.find(name) {
-            Some(index) => Option<str>.Some(self.libraries.entry(index).key()),
-            None => Option<str>.None,
-        }
-    }
-
-    pub fn library_name(index: u64) -> Option<str> {
-        match self.libraries.at(index) {
-            Some(entry) => Option<str>.Some(entry.name()),
-            None => Option<str>.None,
-        }
-    }
-
-    pub fn library_at(index: u64) -> Option<LibraryImage&> {
-        match self.libraries.at(index) {
-            Some(entry) => Option<LibraryImage&>.Some(entry.image()),
-            None => Option<LibraryImage&>.None,
-        }
-    }
+    pub fn libraries() -> Libraries& { &self.libraries }
 
     pub fn imported_symbol(key: str) -> Option<LibraryInstance&> {
         match self.instance_index.get(&key) {
@@ -139,7 +104,7 @@ impl SourceInfo {
 
 // Imported artifacts must be declared by the package graph, and each instance key must
 // describe one symbol; identical duplicates are accepted.
-fn import_instances(packages: PackageMap&, libraries: LoadedLibraries&) -> Result<Vec<LibraryInstance>, Diagnostic> {
+fn import_instances(packages: PackageMap&, libraries: Libraries&) -> Result<Vec<LibraryInstance>, Diagnostic> {
     let result = Vec<LibraryInstance>.new();
     rollback {
         for instance in result { instance.drop(); }
@@ -160,9 +125,9 @@ fn import_instances(packages: PackageMap&, libraries: LoadedLibraries&) -> Resul
 
 // Parse one artifact's instances and move them into the shared table. The parsed temporary
 // is released here; only entries already moved into the table reach the caller's rollback.
-fn append_instances(entry: LoadedLibrary&, result: Vec<LibraryInstance>&, seen: HashMap<str, u64>&)
+fn append_instances(entry: Library&, result: Vec<LibraryInstance>&, seen: HashMap<str, u64>&)
 -> Result<(), Diagnostic> {
-    let declared = instances(entry.image().metadata(), entry.path())?;
+    let declared = entry.instances()?;
     rollback {
         for pending in declared { pending.drop(); }
         declared.drop();

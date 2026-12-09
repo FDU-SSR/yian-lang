@@ -1,105 +1,114 @@
-from yianc.package.library import LibraryImage;
-from yianc.package.metadata import LibraryDependency, drop_dependencies;
+from yianc.common.ids import LibId;
+from yianc.config import Config;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.host import NativeTarget;
+from yianc.package.compat import Compatibility;
+from yianc.package.library import Library;
 from std.collections.hash_map import HashMap;
 from std.core.iter import IntoIterator;
 from std.core.path import PathBuf;
 from std.core.slice import SliceIter;
 
-// One imported library artifact: the container plus the identity and native facts that
-// package construction, closure validation and linking consume.
-pub struct LoadedLibrary {
-    path: PathBuf,
-    name: String,
-    key: String,
-    content: String,
-    allows_ffi: bool,
-    restricted: bool,
-    dependencies: Vec<LibraryDependency>,
-    image: LibraryImage,
+// Entries are never removed or renamed, so the name index may borrow entry storage.
+pub struct Libraries {
+    entries: Vec<Library>,
+    index: HashMap<str, LibId>,
 }
 
-impl LoadedLibrary {
-    static pub fn new(path: PathBuf, name: String, key: String, content: String,
-        allows_ffi: bool, restricted: bool, dependencies: Vec<LibraryDependency>,
-        image: LibraryImage) -> Self {
-            Self(path=path, name=name, key=key, content=content, allows_ffi=allows_ffi,
-                restricted=restricted, dependencies=dependencies, image=image)
-        }
-
-    pub fn path() -> str { self.path.as_str() }
-    pub fn name() -> str { self.name.as_str() }
-    pub fn key() -> str { self.key.as_str() }
-    pub fn content() -> str { self.content.as_str() }
-    pub fn allows_ffi() -> bool { self.allows_ffi }
-    pub fn restricted() -> bool { self.restricted }
-    pub fn dependencies() -> Vec<LibraryDependency>& { &self.dependencies }
-    pub fn image() -> LibraryImage& { &self.image }
-}
-
-impl Drop for LoadedLibrary {
-    fn drop() {
-        self.path.drop();
-        self.name.drop();
-        self.key.drop();
-        self.content.drop();
-        drop_dependencies(&self.dependencies);
-        self.image.drop();
-    }
-}
-
-// The loaded libraries own every imported artifact. Entries are never removed or renamed,
-// so the name index may borrow entry storage.
-pub struct LoadedLibraries {
-    entries: Vec<LoadedLibrary>,
-    index: HashMap<str, u64>,
-}
-
-impl LoadedLibraries {
+impl Libraries {
     static pub fn new() -> Self {
-        Self(entries=Vec<LoadedLibrary>.new(), index=HashMap<str, u64>.new())
+        Self(entries=Vec<Library>.new(), index=HashMap<str, LibId>.new())
     }
 
-    pub fn push(entry: LoadedLibrary) {
-        let position = self.entries.len();
+    static pub fn load(target: NativeTarget&, config: Config&, paths: Vec<PathBuf>) -> Result<Self, Diagnostic> {
+        let libraries = Self.new();
+        rollback libraries.drop();
+        if paths.len() != 0 {
+            let current = Compatibility.compute(target, config)?;
+            defer current.drop();
+            for path in paths {
+                let library = Library.open(path)?;
+                rollback library.drop();
+                if libraries.find(library.name()).is_some() {
+                    return Result<Self, Diagnostic>.Err(at_library(&library, "duplicate library package name"));
+                }
+
+                let kind = library.kind()?;
+                defer kind.drop();
+                let compat = library.compatibility()?;
+                defer compat.drop();
+                if let Some(item) = compat.difference(&current) {
+                    defer item.drop();
+                    let message = String.from(f"library is incompatible: {item.as_str()}");
+                    defer message.drop();
+                    return Result<Self, Diagnostic>.Err(at_library(&library, &message));
+                }
+                if !config.check && kind.as_str() != "library" {
+                    let message = String.from(f"library '{library.name()}' has no linkable YIAN object");
+                    defer message.drop();
+                    return Result<Self, Diagnostic>.Err(at_library(&library, &message));
+                }
+                library.validate_definitions()?;
+                libraries.push(library);
+                commit;
+            }
+        }
+        commit;
+        Result<Self, Diagnostic>.Ok(libraries)
+    }
+
+    // The caller has already checked that the package name is new to this set.
+    pub fn push(entry: Library) -> LibId {
+        let id = LibId(self.entries.len());
         self.entries.push(entry);
         let stored = self.entries.last().unwrap();
-        self.index.insert(stored.name(), position);
+        self.index.insert(stored.name(), id);
+        id
     }
 
     pub fn len() -> u64 { self.entries.len() }
 
-    pub fn find(name: str) -> Option<u64> {
+    pub fn find(name: str) -> Option<LibId> {
         match self.index.get(&name) {
-            Some(value) => Option<u64>.Some(*value),
-            None => Option<u64>.None,
+            Some(value) => Option<LibId>.Some(*value),
+            None => Option<LibId>.None,
         }
     }
 
-    // Callers iterate borrowed entries; the set stays the owner of every artifact.
-    pub fn iter() -> SliceIter<LoadedLibrary> {
-        self.entries.as_slice().into_iter()
-    }
-
-    pub fn at(index: u64) -> Option<LoadedLibrary&> {
-        match self.entries.as_slice().get(index) {
-            Some(value) => Option<LoadedLibrary&>.Some(value),
-            None => Option<LoadedLibrary&>.None,
+    pub fn get(name: str) -> Option<Library&> {
+        match self.find(name) {
+            Some(id) => self.at(id),
+            None => Option<Library&>.None,
         }
     }
 
-    // Iteration uses indices below len, so a missing entry is an internal invariant failure.
-    pub fn entry(index: u64) -> LoadedLibrary& {
-        match self.at(index) {
+    pub fn iter() -> SliceIter<Library> {
+        self.as_slice().into_iter()
+    }
+
+    pub fn at(id: LibId) -> Option<Library&> {
+        self.entries.as_slice().get(id.index)
+    }
+
+    pub fn entry(id: LibId) -> Library& {
+        match self.at(id) {
             Some(value) => value,
             None => @panic("library index is outside the loaded set"),
         }
     }
+
+    // Borrowed views remain valid while the collection is alive and no entries are appended.
+    pub fn as_slice() -> Library[] { self.entries.as_slice() }
 }
 
-impl Drop for LoadedLibraries {
+impl Drop for Libraries {
     fn drop() {
         self.index.drop();
         for entry in self.entries { entry.drop(); }
         self.entries.drop();
     }
+}
+
+fn at_library(library: Library&, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(library.path())), message)
 }

@@ -4,11 +4,12 @@ from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable, collect_sources as collect_source_paths;
+from yianc.package.libraries import Libraries;
 from yianc.package.model import PackageMap;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.unit import UnitInput;
 from yianc.preprocess.common import release_paths;
-from yianc.preprocess.unit import load_libraries as load_unit_libraries, collect_unit_sources, validate_closure, build_unit_packages;
+from yianc.preprocess.unit import collect_unit_sources, validate_closure, build_unit_packages;
 from yianc.telemetry.profile import ProfileKind;
 from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
@@ -184,7 +185,7 @@ impl Preprocessor {
             return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
                 "-t obj, ll, and bc require a bin or hybrid unit"));
         }
-        let libraries = load_unit_libraries(self.target, self.config, unit.libraries)?;
+        let libraries = Libraries.load(self.target, self.config, unit.libraries)?;
         rollback libraries.drop();
         validate_closure(&unit.dependencies, &libraries, descriptor)?;
         let packages = build_unit_packages(&unit, &libraries)?;

@@ -1,11 +1,17 @@
-from std.core.sha256 import sha256;
-from std.core.hex import decode as hex_decode;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.package.compat import Compatibility;
 from yianc.package.json_fields import string as json_string, unsigned as json_unsigned;
+from yianc.package.metadata import LibraryDependency, LibraryInstance, LibraryModule, LibraryNative, LibraryObject,
+allows_ffi as read_ffi, allows_restricted, artifact_entry, artifact_kind,
+compatibility as read_compatibility, definitions, dependencies as read_dependencies, drop_definitions,
+drop_dependencies, instances as read_instances, modules as read_modules, native as read_native,
+objects as read_objects, package_key, package_name;
 from std.core.fs import read, write_atomic;
+from std.core.hex import decode as hex_decode;
 from std.core.io import IoError;
 from std.core.ops import Index;
-from std.core.path import Path;
+from std.core.path import Path, PathBuf;
+from std.core.sha256 import sha256;
 from json.parse import parse;
 from json.value import Number, Object, Value;
 from json.write import JsonWriter;
@@ -46,13 +52,6 @@ fn write_u64(output: Vec<u8>&, value: u64) {
     output.extend_from_slice(value.to_le_bytes().as_slice());
 }
 
-fn metadata_field(image: LibraryImage&) -> Object& {
-    match &image.metadata_value {
-        Object(value) => value,
-        _ => @panic("library metadata is not an object"),
-    }
-}
-
 fn section_entries(metadata: Object&, path: Path) -> Result<Vec<Value>&, Diagnostic> {
     match metadata.get("sections") {
         Some(value) => match value {
@@ -63,22 +62,21 @@ fn section_entries(metadata: Object&, path: Path) -> Result<Vec<Value>&, Diagnos
     }
 }
 
-// A library image owns the container bytes and one verified range per section.
-pub struct LibraryImage {
+// Owns one imported artifact, including its package identity and verified member bytes.
+pub struct Library {
+    path: PathBuf,
+    name: String,
+    key: String,
+    digest: String,
+    allows_ffi: bool,
+    restricted: bool,
+    dependencies: Vec<LibraryDependency>,
     metadata_value: Value,
     ranges: Vec<(u64, u64)>,
     bytes: Vec<u8>,
 }
 
-impl Drop for LibraryImage {
-    fn drop() {
-        self.metadata_value.drop();
-        self.ranges.drop();
-        self.bytes.drop();
-    }
-}
-
-impl LibraryImage {
+impl Library {
     // Container checks run before any metadata field is interpreted.
     static pub fn open(path: Path) -> Result<Self, Diagnostic> {
         let bytes = match read(path) {
@@ -109,9 +107,9 @@ impl LibraryImage {
         }
         let metadata_start = HEADER_BYTES;
         let metadata_end = metadata_start + metadata_length;
-        let digest = sha256(bytes.as_slice()[metadata_start..metadata_end]);
-        defer digest.drop();
-        if !same_digest(bytes.as_slice(), METADATA_HASH_OFFSET, digest.as_str()) {
+        let metadata_digest = sha256(bytes.as_slice()[metadata_start..metadata_end]);
+        defer metadata_digest.drop();
+        if !same_digest(bytes.as_slice(), METADATA_HASH_OFFSET, metadata_digest.as_str()) {
             return Result<Self, Diagnostic>.Err(invalid(path, "library metadata digest does not match"));
         }
 
@@ -190,16 +188,111 @@ impl LibraryImage {
             return Result<Self, Diagnostic>.Err(invalid(path, "library section directory does not cover the file"));
         }
 
+        let name = package_name(metadata, path.as_str())?;
+        rollback name.drop();
+        let key = package_key(metadata, path.as_str())?;
+        rollback key.drop();
+        let allows_ffi = read_ffi(metadata, path.as_str())?;
+        let restricted = allows_restricted(metadata, path.as_str())?;
+        let dependencies = read_dependencies(metadata, path.as_str())?;
+        let digest = sha256(bytes.as_slice());
+
         commit;
-        Result<Self, Diagnostic>.Ok(Self(metadata_value=document, ranges=ranges, bytes=bytes))
+        Result<Self, Diagnostic>.Ok(Self(path=PathBuf.from(path.as_str()), name=name, key=key,
+            digest=digest, allows_ffi=allows_ffi, restricted=restricted, dependencies=dependencies,
+            metadata_value=document, ranges=ranges, bytes=bytes))
     }
 
-    pub fn metadata() -> Object& { metadata_field(self) }
+    pub fn path() -> str { self.path.as_str() }
+    pub fn name() -> str { self.name.as_str() }
+    pub fn key() -> str { self.key.as_str() }
+    pub fn digest() -> str { self.digest.as_str() }
+    pub fn allows_ffi() -> bool { self.allows_ffi }
+    pub fn restricted() -> bool { self.restricted }
 
-    pub fn section(index: u64) -> u8[] {
+    // The library owns the storage for these declarations and all member views.
+    pub fn dependencies() -> LibraryDependency[] { self.dependencies.as_slice() }
+
+    pub fn kind() -> Result<String, Diagnostic> {
+        artifact_kind(self.metadata_object(), self.path())
+    }
+
+    pub fn compatibility() -> Result<Compatibility, Diagnostic> {
+        read_compatibility(self.metadata_object(), self.path())
+    }
+
+    pub fn validate_definitions() -> Result<(), Diagnostic> {
+        let declared = definitions(self.metadata_object(), self.path())?;
+        drop_definitions(&declared);
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    pub fn entry() -> Result<Option<String>, Diagnostic> {
+        artifact_entry(self.metadata_object(), self.path())
+    }
+
+    pub fn modules() -> Result<Vec<LibraryModule>, Diagnostic> {
+        read_modules(self.metadata_object(), self.path())
+    }
+
+    pub fn instances() -> Result<Vec<LibraryInstance>, Diagnostic> {
+        read_instances(self.metadata_object(), self.path())
+    }
+
+    pub fn objects() -> Result<Vec<LibraryObject>, Diagnostic> {
+        read_objects(self.metadata_object(), self.path())
+    }
+
+    pub fn native() -> Result<LibraryNative, Diagnostic> {
+        read_native(self.metadata_object(), self.path())
+    }
+
+    pub fn module_tree(module: LibraryModule&) -> u8[] {
+        self.section(module.section)
+    }
+
+    pub fn object_bytes(object: LibraryObject&) -> u8[] {
+        self.section(object.section)
+    }
+
+    pub fn native_objects(native: LibraryNative&) -> Vec<u8[]> {
+        self.sections(native.objects.as_slice())
+    }
+
+    pub fn native_archives(native: LibraryNative&) -> Vec<u8[]> {
+        self.sections(native.archives.as_slice())
+    }
+
+    fn metadata_object() -> Object& {
+        match &self.metadata_value {
+            Object(value) => value,
+            _ => @panic("library metadata is not an object"),
+        }
+    }
+
+    fn section(index: u64) -> u8[] {
         if index >= self.ranges.len() { @panic("library section index is out of range"); }
         let (start, end) = self.ranges[index];
         self.bytes.as_slice()[start..end]
+    }
+
+    fn sections(indices: u64[]) -> Vec<u8[]> {
+        let members = Vec<u8[]>.with_capacity(indices.len());
+        for index in indices { members.push(self.section(*index)); }
+        members
+    }
+}
+
+impl Drop for Library {
+    fn drop() {
+        self.path.drop();
+        self.name.drop();
+        self.key.drop();
+        self.digest.drop();
+        drop_dependencies(&self.dependencies);
+        self.metadata_value.drop();
+        self.ranges.drop();
+        self.bytes.drop();
     }
 }
 

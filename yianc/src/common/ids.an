@@ -18,6 +18,23 @@ impl Hash<Murmur3Hasher> for UnitId {
     }
 }
 
+// Identifies an append-only record within one loaded library set.
+pub struct LibId {
+    pub index: u64
+}
+
+impl PartialEq<LibId> for LibId {
+    fn eq(other: LibId&) -> bool {
+        self.index == other.index
+    }
+}
+
+impl Hash<Murmur3Hasher> for LibId {
+    fn hash(hasher: Murmur3Hasher&) {
+        self.index.hash(hasher);
+    }
+}
+
 pub struct NameId {
     pub index: u64
 }

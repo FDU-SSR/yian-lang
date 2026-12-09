@@ -75,8 +75,8 @@ pub fn package_identity(info: SourceInfo&, path: str) -> String {
     if name == info.root_name() {
         return String.from(info.root_package_key());
     }
-    match info.library_package_key(name) {
-        Some(key) => String.from(key),
+    match info.libraries().get(name) {
+        Some(library) => String.from(library.key()),
         None => String.from(name),
     }
 }
@@ -213,13 +213,11 @@ fn append_dependency_identity(output: Vec<u8>&, info: SourceInfo&) {
     let package = info.root_package();
     for dependency in package.dependencies {
         append_tagged(output, "dependency", dependency.as_str());
-        match info.library_package_key(dependency.as_str()) {
-            Some(key) => append_tagged(output, "key", key),
-            None => append_tagged(output, "key", ""),
-        }
-        match info.library_content(dependency.as_str()) {
-            Some(content) => append_tagged(output, "content", content),
-            None => append_tagged(output, "content", ""),
-        }
+        let (key, content) = match info.libraries().get(dependency.as_str()) {
+            Some(library) => (library.key(), library.digest()),
+            None => ("", ""),
+        };
+        append_tagged(output, "key", key);
+        append_tagged(output, "content", content);
     }
 }

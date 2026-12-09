@@ -72,30 +72,30 @@ impl ResolutionContext {
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,
         sizes: TypeSizeProvider&, reporter: Option<DiagnosticReporter&>) -> Result<Self, AnalysisError> {
-        let evaluator = ConstantEvaluator.new(types, hir, sizes);
-        let scopes = Vec<ScopeId>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                scopes.drop();
+            let evaluator = ConstantEvaluator.new(types, hir, sizes);
+            let scopes = Vec<ScopeId>.new();
+            let accepted = false;
+            defer {
+                if !accepted {
+                    scopes.drop();
+                }
+            };
+
+            let index = 0u64;
+
+            while index < units.len() {
+                let scope = symbols.create_scope(Option<ScopeId>.None)?;
+                scopes.push(scope);
+                index += 1;
             }
-        };
 
-        let index = 0u64;
-
-        while index < units.len() {
-            let scope = symbols.create_scope(Option<ScopeId>.None)?;
-            scopes.push(scope);
-            index += 1;
+            accepted = true;
+            Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
+                permissions, definitions, worklist, impls, raw_pointers, scopes,
+                Arena<Declaration>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
+                HashMap<DefId, Vec<SymbolId>>.new(), evaluator, Vec<SymbolId>.new(),
+                Vec<SymbolId>.new(), reporter))
         }
-
-        accepted = true;
-        Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
-            permissions, definitions, worklist, impls, raw_pointers, scopes,
-            Arena<Declaration>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
-            HashMap<DefId, Vec<SymbolId>>.new(), evaluator, Vec<SymbolId>.new(),
-            Vec<SymbolId>.new(), reporter))
-    }
 
     pub fn span(unit: UnitId, span: Span) -> SourceSpan {
         self.units.file(unit);
@@ -139,7 +139,7 @@ impl ResolutionContext {
     pub fn find_module(package: PackageSpec&, relative: Path) -> Result<(PathBuf, Option<UnitId>), IoError> {
         let unresolved = package.source_root.as_path().join(relative.as_str());
         defer unresolved.drop();
-        if self.source_info.library(package.name.as_str()).is_some() {
+        if self.source_info.libraries().get(package.name.as_str()).is_some() {
             let logical = String.from(unresolved.as_str());
             defer logical.drop();
             let found = self.unit_for(logical.as_str());
@@ -172,7 +172,7 @@ impl ResolutionContext {
             None => return Option<TypeId>.None,
         };
         let module = Path.new("core/ops.an");
-        let(_, found) = match self.find_module(package, module) {
+        let (_, found) = match self.find_module(package, module) {
             Ok(value) => value,
             Err(problem) => { problem.drop(); return Option<TypeId>.None; },
         };
