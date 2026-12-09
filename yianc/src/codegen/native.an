@@ -458,12 +458,7 @@ impl NativeDriver {
     }
 
     fn native_objects(directory: Path, trace: CompilerTrace&) -> Result<NativeObjectSet, DriverError> {
-        trace.start_pass("native.prepare", "native", "native input discovery", ProfileKind.Pass);
-        let inputs_result = self.native_inputs();
-        let inputs = match inputs_result {
-            Ok(value) => { trace.finish("native.prepare"); value },
-            Err(problem) => { trace.fail("native.prepare"); return Result<NativeObjectSet, DriverError>.Err(problem); },
-        };
+        let inputs = self.native_inputs()?;
         defer inputs.drop();
         let objects = Vec<String>.new();
         let archives = copied(&inputs.archives);
@@ -548,13 +543,8 @@ impl NativeDriver {
         Result<NativeObjectSet, DriverError>.Ok(NativeObjectSet(objects, archives))
     }
 
-    fn link_flags(trace: CompilerTrace&) -> Result<Vec<String>, DriverError> {
-        trace.start_pass("native.prepare", "native", "native link input discovery", ProfileKind.Pass);
-        let inputs_result = self.native_inputs();
-        let inputs = match inputs_result {
-            Ok(value) => { trace.finish("native.prepare"); value },
-            Err(problem) => { trace.fail("native.prepare"); return Result<Vec<String>, DriverError>.Err(problem); },
-        };
+    fn link_flags() -> Result<Vec<String>, DriverError> {
+        let inputs = self.native_inputs()?;
         defer inputs.drop();
         let flags = Vec<String>.new();
         let accepted = false;
@@ -724,7 +714,7 @@ impl NativeDriver {
             let native = self.native_objects(directory, trace)?;
             defer native.drop();
             trace.start_pass("native.link_flags", "native", "resolve native link flags", ProfileKind.Pass);
-            let flags_result = self.link_flags(trace);
+            let flags_result = self.link_flags();
             let flags = match flags_result {
                 Ok(value) => { trace.finish("native.link_flags"); value },
                 Err(problem) => { trace.fail("native.link_flags"); return Result<(), DriverError>.Err(problem); },

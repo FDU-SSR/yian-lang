@@ -120,25 +120,16 @@ fn publish_file(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
 fn publish_executable(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
     let trace = &session.trace;
     let output: Path = &session.config.output.path;
-    let directory = {
-        trace.start_pass("io.artifact_publish", "io", "prepare temporary artifact directory", ProfileKind.Tool);
-        rollback trace.fail("io.artifact_publish");
-        let prepared = TemporaryDirectory.new(&session.config.output.directory)?;
-        commit;
-        trace.finish("io.artifact_publish");
-        prepared
-    };
+
+    trace.start_pass("io.artifact_publish", "io", "prepare temporary linker input", ProfileKind.Tool);
+    rollback trace.fail("io.artifact_publish");
+    let directory = TemporaryDirectory.new(&session.config.output.directory)?;
     defer directory.drop();
     let input = directory.join("input.o");
     defer input.drop();
-
-    {
-        trace.start_pass("io.artifact_publish", "io", "write temporary compiler artifact", ProfileKind.Tool);
-        rollback trace.fail("io.artifact_publish");
-        input.write(bytes)?;
-        commit;
-        trace.finish("io.artifact_publish");
-    }
+    input.write(bytes)?;
+    commit;
+    trace.finish("io.artifact_publish");
 
     link_executable(&directory, &input, output, session)
 }
@@ -147,24 +138,21 @@ fn link_executable(directory: Path, object: Path, output: Path, session: Session
     let config = session.config;
     let trace = &session.trace;
     trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
-    let linked = false;
-    defer {
-        if linked { trace.finish("native_pipeline"); } else { trace.fail("native_pipeline"); }
-    };
-    trace.start_pass("native.prepare", "native", "native configuration", ProfileKind.Pass);
-    rollback trace.fail("native.prepare");
+    rollback trace.fail("native_pipeline");
     let root = config.root.canonicalize()?;
-    defer root.drop();
     let package = session.source_info.root_package();
     let images = Vec<LibraryImage&>.new();
-    defer images.drop();
-    let driver = NativeDriver.new(&root, package.native_c.as_ref(), package.native_llvm.as_ref(), &images)?;
-    trace.finish("native.prepare");
+    let driver_result = NativeDriver.new(&root, package.native_c.as_ref(), package.native_llvm.as_ref(), &images);
+    images.drop();
+    root.drop();
+    let driver = driver_result?;
+
+    let result = driver.link_observed(directory, object, output, config.opt.level,
+        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(), trace);
+    driver.drop();
+    result?;
     commit;
-    defer driver.drop();
-    driver.link_observed(directory, object, output, config.opt.level,
-        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(), trace)?;
-    linked = true;
+    trace.finish("native_pipeline");
     Result<(), Diagnostic>.Ok(())
 }
 
