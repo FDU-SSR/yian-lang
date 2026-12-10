@@ -13,8 +13,8 @@
 | `analysis/`    | 权限分类、解析、类型登记与关系、符号、HIR、常量求值、lowering、检查与转储 |
 | `codegen/`     | CFG、LLVM lowering、指针安全检查、原生链接与转储      |
 | `publish.an` | 编译目标分发、产物写出与库打包 |
-| `telemetry/`   | 日志、计时与 profile 记录                             |
-| `session.an` | 编译驱动共用的 trace、文本驻留与诊断报告             |
+| `telemetry/`   | 日志规则、日志写入和 profile 警告                             |
+| `session.an` | 编译驱动共用的日志、阶段计时、文本驻留与诊断报告             |
 | `common/`      | 编译内 ID、源码位置、文本驻留与共享整数值等不依赖分析或 codegen 的基础类型 |
 | `diagnostics/` | 共享诊断、诊断模型、渲染和 stderr 输出                |
 | `package/`     | 单包/链接描述、库产物校验、包归属与 `SourceInfo` 输入聚合，不依赖 AST 或 HIR |
@@ -47,7 +47,7 @@ host、telemetry、diagnostics 与 package 可被需要它的阶段使用
 
 - 错误联合类型按变体转发 `code`、`location`、`message` 和 `drop`，不要复制下层诊断逻辑。
 - 用户可见诊断码由 `DiagnosticCode` 统一定义；不要在消息文本里临时发明新的 `E`/`W` 编号。
-- warning 通过同步的 `DiagnosticReporter` 立即报告。阶段用户错误沿 `Result` 返回 `main`。`parse_args` 将命令行参数及日志规则错误作为 `CliError` 返回，`main` 渲染诊断并退出。日志文件配置错误由 `CompilerTrace.new` 报告并退出。
+- warning 通过同步的 `DiagnosticReporter` 立即报告。阶段用户错误沿 `Result` 返回 `main`。`parse_args` 将命令行参数及日志规则错误作为 `CliError` 返回，`main` 渲染诊断并退出。日志文件配置错误由 `main` 报告 E602 并退出。
 - 不要根据诊断消息文本判断错误类别；需要分类时增加枚举变体或诊断码。
 
 诊断消息使用英文。诊断码和消息属于用户可见契约。无效编译内 ID 等内部不变量在发现处触发 `@panic`。

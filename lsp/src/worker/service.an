@@ -21,7 +21,8 @@ from std.collections.hash_map import HashMap;
 from std.core.fs import canonicalize, read_to_string, resolve, try_exists;
 from std.core.ops import Index;
 from std.core.path import Path, PathBuf;
-from std.time import Instant;
+from std.time import monotonic_nanos;
+from trace.tracer import measure_ns;
 from yianc.diagnostics.model import Severity;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.ids import UnitId;
@@ -136,21 +137,20 @@ impl Drop for StandaloneSnapshot {
 
 fn failure(message: str) -> String { String.from(message) }
 
-fn timing_now() -> Option<Instant> {
-    match Instant.now() {
-        Ok(value) => Option<Instant>.Some(value),
-        Err(problem) => { problem.drop(); Option<Instant>.None },
+fn timing_now() -> Option<u64> {
+    match monotonic_nanos() {
+        Ok(value) => Option<u64>.Some(value),
+        Err(problem) => { problem.drop(); Option<u64>.None },
     }
 }
 
-fn record_timing(timings: Object&, name: str, started: Option<Instant>, finished: Option<Instant>) {
+fn record_timing(timings: Object&, name: str, started: Option<u64>, finished: Option<u64>) {
     let from = match started { Some(value) => value, None => { return; } };
     let to = match finished { Some(value) => value, None => { return; } };
-    match to.checked_duration_since(from) {
-        Some(duration) => {
-            timings.insert(name, Value.Number(Number.Float(f64(duration.as_nanos()) / f64(NANOS_PER_MILLISECOND))));
-        },
-        None => {},
+    if let Some(duration) = measure_ns(from, to) {
+        if duration <= u64(i64.max()) {
+            timings.insert(name, Value.Number(Number.Float(f64(duration) / f64(NANOS_PER_MILLISECOND))));
+        }
     }
 }
 

@@ -1,0 +1,13 @@
+from json.write import JsonWriter;
+from std.core.io import File, IoError, IoErrorKind, Write;
+
+pub fn write_record(file: File&, record: JsonWriter&) -> Result<(), IoError> {
+    record.end_object();
+    let line = match record.finish() {
+        Ok(text) => text,
+        Err(_) => return Result<(), IoError>.Err(IoError.new(IoErrorKind.InvalidData, "could not encode trace record")),
+    };
+    defer line.drop();
+    line.push('\n');
+    file.write_all(line.as_slice())
+}

@@ -1,14 +1,12 @@
 from std.core.io import IoError, Read, Stdin, Stdout, Write;
-from std.core.fs import append;
 from std.core.path import Path;
-from std.core.process import env_var;
 from std.time import monotonic_nanos;
 from json.value import Value, Number, Object;
-from json.write import stringify;
 from jsonrpc.frame import FrameDecoder, WriteQueue;
 from jsonrpc.message import Message, RequestId, RpcError, encode, parse;
 from lsp.config import Config, log, parse_config;
 from lsp.worker.service import WorkerState;
+from trace.tracer import measure_ns, Tracer;
 
 const NANOS_PER_MILLISECOND: u64 = 1000000;
 
@@ -117,167 +115,116 @@ fn trace_method(params: Option<Value>&) -> Option<String> {
     }
 }
 
-fn write_trace(config: Config&, event: str, operation: str, method: Option<String>&,
-    revision: u64, timestamp_ns: i64, elapsed_ns: Option<i64>, cache_hit: i32,
-    full_analysis: bool, phase_timings: Option<Object&>, unit_key: Option<str>,
-    reuse_kind: Option<str>, analysis_ready: Option<bool>, strict_count: Option<u64>,
-    source_index_count: Option<u64>, semantic_index_count: Option<u64>,
-    query_index_count: Option<u64>, cache_state: Option<str>,
-    session_released: Option<bool>) {
-    let path = match &config.trace_file {
-        Some(value) => value.as_str(),
-        None => { return; },
-    };
-
-    let fields = Object.new();
-    fields.insert("event", Value.String(String.from(event)));
-    fields.insert("operation", Value.String(String.from(operation)));
-    fields.insert("monotonic_ns", Value.Number(Number.Signed(timestamp_ns)));
-    fields.insert("revision", Value.Number(Number.Unsigned(revision)));
-    match unit_key {
-        Some(value) => { fields.insert("unit_key", Value.String(String.from(value))); },
-        None => {},
-    }
-    match reuse_kind {
-        Some(value) => { fields.insert("reuse_kind", Value.String(String.from(value))); },
-        None => {},
-    }
-    match analysis_ready {
-        Some(value) => { fields.insert("analysis_ready", Value.Boolean(value)); },
-        None => {},
-    }
-    match strict_count {
-        Some(value) => { fields.insert("strict_analysis_count", Value.Number(Number.Unsigned(value))); },
-        None => {},
-    }
-    match source_index_count {
-        Some(value) => { fields.insert("source_index_build_count", Value.Number(Number.Unsigned(value))); },
-        None => {},
-    }
-    match semantic_index_count {
-        Some(value) => { fields.insert("semantic_index_build_count", Value.Number(Number.Unsigned(value))); },
-        None => {},
-    }
-    match query_index_count {
-        Some(value) => { fields.insert("query_index_build_count", Value.Number(Number.Unsigned(value))); },
-        None => {},
-    }
-    match cache_state {
-        Some(value) => { fields.insert("cache_state", Value.String(String.from(value))); },
-        None => {},
-    }
-    match session_released {
-        Some(value) => { fields.insert("session_released", Value.Boolean(value)); },
-        None => {},
-    }
-    if let Some(value) = method {
-        fields.insert("method", Value.String(value.clone()));
-    }
-    if cache_hit >= 0i32 {
-        fields.insert("cache_hit", Value.Boolean(cache_hit != 0i32));
-    }
-    match elapsed_ns {
-        Some(value) => { fields.insert("duration_ns", Value.Number(Number.Signed(value))); },
-        None => {},
-    }
-    if full_analysis {
-        fields.insert("full", Value.Boolean(true));
-        let timings = Object.new();
-        match elapsed_ns {
-            Some(value) => {
-                timings.insert("analysis_total_ms", Value.Number(Number.Float(f64(value) / f64(NANOS_PER_MILLISECOND))));
-            },
-            None => {},
-        }
-        match phase_timings {
-            Some(source) => {
-                let iterator = source.iter();
-                while let Some((name, value)) = iterator.next() {
-                    timings.insert(name, value.clone());
-                }
-            },
-            None => {},
-        }
-        fields.insert("analysis_timings", Value.Object(timings));
-    }
-
-    let value = Value.Object(fields);
-    let encoded = match stringify(&value) {
-        Ok(text) => text,
-        Err(_) => {
-            value.drop();
-            log(config, "ERROR", "could not serialize LSP trace event");
-            return;
-        },
-    };
-    value.drop();
-    let line = String.from(encoded.as_str());
-    line.push('\n');
-    encoded.drop();
-    match append(Path.new(path), line.as_slice()) {
-        Ok(_) => {},
-        Err(problem) => {
-            log(config, "ERROR", problem.msg());
-            problem.drop();
-        },
-    }
-    line.drop();
+struct WorkerTrace {
+    writer: Tracer,
+    logged_problems: u64,
 }
 
-fn trace_now_ns() -> Option<i64> {
+impl WorkerTrace {
+    fn report_problems(config: Config&) {
+        let problems = self.writer.problems();
+        defer problems.drop();
+        for index in self.logged_problems..problems.len() { log(config, "ERROR", &problems[index]); }
+        self.logged_problems = problems.len();
+        for problem in problems { problem.drop(); }
+    }
+
+    fn event(config: Config&, name: str, time: u64, fields: Object&) {
+        self.writer.event_at(name, time, Option<Object&>.Some(fields));
+        self.report_problems(config);
+    }
+
+    // The server owns the shared trace's end record. The worker appends events
+    // and closes its own file without writing another end.
+    fn close(config: Config&) {
+        self.report_problems(config);
+        self.writer.drop();
+    }
+}
+
+fn trace_now_ns() -> Option<u64> {
     match monotonic_nanos() {
-        Ok(value) => {
-            if value <= u64(i64.max()) { Option<i64>.Some(i64(value)) } else { Option<i64>.None }
-        },
-        Err(problem) => { problem.drop(); Option<i64>.None },
+        Ok(value) => Option<u64>.Some(value),
+        Err(problem) => { problem.drop(); Option<u64>.None },
     }
 }
 
-fn trace_start(config: Config&, operation: str, method: Option<String>&,
-    revision: u64) -> i64 {
-    if config.trace_file.is_none() { return -1i64; }
-    let now = match trace_now_ns() {
-        Some(value) => value,
-        None => return -1,
-    };
-    write_trace(config, "worker_operation_started", operation, method,
-        revision, now, Option<i64>.None, -1i32, false, Option<Object&>.None,
-        Option<str>.None, Option<str>.None, Option<bool>.None,
-        Option<u64>.None, Option<u64>.None, Option<u64>.None, Option<u64>.None, Option<str>.None,
-        Option<bool>.None);
+fn operation_fields(operation: str, method: Option<String>&, revision: u64) -> Object {
+    let fields = Object.new();
+    fields.insert("operation", Value.string(operation));
+    fields.insert("revision", Value.Number(Number.Unsigned(revision)));
+    if let Some(value) = method { fields.insert("method", Value.String(value.clone())); }
+    fields
+}
+
+fn trace_start(trace: Option<WorkerTrace&>, config: Config&, operation: str,
+    method: Option<String>&, revision: u64) -> Option<u64> {
+    if let Some(value) = trace {
+        let now = trace_now_ns();
+        if let Some(time) = now {
+            let fields = operation_fields(operation, method, revision);
+            defer fields.drop();
+            value.event(config, "worker_operation_started", time, &fields);
+        }
+        return now;
+    }
+    Option<u64>.None
+}
+
+fn trace_finish(trace: Option<WorkerTrace&>, config: Config&, operation: str,
+    method: Option<String>&, revision: u64, started: Option<u64>, cache_hit: Option<bool>,
+    analysis: Option<Object&>) -> Option<u64> {
+    let value = match trace { Some(writer) => writer, None => return Option<u64>.None, };
+    let now = trace_now_ns();
+    if let Some(time) = now {
+        if let Some(start) = started {
+            let fields = operation_fields(operation, method, revision);
+            defer fields.drop();
+            let elapsed = measure_ns(start, time);
+            if let Some(duration) = elapsed {
+                if duration <= u64(i64.max()) { fields.insert("duration_ns", Value.Number(Number.Unsigned(duration))); }
+            }
+            if let Some(hit) = cache_hit { fields.insert("cache_hit", Value.Boolean(hit)); }
+            if let Some(phases) = analysis {
+                let timings = phases.clone();
+                if let Some(duration) = elapsed {
+                    if duration <= u64(i64.max()) {
+                        timings.insert("analysis_total_ms", Value.Number(Number.Float(f64(duration) / f64(NANOS_PER_MILLISECOND))));
+                    }
+                }
+                fields.insert("full", Value.Boolean(true));
+                fields.insert("analysis_timings", Value.Object(timings));
+            }
+            value.event(config, "operation_finished", time, &fields);
+        }
+    }
     now
 }
 
-fn trace_finish(config: Config&, operation: str, method: Option<String>&,
-    revision: u64, started_ns: i64, cache_hit: i32, full_analysis: bool) {
-    trace_finish_with_timings(config, operation, method, revision, started_ns,
-        cache_hit, full_analysis, Option<Object&>.None);
-}
-
-fn trace_finish_with_timings(config: Config&, operation: str, method: Option<String>&,
-    revision: u64, started_ns: i64, cache_hit: i32, full_analysis: bool,
-    phase_timings: Option<Object&>) {
-    if started_ns < 0i64 { return; }
-    let now = match trace_now_ns() {
-        Some(value) => value,
-        None => { return; },
-    };
-    let elapsed = now - started_ns;
-    write_trace(config, "worker_operation_finished", operation, method,
-        revision, now, Option<i64>.Some(elapsed), cache_hit, false, Option<Object&>.None,
-        Option<str>.None, Option<str>.None, Option<bool>.None,
-        Option<u64>.None, Option<u64>.None, Option<u64>.None, Option<u64>.None, Option<str>.None,
-        Option<bool>.None);
-    if full_analysis {
-        write_trace(config, "analysis_completed", operation, method,
-            revision, now, Option<i64>.Some(elapsed), -1i32, true, phase_timings,
-            Option<str>.None, Option<str>.None, Option<bool>.None,
-            Option<u64>.None, Option<u64>.None, Option<u64>.None, Option<u64>.None, Option<str>.None,
-            Option<bool>.None);
+fn trace_unit(trace: WorkerTrace&, config: Config&, time: u64, data: Object&,
+    key: str, revision: u64, reuse: str, full: bool) {
+    let fields = Object.new();
+    defer fields.drop();
+    fields.insert("operation", Value.string("analysis"));
+    fields.insert("unit_key", Value.string(key));
+    fields.insert("revision", Value.Number(Number.Unsigned(revision)));
+    fields.insert("reuse_kind", Value.string(reuse));
+    let names = ["analysis_ready", "strict_analysis_count", "source_index_build_count",
+        "semantic_index_build_count", "query_index_build_count", "cache_state", "session_released"];
+    for name in names {
+        if let Some(value) = data.get(name) { fields.insert(name, value.clone()); }
     }
+    if let Some(cache) = trace_field_string(data, "cache_state") {
+        fields.insert("cache_hit", Value.Boolean(cache == "disk"));
+    }
+    if full {
+        fields.insert("full", Value.Boolean(true));
+        if let Some(timings) = data.get("analysis_timings") { fields.insert("analysis_timings", timings.clone()); }
+    }
+    trace.event(config, "unit_sync_completed", time, &fields);
 }
 
-fn report_unit_results(config: Config&, result: Value&) {
+fn report_unit_results(config: Config&, trace: Option<WorkerTrace&>, time: Option<u64>, result: Value&) {
     let object = match result.as_object() {
         Some(value) => value,
         None => { return; },
@@ -328,56 +275,22 @@ fn report_unit_results(config: Config&, result: Value&) {
                 defer message.drop();
                 log(config, level, message.as_str());
             }
-            if config.trace_file.is_none() { continue; }
-
-            let strict_count = trace_field_u64(fields, "strict_analysis_count");
-            let source_index_count = trace_field_u64(fields, "source_index_build_count");
-            let semantic_index_count = trace_field_u64(fields, "semantic_index_build_count");
-            let query_index_count = trace_field_u64(fields, "query_index_build_count");
-            let cache_state = trace_field_string(fields, "cache_state");
-            let session_released = match fields.get("session_released") {
-                Some(Value.Boolean(value)) => Option<bool>.Some(*value),
-                _ => Option<bool>.None,
-            };
-            let cache_hit = match cache_state {
-                Some(value) => if value == "disk" { 1i32 } else { 0i32 },
-                None => -1i32,
-            };
-            let phase_timings = match fields.get("analysis_timings") {
-                Some(value) => value.as_object(),
-                None => Option<Object&>.None,
-            };
-            let now = match trace_now_ns() {
-                Some(value) => value,
-                None => continue,
-            };
-            let method = Option<String>.None;
-            write_trace(config, "unit_sync_completed", "analysis", &method,
-                revision, now, Option<i64>.None, cache_hit, false, Option<Object&>.None,
-                Option<str>.Some(key), Option<str>.Some(reuse), ready, strict_count,
-                source_index_count, semantic_index_count, query_index_count,
-                match cache_state { Some(value) => Option<str>.Some(value), None => Option<str>.None },
-                session_released);
-            if full {
-                write_trace(config, "analysis_completed", "analysis", &method,
-                    revision, now, Option<i64>.None, cache_hit, true, phase_timings,
-                    Option<str>.Some(key), Option<str>.Some(reuse), ready, strict_count,
-                    source_index_count, semantic_index_count, query_index_count,
-                    match cache_state { Some(value) => Option<str>.Some(value), None => Option<str>.None },
-                    session_released);
+            if let Some(writer) = trace {
+                if let Some(now) = time { trace_unit(writer, config, now, fields, key, revision, reuse, full); }
             }
         }
     }
 }
 
-fn response_timings(value: Value&) -> Option<Object&> {
-    match value.as_object() {
-        Some(object) => match object.get("analysis_timings") {
-            Some(timings) => timings.as_object(),
-            None => Option<Object&>.None,
-        },
-        None => Option<Object&>.None,
+fn full_analysis_timings(value: Value&) -> Option<Object&> {
+    if let Some(object) = value.as_object() {
+        if let Some(Value.Boolean(full)) = object.get("full_analysis") {
+            if *full {
+                if let Some(timings) = object.get("analysis_timings") { return timings.as_object(); }
+            }
+        }
     }
+    Option<Object&>.None
 }
 
 fn response(output: Stdout&, id: RequestId, value: Value) -> Result<bool, IoError> {
@@ -400,7 +313,7 @@ fn request_failed(output: Stdout&, id: RequestId, code: i64, message_text: str)
     }
 }
 
-fn handle_message(output: Stdout&, message: Message, state: WorkerState&, config: Config&)
+fn handle_message(output: Stdout&, message: Message, state: WorkerState&, config: Config&, trace: Option<WorkerTrace&>)
 -> Result<bool, IoError> {
     match message {
         Request(id, method, params) => {
@@ -414,17 +327,17 @@ fn handle_message(output: Stdout&, message: Message, state: WorkerState&, config
                     method.drop();
                     let revision = trace_revision(&params);
                     let trace_method = Option<String>.None;
-                    let started_ns = trace_start(config, "analysis", &trace_method, revision);
+                    let started_ns = trace_start(trace, config, "analysis", &trace_method, revision);
                     match state.synchronize(params) {
                         Ok(value) => {
-                            trace_finish_with_timings(config, "analysis", &trace_method,
-                                revision, started_ns, -1i32, false, response_timings(&value));
-                            report_unit_results(config, &value);
+                            let ended = trace_finish(trace, config, "analysis", &trace_method, revision,
+                                started_ns, Option<bool>.None, full_analysis_timings(&value));
+                            report_unit_results(config, trace, ended, &value);
                             response(output, id, value)
                         },
                         Err(problem) => {
-                            trace_finish(config, "analysis", &trace_method,
-                                revision, started_ns, -1i32, false);
+                            trace_finish(trace, config, "analysis", &trace_method,
+                                revision, started_ns, Option<bool>.None, Option<Object&>.None);
                             let text = problem.as_str();
                             let sent = request_failed(output, id, -32603i64, text);
                             problem.drop();
@@ -444,16 +357,16 @@ fn handle_message(output: Stdout&, message: Message, state: WorkerState&, config
                             log(config, "DEBUG", message.as_str());
                         }
                     }
-                    let started_ns = trace_start(config, "query", &trace_method, revision);
+                    let started_ns = trace_start(trace, config, "query", &trace_method, revision);
                     match state.query(params) {
                         Ok(value) => {
-                            trace_finish(config, "query", &trace_method,
-                                revision, started_ns, 0i32, false);
+                            trace_finish(trace, config, "query", &trace_method,
+                                revision, started_ns, Option<bool>.Some(false), Option<Object&>.None);
                             response(output, id, value)
                         },
                         Err(problem) => {
-                            trace_finish(config, "query", &trace_method,
-                                revision, started_ns, 0i32, false);
+                            trace_finish(trace, config, "query", &trace_method,
+                                revision, started_ns, Option<bool>.Some(false), Option<Object&>.None);
                             let code = problem.code;
                             let text = problem.message.as_str();
                             let sent = request_failed(output, id, code, text);
@@ -500,19 +413,18 @@ pub fn run_worker(arguments: Vec<String>&) -> i32 {
     };
     defer config.drop();
     log(&config, "INFO", "analysis worker starting");
-    if let Some(path) = &config.trace_file {
-        let empty = String.new();
-        match append(Path.new(path.as_str()), empty.as_slice()) {
-            Ok(_) => {},
+    let trace = match &config.trace_file {
+        Some(path) => match Tracer.to_file(Path.new(path.as_str())) {
+            Ok(writer) => Option<WorkerTrace>.Some(WorkerTrace(writer, 0)),
             Err(problem) => {
                 log(&config, "ERROR", problem.msg());
                 problem.drop();
-                empty.drop();
-                return 1i32;
+                return 1;
             },
-        }
-        empty.drop();
-    }
+        },
+        None => Option<WorkerTrace>.None,
+    };
+    defer { if let Some(writer) = &trace { writer.close(&config); } };
     let state = match WorkerState.new(&config) {
         Ok(value) => value,
         Err(problem) => {
@@ -589,7 +501,7 @@ pub fn run_worker(arguments: Vec<String>&) -> i32 {
         };
         text.drop();
 
-        match handle_message(&output, message, &state, &config) {
+        match handle_message(&output, message, &state, &config, trace.as_ref()) {
             Ok(true) => {},
             Ok(false) => { decoder.drop(); return 0i32; },
             Err(problem) => {

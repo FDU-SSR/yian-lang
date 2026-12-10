@@ -1,12 +1,11 @@
-from std.core.fs import append, read_to_string;
+from std.core.fs import read_to_string;
 from std.core.io import IoError, IoErrorKind, NonblockingGuard, Read, Stderr, Stdin, Stdout, Write;
 from std.core.path import Path;
 from std.core.process import Command, Child, SpawnOptions, StdioMode, executable_path;
-from std.time import Duration, Instant, monotonic_nanos;
+from std.time import Duration, Instant;
 from std.core.poller import PollEvent, PollInterests, Poller, PollSource, PollToken;
 from std.core.sha256 import sha256;
 from json.value import Value, Number, Object;
-from json.write import stringify;
 from jsonrpc.frame import FrameDecoder, FrameError, WriteQueue;
 from jsonrpc.message import Message, ProtocolError, RequestId, RpcError, encode, parse;
 from lsp.config import Config;
@@ -16,6 +15,7 @@ from lsp.workspace.units import UnitRevisions, WorkspaceUnits;
 from lsp_protocol.sync import DidOpenParams, DidChangeParams, DidSaveParams, DidCloseParams;
 from lsp_protocol.sync import DidChangeWatchedFilesParams, FileChangeType;
 from lsp_protocol.uri import path_to_uri, uri_to_path;
+from trace.tracer import Tracer;
 
 const STARTUP_TIMEOUT_SECONDS: u64 = 10;
 const MAX_WAIT_MILLISECONDS: u64 = 100;
@@ -148,7 +148,8 @@ struct ServerState {
     startup_deadline: Instant,
     exit_status: i32,
     workspace_root: Option<String>,
-    trace_file: Option<String>,
+    // The server entry point owns this writer.
+    trace: Option<Tracer&>,
 }
 
 fn process_error(message: str) -> IoError { IoError.other(message) }
@@ -292,7 +293,7 @@ fn request_id_matches_json(id: RequestId&, value: Value&) -> bool {
 
 impl ServerState {
     static fn new(child: Child, input: NonblockingGuard&, output: NonblockingGuard&,
-        config: Config&)
+        config: Config&, trace: Option<Tracer&>)
     -> Result<Self, IoError> {
         let poller = Poller.new();
         let client_source = PollSource.from_nonblocking(input)?;
@@ -363,10 +364,7 @@ impl ServerState {
             startup_deadline=startup_deadline,
             exit_status=1i32,
             workspace_root=Option<String>.None,
-            trace_file=match &config.trace_file {
-                Some(path) => Option<String>.Some(String.from(path.as_str())),
-                None => Option<String>.None,
-            },
+            trace=trace,
         );
         let _ = output.fd();
         state.queue_internal("worker/initialize", empty_object(), PendingKind.Initialize,
@@ -934,40 +932,18 @@ impl ServerState {
     }
 
     fn trace_sync_queued(unit_key: str, unit_revision: u64, refresh_all: bool) {
-        let path = match &self.trace_file {
-            Some(value) => value.as_str(),
-            None => { return; },
-        };
-        let timestamp = match monotonic_nanos() {
-            Ok(value) => {
-                if value <= u64(i64.max()) { i64(value) } else { return; }
-            },
-            Err(problem) => { problem.drop(); return; },
-        };
-        let fields = Object.new();
-        fields.insert("event", Value.String(String.from("server_sync_queued")));
-        fields.insert("operation", Value.String(String.from("sync")));
-        fields.insert("monotonic_ns", Value.Number(Number.Signed(timestamp)));
-        fields.insert("revision", Value.Number(Number.Unsigned(self.revision)));
-        fields.insert("topology_revision", Value.Number(Number.Unsigned(self.topology_revision)));
-        fields.insert("unit_key", Value.String(String.from(unit_key)));
-        fields.insert("unit_revision", Value.Number(Number.Unsigned(unit_revision)));
-        fields.insert("refresh_all", Value.Boolean(refresh_all));
-        fields.insert("worker_request_id", Value.Number(Number.Unsigned(self.next_internal_id - 1u64)));
-        let value = Value.Object(fields);
-        let encoded = match stringify(&value) {
-            Ok(text) => text,
-            Err(_) => { value.drop(); return; },
-        };
-        value.drop();
-        let line = String.from(encoded.as_str());
-        line.push('\n');
-        encoded.drop();
-        match append(Path.new(path), line.as_slice()) {
-            Ok(_) => {},
-            Err(problem) => { problem.drop(); },
+        if let Some(trace) = self.trace {
+            let fields = Object.new();
+            defer fields.drop();
+            fields.insert("operation", Value.string("sync"));
+            fields.insert("revision", Value.Number(Number.Unsigned(self.revision)));
+            fields.insert("topology_revision", Value.Number(Number.Unsigned(self.topology_revision)));
+            fields.insert("unit_key", Value.string(unit_key));
+            fields.insert("unit_revision", Value.Number(Number.Unsigned(unit_revision)));
+            fields.insert("refresh_all", Value.Boolean(refresh_all));
+            fields.insert("worker_request_id", Value.Number(Number.Unsigned(self.next_internal_id - 1)));
+            trace.event_with("server_sync_queued", &fields);
         }
-        line.drop();
     }
 
     fn queue_sync(unit_key: str) -> Result<(), IoError> {
@@ -2410,7 +2386,6 @@ impl Drop for ServerState {
         release_strings(&self.watcher_bases);
         release_strings(&self.watcher_patterns);
         match &self.workspace_root { Some(value) => value.drop(), None => {}, }
-        match &self.trace_file { Some(value) => value.drop(), None => {}, }
         self.child.drop();
     }
 }
@@ -2431,7 +2406,20 @@ pub fn run_server(config: Config&) -> i32 {
         Ok(value) => value,
         Err(problem) => { @eprint("yian-lsp: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
     };
-    let server = match ServerState.new(child, &input_guard, &output_guard, config) {
+    let trace = match &config.trace_file {
+        Some(path) => match Tracer.to_file(Path.new(path.as_str())) {
+            Ok(value) => Option<Tracer>.Some(value),
+            Err(problem) => { problem.drop(); Option<Tracer>.None },
+        },
+        None => Option<Tracer>.None,
+    };
+    defer {
+        if let Some(value) = &trace {
+            if let Err(problem) = value.finish() { problem.drop(); }
+            value.drop();
+        }
+    };
+    let server = match ServerState.new(child, &input_guard, &output_guard, config, trace.as_ref()) {
         Ok(value) => value,
         Err(problem) => { @eprint("yian-lsp: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
     };

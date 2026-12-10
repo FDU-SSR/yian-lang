@@ -595,6 +595,18 @@ def __percentile(values: list[float], percentile: float) -> float | None:
     return ordered[index]
 
 
+def trace_event(record: Json) -> dict[str, Json] | None:
+    """Return the event fields with the record name and monotonic timestamp."""
+    if not isinstance(record, dict) or record.get("kind") != "event":
+        return None
+    fields = record.get("fields")
+    name = record.get("name")
+    timestamp = record.get("t")
+    if not isinstance(fields, dict) or not isinstance(name, str) or type(timestamp) is not int:
+        return None
+    return {**fields, "name": name, "t": timestamp}
+
+
 def __wait_for_worker_operation(
     trace_path: Path,
     operation: str,
@@ -608,12 +620,12 @@ def __wait_for_worker_operation(
                 stream.seek(offset)
                 for line in stream:
                     try:
-                        event = json.loads(line)
+                        event = trace_event(cast(Json, json.loads(line)))
                     except json.JSONDecodeError:
                         continue
                     if (
                         isinstance(event, dict)
-                        and event.get("event") == "worker_operation_started"
+                        and event.get("name") == "worker_operation_started"
                         and event.get("operation") == operation
                     ):
                         return True
@@ -641,6 +653,7 @@ def __source_fingerprint() -> dict[str, Json]:
         *sorted((ROOT / "anx" / "src").rglob("*.an")),
         *sorted((ROOT / "bootstrap" / "json" / "src").rglob("*.an")),
         *sorted((ROOT / "bootstrap" / "jsonrpc" / "src").rglob("*.an")),
+        *sorted((ROOT / "bootstrap" / "trace" / "src").rglob("*.an")),
         *sorted((ROOT / "bootstrap" / "lsp_protocol" / "src").rglob("*.an")),
         *sorted((ROOT / "lib" / "src").rglob("*.an")),
         *sorted((ROOT / "runtime" / "src").rglob("*.c")),
@@ -649,6 +662,7 @@ def __source_fingerprint() -> dict[str, Json]:
         ROOT / "anx" / "package.anx",
         ROOT / "bootstrap" / "json" / "package.anx",
         ROOT / "bootstrap" / "jsonrpc" / "package.anx",
+        ROOT / "bootstrap" / "trace" / "package.anx",
         ROOT / "bootstrap" / "lsp_protocol" / "package.anx",
         ROOT / "scripts" / "check_lsp.py",
         ROOT / "scripts" / "probe_lsp_navigation.py",
@@ -791,15 +805,16 @@ def __run_session(
 def __profile_format(path: Path | None) -> str | None:
     if path is None or not path.exists():
         return None
-    return "native-operation-trace"
+    return "trace-jsonl"
 
 
-def __read_trace(path: Path) -> list[Json]:
+def __read_trace(path: Path) -> list[dict[str, Json]]:
     if not path.exists():
         return []
     return [
-        cast(Json, json.loads(line))
+        event
         for line in path.read_text(encoding="utf-8").splitlines()
+        if (event := trace_event(cast(Json, json.loads(line)))) is not None
     ]
 
 
@@ -840,10 +855,10 @@ def __run_control_probe(
         for event in events:
             if (
                 isinstance(event, dict)
-                and event.get("event") == "worker_operation_started"
+                and event.get("name") == "worker_operation_started"
                 and event.get("operation") == "analysis"
             ):
-                timestamp = event.get("monotonic_ns")
+                timestamp = event.get("t")
                 if isinstance(timestamp, int) and timestamp >= probe_started_ns:
                     busy_started_ns = timestamp
         responses = client.request_batch("yian/benchmarkControl", {}, 20)
@@ -865,10 +880,10 @@ def __run_control_probe(
     for event in trace:
         if (
             isinstance(event, dict)
-            and event.get("event") == "worker_operation_finished"
+            and event.get("name") == "operation_finished"
             and event.get("operation") == "analysis"
         ):
-            timestamp = event.get("monotonic_ns")
+            timestamp = event.get("t")
             if isinstance(timestamp, int) and timestamp >= probe_started_ns:
                 analysis_finished_ns = timestamp
     busy_through_probe = (
@@ -884,7 +899,7 @@ def __run_control_probe(
         "worker_busy_confirmed": busy_confirmed,
         "worker_busy_through_probe": busy_through_probe,
         "worker_operation_started_ns": busy_started_ns,
-        "worker_operation_finished_ns": analysis_finished_ns,
+        "operation_finished_ns": analysis_finished_ns,
         "samples_ms": response_ms,
         "p95_ms": __percentile(response_ms, 0.95),
         "response_error_codes": error_codes,
@@ -938,7 +953,7 @@ def __run_cache_probe(
     query_operations = [
         event for event in trace_events
         if isinstance(event, dict)
-        and event.get("event") == "worker_operation_finished"
+        and event.get("name") == "operation_finished"
         and event.get("operation") in ("query", "format")
     ]
     cache_metrics_available = any(
@@ -968,7 +983,8 @@ def __run_cache_probe(
             event.get("analysis_timings")
             for event in trace_events
             if isinstance(event, dict)
-            and event.get("event") == "analysis_completed"
+            and event.get("name") == "operation_finished"
+            and event.get("operation") == "analysis"
             and event.get("full") is True
             and isinstance(event.get("analysis_timings"), dict)
         ),

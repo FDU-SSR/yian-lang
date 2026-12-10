@@ -3,7 +3,6 @@ from yianc.common.location import SourceSpan;
 from yianc.session import Session;
 from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.prepare import DesugarDiagnostic, FrontendStageError, LexDiagnostic, ParseDiagnostic;
-from yianc.frontend.preparation import PreparationObserver;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.diagnostics import lex_code, parse_code;
 from yianc.frontend.lex.lexer import Lexer;
@@ -15,28 +14,12 @@ from yianc.frontend.lex.token import Token;
 from yianc.frontend.artifact import decode_module;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.metadata import drop_modules;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.trace import CompilerTrace;
 from json.error import WriteFileError;
 from json.write import JsonWriter;
 from std.core.convert import From;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator;
 from std.core.ops import Index;
-
-struct FrontendTrace {
-    trace: CompilerTrace&,
-}
-
-impl PreparationObserver for FrontendTrace {
-    fn begin(pass_id: str) {
-        self.trace.start_pass(pass_id, "preparation", pass_id, ProfileKind.Pass);
-    }
-
-    fn finish(pass_id: str, success: bool) {
-        if success { self.trace.finish(pass_id); } else { self.trace.fail(pass_id); }
-    }
-}
 
 pub struct FrontendDriver {
     sources: SourceTable&,
@@ -90,7 +73,6 @@ impl FrontendDriver {
 
     // Complete each pass for the entire source set before starting the next.
     pub fn run() -> Result<UnitTable, FrontendStageError> {
-        let observer = FrontendTrace(&self.compilation.trace);
         let names = self.compilation.names;
         let count = self.sources.len();
         let dump: Option<PathBuf>& = &self.compilation.config.debug.dump;
@@ -107,9 +89,7 @@ impl FrontendDriver {
         };
         for i in 0u64..count {
             let file = self.sources.file(UnitId(i));
-            observer.begin("frontend.lex");
             let result = Lexer.new(file.text(), names).run();
-            observer.finish("frontend.lex", result.is_ok());
             match result {
                 Ok(tokens) => {
                     if dump.is_some() { append_token_file(&observation, file.path(), &tokens); }
@@ -140,10 +120,8 @@ impl FrontendDriver {
             parsed.drop();
         };
         for i in 0u64..count {
-            observer.begin("frontend.parse");
             parsed_count += 1;
             let result = parse_source(scanned[i], names);
-            observer.finish("frontend.parse", result.is_ok());
             match result {
                 Ok(tree) => parsed.push(tree),
                 Err(problem) => {
@@ -162,9 +140,7 @@ impl FrontendDriver {
         };
         for i in 0u64..count {
             let file = self.sources.file(UnitId(i));
-            observer.begin("frontend.desugar");
             let result = desugar(&parsed[i], file.path().as_str(), names);
-            observer.finish("frontend.desugar", result.is_ok());
             match result {
                 Ok(_) => {
                     desugared.push(parsed[i]);

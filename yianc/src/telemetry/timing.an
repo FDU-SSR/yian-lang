@@ -1,8 +1,6 @@
-from yianc.config import Config, OptimizationLevel, OutputKind;
-from yianc.telemetry.profile import ProfileRecorder, ProfileKind;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.core.convert import From;
-from std.core.path import PathBuf;
+from std.core.io import IoError;
 
 pub struct ProfileWarning { pub message: String }
 impl UserDiagnostic for ProfileWarning {
@@ -11,55 +9,12 @@ impl UserDiagnostic for ProfileWarning {
     fn code() -> DiagnosticCode { DiagnosticCode.ProfileOutput }
 }
 impl Drop for ProfileWarning { fn drop() { self.message.drop(); } }
-pub struct CompilerTiming {
-    recorder: ProfileRecorder,
-    report_path: PathBuf,
-    target: String,
-    optimization: OptimizationLevel,
-    raw_pointers: bool,
-}
 
-fn target_name(target: OutputKind) -> str {
-    match target { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib", Obj => "obj" }
-}
-
-impl CompilerTiming {
-    static pub fn from_config(config: Config&) -> Option<Self> {
-        let report_path = match &config.debug.profile_output {
-            Some(directory) => directory.as_path().join("profile.json"),
-            None => return Option<Self>.None,
-        };
-        let target = if config.check {
-            String.from("check")
-        } elif config.input.link.is_some() {
-            String.from("link")
-        } else {
-            String.from(target_name(config.output.kind))
-        };
-        Option<Self>.Some(Self(ProfileRecorder.new(), report_path, target, config.opt.level, config.raw_mode))
-    }
-
-    pub fn begin(pass_id: str, kind: ProfileKind) { self.recorder.begin(pass_id, kind); }
-    pub fn end(name: str, success: bool) { self.recorder.end(name, success); }
-
-    pub fn finalize(ok: bool) -> Option<ProfileWarning> {
-        match self.recorder.write_report(self.report_path.as_str(), ok, self.target.as_str(),
-            self.optimization.number(), self.raw_pointers) {
-            Ok(_) => Option<ProfileWarning>.None,
-            Err(problem) => {
-                let warning = String.from("[profile] could not write report: ");
-                warning.push_str(problem.as_str());
-                problem.drop();
-                Option<ProfileWarning>.Some(ProfileWarning(warning))
-            },
-        }
-    }
-
-}
-impl Drop for CompilerTiming {
-    fn drop() {
-        self.report_path.drop();
-        self.recorder.drop();
-        self.target.drop();
+impl From<IoError> for ProfileWarning {
+    static fn from(problem: IoError) -> Self {
+        defer problem.drop();
+        let message = String.from("[profile] could not write report: ");
+        message.push_str(problem.msg());
+        Self(message)
     }
 }

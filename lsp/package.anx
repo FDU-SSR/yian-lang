@@ -10,3 +10,4 @@ yianc = { path = "../yianc" }
 json = { path = "../bootstrap/json" }
 jsonrpc = { path = "../bootstrap/jsonrpc" }
 lsp_protocol = { path = "../bootstrap/lsp_protocol" }
+trace = { path = "../bootstrap/trace" }

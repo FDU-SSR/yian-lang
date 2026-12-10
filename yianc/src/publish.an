@@ -21,13 +21,13 @@ from yianc.codegen.native import NativeDriver, NativeObjectSet, prepare_native_i
 from yianc.preprocess.unit import validate_closure;
 from yianc.publish.native import metadata as native_metadata;
 from yianc.session import Session;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.trace import CompilerTrace;
+from yianc.telemetry.log import CompilerLog, LogLevel;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path;
 from std.core.process import TemporaryDirectory;
 from json.value import Number, Object, Value;
+from trace.tracer import Span, Tracer;
 
 const PRIMARY_OBJECT: u64 = 0;
 
@@ -67,9 +67,10 @@ pub fn publish_check_library(target: NativeTarget&, units: UnitTable&, session: 
 }
 
 // Final linking validates the object and the selected artifacts without source inputs.
-pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace&) -> Result<(), Diagnostic> {
-    trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
-    rollback trace.fail("native_pipeline");
+pub fn publish_link(config: Config&, target: NativeTarget&, log: Option<CompilerLog&>,
+    timing: Option<Tracer&>) -> Result<(), Diagnostic> {
+    let span = stage(log, timing, "native_pipeline", "native linking");
+    defer end_stage(timing, span);
     let descriptor: Path = match &config.input.link {
         Some(path) => path,
         None => @panic("link action has no descriptor"),
@@ -95,45 +96,41 @@ pub fn publish_link(config: Config&, target: NativeTarget&, trace: CompilerTrace
     defer driver.drop();
     let directory = TemporaryDirectory.new(&config.output.directory)?;
     defer directory.drop();
-    driver.link_observed(&directory, &link.object, &config.output.path, config.opt.level, &config.output.link_libraries, &config.output.link_searches, trace)?;
-    commit;
-    trace.finish("native_pipeline");
+    driver.link(&directory, &link.object, &config.output.path, config.opt.level, &config.output.link_libraries, &config.output.link_searches)?;
     Result<(), Diagnostic>.Ok(())
 }
 
 fn publish_file(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
-    let trace = &session.trace;
     let output: Path = &session.config.output.path;
-    trace.start_pass("io.artifact_publish", "io", "publish compiler artifact", ProfileKind.Tool);
-    rollback trace.fail("io.artifact_publish");
     output.write_atomic(bytes)?;
-    commit;
-    trace.finish("io.artifact_publish");
     Result<(), Diagnostic>.Ok(())
 }
 
 fn publish_executable(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
-    let trace = &session.trace;
     let output: Path = &session.config.output.path;
 
-    trace.start_pass("io.artifact_publish", "io", "prepare temporary linker input", ProfileKind.Tool);
-    rollback trace.fail("io.artifact_publish");
     let directory = TemporaryDirectory.new(&session.config.output.directory)?;
     defer directory.drop();
     let input = directory.join("input.o");
     defer input.drop();
     input.write(bytes)?;
-    commit;
-    trace.finish("io.artifact_publish");
-
     link_executable(&directory, &input, output, session)
+}
+
+fn stage(log: Option<CompilerLog&>, timing: Option<Tracer&>, name: str, label: str) -> Option<Span> {
+    if let Some(value) = log { value.event("main", LogLevel.Debug, label, Option<str>.None); }
+    match timing { Some(value) => Option<Span>.Some(value.begin(name)), None => Option<Span>.None, }
+}
+
+fn end_stage(timing: Option<Tracer&>, span: Option<Span>) {
+    if let Some(value) = timing { if let Some(handle) = span { value.end(handle); } }
 }
 
 fn link_executable(directory: Path, object: Path, output: Path, session: Session&) -> Result<(), Diagnostic> {
     let config = session.config;
-    let trace = &session.trace;
-    trace.start_pass("native_pipeline", "main", "native linking", ProfileKind.Stage);
-    rollback trace.fail("native_pipeline");
+    let timing = session.timing.as_ref();
+    let span = stage(session.log.as_ref(), timing, "native_pipeline", "native linking");
+    defer end_stage(timing, span);
     let root = config.root.canonicalize()?;
     defer root.drop();
     let package = session.source_info.root_package();
@@ -141,10 +138,8 @@ fn link_executable(directory: Path, object: Path, output: Path, session: Session
     defer libraries.drop();
     let driver = NativeDriver.new(&root, package.native_c.as_ref(), package.native_llvm.as_ref(), libraries.as_slice())?;
     defer driver.drop();
-    driver.link_observed(directory, object, output, config.opt.level,
-        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice(), trace)?;
-    commit;
-    trace.finish("native_pipeline");
+    driver.link(directory, object, output, config.opt.level,
+        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice())?;
     Result<(), Diagnostic>.Ok(())
 }
 
@@ -223,13 +218,10 @@ fn publish_package(
         Interface => "interface packaging",
         Library(_, _, _) => "library packaging",
     };
-    session.trace.start_pass("library_publish", "main", label, ProfileKind.Stage);
-    let result = write_package(target, units, package, session);
-    match &result {
-        Ok(_) => session.trace.finish("library_publish"),
-        Err(_) => session.trace.fail("library_publish"),
-    }
-    result
+    let timing = session.timing.as_ref();
+    let span = stage(session.log.as_ref(), timing, "library_publish", label);
+    defer end_stage(timing, span);
+    write_package(target, units, package, session)
 }
 
 fn write_package(

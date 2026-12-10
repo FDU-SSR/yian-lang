@@ -1,8 +1,6 @@
 from yianc.config import OptimizationLevel;
 from yianc.package.library import Library;
 from yianc.package.model import NativeC, NativeLLVM;
-from yianc.telemetry.trace import CompilerTrace;
-from yianc.telemetry.profile import ProfileKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.collections.sort import sort_by;
 from std.core.convert import From;
@@ -445,7 +443,7 @@ impl NativeDriver {
         Result<(), DriverError>.Ok(())
     }
 
-    fn native_objects(directory: Path, trace: CompilerTrace&) -> Result<NativeObjectSet, DriverError> {
+    fn native_objects(directory: Path) -> Result<NativeObjectSet, DriverError> {
         let inputs = self.native_inputs()?;
         defer inputs.drop();
         let objects = Vec<String>.new();
@@ -484,11 +482,7 @@ impl NativeDriver {
                 arguments.push(String.from(source.as_str()));
                 arguments.push(String.from("-o"));
                 arguments.push(String.from(output.as_str()));
-                trace.start_pass("native.c_shim_compile", "native", "compile LLVM native source", ProfileKind.Pass);
-                match self.run(&arguments) {
-                    Ok(_) => trace.finish("native.c_shim_compile"),
-                    Err(problem) => { trace.fail("native.c_shim_compile"); return Result<NativeObjectSet, DriverError>.Err(problem); },
-                }
+                self.run(&arguments)?;
                 objects.push(String.from(output.as_str()));
                 index += 1u64;
             }
@@ -518,11 +512,7 @@ impl NativeDriver {
             arguments.push(String.from(source.path.as_str()));
             arguments.push(String.from("-o"));
             arguments.push(String.from(output.as_str()));
-            trace.start_pass("native.c_shim_compile", "native", "compile package C shim", ProfileKind.Pass);
-            match self.run(&arguments) {
-                Ok(_) => trace.finish("native.c_shim_compile"),
-                Err(problem) => { trace.fail("native.c_shim_compile"); return Result<NativeObjectSet, DriverError>.Err(problem); },
-            }
+            self.run(&arguments)?;
             objects.push(String.from(output.as_str()));
             c_index += 1u64;
         }
@@ -606,9 +596,8 @@ impl NativeDriver {
         Result<Vec<PathBuf>, DriverError>.Ok(members)
     }
 
-    pub fn link_observed(directory: Path, object: Path, output: Path, level: OptimizationLevel,
-        libraries: String[], searches: PathBuf[],
-        trace: CompilerTrace&) -> Result<(), DriverError> {
+    pub fn link(directory: Path, object: Path, output: Path, level: OptimizationLevel,
+        libraries: String[], searches: PathBuf[]) -> Result<(), DriverError> {
             let sources = Vec<String>.new();
             defer release_strings(&sources);
             let source_root = self.root.as_path().join("runtime/src");
@@ -644,11 +633,7 @@ impl NativeDriver {
             for source in sources { arguments.push(String.from(source.as_str())); }
             arguments.push(String.from("-o"));
             arguments.push(String.from(runtime_object.as_str()));
-            trace.start_pass("native.runtime_compile", "native", "compile runtime C sources", ProfileKind.Pass);
-            match self.run(&arguments) {
-                Ok(_) => trace.finish("native.runtime_compile"),
-                Err(problem) => { trace.fail("native.runtime_compile"); return Result<(), DriverError>.Err(problem); },
-            }
+            self.run(&arguments)?;
             release_strings(&arguments);
             arguments = Vec<String>.new();
             let archive = directory.join("runtime.a");
@@ -656,11 +641,8 @@ impl NativeDriver {
             arguments.push(String.from("rcs"));
             arguments.push(String.from(archive.as_str()));
             arguments.push(String.from(runtime_object.as_str()));
-            trace.start_pass("native.runtime_archive", "native", "archive runtime object", ProfileKind.Pass);
-            match execute("llvm-ar", &arguments) {
-                Ok(archived) => { archived.drop(); trace.finish("native.runtime_archive") },
-                Err(problem) => { trace.fail("native.runtime_archive"); return Result<(), DriverError>.Err(problem); },
-            }
+            let archived = execute("llvm-ar", &arguments)?;
+            archived.drop();
             release_strings(&arguments);
             arguments = Vec<String>.new();
 
@@ -680,14 +662,9 @@ impl NativeDriver {
                 if members[member_index].as_str().ends_with(".a") { archive_indices.push(member_index); }
                 member_index += 1u64;
             }
-            let native = self.native_objects(directory, trace)?;
+            let native = self.native_objects(directory)?;
             defer native.drop();
-            trace.start_pass("native.link_flags", "native", "resolve native link flags", ProfileKind.Pass);
-            let flags_result = self.link_flags();
-            let flags = match flags_result {
-                Ok(value) => { trace.finish("native.link_flags"); value },
-                Err(problem) => { trace.fail("native.link_flags"); return Result<(), DriverError>.Err(problem); },
-            };
+            let flags = self.link_flags()?;
             defer release_strings(&flags);
             let destination = directory.join("output");
             defer destination.drop();
@@ -724,19 +701,12 @@ impl NativeDriver {
             arguments.push(String.from(match level { O0 => "-O0", O1 => "-O1", O2 => "-O2", O3 => "-O3" }));
             arguments.push(String.from("-o"));
             arguments.push(String.from(destination.as_str()));
-            trace.start_pass("native.link", "native", "link native executable", ProfileKind.Pass);
-            match self.run(&arguments) {
-                Ok(_) => trace.finish("native.link"),
-                Err(problem) => { trace.fail("native.link"); return Result<(), DriverError>.Err(problem); },
-            }
-            trace.start_pass("io.artifact_publish", "io", "publish native artifact", ProfileKind.Tool);
+            self.run(&arguments)?;
             match rename(&destination, output) {
                 Ok(_) => {
-                    trace.finish("io.artifact_publish");
                     Result<(), DriverError>.Ok(())
                 },
                 Err(problem) => {
-                    trace.fail("io.artifact_publish");
                     Result<(), DriverError>.Err(io_error("link", problem))
                 },
             }
@@ -752,8 +722,7 @@ impl Drop for NativeDriver {
 
 // Library packaging compiles this package's native inputs without linking an executable.
 pub fn prepare_native_inputs(driver: NativeDriver&, directory: Path) -> Result<NativeObjectSet, DriverError> {
-    let trace = CompilerTrace.disabled();
-    driver.native_objects(directory, &trace)
+    driver.native_objects(directory)
 }
 
 fn write_member(directory: Path, prefix: str, package: str, index: u64, suffix: str,

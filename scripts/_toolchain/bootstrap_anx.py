@@ -31,15 +31,15 @@ class PackageRecipe:
 # Each tuple is a fixed root-first traversal. Source files within each package
 # are sorted before being passed to yianc.
 PACKAGE_ORDERS = {
-    "yianc": ("yianc", "json", "llvm", "toml", "ffi", "std"),
-    "anx": ("anx", "yianc", "json", "llvm", "ffi", "toml", "std"),
+    "yianc": ("yianc", "json", "llvm", "toml", "trace", "ffi", "std"),
+    "anx": ("anx", "yianc", "json", "llvm", "ffi", "toml", "trace", "std"),
 }
 PACKAGES = {
     "anx": PackageRecipe(
-        "anx", "anx", "hybrid", ("json", "toml", "yianc"), entry="src/main.an"
+        "anx", "anx", "hybrid", ("json", "toml", "trace", "yianc"), entry="src/main.an"
     ),
     "yianc": PackageRecipe(
-        "yianc", "yianc", "hybrid", ("json", "llvm", "toml"), ffi=True,
+        "yianc", "yianc", "hybrid", ("json", "llvm", "toml", "trace"), ffi=True,
         entry="src/main.an", llvm_major=22, llvm_components=("core",),
         llvm_sources=("native/host.c",),
     ),
@@ -51,6 +51,7 @@ PACKAGES = {
     ),
     "ffi": PackageRecipe("ffi", "bootstrap/ffi", "lib", ffi=True),
     "toml": PackageRecipe("toml", "bootstrap/toml", "lib"),
+    "trace": PackageRecipe("trace", "bootstrap/trace", "lib", ("json",)),
     "std": PackageRecipe("std", "lib", "lib", ffi=True, allow_restricted=True),
 }
 

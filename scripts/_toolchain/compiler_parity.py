@@ -299,6 +299,25 @@ def __run_fixture(
     }
 
 
+def __profile_measured(directory: Path) -> bool:
+    try:
+        records = [
+            cast(Json, json.loads(line))
+            for line in (directory / "profile.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+    except (OSError, ValueError):
+        return False
+    if not records or not isinstance(records[-1], dict) or records[-1].get("kind") != "end":
+        return False
+    durations: list[int] = []
+    for record in records:
+        if isinstance(record, dict) and record.get("kind") == "span" and record.get("valid") is True:
+            duration = record.get("duration_ns")
+            if type(duration) is int:
+                durations.append(duration)
+    return (directory / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
+
+
 def __run(
     native: list[str],
     case: Case,
@@ -417,19 +436,7 @@ def __run(
             for source in case.sources
         }
     if case.observability == "profile":
-        profile_dir = directory / "build" / "profile"
-        try:
-            report = json.loads((profile_dir / "profile.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            report = {}
-        timings = report.get("timings") if isinstance(report, dict) else None
-        durations = [
-            timing["duration_ns"] for timing in timings
-            if isinstance(timing, dict) and isinstance(timing.get("duration_ns"), int)
-        ] if isinstance(timings, list) else []
-        result["profile_measured"] = (
-            (profile_dir / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
-        )
+        result["profile_measured"] = __profile_measured(directory / "build" / "profile")
     elif case.observability in ("log", "off"):
         log = directory / "build" / "compile.log"
         result["log_created"] = log.is_file()
@@ -719,19 +726,7 @@ def __run(
             for source in case.sources
         }
     if case.observability == "profile":
-        profile_dir = directory / "build" / "profile"
-        try:
-            report = json.loads((profile_dir / "profile.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            report = {}
-        timings = report.get("timings") if isinstance(report, dict) else None
-        durations = [
-            timing["duration_ns"] for timing in timings
-            if isinstance(timing, dict) and isinstance(timing.get("duration_ns"), int)
-        ] if isinstance(timings, list) else []
-        result["profile_measured"] = (
-            (profile_dir / "profile.txt").is_file() and len(durations) >= 3 and sum(durations) > 0
-        )
+        result["profile_measured"] = __profile_measured(directory / "build" / "profile")
     elif case.observability in ("log", "off"):
         log = directory / "build" / "compile.log"
         result["log_created"] = log.is_file()

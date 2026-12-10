@@ -1,0 +1,283 @@
+from trace.jsonl import write_record;
+from trace.summary import Summary;
+
+from json.value import Object;
+from json.write import JsonWriter;
+from std.core.convert import From;
+from std.core.io import File, IoError, OpenMode;
+from std.core.path import Path;
+from std.time import monotonic_nanos;
+
+pub struct Measurement { pub duration_ns: u64, pub self_ns: u64, pub valid: bool }
+pub struct Span { id: u64 }
+
+struct Frame {
+    span: Span,
+    parent: Option<u64>,
+    row: u64,
+    start: Option<u64>,
+    child_ns: u64,
+    children_valid: bool,
+}
+
+pub struct Tracer {
+    file: Option<File>,
+    write_error: Option<IoError>,
+    metadata: Option<Object>,
+    stack: Vec<Frame>,
+    summary: Summary,
+    messages: Vec<String>,
+    last_id: u64,
+    finished: bool,
+    end_time: Option<u64>,
+    partial: bool,
+    unavailable: bool,
+}
+
+pub fn measure_ns(start_ns: u64, end_ns: u64) -> Option<u64> {
+    if end_ns < start_ns { return Option<u64>.None; }
+    Option<u64>.Some(end_ns - start_ns)
+}
+
+fn clock() -> Option<u64> {
+    match monotonic_nanos() {
+        Ok(now) => Option<u64>.Some(now),
+        Err(error) => { error.drop(); Option<u64>.None },
+    }
+}
+
+fn invalid_measurement() -> Measurement { Measurement(0, 0, false) }
+
+fn write_optional_u64(writer: JsonWriter&, key: str, value: Option<u64>) {
+    writer.key(key);
+    match value { Some(number) => writer.write_u64(number), None => writer.write_null(), }
+}
+
+fn new_record(kind: str) -> JsonWriter {
+    let writer = JsonWriter.new();
+    writer.begin_object();
+    writer.key("kind");
+    writer.write_string(kind);
+    writer
+}
+
+impl Tracer {
+    static fn with_file(file: Option<File>) -> Self {
+        Self(file, Option<IoError>.None, Option<Object>.None, Vec<Frame>.new(), Summary.new(),
+            Vec<String>.new(), 0, false, Option<u64>.None, false, false)
+    }
+
+    static pub fn new() -> Self { Self.with_file(Option<File>.None) }
+
+    static pub fn to_file(path: Path) -> Result<Self, IoError> {
+        let file = File.open(path, OpenMode.Append)?;
+        Result<Self, IoError>.Ok(Self.with_file(Option<File>.Some(file)))
+    }
+
+    fn problem(message: str) { self.messages.push(String.from(message)); }
+
+    fn active() -> bool {
+        if !self.finished { return true; }
+        self.problem("trace already finished");
+        false
+    }
+
+    fn record(writer: JsonWriter&) {
+        if let Some(file) = &self.file {
+            if let Err(error) = write_record(file, writer) {
+                self.problem(error.msg());
+                if self.write_error.is_none() { self.write_error = Option<IoError>.Some(error); }
+                else { error.drop(); }
+            }
+        }
+    }
+
+    pub fn meta(fields: Object&) {
+        if !self.active() { return; }
+        if self.metadata.is_some() { self.problem("trace metadata already recorded"); return; }
+        self.metadata = Option<Object>.Some(fields.clone());
+        if self.file.is_some() {
+            let writer = new_record("meta");
+            defer writer.drop();
+            writer.key("fields");
+            writer.write_object(fields);
+            self.record(&writer);
+        }
+    }
+
+    pub fn begin(name: str) -> Span { self.begin_at(name, clock()) }
+
+    pub fn begin_at(name: str, now_ns: Option<u64>) -> Span {
+        if !self.active() { return Span(0); }
+        if self.last_id == u64.max() { self.problem("trace span IDs exhausted"); return Span(0); }
+        self.last_id += 1;
+        let span = Span(self.last_id);
+        let parent = Option<u64>.None;
+        let parent_row = Option<u64>.None;
+        if let Some(frame) = self.stack.as_slice().last() {
+            parent = Option<u64>.Some(frame.span.id);
+            parent_row = Option<u64>.Some(frame.row);
+        }
+        let row = self.summary.begin(name, parent_row);
+        self.stack.push(Frame(span, parent, row, now_ns, 0, true));
+        span
+    }
+
+    pub fn end(span: Span) -> Measurement { self.end_at(span, clock()) }
+
+    pub fn end_at(span: Span, now_ns: Option<u64>) -> Measurement {
+        if !self.active() { return invalid_measurement(); }
+        match self.stack.as_slice().last() {
+            Some(frame) if frame.span.id == span.id => {},
+            _ => { self.problem("trace spans must end in stack order"); return invalid_measurement(); },
+        }
+        let frame: Frame = self.stack.pop().unwrap();
+        let measured = self.measure(&frame, now_ns);
+        self.close_frame(&frame, measured);
+        measured
+    }
+
+    fn measure(frame: Frame&, now_ns: Option<u64>) -> Measurement {
+        if let Some(start) = frame.start {
+            if let Some(end) = now_ns {
+                if let Some(duration) = measure_ns(start, end) {
+                    if frame.children_valid && frame.child_ns <= duration {
+                        return Measurement(duration, duration - frame.child_ns, true);
+                    }
+                }
+            }
+        }
+        self.unavailable = true;
+        self.problem("trace span has no valid elapsed time");
+        invalid_measurement()
+    }
+
+    fn close_frame(frame: Frame&, measured: Measurement) {
+        if let Some(parent) = self.stack.as_slice().last() {
+            if measured.valid && measured.duration_ns <= u64.max() - parent.child_ns {
+                parent.child_ns += measured.duration_ns;
+            } else {
+                parent.children_valid = false;
+            }
+        }
+        if !self.summary.end(frame.row, measured.duration_ns, measured.self_ns, measured.valid) {
+            self.unavailable = true;
+            self.problem("trace summary duration overflow");
+        }
+        if self.file.is_none() { return; }
+        let writer = new_record("span");
+        defer writer.drop();
+        writer.key("id");
+        writer.write_u64(frame.span.id);
+        write_optional_u64(&writer, "parent", frame.parent);
+        writer.key("name");
+        writer.write_string(self.summary.name(frame.row));
+        write_optional_u64(&writer, "t", frame.start);
+        writer.key("duration_ns");
+        writer.write_u64(measured.duration_ns);
+        writer.key("self_ns");
+        writer.write_u64(measured.self_ns);
+        writer.key("valid");
+        writer.write_bool(measured.valid);
+        self.record(&writer);
+    }
+
+    pub fn event(name: str) { self.event_now(name, Option<Object&>.None); }
+
+    pub fn event_with(name: str, fields: Object&) { self.event_now(name, Option<Object&>.Some(fields)); }
+
+    fn event_now(name: str, fields: Option<Object&>) {
+        if !self.active() || self.file.is_none() { return; }
+        match clock() {
+            Some(now) => self.write_event(name, now, fields),
+            None => {
+                self.unavailable = true;
+                self.problem("monotonic clock unavailable for trace event");
+            },
+        }
+    }
+
+    pub fn event_at(name: str, time_ns: u64, fields: Option<Object&>) {
+        if self.active() && self.file.is_some() { self.write_event(name, time_ns, fields); }
+    }
+
+    fn write_event(name: str, time_ns: u64, fields: Option<Object&>) {
+        let writer = new_record("event");
+        defer writer.drop();
+        writer.key("name");
+        writer.write_string(name);
+        writer.key("t");
+        writer.write_u64(time_ns);
+        writer.key("fields");
+        match fields {
+            Some(value) => writer.write_object(value),
+            None => { writer.begin_object(); writer.end_object(); },
+        }
+        self.record(&writer);
+    }
+
+    fn state() -> str {
+        if self.unavailable { return "unavailable"; }
+        if self.partial || !self.stack.is_empty() { return "partial"; }
+        "complete"
+    }
+
+    pub fn write_summary(path: Path) -> Result<(), IoError> {
+        let fields = match &self.metadata {
+            Some(value) => Option<Object&>.Some(value),
+            None => Option<Object&>.None,
+        };
+        self.summary.write(path, self.state(), self.end_time, fields, self.messages.as_slice())
+    }
+
+    pub fn problems() -> Vec<String> {
+        let copy = Vec<String>.with_capacity(self.messages.len());
+        for message in self.messages { copy.push(message.clone()); }
+        copy
+    }
+
+    pub fn finish() -> Result<(), IoError> {
+        if !self.active() { return Result<(), IoError>.Ok(()); }
+        self.finished = true;
+        self.end_time = clock();
+        self.partial = !self.stack.is_empty();
+        if self.end_time.is_none() {
+            self.unavailable = true;
+            self.problem("monotonic clock unavailable at trace finish");
+        }
+        while let Some(frame) = self.stack.pop() { self.close_frame(&frame, invalid_measurement()); }
+        if let Some(file) = &self.file {
+            let writer = new_record("end");
+            defer writer.drop();
+            write_optional_u64(&writer, "t", self.end_time);
+            writer.key("state");
+            writer.write_string(self.state());
+            writer.key("problems");
+            writer.begin_array();
+            for message in self.messages { writer.write_string(&message); }
+            writer.end_array();
+            self.record(&writer);
+            if let Err(error) = file.close() {
+                self.problem(error.msg());
+                if self.write_error.is_none() { self.write_error = Option<IoError>.Some(error); }
+                else { error.drop(); }
+            }
+        }
+        match self.write_error.take() {
+            Some(error) => Result<(), IoError>.Err(error),
+            None => Result<(), IoError>.Ok(()),
+        }
+    }
+}
+
+impl Drop for Tracer {
+    fn drop() {
+        match &self.file { Some(value) => value.drop(), None => {}, }
+        if let Some(error) = self.write_error.take() { error.drop(); }
+        if let Some(fields) = &self.metadata { fields.drop(); }
+        self.stack.drop();
+        self.summary.drop();
+        for message in self.messages { message.drop(); }
+        self.messages.drop();
+    }
+}

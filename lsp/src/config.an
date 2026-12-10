@@ -83,7 +83,7 @@ pub fn parse_config(arguments: Vec<String>&) -> Result<Config, i32> {
         Err(problem) => { problem.drop(); Option<String>.None },
         _ => Option<String>.None,
     };
-    // The native profiler records operation traces when a profile path is requested.
+    // Both environment variables select the same operation record stream.
     let trace_file = match optional_environment("YIAN_LSP_TRACE_FILE") {
         Some(value) => Option<String>.Some(value),
         None => optional_environment("YIAN_LSP_PROFILE_FILE"),

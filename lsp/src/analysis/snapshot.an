@@ -7,7 +7,8 @@ from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import SourceTable;
 from yianc.package.source_info import SourceInfo;
-from std.time import Instant;
+from std.time import monotonic_nanos;
+from trace.tracer import measure_ns;
 
 pub enum SnapshotState {
     Failed { documents: Vec<SourceDocument>, diagnostics: Vec<LspDiagnostic> },
@@ -21,32 +22,29 @@ pub struct Snapshot {
     pub topology_revision: u64,
     pub configuration_identity: String,
     pub identity: InputIdentity,
-    strict_started: Option<Instant>,
-    strict_finished: Option<Instant>,
-    source_started: Option<Instant>,
-    source_finished: Option<Instant>,
-    semantic_started: Option<Instant>,
-    semantic_finished: Option<Instant>,
-    query_started: Option<Instant>,
-    query_finished: Option<Instant>,
+    strict_started: Option<u64>,
+    strict_finished: Option<u64>,
+    source_started: Option<u64>,
+    source_finished: Option<u64>,
+    semantic_started: Option<u64>,
+    semantic_finished: Option<u64>,
+    query_started: Option<u64>,
+    query_finished: Option<u64>,
     state: SnapshotState,
 }
 
-fn timing_now() -> Option<Instant> {
-    match Instant.now() {
-        Ok(value) => Option<Instant>.Some(value),
-        Err(problem) => { problem.drop(); Option<Instant>.None },
+fn timing_now() -> Option<u64> {
+    match monotonic_nanos() {
+        Ok(value) => Option<u64>.Some(value),
+        Err(problem) => { problem.drop(); Option<u64>.None },
     }
 }
 
-fn elapsed_ns(started: Option<Instant>&, finished: Option<Instant>&) -> i64 {
+fn elapsed_ns(started: Option<u64>&, finished: Option<u64>&) -> i64 {
     let from = match started { Some(value) => *value, None => return 0 };
     let to = match finished { Some(value) => *value, None => return 0 };
-    match to.checked_duration_since(from) {
-        Some(duration) => {
-            let nanoseconds = duration.as_nanos();
-            if nanoseconds > u64(i64.max()) { 0 } else { i64(nanoseconds) }
-        },
+    match measure_ns(from, to) {
+        Some(value) => if value <= u64(i64.max()) { i64(value) } else { 0 },
         None => 0,
     }
 }
@@ -102,9 +100,9 @@ impl Snapshot {
                         configuration_identity=String.from(configuration_identity),
                         identity=identity,
                         strict_started=strict_started, strict_finished=strict_finished,
-                        source_started=Option<Instant>.None, source_finished=Option<Instant>.None,
-                        semantic_started=Option<Instant>.None, semantic_finished=Option<Instant>.None,
-                        query_started=Option<Instant>.None, query_finished=Option<Instant>.None,
+                        source_started=Option<u64>.None, source_finished=Option<u64>.None,
+                        semantic_started=Option<u64>.None, semantic_finished=Option<u64>.None,
+                        query_started=Option<u64>.None, query_finished=Option<u64>.None,
                         state=SnapshotState.Failed(documents=owned, diagnostics=diagnostics));
                     accepted = true;
                     return Result<Self, String>.Ok(snapshot);
@@ -169,10 +167,10 @@ impl Snapshot {
             let identity = InputIdentity.build(configuration_identity, documents);
             Self(revision=revision, topology_revision=topology_revision,
                 configuration_identity=String.from(configuration_identity), identity=identity,
-                strict_started=Option<Instant>.None, strict_finished=Option<Instant>.None,
-                source_started=Option<Instant>.None, source_finished=Option<Instant>.None,
-                semantic_started=Option<Instant>.None, semantic_finished=Option<Instant>.None,
-                query_started=Option<Instant>.None, query_finished=Option<Instant>.None,
+                strict_started=Option<u64>.None, strict_finished=Option<u64>.None,
+                source_started=Option<u64>.None, source_finished=Option<u64>.None,
+                semantic_started=Option<u64>.None, semantic_finished=Option<u64>.None,
+                query_started=Option<u64>.None, query_finished=Option<u64>.None,
                 state=SnapshotState.Ready(query=query))
         }
 
@@ -194,14 +192,14 @@ impl Snapshot {
     pub fn rebind_revision(revision: u64, topology_revision: u64) {
         self.revision = revision;
         self.topology_revision = topology_revision;
-        self.strict_started = Option<Instant>.None;
-        self.strict_finished = Option<Instant>.None;
-        self.source_started = Option<Instant>.None;
-        self.source_finished = Option<Instant>.None;
-        self.semantic_started = Option<Instant>.None;
-        self.semantic_finished = Option<Instant>.None;
-        self.query_started = Option<Instant>.None;
-        self.query_finished = Option<Instant>.None;
+        self.strict_started = Option<u64>.None;
+        self.strict_finished = Option<u64>.None;
+        self.source_started = Option<u64>.None;
+        self.source_finished = Option<u64>.None;
+        self.semantic_started = Option<u64>.None;
+        self.semantic_finished = Option<u64>.None;
+        self.query_started = Option<u64>.None;
+        self.query_finished = Option<u64>.None;
     }
 
     pub fn strict_analysis_ns() -> i64 { elapsed_ns(&self.strict_started, &self.strict_finished) }

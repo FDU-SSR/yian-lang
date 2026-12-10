@@ -3,10 +3,11 @@ from yianc.analysis.session.output import ProcTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.common.text_pool import TextPool;
 from yianc.session import Session;
+from yianc.telemetry.log import CompilerLog;
+from trace.tracer import Tracer;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig, OutputKind;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
-from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.types.space import TypeSpace;
 from yianc.diagnostics.model import UserDiagnostic, DiagnosticReporter;
@@ -161,7 +162,7 @@ fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: Tex
             defer source_info.drop();
             let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
             defer release_diagnostics(&reporter.warnings);
-            let compilation = Session.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
+            let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, names, &source_info, &config, &reporter);
             defer compilation.drop();
             let types = TypeSpace.new();
             defer types.drop();
@@ -192,7 +193,7 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
         defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
         let config = analysis_config(raw_pointers, OutputKind.Exe);
         defer config.drop();
-        let compilation = Session.new(CompilerTrace.disabled(), names, &source_info, &config, &reporter);
+        let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, names, &source_info, &config, &reporter);
         defer compilation.drop();
         let frontend = FrontendDriver.new(input_sources, &compilation);
         let units = match frontend.run() {

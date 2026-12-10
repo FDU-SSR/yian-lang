@@ -1,5 +1,0 @@
-// Observers receive stage boundaries synchronously; preparation never retains them.
-pub trait PreparationObserver {
-    fn begin(pass_id: str) {}
-    fn finish(pass_id: str, success: bool) {}
-}

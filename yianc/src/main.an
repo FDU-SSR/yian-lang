@@ -15,14 +15,17 @@ from yianc.preprocess.driver import Preprocessor;
 from yianc.publish import publish, publish_check_library, publish_link;
 from yianc.identity.package import package_key;
 from yianc.package.compat import Compatibility;
-from yianc.telemetry.log import LogLevel;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.trace import CompilerTrace;
+from yianc.telemetry.log import CompilerLog, LogLevel;
+from yianc.telemetry.timing import ProfileWarning;
 from yianc.types.space import TypeSpace;
 from yianc.common.text_pool import TextPool;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from std.core.convert import From;
-from std.core.io import IoError;
+from std.core.fs import remove_file;
+from std.core.io import IoError, IoErrorKind;
+from std.core.path import Path;
+from json.value import Number, Object, Value;
+from trace.tracer import Span, Tracer;
 
 const EXIT_FAILURE: i32 = 1;
 
@@ -36,6 +39,7 @@ impl DiagnosticReporter for CliReporter {
     }
 }
 
+// Prepare the output directory for writing artifacts and observations.
 fn prepare_output_directory(config: Config&) -> Result<(), Diagnostic> {
     let writes_artifact = !config.check || config.output.kind == OutputKind.Lib;
     let writes_observations = config.debug.log_file.is_some() || config.debug.dump.is_some();
@@ -43,6 +47,86 @@ fn prepare_output_directory(config: Config&) -> Result<(), Diagnostic> {
         config.output.directory.create_dir_all()?;
     }
     Result<(), Diagnostic>.Ok(())
+}
+
+fn open_log(config: Config&, sources: SourceTable&) -> Option<CompilerLog> {
+    if let Some(path) = &config.debug.log_file {
+        match CompilerLog.new(config.debug.log_rules.as_slice(), path) {
+            Ok(log) => return Option<CompilerLog>.Some(log),
+            Err(problem) => { report(&problem, sources); exit(EXIT_FAILURE); },
+        }
+    }
+    Option<CompilerLog>.None
+}
+
+fn open_profile(directory: Path) -> Result<Tracer, IoError> {
+    directory.create_dir_all()?;
+    let summary = directory.join("profile.txt");
+    defer summary.drop();
+    if let Err(problem) = remove_file(&summary) {
+        if problem.kind() != IoErrorKind.NotFound && problem.kind() != IoErrorKind.IsADirectory {
+            return Result<Tracer, IoError>.Err(problem);
+        }
+        problem.drop();
+    }
+    let path = directory.join("profile.jsonl");
+    defer path.drop();
+    path.write_atomic("".as_slice())?;
+    Tracer.to_file(&path)
+}
+
+fn start_profile(config: Config&, reporter: DiagnosticReporter&) -> Option<Tracer> {
+    let directory = match &config.debug.profile_output {
+        Some(path) => path,
+        None => return Option<Tracer>.None,
+    };
+    let timing = match open_profile(directory) {
+        Ok(value) => value,
+        Err(problem) => {
+            let warning = From<IoError>.from<ProfileWarning>(problem);
+            defer warning.drop();
+            reporter.report(&warning);
+            return Option<Tracer>.None;
+        },
+    };
+    let target = if config.check { "check" }
+        elif config.input.link.is_some() { "link" }
+        else { match config.output.kind { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib", Obj => "obj", } };
+    let fields = Object.new();
+    defer fields.drop();
+    fields.insert("tool", Value.string("yianc"));
+    fields.insert("target", Value.string(target));
+    fields.insert("optimization", Value.Number(Number.Unsigned(u64(config.opt.level.number()))));
+    fields.insert("pointer_mode", Value.string(if config.raw_mode { "raw" } else { "fat" }));
+    timing.meta(&fields);
+    Option<Tracer>.Some(timing)
+}
+
+fn stage(log: Option<CompilerLog>&, timing: Option<Tracer>&, name: str, message: str) -> Option<Span> {
+    if let Some(value) = log { value.event("main", LogLevel.Debug, message, Option<str>.None); }
+    match timing { Some(value) => Option<Span>.Some(value.begin(name)), None => Option<Span>.None, }
+}
+
+fn end_stage(timing: Option<Tracer>&, span: Option<Span>) {
+    if let Some(value) = timing { if let Some(handle) = span { value.end(handle); } }
+}
+
+fn publish_link_profile(timing: Option<Tracer>&, config: Config&, sources: SourceTable&) {
+    if let Some(value) = timing {
+        if let Err(problem) = value.finish() {
+            let warning = From<IoError>.from<ProfileWarning>(problem);
+            defer warning.drop();
+            report(&warning, sources);
+        }
+        let directory = config.debug.profile_output.as_ref().unwrap();
+        let path = directory.join("profile.txt");
+        defer path.drop();
+        if let Err(problem) = value.write_summary(&path) {
+            let warning = From<IoError>.from<ProfileWarning>(problem);
+            defer warning.drop();
+            report(&warning, sources);
+        }
+    }
 }
 
 fn main() {
@@ -64,10 +148,14 @@ fn main() {
         exit(EXIT_FAILURE);
     }
 
-    // Initialize the compiler trace for telemetry and profiling
-    let trace = CompilerTrace.new(&config);
-    trace.start_pass("compiler.total", "main", "compiler.total", ProfileKind.Stage);
-    if !config.check { trace.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None); }
+    let log = open_log(&config, &sources);
+    let early_reporter = CliReporter(&sources);
+    let timing = if config.input.print_compatibility { Option<Tracer>.None }
+        else { start_profile(&config, &early_reporter) };
+    let total = stage(&log, &timing, "compiler.total", "compiler.total");
+    if !config.check {
+        if let Some(value) = &log { value.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None); }
+    }
 
     // Name interner is used to manage all immutable strings in the compiler
     let names = TextPool.new();
@@ -104,13 +192,12 @@ fn main() {
 
     // Final linking consumes one object and the selected artifacts without source inputs.
     if config.input.link.is_some() {
-        if let Err(problem) = publish_link(&config, &target, &trace) {
-            trace.fail("compiler.total");
+        if let Err(problem) = publish_link(&config, &target, log.as_ref(), timing.as_ref()) {
             report(&problem, &sources);
             exit(EXIT_FAILURE);
         }
-        trace.finish("compiler.total");
-        if let Some(warning) = trace.finalize(true) { report(&warning, &sources); }
+        end_stage(&timing, total);
+        publish_link_profile(&timing, &config, &sources);
         return;
     }
 
@@ -118,14 +205,14 @@ fn main() {
     sources.drop();
 
     // Run the preprocessor
-    trace.start_pass("preprocessing", "main", "preprocessing", ProfileKind.Stage);
-    let preprocessor = Preprocessor.new(&config, &trace, &names, &target);
+    let preprocessing = stage(&log, &timing, "preprocessing", "preprocessing");
+    let preprocessor = Preprocessor.new(&config, &names, &target);
     let (source_info, sources) = preprocessor.run();
-    trace.finish("preprocessing");
+    end_stage(&timing, preprocessing);
 
     // Report diagnostics to the user.
     let reporter = CliReporter(&sources);
-    let session = Session.new(trace, &names, &source_info, &config, &reporter);
+    let session = Session.new(log, timing, &names, &source_info, &config, &reporter);
 
     if let Some(directory) = &config.debug.dump {
         if let Err(problem) = directory.create_dir_all() {
@@ -136,12 +223,12 @@ fn main() {
     }
 
     // Run the frontend
-    session.trace.start_pass("frontend", "main", "frontend", ProfileKind.Stage);
+    let frontend_span = stage(&session.log, &session.timing, "frontend", "frontend");
     let frontend = FrontendDriver.new(&sources, &session);
     let units = match frontend.run() {
         Ok(value) => value,
         Err(problem) => {
-            session.trace.fail("frontend");
+            end_stage(&session.timing, frontend_span);
             session.report(&problem);
             exit(EXIT_FAILURE);
         },
@@ -149,7 +236,7 @@ fn main() {
     if let Some(directory) = &config.debug.dump {
         if let Err(problem) = dump_ast(&units, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
-    session.trace.finish("frontend");
+    end_stage(&session.timing, frontend_span);
 
     // A published library or interface uses its package identity from the first analysis step.
     if config.output.kind == OutputKind.Lib {
@@ -172,12 +259,12 @@ fn main() {
     let codegen = CodegenSession.new(&types, &session, &target);
 
     // Run the middle-end
-    session.trace.start_pass("semantic_analysis", "main", "semantic analysis", ProfileKind.Stage);
+    let analysis_span = stage(&session.log, &session.timing, "semantic_analysis", "semantic analysis");
     let middle = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &session);
     let procedures = match middle.run() {
         Ok(value) => value,
         Err(problem) => {
-            session.trace.fail("semantic_analysis");
+            end_stage(&session.timing, analysis_span);
             session.report(&problem);
             exit(EXIT_FAILURE);
         },
@@ -185,18 +272,17 @@ fn main() {
     if let Some(directory) = &config.debug.dump {
         if let Err(problem) = hir_dump(&procedures, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
-    session.trace.finish("semantic_analysis");
+    end_stage(&session.timing, analysis_span);
 
     // A check action either writes one interface artifact or stops after analysis.
     if config.check {
         if config.output.kind == OutputKind.Lib {
             if let Err(problem) = publish_check_library(&target, &units, &session) {
-                session.trace.fail("compiler.total");
                 session.report(&problem);
                 exit(EXIT_FAILURE);
             }
         }
-        session.trace.finish("compiler.total");
+        end_stage(&session.timing, total);
         session.publish_profile();
         return;
     }
@@ -206,7 +292,6 @@ fn main() {
     let artifact = match backend.run() {
         Ok(value) => value,
         Err(error) => {
-            session.trace.fail("compiler.total");
             if error matches VerificationFailed(_) { @panic(error.message()); }
             let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
             session.report(&diagnostic);
@@ -219,7 +304,6 @@ fn main() {
         let ir = match backend.snapshot() {
             Ok(value) => value,
             Err(error) => {
-                session.trace.fail("compiler.total");
                 if error matches VerificationFailed(_) { @panic(error.message()); }
                 let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
                 session.report(&diagnostic);
@@ -230,10 +314,9 @@ fn main() {
         if let Err(problem) = ir_dump(&ir, &directory) { session.report(&problem); exit(EXIT_FAILURE); }
     }
     if let Err(problem) = publish(&target, &units, &artifact, &procedures, &types, &session) {
-        session.trace.fail("compiler.total");
         session.report(&problem);
         exit(EXIT_FAILURE);
     }
-    session.trace.finish("compiler.total");
+    end_stage(&session.timing, total);
     session.publish_profile();
 }

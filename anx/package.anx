@@ -7,3 +7,4 @@ version = "0.1.0"
 yianc = { path = "../yianc" }
 json = { path = "../bootstrap/json" }
 toml = { path = "../bootstrap/toml" }
+trace = { path = "../bootstrap/trace" }

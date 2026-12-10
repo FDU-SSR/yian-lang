@@ -8,6 +8,7 @@ ffi = true
 json = { path = "../bootstrap/json" }
 llvm = { path = "../bootstrap/llvm" }
 toml = { path = "../bootstrap/toml" }
+trace = { path = "../bootstrap/trace" }
 
 [native.llvm]
 major = 22

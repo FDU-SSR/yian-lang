@@ -10,8 +10,6 @@ from yianc.package.source_info import SourceInfo;
 from yianc.package.unit import UnitInput;
 from yianc.preprocess.common import release_paths;
 from yianc.preprocess.unit import collect_unit_sources, validate_closure, build_unit_packages;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.trace import CompilerTrace;
 from std.core.convert import From;
 from std.core.io import IoError;
 from std.core.path import Path, PathBuf;
@@ -19,17 +17,8 @@ from std.core.iter import Iterator, IntoIterator;
 
 const EXIT_FAILURE: i32 = 1;
 
-fn start_profile(trace: CompilerTrace&, pass_id: str) {
-    trace.start_pass(pass_id, "input", pass_id, ProfileKind.Pass);
-}
-
-fn finish_profile(trace: CompilerTrace&, pass_id: str, success: bool) {
-    if success { trace.finish(pass_id); } else { trace.fail(pass_id); }
-}
-
-// Input failures are terminal: report with an empty source table and exit without returning.
-fn exit_with_error(trace: CompilerTrace&, error: Diagnostic) -> ! {
-    trace.fail("preprocessing");
+// Input failures are reported before the source table is available.
+fn exit_with_error(error: Diagnostic) -> ! {
     let empty = SourceTable.new();
     report(&error, &empty);
     exit(EXIT_FAILURE);
@@ -37,14 +26,13 @@ fn exit_with_error(trace: CompilerTrace&, error: Diagnostic) -> ! {
 
 pub struct Preprocessor {
     config: Config&,
-    trace: CompilerTrace&,
     names: TextPool&,
     target: NativeTarget&,
 }
 
 impl Preprocessor {
-    static pub fn new(config: Config&, trace: CompilerTrace&, names: TextPool&, target: NativeTarget&) -> Self {
-        Self(config, trace, names, target)
+    static pub fn new(config: Config&, names: TextPool&, target: NativeTarget&) -> Self {
+        Self(config, names, target)
     }
 
     // Input preparation is one ordered pass; errors terminate the process inside this driver.
@@ -52,7 +40,7 @@ impl Preprocessor {
         match &self.config.input.unit {
             Some(path) => match self.run_unit(path) {
                 Ok(value) => value,
-                Err(problem) => exit_with_error(self.trace, problem),
+                Err(problem) => exit_with_error(problem),
             },
             None => self.run_standalone(),
         }
@@ -66,56 +54,48 @@ impl Preprocessor {
 
     fn load_standalone_packages() -> PackageMap {
         let config = self.config;
-        let trace = self.trace;
         let path = config.input.paths[0].as_str();
         let is_file = match Path.new(path).is_file() {
             Ok(value) => value,
             Err(problem) => {
                 defer problem.drop();
-                exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
+                exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
             },
         };
         if !is_file || !path.ends_with(".an") {
-            exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(path)),
+            exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(path)),
                 "standalone input must be an .an file"));
         }
         let entry = match Path.new(path).canonicalize() {
             Ok(value) => value,
-            Err(problem) => exit_with_error(trace, From<IoError>.from<Diagnostic>(problem)),
+            Err(problem) => exit_with_error(From<IoError>.from<Diagnostic>(problem)),
         };
-        start_profile(trace, "input.source_roots");
         let root = match config.root.canonicalize() {
             Ok(value) => value,
-            Err(problem) => { finish_profile(trace, "input.source_roots", false); exit_with_error(trace, From<IoError>.from<Diagnostic>(problem)) },
+            Err(problem) => exit_with_error(From<IoError>.from<Diagnostic>(problem)),
         };
         defer root.drop();
         let is_dir = match root.is_dir() {
             Ok(value) => value,
             Err(problem) => {
                 defer problem.drop();
-                finish_profile(trace, "input.source_roots", false);
-                exit_with_error(trace, Diagnostic.input(
+                exit_with_error(Diagnostic.input(
                     DiagnosticLocation.File(String.from(root.as_str())), problem.msg()))
             },
         };
         if !is_dir {
-            finish_profile(trace, "input.source_roots", false);
-            exit_with_error(trace, Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
+            exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
                 "compiler resource root is not a directory"));
         }
-        finish_profile(trace, "input.source_roots", true);
-        start_profile(trace, "input.package_map");
         match PackageMap.standalone(entry, root.as_path()) {
-            Ok(value) => { finish_profile(trace, "input.package_map", true); value },
-            Err(problem) => { finish_profile(trace, "input.package_map", false); exit_with_error(trace, problem) },
+            Ok(value) => value,
+            Err(problem) => exit_with_error(problem),
         }
     }
 
     fn collect_standalone_sources(packages: PackageMap&) -> SourceTable {
         let config = self.config;
-        let trace = self.trace;
         let names = self.names;
-        start_profile(trace, "input.collect_sources");
         let paths = Vec<PathBuf>.new();
         rollback {
             release_paths(&paths);
@@ -140,19 +120,15 @@ impl Preprocessor {
                 Err(error) => {
                     let problem = error.error;
                     let path = error.path;
-                    finish_profile(trace, "input.collect_sources", false);
                     let result = Diagnostic.input(DiagnosticLocation.File(String.from(path.as_str())), problem.msg());
                     problem.drop();
                     path.drop();
-                    exit_with_error(trace, result);
+                    exit_with_error(result);
                 },
             }
             index += 1u64;
         }
-        finish_profile(trace, "input.collect_sources", true);
-        start_profile(trace, "input.read_sources");
         let read_result = SourceTable.from_paths(paths.as_slice(), names);
-        finish_profile(trace, "input.read_sources", match &read_result { Ok(_) => true, Err(_) => false });
         commit;
         match read_result {
             Ok(value) => {
@@ -161,7 +137,7 @@ impl Preprocessor {
             },
             Err(error) => {
                 release_paths(&paths);
-                exit_with_error(trace, Diagnostic.input(
+                exit_with_error(Diagnostic.input(
                     DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()))
             },
         }

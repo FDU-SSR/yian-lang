@@ -1,0 +1,126 @@
+from json.value import Object;
+from json.write import JsonWriter;
+from std.core.fmt import ToString;
+from std.core.fs import create_dir_all, write_atomic;
+from std.core.io import IoError;
+from std.core.path import Path;
+
+const NANOS_PER_MILLISECOND: f64 = 1000000.0;
+
+struct Row {
+    name: String,
+    parent: Option<u64>,
+    calls: u64,
+    duration_ns: u64,
+    self_ns: u64,
+    pending: u64,
+    incomplete: bool,
+}
+
+pub struct Summary { rows: Vec<Row> }
+
+fn same_parent(left: Option<u64>, right: Option<u64>) -> bool {
+    match left {
+        Some(value) => match right { Some(other) => value == other, None => false },
+        None => right.is_none(),
+    }
+}
+
+impl Summary {
+    static pub fn new() -> Self { Self(Vec<Row>.new()) }
+
+    pub fn begin(name: str, parent: Option<u64>) -> u64 {
+        let index: u64 = 0;
+        while index < self.rows.len() {
+            let row = &self.rows[index];
+            if row.name.as_str() == name && same_parent(row.parent, parent) {
+                row.calls += 1;
+                row.pending += 1;
+                return index;
+            }
+            index += 1;
+        }
+        self.rows.push(Row(String.from(name), parent, 1, 0, 0, 1, false));
+        index
+    }
+
+    pub fn end(index: u64, duration_ns: u64, self_ns: u64, valid: bool) -> bool {
+        let row = &self.rows[index];
+        row.pending -= 1;
+        let fits = duration_ns <= u64.max() - row.duration_ns && self_ns <= u64.max() - row.self_ns;
+        if valid && fits {
+            row.duration_ns += duration_ns;
+            row.self_ns += self_ns;
+        } else {
+            row.incomplete = true;
+        }
+        fits
+    }
+
+    pub fn name(index: u64) -> str { self.rows[index].name.as_str() }
+
+    fn write_rows(parent: Option<u64>, depth: u64, output: String&) {
+        let index: u64 = 0;
+        while index < self.rows.len() {
+            let row = &self.rows[index];
+            if same_parent(row.parent, parent) {
+                let indent: u64 = 0;
+                while indent < depth { output.push_str("  "); indent += 1; }
+                let total_ms = f64(row.duration_ns) / NANOS_PER_MILLISECOND;
+                let self_ms = f64(row.self_ns) / NANOS_PER_MILLISECOND;
+                let incomplete = row.incomplete || row.pending != 0;
+                let line = f"{row.name} calls={row.calls} total_ms={total_ms} self_ms={self_ms} incomplete={incomplete}\n";
+                output.push_str(&line);
+                line.drop();
+                self.write_rows(Option<u64>.Some(index), depth + 1, output);
+            }
+            index += 1;
+        }
+    }
+
+    pub fn write(path: Path, state: str, time: Option<u64>, metadata: Option<Object&>,
+        problems: String[]) -> Result<(), IoError> {
+        if let Some(parent) = path.parent() { create_dir_all(parent)?; }
+        let output = f"state={state} t=";
+        defer output.drop();
+        match time {
+            Some(value) => {
+                let text = value.to_string();
+                output.push_str(&text);
+                text.drop();
+            },
+            None => output.push_str("null"),
+        }
+        output.push('\n');
+        if let Some(fields) = metadata {
+            let entries = fields.iter();
+            while let Some((key, value)) = entries.next() {
+                match value { Array(_) => continue, Object(_) => continue, _ => {}, }
+                let writer = JsonWriter.new();
+                defer writer.drop();
+                writer.write_value(value);
+                if let Ok(text) = writer.finish() {
+                    output.push_str(key);
+                    output.push('=');
+                    output.push_str(&text);
+                    output.push('\n');
+                    text.drop();
+                }
+            }
+        }
+        self.write_rows(Option<u64>.None, 0, &output);
+        for problem in problems {
+            output.push_str("problem: ");
+            output.push_str(&problem);
+            output.push('\n');
+        }
+        write_atomic(path, output.as_slice())
+    }
+}
+
+impl Drop for Summary {
+    fn drop() {
+        for row in self.rows { row.name.drop(); }
+        self.rows.drop();
+    }
+}

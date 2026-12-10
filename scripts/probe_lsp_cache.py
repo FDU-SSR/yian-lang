@@ -24,7 +24,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from check_lsp import ProtocolError, StdioSession, resolve_native  # noqa: E402
+from check_lsp import ProtocolError, StdioSession, resolve_native, trace_event  # noqa: E402
 
 
 class ProbeFailure(Exception):
@@ -165,11 +165,11 @@ def trace_events(path: Path) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
-            value = json.loads(line)
+            event = trace_event(json.loads(line))
         except json.JSONDecodeError:
             continue
-        if isinstance(value, dict):
-            events.append(value)
+        if event is not None:
+            events.append(event)
     return events
 
 
@@ -178,7 +178,7 @@ def wait_unit_sync(trace: Path, unit_key: str, count: int, timeout: float) -> li
     while time.monotonic() < deadline:
         events = [
             event for event in trace_events(trace)
-            if event.get("event") == "unit_sync_completed"
+            if event.get("name") == "unit_sync_completed"
             and event.get("unit_key") == unit_key
         ]
         if len(events) >= count:
@@ -191,7 +191,7 @@ def wait_unit_sync(trace: Path, unit_key: str, count: int, timeout: float) -> li
             "strict_analysis_count": event.get("strict_analysis_count"),
         }
         for event in trace_events(trace)
-        if event.get("event") == "unit_sync_completed"
+        if event.get("name") == "unit_sync_completed"
     ]
     raise ProbeFailure(
         f"timed out waiting for {unit_key!r} sync trace #{count}; observed={observed!r}"
@@ -201,7 +201,7 @@ def wait_unit_sync(trace: Path, unit_key: str, count: int, timeout: float) -> li
 def primary_sync_events(trace: Path) -> list[dict[str, Any]]:
     return [
         event for event in trace_events(trace)
-        if event.get("event") == "unit_sync_completed"
+        if event.get("name") == "unit_sync_completed"
         and event.get("unit_key") == "primary"
     ]
 
@@ -212,7 +212,7 @@ def wait_worker_analysis_finish(trace: Path, count: int,
     while time.monotonic() < deadline:
         events = [
             event for event in trace_events(trace)
-            if event.get("event") == "worker_operation_finished"
+            if event.get("name") == "operation_finished"
             and event.get("operation") == "analysis"
         ]
         if len(events) >= count:
@@ -226,7 +226,7 @@ def wait_trace_event_count(trace: Path, event_name: str, count: int,
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         events = [event for event in trace_events(trace)
-                  if event.get("event") == event_name]
+                  if event.get("name") == event_name]
         if len(events) >= count:
             return events
         time.sleep(0.01)
@@ -373,7 +373,7 @@ def run_unchanged(native: Path, timeout: float) -> dict[str, Any]:
                 "navigation changed after same-content notifications")
             analysis_events = [
                 event for event in trace_events(trace)
-                if event.get("event") == "analysis_completed"
+                if event.get("name") == "unit_sync_completed" and event.get("full") is True
                 and event.get("unit_key") == "primary"
             ]
             require(len(analysis_events) == 1,
@@ -521,7 +521,7 @@ def run_invalidation(native: Path, timeout: float) -> dict[str, Any]:
 
             analysis_events = [
                 event for event in trace_events(trace)
-                if event.get("event") == "analysis_completed"
+                if event.get("name") == "unit_sync_completed" and event.get("full") is True
                 and event.get("unit_key") == "primary"
             ]
             strict_total = sum(event.get("strict_analysis_count", 0) for event in analysis_events)
@@ -792,7 +792,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             baseline_syncs = wait_unit_sync(
                 trace, "primary", len(baseline_queued), timeout)
             baseline_analyses = [event for event in trace_events(trace)
-                                 if event.get("event") == "analysis_completed"
+                                 if event.get("name") == "unit_sync_completed" and event.get("full") is True
                                  and event.get("unit_key") == "primary"]
             require(baseline_syncs, "the initial unit sync was not traced")
 
@@ -878,7 +878,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             require(location_matches(result, provider.as_uri(), latest_text, "answer"),
                     "the latest sync did not expose the final provider location")
             final_analyses = [event for event in trace_events(trace)
-                              if event.get("event") == "analysis_completed"
+                              if event.get("name") == "unit_sync_completed" and event.get("full") is True
                               and event.get("unit_key") == "primary"]
             require(len(final_analyses) == len(baseline_analyses) + 1,
                     "the resumed worker should analyze the latest disk text once")
@@ -997,7 +997,7 @@ def run_watch_roots(native: Path, timeout: float) -> dict[str, Any]:
                     "the cache notification processing barrier did not reject the probe method")
             time.sleep(0.05)
             final_events = [event for event in trace_events(trace)
-                            if event.get("event") == "unit_sync_completed"
+                            if event.get("name") == "unit_sync_completed"
                             and event.get("unit_key") == "primary"]
             require(len(final_events) == before_cache_event,
                     "a build/lsp cache path scheduled analysis")
@@ -1108,19 +1108,19 @@ def run_detached_queries(native: Path, timeout: float) -> dict[str, Any]:
             require(any(item.get("code") == "W501" for item in warnings),
                     f"detached warning diagnostics were not published: {warnings!r}")
             before_syncs = len([event for event in trace_events(trace)
-                                if event.get("event") == "unit_sync_completed"
+                                if event.get("name") == "unit_sync_completed"
                                 and event.get("unit_key") == "primary"])
             before_analyses = len([event for event in trace_events(trace)
-                                   if event.get("event") == "analysis_completed"])
+                                   if event.get("name") == "unit_sync_completed" and event.get("full") is True])
             for _ in range(2):
                 require(query_bundle(client, main, RESTART_MAIN_TEXT, ["classify", "answer"]) == baseline,
                         "released-session queries changed between identical requests")
             require(len([event for event in trace_events(trace)
-                         if event.get("event") == "unit_sync_completed"
+                         if event.get("name") == "unit_sync_completed"
                          and event.get("unit_key") == "primary"]) == before_syncs,
                     "queries triggered new unit synchronization")
             require(len([event for event in trace_events(trace)
-                         if event.get("event") == "analysis_completed"]) == before_analyses,
+                         if event.get("name") == "unit_sync_completed" and event.get("full") is True]) == before_analyses,
                     "queries triggered strict analysis after extraction")
             return {"queries_stable": True, "warning_preserved": True,
                     "strict_analysis_after_query": 0}
@@ -1167,12 +1167,12 @@ def run_positions(native: Path, timeout: float) -> dict[str, Any]:
             require(isinstance(data, list) and data,
                     "semantic tokens were empty for the position fixture")
             before = len([event for event in trace_events(trace)
-                          if event.get("event") == "unit_sync_completed"
+                          if event.get("name") == "unit_sync_completed"
                           and event.get("unit_key") == "primary"])
             require(query_bundle(client, main, text, ["answer"])["definition:answer"] == definition_value,
                     "position queries changed the snapshot result")
             after = len([event for event in trace_events(trace)
-                         if event.get("event") == "unit_sync_completed"
+                         if event.get("name") == "unit_sync_completed"
                          and event.get("unit_key") == "primary"])
             require(before == after, "position queries triggered resynchronization")
             return {"utf16_character": position["character"],

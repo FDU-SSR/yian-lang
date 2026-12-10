@@ -4,10 +4,9 @@ from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.session import CodegenSession, Artifact;
 from yianc.codegen.cfg.model import CfgModule;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
-from yianc.codegen.error import CodegenError;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.trace import CompilerTrace;
+from yianc.telemetry.log import LogLevel;
 from llvm.error import LlvmError;
+from trace.tracer import Span;
 
 // The backend driver owns the CFG used to generate the artifact.
 pub struct BackendDriver {
@@ -37,47 +36,38 @@ impl BackendDriver {
         }
     }
 
-    fn lower(trace: Option<CompilerTrace&>) -> Result<CfgModule&, CodegenError> {
-        let cfg = self.session.prepare_cfg(self.table, self.symbols, self.compilation.names, self.pass_options, trace)?;
-        self.cfg = Option<CfgModule>.Some(cfg);
-        Result<CfgModule&, CodegenError>.Ok(self.cfg())
-    }
-
-    fn generate(trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-        let cfg = self.cfg();
-        self.session.generate_llvm(self.compilation.names, cfg, trace)
-    }
-
-    // Serializes the generated module for an external observer without recording trace time.
+    // Serializes the generated LLVM module for dumps.
     pub fn snapshot() -> Result<String, LlvmError> {
-        self.session.ir_text(Option<CompilerTrace&>.None)
+        self.session.ir_text()
+    }
+
+    fn stage(channel: str, name: str, message: str) -> Option<Span> {
+        if let Some(log) = &self.compilation.log { log.event(channel, LogLevel.Debug, message, Option<str>.None); }
+        match &self.compilation.timing {
+            Some(timing) => Option<Span>.Some(timing.begin(name)),
+            None => Option<Span>.None,
+        }
+    }
+
+    fn end_stage(span: Option<Span>) {
+        if let Some(timing) = &self.compilation.timing { if let Some(handle) = span { timing.end(handle); } }
     }
 
     pub fn run() -> Result<Artifact, LlvmError> {
-        let target = self.compilation.config.output.kind;
-        let trace = Option<CompilerTrace&>.Some(&self.compilation.trace);
-        match trace { Some(value) => value.start_pass("cfg_pipeline", "cfg", "HIR to CFG", ProfileKind.Stage), None => {}, };
-        match self.lower(trace) {
-            Ok(_) => { match trace { Some(observer) => observer.finish("cfg_pipeline"), None => {}, }; },
-            Err(problem) => {
-                match trace { Some(observer) => observer.fail("cfg_pipeline"), None => {}, }
-                @panic(problem.message.as_str())
-            },
-        };
-        match trace { Some(value) => value.start_pass("llvm_pipeline", "llvm", "LLVM lowering and emission", ProfileKind.Stage), None => {}, };
-        match self.generate(trace) {
-            Ok(_) => {},
-            Err(problem) => {
-                match trace { Some(observer) => observer.fail("llvm_pipeline"), None => {}, }
-                @panic(problem.message.as_str())
-            },
+        let cfg_span = self.stage("cfg", "cfg_pipeline", "HIR to CFG");
+        let prepared = self.session.prepare_cfg(self.table, self.symbols, self.compilation.names, self.pass_options);
+        self.end_stage(cfg_span);
+        match prepared {
+            Ok(cfg) => { self.cfg = Option<CfgModule>.Some(cfg); },
+            Err(problem) => @panic(problem.message.as_str()),
         }
-        let artifact = self.session.emit(target, trace);
-        match &artifact {
-            Ok(_) => self.compilation.trace.finish("llvm_pipeline"),
-            Err(_) => self.compilation.trace.fail("llvm_pipeline"),
+
+        let llvm_span = self.stage("llvm", "llvm_pipeline", "LLVM lowering and emission");
+        defer self.end_stage(llvm_span);
+        if let Err(problem) = self.session.generate_llvm(self.compilation.names, self.cfg()) {
+            @panic(problem.message.as_str());
         }
-        artifact
+        self.session.emit(self.compilation.config.output.kind)
     }
 }
 

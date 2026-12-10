@@ -27,8 +27,6 @@ from yianc.diagnostics.model import AnalysisError, AnalysisStage, DiagnosticRepo
 from yianc.frontend.unit import UnitTable;
 from yianc.types.space import TypeSpace;
 from yianc.types.layout import TypeSizeProvider;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.trace import CompilerTrace;
 from std.core.iter import Iterator, IntoIterator;
 
 // The caller keeps the shared tables, size provider and compilation session alive during
@@ -45,17 +43,7 @@ pub struct MiddleEndDriver {
     compilation: Session&,
 }
 
-fn start_stage(trace: CompilerTrace&, pass_id: str, stage: AnalysisStage) {
-    trace.start_pass(pass_id, stage.name(), pass_id, ProfileKind.Pass);
-}
-
-fn finish_stage(trace: CompilerTrace&, pass_id: str, success: bool) {
-    if success { trace.finish(pass_id); } else { trace.fail(pass_id); }
-}
-
-fn at_stage(result: Result<(), AnalysisError>, pass_id: str, stage: AnalysisStage, trace: CompilerTrace&) -> Result<(), AnalysisError> {
-    let success = match &result { Ok(_) => true, Err(_) => false };
-    finish_stage(trace, pass_id, success);
+fn at_stage(result: Result<(), AnalysisError>, stage: AnalysisStage) -> Result<(), AnalysisError> {
     match result { Ok(_) => Result<(), AnalysisError>.Ok(()), Err(problem) => Result<(), AnalysisError>.Err(problem.with_stage(stage)) }
 }
 
@@ -83,15 +71,10 @@ impl MiddleEndDriver {
 
     // The pass sequence is the middle-end contract; the first error terminates it.
     pub fn run() -> Result<ProcTable, AnalysisError> {
-        let trace = &self.compilation.trace;
         let reporter: DiagnosticReporter& = self.compilation;
 
-        start_stage(trace, "analysis.classify_sources", AnalysisStage.Classify);
         self.classify_sources();
-        finish_stage(trace, "analysis.classify_sources", true);
-        start_stage(trace, "analysis.restricted", AnalysisStage.Restricted);
-        at_stage(check_restricted(self.units, &self.permissions), "analysis.restricted", AnalysisStage.Restricted, trace)?;
-        start_stage(trace, "analysis.context", AnalysisStage.Resolve);
+        at_stage(check_restricted(self.units, &self.permissions), AnalysisStage.Restricted)?;
         let hir = HirStore.new();
         let transferred = false;
         defer { if !transferred { hir.drop(); } };
@@ -99,37 +82,19 @@ impl MiddleEndDriver {
             self.symbols, &hir, &self.permissions, &self.definitions,
             &self.worklist, &self.impls, self.compilation.config.raw_mode, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));
-        match &context_result {
-            Ok(_) => finish_stage(trace, "analysis.context", true),
-            Err(_) => finish_stage(trace, "analysis.context", false),
-        }
         let context = context_result?;
         defer context.drop();
-        start_stage(trace, "analysis.collect_declarations", AnalysisStage.Resolve);
-        at_stage(collect_declarations(&context), "analysis.collect_declarations", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.resolve_imports", AnalysisStage.Resolve);
-        at_stage(resolve_imports(&context), "analysis.resolve_imports", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.resolve_definitions", AnalysisStage.Resolve);
-        at_stage(resolve_definitions(&context), "analysis.resolve_definitions", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.resolve_impls", AnalysisStage.Resolve);
-        at_stage(resolve_impls(&context), "analysis.resolve_impls", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.register_automatic", AnalysisStage.Resolve);
-        at_stage(register_automatic(&context), "analysis.register_automatic", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.evaluate_constants", AnalysisStage.Resolve);
-        at_stage(evaluate_constants(&context), "analysis.evaluate_constants", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.finalize_types", AnalysisStage.Finalize);
-        at_stage(finalize_types(&context), "analysis.finalize_types", AnalysisStage.Finalize, trace)?;
-        start_stage(trace, "analysis.check_impls", AnalysisStage.Resolve);
-        at_stage(check_impls(&context), "analysis.check_impls", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.validate_declarations", AnalysisStage.Resolve);
-        at_stage(validate_declarations(&context), "analysis.validate_declarations", AnalysisStage.Resolve, trace)?;
-        start_stage(trace, "analysis.check_procedures", AnalysisStage.TypeCheck);
-        let checked = check_procedures(&context, trace, self.compilation.config.check,
+        at_stage(collect_declarations(&context), AnalysisStage.Resolve)?;
+        at_stage(resolve_imports(&context), AnalysisStage.Resolve)?;
+        at_stage(resolve_definitions(&context), AnalysisStage.Resolve)?;
+        at_stage(resolve_impls(&context), AnalysisStage.Resolve)?;
+        at_stage(register_automatic(&context), AnalysisStage.Resolve)?;
+        at_stage(evaluate_constants(&context), AnalysisStage.Resolve)?;
+        at_stage(finalize_types(&context), AnalysisStage.Finalize)?;
+        at_stage(check_impls(&context), AnalysisStage.Resolve)?;
+        at_stage(validate_declarations(&context), AnalysisStage.Resolve)?;
+        let checked = check_procedures(&context, self.compilation.config.check,
             self.compilation.config.output.kind);
-        match &checked {
-            Ok(_) => finish_stage(trace, "analysis.check_procedures", true),
-            Err(_) => finish_stage(trace, "analysis.check_procedures", false),
-        }
         let (procedures, entry) = match checked {
             Ok(value) => value,
             Err(problem) => return Result<ProcTable, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
@@ -139,16 +104,12 @@ impl MiddleEndDriver {
                 drop_procedures(&procedures);
             }
         };
-        start_stage(trace, "analysis.normalize_address_storage", AnalysisStage.TypeCheck);
-        at_stage(normalize_address_storage(&context, &procedures), "analysis.normalize_address_storage", AnalysisStage.TypeCheck, trace)?;
-        start_stage(trace, "analysis.finalize_hir_types", AnalysisStage.TypeCheck);
-        at_stage(finalize_hir_types(&context, &procedures), "analysis.finalize_hir_types", AnalysisStage.TypeCheck, trace)?;
-        start_stage(trace, "analysis.check_coverage", AnalysisStage.Coverage);
-        at_stage(check_coverage(&context, &procedures), "analysis.check_coverage", AnalysisStage.Coverage, trace)?;
+        at_stage(normalize_address_storage(&context, &procedures), AnalysisStage.TypeCheck)?;
+        at_stage(finalize_hir_types(&context, &procedures), AnalysisStage.TypeCheck)?;
+        at_stage(check_coverage(&context, &procedures), AnalysisStage.Coverage)?;
 
         for procedure in procedures {
-            start_stage(trace, "analysis.check_assignment", AnalysisStage.Assignment);
-            at_stage(check_assignment(&context, procedure), "analysis.check_assignment", AnalysisStage.Assignment, trace)?;
+            at_stage(check_assignment(&context, procedure), AnalysisStage.Assignment)?;
         }
 
         transferred = true;

@@ -2,11 +2,16 @@ from yianc.common.text_pool import TextPool;
 from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.source_info import SourceInfo;
-from yianc.telemetry.trace import CompilerTrace;
+from yianc.telemetry.log import CompilerLog;
+from yianc.telemetry.timing import ProfileWarning;
+from std.core.convert import From;
+from std.core.io import IoError;
+from trace.tracer import Tracer;
 
-// The entry point keeps the interner, source info, config and reporter alive while the session owns the trace.
+// The entry point keeps the interner, source info, config and reporter alive for this session.
 pub struct Session {
-    pub trace: CompilerTrace,
+    pub log: Option<CompilerLog>,
+    pub timing: Option<Tracer>,
     pub names: TextPool&,
     pub source_info: SourceInfo&,
     pub config: Config&,
@@ -15,25 +20,38 @@ pub struct Session {
 
 impl Session {
     static pub fn new(
-        trace: CompilerTrace,
+        log: Option<CompilerLog>,
+        timing: Option<Tracer>,
         names: TextPool&,
         source_info: SourceInfo&,
         config: Config&,
         reporter: DiagnosticReporter&
     ) -> Self {
-        Self(trace, names, source_info, config, reporter)
+        Self(log, timing, names, source_info, config, reporter)
     }
 
     pub fn publish_profile() {
-        if let Some(warning) = self.trace.finalize(true) {
-            self.reporter.report(&warning);
-            warning.drop();
+        if let Some(timing) = &self.timing {
+            let directory = self.config.debug.profile_output.as_ref().unwrap();
+            if let Err(problem) = timing.finish() { self.warn_profile(problem); }
+            let path = directory.join("profile.txt");
+            defer path.drop();
+            if let Err(problem) = timing.write_summary(&path) { self.warn_profile(problem); }
         }
+    }
+
+    fn warn_profile(problem: IoError) {
+        let warning = From<IoError>.from<ProfileWarning>(problem);
+        defer warning.drop();
+        self.reporter.report(&warning);
     }
 }
 
 impl Drop for Session {
-    fn drop() { self.trace.drop(); }
+    fn drop() {
+        if let Some(log) = &self.log { log.drop(); }
+        if let Some(timing) = &self.timing { timing.drop(); }
+    }
 }
 
 impl DiagnosticReporter for Session {

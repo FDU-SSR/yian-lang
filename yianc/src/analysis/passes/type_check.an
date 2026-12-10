@@ -9,9 +9,6 @@ from yianc.analysis.passes.entry import select_entry;
 from yianc.frontend.ast.node import Item;
 from yianc.frontend.ast.atoms import AttrKind;
 from yianc.common.ids import TypeId, SymbolId, NameId, UnitId;
-from yianc.telemetry.profile import ProfileKind;
-from yianc.telemetry.log import LogLevel;
-from yianc.telemetry.trace import CompilerTrace;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
@@ -66,20 +63,14 @@ fn schedule_library_roots(ctx: ResolutionContext&, entry: Option<TypeId>) -> Res
     Result<(), AnalysisError>.Ok(())
 }
 
-pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: bool,
+pub fn check_procedures(ctx: ResolutionContext&, check: bool,
     target: OutputKind) -> Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError> {
         let kind = ctx.source_info.root_package().kind.as_str();
         let library_target = target == OutputKind.Lib;
         let library_roots = library_target || (check && (kind == "lib" || kind == "hybrid"));
         let entry = Option<TypeId>.None;
         if !library_target && !(check && kind == "lib") {
-            trace.start_pass("analysis.select_entry", "type_check", "analysis.select_entry", ProfileKind.Pass);
-            let selected = select_entry(ctx);
-            match &selected {
-                Ok(_) => trace.finish("analysis.select_entry"),
-                Err(_) => trace.fail("analysis.select_entry"),
-            }
-            entry = Option<TypeId>.Some(selected?);
+            entry = Option<TypeId>.Some(select_entry(ctx)?);
         }
         ctx.program = entry.is_some();
 
@@ -93,11 +84,11 @@ pub fn check_procedures(ctx: ResolutionContext&, trace: CompilerTrace&, check: b
         }
         let procedures = Vec<AnalyzedProcedure>.new();
         defer drop_procedures(&procedures);
-        drain(ctx, trace, &procedures, entry)?;
+        drain(ctx, &procedures, entry)?;
         Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError>.Ok((procedures.take(), entry))
     }
 
-fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<AnalyzedProcedure>&, entry: Option<TypeId>) -> Result<(), AnalysisError> {
+fn drain(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&, entry: Option<TypeId>) -> Result<(), AnalysisError> {
     while true {
         let type_id = match ctx.worklist.next() {
             Some(value) => value,
@@ -113,7 +104,7 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<Analyze
                 }
             }
         };
-        let checked = match check_one(ctx, type_id, entry, trace) {
+        let checked = match check_one(ctx, type_id, entry) {
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
         };
@@ -127,8 +118,7 @@ fn drain(ctx: ResolutionContext&, trace: CompilerTrace&, procedures: Vec<Analyze
 }
 
 // Local lists transfer only after the body and result conversion both succeed.
-fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>, trace: CompilerTrace&) -> Result<AnalyzedProcedure, AnalysisError> {
-    trace.event("type_check", LogLevel.Trace, "checking concrete procedure", Option<str>.None);
+fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) -> Result<AnalyzedProcedure, AnalysisError> {
     let procedure = match ctx.definitions.get(type_id) {
         Some(value) => value,
         None => @panic("scheduled function has no body"),

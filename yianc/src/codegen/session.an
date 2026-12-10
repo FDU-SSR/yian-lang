@@ -19,109 +19,8 @@ from yianc.codegen.error import CodegenError;
 from yianc.config import OutputKind;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.host import NativeTarget;
-from yianc.telemetry.trace import CompilerTrace;
-from yianc.telemetry.profile import ProfileKind;
 from llvm.object import Module;
-from llvm.observation import OperationObserver;
 from llvm.error import LlvmError;
-
-fn start_profile(trace: Option<CompilerTrace&>, pass_id: str, kind: ProfileKind) {
-    match trace { Some(value) => value.start_pass(pass_id, "backend", pass_id, kind), None => {}, }
-}
-
-fn end_profile(trace: Option<CompilerTrace&>, pass_id: str, success: bool) {
-    match trace {
-        Some(value) => if success { value.finish(pass_id); } else { value.fail(pass_id); },
-        None => {},
-    }
-}
-
-fn llvm_observer(trace: Option<CompilerTrace&>) -> Option<OperationObserver&> {
-    match trace { Some(value) => Option<OperationObserver&>.Some(value), None => Option<OperationObserver&>.None }
-}
-
-fn lower_cfg(symbols: SymbolSpace&, types: BackendTypes&, names: TextPool&,
-    table: ProcTable&, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
-        start_profile(trace, "cfg.lower", ProfileKind.Pass);
-        let success = false;
-        defer end_profile(trace, "cfg.lower", success);
-        let cfg = lower_module(table, symbols, types, names)?;
-        success = true;
-        Result<CfgModule, CodegenError>.Ok(cfg)
-    }
-
-fn verify_structure_observed(cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.verify_structure", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.verify_structure", success);
-    verify_structure(cfg)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn cleanup_observed(cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.cleanup", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.cleanup", success);
-    cleanup(cfg)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn inline_observed(cfg: CfgModule&, types: BackendTypes&, options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.inline", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.inline", success);
-    inline_cfg(cfg, types, options)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn prepare_safety_observed(cfg: CfgModule&, types: BackendTypes&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.prepare_safety", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.prepare_safety", success);
-    prepare_safety(cfg, types)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn eliminate_observed(cfg: CfgModule&, types: BackendTypes&, options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.eliminate_checks", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.eliminate_checks", success);
-    eliminate_checks(cfg, types, options)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn verify_cfg_observed(cfg: CfgModule&, types: BackendTypes&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-    start_profile(trace, "cfg.verify", ProfileKind.Pass);
-    let success = false;
-    defer end_profile(trace, "cfg.verify", success);
-    verify_cfg(cfg, types)?;
-    success = true;
-    Result<(), CodegenError>.Ok(val=())
-}
-
-fn finish_analysis_observed(types: BackendTypes&, trace: Option<CompilerTrace&>) {
-    start_profile(trace, "backend.finish_analysis", ProfileKind.Pass);
-    types.finish_analysis();
-    end_profile(trace, "backend.finish_analysis", true);
-}
-
-fn lower_llvm(names: TextPool&, types: BackendTypes&, module: Module&,
-    cfg: CfgModule&,
-    trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-        start_profile(trace, "llvm.lower", ProfileKind.Pass);
-        let success = false;
-        defer end_profile(trace, "llvm.lower", success);
-        let lowering = LlvmLowering.new(names, types, module, cfg.entry);
-        defer lowering.drop();
-        lowering.lower(cfg)?;
-        success = true;
-        Result<(), CodegenError>.Ok(val=())
-    }
 
 // The caller keeps the native target and analysis type space alive for this session.
 pub struct CodegenSession {
@@ -147,56 +46,54 @@ impl Drop for Artifact {
 
 impl CodegenSession {
     static pub fn new(store: TypeSpace&, compilation: Session&, target: NativeTarget&) -> Self {
-        let trace = &compilation.trace;
-        trace.start_pass("backend.initialize", "backend", "backend.initialize", ProfileKind.Pass);
         let types = BackendTypes.new(store, &target.module, compilation.config.raw_mode);
-        trace.finish("backend.initialize");
         Self(&target.module, types)
     }
 
     pub fn prepare_cfg(table: ProcTable&, symbols: SymbolSpace&, names: TextPool&,
-        options: CfgPassOptions, trace: Option<CompilerTrace&>) -> Result<CfgModule, CodegenError> {
+        options: CfgPassOptions) -> Result<CfgModule, CodegenError> {
             let types = &self.types;
-            finish_analysis_observed(types, trace);
-            let cfg = lower_cfg(symbols, types, names, table, trace)?;
+            types.finish_analysis();
+            let cfg = lower_module(table, symbols, types, names)?;
             let accepted = false;
             defer { if !accepted { cfg.drop(); } };
-            verify_structure_observed(&cfg, trace)?;
-            cleanup_observed(&cfg, trace)?;
-            verify_cfg_observed(&cfg, types, trace)?;
+            verify_structure(&cfg)?;
+            cleanup(&cfg)?;
+            verify_cfg(&cfg, types)?;
             if !types.raw_pointers() && options.inline {
-                inline_observed(&cfg, types, options, trace)?;
+                inline_cfg(&cfg, types, options)?;
             }
-            verify_cfg_observed(&cfg, types, trace)?;
-            prepare_safety_observed(&cfg, types, trace)?;
-            verify_cfg_observed(&cfg, types, trace)?;
-            eliminate_observed(&cfg, types, options, trace)?;
-            verify_cfg_observed(&cfg, types, trace)?;
+            verify_cfg(&cfg, types)?;
+            prepare_safety(&cfg, types)?;
+            verify_cfg(&cfg, types)?;
+            eliminate_checks(&cfg, types, options)?;
+            verify_cfg(&cfg, types)?;
             accepted = true;
             Result<CfgModule, CodegenError>.Ok(cfg)
         }
 
-    pub fn generate_llvm(names: TextPool&, cfg: CfgModule&, trace: Option<CompilerTrace&>) -> Result<(), CodegenError> {
-        verify_cfg_observed(cfg, &self.types, trace)?;
-        lower_llvm(names, &self.types, self.module, cfg, trace)
+    pub fn generate_llvm(names: TextPool&, cfg: CfgModule&) -> Result<(), CodegenError> {
+        verify_cfg(cfg, &self.types)?;
+        let lowering = LlvmLowering.new(names, &self.types, self.module, cfg.entry);
+        defer lowering.drop();
+        lowering.lower(cfg)
     }
 
-    pub fn ir_text(trace: Option<CompilerTrace&>) -> Result<String, LlvmError> {
-        self.module.try_ir_observed(llvm_observer(trace))
+    pub fn ir_text() -> Result<String, LlvmError> {
+        self.module.try_ir()
     }
 
     // Executable output contains the object file for the native linker.
-    pub fn emit(target: OutputKind, trace: Option<CompilerTrace&>) -> Result<Artifact, LlvmError> {
-        let observer = llvm_observer(trace);
+    pub fn emit(target: OutputKind) -> Result<Artifact, LlvmError> {
         let artifact = match target {
-            Ll => Artifact.Ir(self.ir_text(trace)?),
+            Ll => Artifact.Ir(self.ir_text()?),
             Bc => {
-                self.module.optimize_observed(observer)?;
-                Artifact.Bitcode(self.module.try_bitcode_observed(observer)?)
+                self.module.optimize()?;
+                Artifact.Bitcode(self.module.try_bitcode()?)
             },
-            Exe => Artifact.ExeObj(self.module.object_observed(observer)?),
-            Obj => Artifact.ExeObj(self.module.object_observed(observer)?),
-            Lib => Artifact.LibObj(self.module.object_observed(observer)?),
+            Exe => Artifact.ExeObj(self.module.object()?),
+            Obj => Artifact.ExeObj(self.module.object()?),
+            Lib => Artifact.LibObj(self.module.object()?),
         };
         Result<Artifact, LlvmError>.Ok(artifact)
     }

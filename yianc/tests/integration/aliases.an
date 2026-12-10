@@ -2,10 +2,11 @@ from yianc.host import NativeTarget;
 from std.core.fs import remove_dir, remove_file, write_string;
 from std.core.process import temporary_directory;
 from yianc.frontend.driver import FrontendDriver;
-from yianc.telemetry.trace import CompilerTrace;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.common.text_pool import TextPool;
 from yianc.session import Session;
+from yianc.telemetry.log import CompilerLog;
+from trace.tracer import Tracer;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig, OutputKind;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.hir.store import HirStore;
@@ -90,7 +91,7 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
-    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
@@ -121,7 +122,7 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
-    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
@@ -189,7 +190,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
-    let compilation = Session.new(CompilerTrace.disabled(), &names, &source_info, &config, &reporter);
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     defer units.drop();
@@ -223,7 +224,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer context.drop();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();
-    match check_procedures(&context, &compilation.trace, compilation.config.check, OutputKind.Exe) {
+    match check_procedures(&context, compilation.config.check, OutputKind.Exe) {
         Ok(output) => {
             let (procedures, entry) = output;
             procedures.drop();

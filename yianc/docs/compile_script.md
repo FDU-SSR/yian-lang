@@ -108,24 +108,13 @@ yianc -O2 tests/basic/array/assign.an
 yianc --output-dir build --profile tests/basic/array/assign.an
 ```
 
-`--profile` 开启计时，把 `profile.json` 和 `profile.txt` 写到输出根下的 `profile/`。
-报告含目标、优化级别、指针模式、成功状态、每项的 `pass_id`、父项、类型、调用次数、
-累计耗时、自耗时、失败次数、不完整标记和统计错误。耗时为包含子项的总耗时，`self_ns` 扣除
-直接子项；重复执行的 pass 累计调用次数及耗时。
-`work_finished_at_ns` 记录编译工作结束、profile 序列化开始前由 `std.time.monotonic_nanos()`
-读取的单调纳秒值，JSON 中按 `i64` 编码，零是有效读数；读钟失败或读数超出 `i64` 范围时写 `null`
-并把统计状态记为不可用。anx 用同一读钟入口的读数关闭子进程等待区间，
-因此 JSON/文本序列化和写盘时间不计入 `build_total_ns`。
+`--profile` 在输出根的 `profile/` 下创建 `profile.jsonl`，每行记录一个 JSON 对象。启动时清空旧的 `profile.jsonl` 并删除旧 `profile.txt`，因此一次运行只对应一份记录。`meta.fields` 保存工具、目标、优化级别和指针模式。`span` 保存阶段名、编号、父编号、开始时刻和耗时。时刻和耗时以单调钟纳秒为单位，`self_ns` 为扣除直接子项后的耗时。
 
-计时阶段的配对错误通过统计状态和错误字段记录，不改变编译结果。
+`compiler.total` 是根阶段。其余记录按实际动作产生，包括 `preprocessing`、`frontend`、`semantic_analysis`、`cfg_pipeline`、`llvm_pipeline`、`native_pipeline` 和 `library_publish`。`--link` 运行原生链接，`--check -t lib` 发布接口。
 
-计时覆盖输入收集/读取、词法/解析/desugar、语义解析与检查、地址存储归一化、HIR 类型确定、模式覆盖与确定赋值检查、CFG
-lower/验证/清理/check insertion、LLVM lowering/优化前后验证/优化/native emission 或 IR/bitcode 序列化，
-以及 runtime、C shim、链接参数、最终链接和产物发布。优化等级 `-O0` 不运行 LLVM 优化；`--check` 在语义分析后结束，报告只列出实际执行的 pass，不合成未运行项。原生链接阶段仅在 Standalone `exe` 和 `--link` 运行；`-t obj` 只发射对象，`-t lib` 只打包本包原生成员。
-`--check` 和编译模式都将 `input.source_roots`、`input.collect_sources` 等输入预处理计时归入 `preprocessing` 阶段，前端 lex/parse/desugar 与转储归入 `frontend` 阶段；`analysis.classify_sources` 归入 `semantic_analysis`，并在 `analysis.restricted` 之前执行。
+成功收尾时，编译器写出带状态、结束时刻和问题的 `end` 记录，并把同一批阶段计时汇总为 `profile.txt`。anx 使用 `end.t` 结束子进程等待计量，将后续写报告的时间排除在 `build_total_ns` 之外。直接退出的编译错误分支留下已记录的阶段，缺少 end 表示报告不可用。打开文件、收尾和生成文本的错误以 `W601` 报告，编译结果保持原值。
 
-`--profile` 可用于编译模式与 `--check`；编译报告的目标为 `"exe"`、`"ll"`、`"bc"`、`"lib"` 或 `"obj"`，`--link` 报告的目标为 `"link"`，检查报告的目标为 `"check"`。报告写入失败作为 `W601` 非致命警告经统一诊断输出，不改变原编译结果；编译失败时不发布报告。`anx build --profile` 用该接口保存每次 compiler 调用的独立明细并生成命令级报告；命令选项见
-[anx CLI](../../docs/anx/03.cli.md)。`anx run --profile` 在启动产物前发布编译报告。
+编译目标记为 `exe`、`ll`、`bc`、`lib` 或 `obj`，`--link` 记为 `link`，`--check` 记为 `check`。记录字段见 [trace 库](../../bootstrap/trace/README.md)。anx 会收集每次编译器调用的记录，见 [anx CLI](../../docs/anx/03.cli.md)。
 
 ### 2.6 `--unit` — 单包描述与依赖产物
 
@@ -206,7 +195,7 @@ yianc --dump tests/basic/array/assign.an
 
 前端整体成功后，编译器在输出根下创建 `dump/`。创建失败时报 `E603` 并退出。
 
-编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`tokens.txt` 在词法阶段成功后写出源码 token（含宏定义和调用），`ast.txt` 在前端成功后写出宏展开并脱糖后的 AST，`hir.txt` 在中端成功后写出，`cfg.txt` 和 `ir.ll` 在后端成功后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--dump` 的文件写入及仅为 dump 执行的 IR 序列化不产生独立的 profile pass。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
+编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`tokens.txt` 在词法阶段成功后写出源码 token（含宏定义和调用），`ast.txt` 在前端成功后写出宏展开并脱糖后的 AST，`hir.txt` 在中端成功后写出，`cfg.txt` 和 `ir.ll` 在后端成功后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
 
 `cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
 
@@ -319,9 +308,6 @@ Yian 编译器内置结构化日志系统；日志由 `--log` 启用，`--log-sp
 ```bash
 # DEBUG summaries for all stages.
 yianc --log --log-spec "all=DEBUG" tests/basic/array/assign.an
-
-# Trace concrete procedure checks.
-yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 ```
 
 ### 3.2 日志级别
@@ -335,7 +321,7 @@ yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
 | `WARN`  | 警告及错误（默认）       |
 | `INFO`  | 增加关键进度消息         |
 | `DEBUG` | 增加阶段开始消息         |
-| `TRACE` | 增加具体过程检查消息     |
+| `TRACE` | 允许全部日志级别     |
 
 ### 3.3 日志文件
 
@@ -350,7 +336,6 @@ yianc --output-dir out --log --log-spec "all=DEBUG" tests/basic/array/assign.an
 | 频道 | 说明 |
 | --- | --- |
 | `main` | 编译主流程、输入准备、语义分析与原生链接 |
-| `type_check` | 具体过程检查 |
 | `cfg` | HIR 到 CFG |
 | `llvm` | LLVM 下降与目标发射 |
 
@@ -365,7 +350,7 @@ yianc tests/basic/array/assign.an && ./build/a.out
 ### 4.2 调试类型错误
 
 ```bash
-yianc --log --log-spec "type_check=TRACE" tests/basic/array/assign.an
+yianc --check tests/basic/array/assign.an
 ```
 
 ### 4.3 查看各阶段摘要
@@ -455,6 +440,6 @@ python3 runtime/build.py --asan     # ASan/UBSan self-tests.
 | 文件 | 说明 |
 | --- | --- |
 | `yianc/src/main.an`、`yianc/src/config.an` | 编译器命令行与驱动入口 |
-| `yianc/src/telemetry/trace.an` | 日志和计时入口 |
+| `yianc/src/telemetry/log.an`、`bootstrap/trace/` | 日志写入与阶段计时 |
 | `fmt/src/` | 独立格式化器 |
 | `runtime/` | C 运行时 |
