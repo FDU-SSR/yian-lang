@@ -2,7 +2,6 @@ from yianc.host import NativeTarget;
 from yianc.common.text_pool import TextPool;
 from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
-from yianc.diagnostics.report import report;
 from yianc.frontend.source import SourceTable, collect_sources as collect_source_paths;
 from yianc.package.libraries import Libraries;
 from yianc.package.model import PackageMap;
@@ -13,15 +12,6 @@ from yianc.preprocess.unit import collect_unit_sources, validate_closure, build_
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator;
-
-const EXIT_FAILURE: i32 = 1;
-
-// Input failures are reported before the source table is available.
-fn exit_with_error(error: Diagnostic) -> ! {
-    let empty = SourceTable.new();
-    report(&error, &empty);
-    exit(EXIT_FAILURE);
-}
 
 pub struct Preprocessor {
     config: Config&,
@@ -34,36 +24,37 @@ impl Preprocessor {
         Self(config, names, target)
     }
 
-    // Input preparation is one ordered pass; errors terminate the process inside this driver.
-    pub fn run() -> (SourceInfo, SourceTable) {
+    // Input preparation is one ordered pass; input errors are returned to the caller.
+    pub fn run() -> Result<(SourceInfo, SourceTable), Diagnostic> {
         match &self.config.input.unit {
-            Some(path) => match self.run_unit(path) {
-                Ok(value) => value,
-                Err(problem) => exit_with_error(problem),
-            },
+            Some(path) => self.run_unit(path),
             None => self.run_standalone(),
         }
     }
 
-    fn run_standalone() -> (SourceInfo, SourceTable) {
-        let packages = self.load_standalone_packages();
-        let sources = self.collect_standalone_sources(&packages);
-        (SourceInfo.new(packages), sources)
+    fn run_standalone() -> Result<(SourceInfo, SourceTable), Diagnostic> {
+        let packages = self.load_standalone_packages()?;
+        rollback packages.drop();
+        let sources = self.collect_standalone_sources(&packages)?;
+        commit;
+        Result<(SourceInfo, SourceTable), Diagnostic>.Ok((SourceInfo.new(packages), sources))
     }
 
-    fn load_standalone_packages() -> PackageMap {
+    fn load_standalone_packages() -> Result<PackageMap, Diagnostic> {
         let config = self.config;
         let path = config.input.paths[0].as_str();
         let is_file = match Path.new(path).is_file() {
             Ok(value) => value,
             Err(problem) => {
                 if problem.kind() != IoErrorKind.NotFound { @panic(f"inspect source file {path}: {problem.msg()}"); }
-                exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
+                defer problem.drop();
+                return Result<PackageMap, Diagnostic>.Err(
+                    Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()));
             },
         };
         if !is_file || !path.ends_with(".an") {
-            exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(path)),
-                "standalone input must be an .an file"));
+            return Result<PackageMap, Diagnostic>.Err(Diagnostic.input(
+                DiagnosticLocation.File(String.from(path)), "standalone input must be an .an file"));
         }
         let entry = match Path.new(path).canonicalize() {
             Ok(value) => value,
@@ -79,11 +70,13 @@ impl Preprocessor {
             Err(problem) => @panic(f"inspect compiler root {root.as_str()}: {problem.msg()}"),
         };
         if !is_dir {
-            exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
+            entry.drop();
+            return Result<PackageMap, Diagnostic>.Err(Diagnostic.input(
+                DiagnosticLocation.File(String.from(root.as_str())),
                 "compiler resource root is not a directory"));
         }
         match PackageMap.standalone(entry, root.as_path()) {
-            Ok(value) => value,
+            Ok(value) => Result<PackageMap, Diagnostic>.Ok(value),
             Err(problem) => {
                 if problem.code == DiagnosticCode.Internal {
                     let path = match &problem.location {
@@ -92,12 +85,13 @@ impl Preprocessor {
                     };
                     @panic(f"load compiler resource {path}: {problem.message.as_str()}");
                 }
-                exit_with_error(problem)
+                entry.drop();
+                Result<PackageMap, Diagnostic>.Err(problem)
             },
         }
     }
 
-    fn collect_standalone_sources(packages: PackageMap&) -> SourceTable {
+    fn collect_standalone_sources(packages: PackageMap&) -> Result<SourceTable, Diagnostic> {
         let config = self.config;
         let names = self.names;
         let paths = Vec<PathBuf>.new();
@@ -123,7 +117,8 @@ impl Preprocessor {
                 },
                 Err(error) => {
                     if error.error.kind() == IoErrorKind.InvalidInput && error.error.raw_os_error().is_none() {
-                        exit_with_error(Diagnostic.input(
+                        defer error.drop();
+                        return Result<SourceTable, Diagnostic>.Err(Diagnostic.input(
                             DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()));
                     }
                     @panic(f"collect source files {error.path.as_str()}: {error.error.msg()}");
@@ -136,14 +131,17 @@ impl Preprocessor {
         match read_result {
             Ok(value) => {
                 release_paths(&paths);
-                value
+                Result<SourceTable, Diagnostic>.Ok(value)
             },
             Err(error) => {
-                if error.error.kind() == IoErrorKind.InvalidData {
-                    exit_with_error(Diagnostic.input(
-                        DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()));
+                if error.error.kind() != IoErrorKind.InvalidData {
+                    @panic(f"read source file {error.path.as_str()}: {error.error.msg()}");
                 }
-                @panic(f"read source file {error.path.as_str()}: {error.error.msg()}");
+                let result = Diagnostic.input(DiagnosticLocation.File(String.from(error.path.as_str())),
+                    error.error.msg());
+                error.drop();
+                release_paths(&paths);
+                return Result<SourceTable, Diagnostic>.Err(result);
             },
         }
     }

@@ -200,13 +200,19 @@ fn main() {
         return;
     }
 
-    // The empty source table no longer needs to be kept
-    sources.drop();
-
-    // Run the preprocessor
+    // Run the preprocessor; input failures render against the empty source table.
     let preprocessing = stage(&log, &timing, "preprocessing", "preprocessing");
     let preprocessor = Preprocessor.new(&config, &names, &target);
-    let (source_info, sources) = preprocessor.run();
+    let (source_info, sources) = match preprocessor.run() {
+        Ok(value) => {
+            sources.drop();
+            value
+        },
+        Err(problem) => {
+            report(&problem, &sources);
+            exit(EXIT_FAILURE);
+        },
+    };
     end_stage(&timing, preprocessing);
 
     // Report diagnostics to the user.
