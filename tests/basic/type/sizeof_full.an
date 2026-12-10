@@ -61,7 +61,7 @@ fn case_full_type_grammar_sizeof() {
     assert @sizeof<bool> == 1: "bool";
     assert @sizeof<char> == 4: "char";
     assert @sizeof<str> == expected_str_size: "str";
-    assert @sizeof<void> == 0: "void zst";
+    assert @sizeof<()> == 0: "unit zst";
 
     // ===== pointer / slice / fn / never =====
     assert @sizeof<i32*> == @sizeof<WP>: "pointer";
@@ -77,7 +77,7 @@ fn case_full_type_grammar_sizeof() {
     assert @sizeof<bool[4]> == @sizeof<bool> * 4: "array bool[4]";
     assert @sizeof<char[4]> == @sizeof<char> * 4: "array char[4]";
     assert @sizeof<str[2]> == @sizeof<str> * 2: "array str[2]";
-    assert @sizeof<void[4]> == 0: "void array zst";
+    assert @sizeof<()[4]> == 0: "unit array zst";
     assert @sizeof<i32[0]> == 0: "zero-length array";
     assert @sizeof<i32[1]> == @sizeof<i32>: "single-element array";
     assert @sizeof<S[3]> == @sizeof<S> * 3: "struct array";
@@ -94,8 +94,8 @@ fn case_full_type_grammar_sizeof() {
     assert @sizeof<(i32, f64)> == @sizeof<T_pair>: "tuple pair";
     assert @sizeof<(i8, u16, f32)> == @sizeof<T_triple>: "tuple triple";
     assert @sizeof<(i32,)> == @sizeof<i32>: "single-element tuple";
-    assert @sizeof<(void, void)> == 0: "all-zst tuple";
-    assert @sizeof<(i32, void)> == @sizeof<i32>: "mixed-zst tuple";
+    assert @sizeof<((), ())> == 0: "all-zst tuple";
+    assert @sizeof<(i32, ())> == @sizeof<i32>: "mixed-zst tuple";
     assert @sizeof<(i32, u8[4])> == @sizeof<T_tuparr>: "tuple with array elem";
     assert @sizeof<((i32, u8), i64)> == @sizeof<T_nest>: "nested tuple";
 

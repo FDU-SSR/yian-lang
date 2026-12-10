@@ -997,7 +997,6 @@ pub fn try_walk_type_syntax<E>(node: TypeSyntax&, visitor: TryAstVisitor<E>&) ->
         BoolType => {},
         StrType => {},
         CharType => {},
-        VoidType => {},
         NeverType => {},
         DeducedType => {},
         CScalarType(name) => {},

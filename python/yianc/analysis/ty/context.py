@@ -256,6 +256,9 @@ class TypeCtx(IntrinsicIds):
         return self.__space.alloc_array(element_type, length)
 
     def alloc_tuple(self, element_types: Sequence[int]) -> int:
+        # The empty tuple is the unit type; it shares the builtin identity with omitted return types.
+        if not element_types:
+            return self.void_id
         return self.__space.alloc_tuple(element_types)
 
     def alloc_function_pointer(self, param_types: Sequence[int], return_type: int) -> int:

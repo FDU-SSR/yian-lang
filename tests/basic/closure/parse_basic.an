@@ -45,20 +45,20 @@ fn case_no_parameters() {
 
 fn case_pointer_capture() {
     let x: i32 = 10;
-    let c = |p = &x| (d: i32) -> void {
+    let c = |p = &x| (d: i32) -> () {
         *p = *p + d;
     };
     c(5);
     assert x == 15: "pointer capture closure";
 }
 
-fn case_void_return() {
+fn case_unit_return() {
     let x: i32 = 0;
     let c = |x_ptr = &x| (delta: i32) {
         *x_ptr = *x_ptr + delta;
     };
     c(5);
-    assert x == 5: "closure with void return";
+    assert x == 5: "closure with a unit return";
 }
 
 fn case_non_simple_aggregate_capture() {
@@ -74,6 +74,6 @@ fn main() {
     case_no_capture();
     case_no_parameters();
     case_pointer_capture();
-    case_void_return();
+    case_unit_return();
     case_non_simple_aggregate_capture();
 }

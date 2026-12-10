@@ -2,7 +2,7 @@
     "Function": {
         "prefix": "fn",
         "body": [
-            "fn ${1:name}(${2}) -> ${3:void} {",
+            "fn ${1:name}(${2}) -> ${3:()} {",
             "\t${4:return;}",
             "}"
         ],
@@ -49,7 +49,7 @@
         "prefix": "trait",
         "body": [
             "trait ${1:Name} {",
-            "\tfn ${2:method}() -> ${3:void};",
+            "\tfn ${2:method}() -> ${3:()};",
             "}"
         ],
         "description": "trait 声明"
@@ -62,7 +62,7 @@
             "\t\treturn Self(${4});",
             "\t}",
             "",
-            "\tpub fn ${5:method}() -> ${6:void} {",
+            "\tpub fn ${5:method}() -> ${6:()} {",
             "\t\t${7}",
             "\t}",
             "}"
@@ -73,7 +73,7 @@
         "prefix": "implfor",
         "body": [
             "impl ${1:Type} for ${2:Trait} {",
-            "\tfn ${3:method}() -> ${4:void} {",
+            "\tfn ${3:method}() -> ${4:()} {",
             "\t\t${5}",
             "\t}",
             "}"

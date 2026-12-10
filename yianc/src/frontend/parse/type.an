@@ -23,7 +23,6 @@ fn primitive(name: KeywordKind) -> Option<TypeData> {
         Bool => Option<TypeData>.Some(val=TypeData.BoolType),
         Str => Option<TypeData>.Some(val=TypeData.StrType),
         Char => Option<TypeData>.Some(val=TypeData.CharType),
-        Void => Option<TypeData>.Some(val=TypeData.VoidType),
         _ => Option<TypeData>.None,
     }
 }
@@ -69,7 +68,7 @@ fn type_base(parser: Parser&) -> Option<TypeSyntax&> {
     Option<TypeSyntax&>.None
 }
 
-// Function types without an explicit return type use the syntactic void type.
+// Function types without an explicit return type return the unit type.
 fn function_type(parser: Parser&) -> Option<TypeSyntax&> {
     let span = parser.peek().span;
     parser.advance();
@@ -91,7 +90,7 @@ fn function_type(parser: Parser&) -> Option<TypeSyntax&> {
     let result = if parser.at_punct(PunctuatorKind.Arrow) {
         parser.advance();
         parse_type(parser)?
-    } else { parser.arena.alloc_type_syntax(TypeData.VoidType, span) };
+    } else { parser.arena.alloc_type_syntax(TypeData.TupleType(element_types=Vec<TypeSyntax&>.new()), span) };
 
     Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(
         TypeData.FunctionType(param_types=params.take(), return_type=result), span))

@@ -6,7 +6,6 @@ from std.core.ops import PartialEq;
 
 // Keys own their sequence buffers independently of stored type records.
 pub enum TypeKey {
-    Void,
     Never,
     Error,
     Bool,
@@ -75,7 +74,6 @@ impl PartialEq<TypeKey> for TypeKey {
         let pair = (self, other);
 
         match pair {
-            (TypeKey.Void, TypeKey.Void) => true,
             (TypeKey.Never, TypeKey.Never) => true,
             (TypeKey.Error, TypeKey.Error) => true,
             (TypeKey.Bool, TypeKey.Bool) => true,
@@ -107,9 +105,6 @@ impl PartialEq<TypeKey> for TypeKey {
 impl Hash<Murmur3Hasher> for TypeKey {
     fn hash(hasher: Murmur3Hasher&) {
         match self {
-            Void => {
-                0u32.hash(hasher);
-            },
             Never => {
                 1u32.hash(hasher);
             },

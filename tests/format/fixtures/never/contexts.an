@@ -1,4 +1,4 @@
-fn consume(z: !) -> void { return; }
+fn consume(z: !) -> () { return; }
 
 fn produce() -> !{
     loop {}  // diverges, never returns

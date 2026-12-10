@@ -108,7 +108,7 @@ impl SymbolSpace {
         Result<ScopeId, AnalysisError>.Ok(self.add_scope(Scope.callable(Option<ScopeId>.Some(parent), result)))
     }
 
-    // None means the scope is outside any callable; void functions report Some(void).
+    // None means the scope is outside any callable; unit functions report Some(unit type).
     pub fn return_type(scope: ScopeId) -> Result<Option<TypeId>, AnalysisError> {
         let current = Option<ScopeId>.Some(scope);
 

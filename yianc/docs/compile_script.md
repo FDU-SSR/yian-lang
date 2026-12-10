@@ -230,7 +230,7 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 `0` 表示成功，`1` 表示有错误；只有警告时仍返回 `0`。第一个错误立即终止分析并由 `main`
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
-位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`--unit` 的 `bin`/`hybrid` 使用描述声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `void` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
+位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`--unit` 的 `bin`/`hybrid` 使用描述声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `()` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
 全部输入（含依赖产物中的模块）都参与声明校验、受限操作预检、签名解析和常量求值；本包源码另经完整前端。函数体的类型、模式覆盖与确定赋值检查按根包种类选择起点：`bin`、standalone 和合成测试根从入口可达的具体过程开始；`lib` 从根包公开非泛型顶层函数开始；`hybrid` 合并两组起点并按具体过程去重。方法、私有函数和泛型实例只在被具体调用时检查；standalone 也按使用检查标准库函数体。程序入口存在时，合并范围遇到另一个顶层 `main` 报 `E505`。
 
 `--check` 接受 `--unit`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump`、

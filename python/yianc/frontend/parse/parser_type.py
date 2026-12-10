@@ -63,7 +63,6 @@ class TypeParser:
         KeywordKind.Bool: lambda span: Ty.BoolType(span=span),
         KeywordKind.Str: lambda span: Ty.StrType(span=span),
         KeywordKind.Char: lambda span: Ty.CharType(span=span),
-        KeywordKind.Void: lambda span: Ty.VoidType(span=span),
     }
 
     def __parse_base(self) -> ASTType:

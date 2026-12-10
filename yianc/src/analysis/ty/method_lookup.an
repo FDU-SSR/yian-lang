@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.types.callable import store_signature;
-from yianc.types.space import TypeSpace, ERROR_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.space import TypeSpace, ERROR_TYPE_ID, UNIT_TYPE_ID;
 from yianc.types.model import Parameter;
 from yianc.types.display import stored_type_text;
 from yianc.analysis.ty.display import type_text;
@@ -259,7 +259,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
     let active = Vec<TraitQuery>.new();
     defer active.drop();
     let query_trait = match required {
-        Some(value) => value, None => TypeId(VOID_TYPE_ID)
+        Some(value) => value, None => TypeId(UNIT_TYPE_ID)
     };
     let budget = query_budget(ctx, target, query_trait)?;
 

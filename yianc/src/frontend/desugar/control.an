@@ -122,7 +122,7 @@ impl ControlLowerer {
         self.arena.alloc_expr(ExprData.Semi(expr=assignment), span)
     }
 
-    // A rollback action is discarded inside an uncommitted cleanup; Semi keeps non-void results from changing the block.
+    // A rollback action is discarded inside an uncommitted cleanup; Semi keeps non-unit results from changing the block.
     fn guarded_rollback(span: Span, action: Expr&) -> Expr& {
         let discarded = self.arena.alloc_expr(ExprData.Semi(expr=action), span);
         let body = one_block(self.arena, span, discarded);

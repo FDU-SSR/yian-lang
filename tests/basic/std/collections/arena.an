@@ -69,10 +69,10 @@ fn check_directory_growth() {
     arena.drop();
 }
 
-fn unit() -> void {}
+fn unit() -> () {}
 
 fn check_zst() {
-    let arena = Arena<void>.new();
+    let arena = Arena<()>.new();
     for _ in 0u64..257 {
         arena.alloc(unit());
     }

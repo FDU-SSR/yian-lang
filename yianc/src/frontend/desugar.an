@@ -8,7 +8,7 @@ from yianc.frontend.desugar.propagation import validate_propagation, lower_propa
 from yianc.frontend.desugar.print import lower_print_arguments;
 
 // Validation failures leave the AST untouched; successful lowering represents syntax sugar as ordinary control flow and calls.
-pub fn desugar(tree: AstTree&, path: str, names: TextPool&) -> Result<void, DesugarError> {
+pub fn desugar(tree: AstTree&, path: str, names: TextPool&) -> Result<(), DesugarError> {
     validate_propagation(tree.root)?;
 
     // Normalize parameter bindings and control flow before expanding propagation in the existing callable context.
@@ -18,5 +18,5 @@ pub fn desugar(tree: AstTree&, path: str, names: TextPool&) -> Result<void, Desu
     lower_propagation(tree, names);
     lower_print_arguments(tree);
 
-    Result<void, DesugarError>.Ok({})
+    Result<(), DesugarError>.Ok(val=())
 }

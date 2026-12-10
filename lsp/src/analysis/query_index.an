@@ -388,7 +388,7 @@ fn append_token_data(file_id: u64, file: QueryFile&, index: SourceIndex&,
             },
             Keyword(keyword) => {
                 let primitive = match keyword {
-                    Void | Bool | Char | Str | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 |
+                    Bool | Char | Str | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 |
                     F16 | F32 | F64 | Int | Uint | Float => true,
                     _ => false,
                 };

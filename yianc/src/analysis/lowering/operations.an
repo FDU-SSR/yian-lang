@@ -10,7 +10,7 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import compatible, is_integer, is_numeric, default_type;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID, UNIT_TYPE_ID;
 
 fn assignment_operator(op: BinaryOperator) -> bool {
     match &op {
@@ -133,7 +133,7 @@ impl ExprChecker {
             }
 
             let result = if assignment {
-                TypeId(VOID_TYPE_ID)
+                TypeId(UNIT_TYPE_ID)
             } else {
                 lhs_type
             };
@@ -152,7 +152,7 @@ impl ExprChecker {
 
             let converted = self.coerce(rhs, lhs_type)?;
 
-            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Binary(HirBinary(op, lhs, converted))));
+            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Binary(HirBinary(op, lhs, converted))));
         }
 
         if op == BinaryOperator.Index {

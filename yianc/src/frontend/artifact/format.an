@@ -25,7 +25,7 @@ pub const MAGIC_0: u8 = b'Y';
 pub const MAGIC_1: u8 = b'A';
 pub const MAGIC_2: u8 = b'S';
 pub const MAGIC_3: u8 = b'T';
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 pub const HEADER_BYTES: u64 = 24;
 pub const RECORD_LENGTH_BYTES: u64 = 8;
 pub const RECORD_TAGS_BYTES: u64 = 2;
@@ -112,7 +112,7 @@ pub const TYPE_FLOAT: u8 = 2;
 pub const TYPE_BOOL: u8 = 3;
 pub const TYPE_STR: u8 = 4;
 pub const TYPE_CHAR: u8 = 5;
-pub const TYPE_VOID: u8 = 6;
+// Type tag 6 is unassigned; the other tags keep their values.
 pub const TYPE_NEVER: u8 = 7;
 pub const TYPE_DEDUCED: u8 = 8;
 pub const TYPE_C_SCALAR: u8 = 9;

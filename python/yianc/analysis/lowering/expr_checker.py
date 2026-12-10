@@ -964,11 +964,15 @@ class ExprChecker:
 
         if stmt.expr is None:
             if return_type_id != TypeCtx.void_id:
-                raise AnalysisError("missing return value", stmt.span)
+                raise AnalysisError("return value is required", stmt.span)
             return HIR.Return(span=stmt.span, value=None, type_id=TypeCtx.never_id, is_place=False)
 
         if return_type_id == TypeCtx.void_id:
-            raise AnalysisError("void function cannot return a value", stmt.expr.span)
+            # A unit function returns its operand only when it is the unit value or diverges.
+            value_expr = self.value(stmt.expr)
+            if value_expr.type_id not in (TypeCtx.void_id, TypeCtx.never_id):
+                raise AnalysisError("function returning '()' cannot return a value", stmt.expr.span)
+            return HIR.Return(span=stmt.span, value=value_expr, type_id=TypeCtx.never_id, is_place=False)
 
         value_expr = self.coerce(self.value(stmt.expr), return_type_id)
         return HIR.Return(span=stmt.span, value=value_expr, type_id=TypeCtx.never_id, is_place=False)

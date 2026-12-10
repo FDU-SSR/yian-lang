@@ -1,0 +1,24 @@
+// Returning the unit type: a bare return, an explicit unit value, and a diverging operand.
+//
+// Expected output: 0
+
+fn noop() -> () { return; }
+
+fn explicit() -> () { return (); }
+
+fn fallthrough(flag: bool) -> () {
+    if flag { return; }
+}
+
+fn diverge() -> () {
+    return @panic("unreachable");
+}
+
+fn main() {
+    let first: () = noop();
+    let second: () = explicit();
+    assert first == second: "every unit value is equal";
+    assert f"{first}" == "()": "the unit value formats as ()";
+    fallthrough(true);
+    if false { diverge(); }
+}

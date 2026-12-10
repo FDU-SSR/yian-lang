@@ -14,7 +14,7 @@ from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import default_type;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import VOID_TYPE_ID;
+from yianc.types.space import UNIT_TYPE_ID;
 
 // Synthetic closure definitions need names unique within their module; the closure's source
 // position distinguishes independent closures with identical capture and parameter types.
@@ -62,7 +62,7 @@ impl ExprChecker {
             }
         };
         let result = match return_type {
-            Some(value) => self.local_type(*value)?, None => TypeId(VOID_TYPE_ID)
+            Some(value) => self.local_type(*value)?, None => TypeId(UNIT_TYPE_ID)
         };
         let scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(self.ctx.scopes[self.unit.id]))?;
         self.ctx.symbols.inherit_types(scope, self.scope)?;

@@ -220,7 +220,7 @@ fn case_loop_body_commit() {
     }
 }
 
-fn case_nonvoid_rollback(counter: i32&) {
+fn case_nonunit_rollback(counter: i32&) {
     rollback bump(counter);
 }
 
@@ -239,6 +239,6 @@ fn main() {
     case_nested_outer_commit();
     case_loop_body_commit();
     let counter: i32 = 0;
-    case_nonvoid_rollback(&counter);
-    assert counter == 1: "a non-void rollback action is evaluated and discarded";
+    case_nonunit_rollback(&counter);
+    assert counter == 1: "a non-unit rollback action is evaluated and discarded";
 }

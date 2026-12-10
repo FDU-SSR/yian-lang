@@ -4,7 +4,7 @@ from yianc.common.ids import UnitId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import VOID_TYPE_ID;
+from yianc.types.space import UNIT_TYPE_ID;
 
 fn failure(message: str) -> AnalysisError {
     AnalysisError.user(DiagnosticCode.Internal, Option<SourceSpan>.None, message)
@@ -39,10 +39,10 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<TypeId
     let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
     match ctx.types.complete_definition(*declaration.definition.unwrap())? {
         Function(signature) => {
-            if signature.result != TypeId(VOID_TYPE_ID) {
+            if signature.result != TypeId(UNIT_TYPE_ID) {
                 let name = type_text(ctx, signature.result);
                 defer name.drop();
-                let message = String.from("main must return void, not ");
+                let message = String.from("main must return '()', not ");
                 defer message.drop();
                 message.push_str(name.as_str());
                 message.push_str("; use std.core.env.exit(code) for non-zero exit");

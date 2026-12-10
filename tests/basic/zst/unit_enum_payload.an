@@ -1,0 +1,29 @@
+// Enums whose payload carries only zero-sized fields keep a tag and store no payload bytes.
+//
+// Expected output: 0
+
+enum MaybeUnit {
+    Some { value: () },
+    None,
+}
+
+struct Holder { unit: (), count: i32 }
+
+fn main() {
+    let present = MaybeUnit.Some(value=());
+    let absent = MaybeUnit.None;
+    match present {
+        Some(v) => { let stored: () = v; },
+        None => {},
+    }
+    match absent {
+        Some(v) => { let stored: () = v; @panic("absent variant carried a value"); },
+        None => {},
+    }
+    assert @sizeof<MaybeUnit> > 0: "the tag survives a zero-sized payload";
+    assert @sizeof<Holder> == @sizeof<i32>: "an empty field adds no bytes";
+    let holder = Holder(unit=(), count=7);
+    assert holder.count == 7: "the remaining field is stored";
+    let option = Option<()>.Some(());
+    assert f"{option}" == "Some(())": "unit payload formats inside an option";
+}

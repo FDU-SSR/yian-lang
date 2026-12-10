@@ -140,6 +140,6 @@ impl BuildHasher<Murmur3Hasher> for Murmur3BuildHasher {
 }
 
 // ZST types carry no bytes — hashing is a no-op.
-impl Hash<Murmur3Hasher> for void {
+impl Hash<Murmur3Hasher> for () {
     fn hash(hasher: Murmur3Hasher&) {}
 }

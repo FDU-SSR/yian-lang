@@ -577,7 +577,7 @@ class GlobalResolve:
             if not self.__ctx.type_ctx.is_c_abi_type(parameter.type_id):
                 raise AnalysisError("extern C parameters require C ABI scalar or cptr<T>", decl.span)
         if not self.__ctx.type_ctx.is_c_abi_type(ty.custom_def.return_type, result=True):
-            raise AnalysisError("extern C return type requires C ABI scalar, cptr<T>, or void", decl.span)
+            raise AnalysisError("extern C return type requires C ABI scalar, cptr<T>, or ()", decl.span)
         ty.custom_def.is_extern = True
         if self.__ctx.editor_recovery:
             self.__ctx.type_ctx.mark_editor_complete(symbol.type_id)

@@ -5,7 +5,7 @@ from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import VOID_TYPE_ID;
+from yianc.types.space import UNIT_TYPE_ID;
 
 impl ExprChecker {
     // This runs during HIR construction, before any analysis result exposes the body.
@@ -19,7 +19,7 @@ impl ExprChecker {
                 Break(value) => match value {
                     Some(inner) => { *value = Option<HirId>.Some(self.coerce(*inner, expected)?); },
                     None => {
-                        if expected != TypeId(VOID_TYPE_ID) {
+                        if expected != TypeId(UNIT_TYPE_ID) {
                             return Result<HirId, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
                         }
                     },

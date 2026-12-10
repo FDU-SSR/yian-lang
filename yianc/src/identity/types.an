@@ -42,7 +42,6 @@ fn encode_type(output: String&, types: TypeSpace&, units: UnitTable&, info: Sour
         None => { output.push_str("invalid;"); return; },
     };
     match data {
-        Void => output.push_str("void;"),
         Never => output.push_str("never;"),
         Error => output.push_str("error;"),
         Bool => output.push_str("bool;"),

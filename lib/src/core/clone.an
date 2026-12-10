@@ -23,7 +23,7 @@ impl Clone for f32 { fn clone() -> Self { *self } }
 impl Clone for f64 { fn clone() -> Self { *self } }
 impl Clone for bool { fn clone() -> Self { *self } }
 impl Clone for char { fn clone() -> Self { *self } }
-impl Clone for void { fn clone() -> Self { return; } }
+impl Clone for () { fn clone() -> Self { () } }
 
 impl<T, const N: u64> Clone for T[N] if T: Clone {
     fn clone() -> Self {

@@ -21,7 +21,6 @@ fn zst_inner(store: TypeSpace&, type_id: TypeId, visiting: HashSet<TypeId>&) -> 
     defer visiting.remove(&type_id);
 
     match store.require(type_id)? {
-        Void => Result<bool, AnalysisError>.Ok(true),
         Never => Result<bool, AnalysisError>.Ok(true),
         Pointer(inner) => zst_inner(store, *inner, visiting),
         Reference(inner) => zst_inner(store, *inner, visiting),

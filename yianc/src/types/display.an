@@ -102,7 +102,7 @@ fn append(types: TypeSpace&, names: TextPool&, id: TypeId, text: String&, depth:
             defer number.drop();
             text.push_str(number.as_str());
         },
-        Bool => text.push_str("bool"), Char => text.push_str("char"), Str => text.push_str("str"), Void => text.push_str("void"), Never => text.push_str("!"), IntLiteral => text.push_str("IntLiteralType"), FloatLiteral => text.push_str("FloatLiteralType"),
+        Bool => text.push_str("bool"), Char => text.push_str("char"), Str => text.push_str("str"), Never => text.push_str("!"), IntLiteral => text.push_str("IntLiteralType"), FloatLiteral => text.push_str("FloatLiteralType"),
         TraitObject(inner) => {
             append(types, names, *inner, text, depth + 1);
             text.push_str("&");

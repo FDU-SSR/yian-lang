@@ -14,7 +14,7 @@ from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
 from yianc.analysis.ty.validation import contains_ffi;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import VOID_TYPE_ID;
+from yianc.types.space import UNIT_TYPE_ID;
 
 fn drop_conditions(conditions: Vec<ImplCondition>&) {
     for condition in *conditions {
@@ -99,7 +99,7 @@ pub fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, re
     let type_id = ctx.types.instance(definition, &args)?;
     let result = match &syntax.data.ret_type {
         Some(value) => resolve_type(ctx, unit, scope, *value)?,
-        None => TypeId(VOID_TYPE_ID),
+        None => TypeId(UNIT_TYPE_ID),
     };
     let params = parameters(ctx, unit, scope, &syntax.data.params)?;
 

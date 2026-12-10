@@ -2,10 +2,10 @@
 //
 // Expected output: 0
 
-fn unit() -> void { return; }
+fn unit() -> () { return; }
 
 fn main() {
-    let v: Vec<void> = Vec<void>.new();
+    let v: Vec<()> = Vec<()>.new();
     assert v.is_empty(): "initial empty";
 
     v.push(unit());

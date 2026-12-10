@@ -260,7 +260,7 @@ def is_zst(ctx: TypeCtx, type_id: int) -> bool:
     A type is a ZST iff its values carry no runtime information (at most one
     observable inhabitant). Recursively:
 
-    - ``void`` / ``never`` are ZST;
+    - the unit type (``()``) and ``never`` are ZST;
     - an array is ZST when its length is 0, or its element type is ZST;
     - a tuple / struct is ZST when *every* element / field is ZST;
     - an enum is ZST when it has zero variants, or a single variant whose

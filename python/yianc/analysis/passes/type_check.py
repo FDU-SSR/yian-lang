@@ -204,7 +204,7 @@ class TypeCheck:
         ret_ty = main_ty.return_type(self.__ctx.type_ctx)
         if ret_ty != self.__ctx.type_ctx.void_id:
             raise AnalysisError(
-                f"main must return void, not {self.__ctx.type_ctx.get_name(ret_ty)}; "
+                f"main must return '()', not {self.__ctx.type_ctx.get_name(ret_ty)}; "
                 "use std.core.env.exit(code) for non-zero exit",
                 item.span,
             )

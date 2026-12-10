@@ -166,7 +166,7 @@ impl Parser {
         if !token.is_identifier() {
             let reserved = token.is_keyword(KeywordKind.True_) || token.is_keyword(KeywordKind.False_) ||
             token.is_keyword(KeywordKind.Fn) || token.is_keyword(KeywordKind.Struct) ||
-            token.is_keyword(KeywordKind.U64) || token.is_keyword(KeywordKind.Void);
+            token.is_keyword(KeywordKind.U64);
             if !reserved && !self.keyword_token() {
                 self.error("Expected identifier or keyword", token.span);
                 return Option<Identifier&>.None;

@@ -136,12 +136,12 @@ enum NamedWrapper {
 
 enum ZstPointer {
     Empty,
-    Value { ptr: void* },
+    Value { ptr: ()* },
 }
 
 enum ZstSlice {
     Empty,
-    Value { slice: void[] },
+    Value { slice: ()[] },
 }
 
 fn case_tagged_layouts() {
@@ -166,7 +166,7 @@ fn case_tagged_layouts() {
     assert @sizeof<NamedWrapper> == tagged_pointer_size: "named wrapper retains tag";
     assert @sizeof<ZstPointer> == 4: "ZST pointer payload retains tag";
     assert @sizeof<ZstSlice> == tagged_view_size: "ZST slice payload retains tag";
-    assert @sizeof<Option<void*>> == 4: "Option<void*> retains tag";
+    assert @sizeof<Option<()*>> == 4: "Option<()*> retains tag";
     assert @sizeof<Option<Option<i32*>>> == tagged_pointer_size: "nested option retains outer tag";
     assert @sizeof<Result<i32*, str>> == tagged_pointer_or_view_size: "result retains tag";
 }

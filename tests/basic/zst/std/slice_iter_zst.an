@@ -4,10 +4,10 @@
 //
 // Expected output: 3
 
-fn unit() -> void { return; }
+fn unit() -> () { return; }
 
 fn main() {
-    let arr: void[3];
+    let arr: ()[3];
 
     let count: u64 = 0;
     for x in arr {

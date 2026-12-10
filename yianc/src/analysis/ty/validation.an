@@ -160,7 +160,8 @@ pub fn contains_ffi(store: TypeSpace&, type_id: TypeId, opaque_only: bool) -> bo
 
 pub fn c_abi_type(store: TypeSpace&, type_id: TypeId, result: bool, incomplete: bool) -> bool {
     match *store.get(type_id).unwrap() {
-        Void => result,
+        // Only the unit type is an empty tuple; it is a legal C result and not a C argument.
+        Tuple(elements) => result && elements.is_empty(),
         Integer(_, _) => true,
         CScalar(_) => true,
         Float(bits) => *bits == 32 || *bits == 64,
@@ -334,7 +335,7 @@ fn validate_callable(ctx: ResolutionContext&, parameters: Vec<Parameter>&, resul
     validate_value(ctx, result, span)?;
 
     if external && !c_abi_type(ctx.types, result, true, false) {
-        return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span), "extern C result requires C ABI scalar, cptr<T>, or void"));
+        return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span), "extern C result requires C ABI scalar, cptr<T>, or ()"));
     }
 
     if !ffi && contains_ffi(ctx.types, result, false) {

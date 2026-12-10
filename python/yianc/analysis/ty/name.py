@@ -20,7 +20,7 @@ class TypeFormatter:
         ty = self.__ctx[type_id]
         match ty:
             case Type.VoidType():
-                name = "void"
+                name = "()"
             case Type.NeverType():
                 name = "!"
             case Type.ErrorType():

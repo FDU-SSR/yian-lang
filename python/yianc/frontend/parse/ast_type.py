@@ -125,7 +125,7 @@ class VoidType:
     span: SrcSpan
 
     def __repr__(self) -> str:
-        return "void"
+        return "()"
 
 
 @dataclass

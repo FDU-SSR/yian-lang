@@ -366,7 +366,7 @@ def __dump_value(val: IR.Value) -> str:
 
 def __type_str(type_id: int) -> str:
     if type_id < 0:
-        return "void"
+        return "()"
     return f"T{type_id}"
 
 

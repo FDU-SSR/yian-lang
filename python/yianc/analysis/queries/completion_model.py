@@ -138,7 +138,6 @@ IMPORTABLE_KINDS = frozenset(
 
 
 PRIMITIVE_TYPE_NAMES = (
-    "void",
     "bool",
     "char",
     "str",

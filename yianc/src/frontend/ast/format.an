@@ -1087,9 +1087,6 @@ impl AstFormatter {
             CharType => {
                 self.write_node("CharType", node.span, false, || (_fields: AstFormatter&) {});
             },
-            VoidType => {
-                self.write_node("VoidType", node.span, false, || (_fields: AstFormatter&) {});
-            },
             NeverType => {
                 self.write_node("NeverType", node.span, false, || (_fields: AstFormatter&) {});
             },

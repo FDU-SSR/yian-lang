@@ -126,6 +126,12 @@ impl FunctionLowering {
         let native_payload = types.value_type(payload_type)?;
         let index = 0u64;
         for field in *fields {
+            // A zero-sized field has no storage slot to address.
+            if types.is_zst(self.cfg.value(*field)?.type_id)? {
+                index += 1u64;
+                continue;
+            }
+
             let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), index)];
             let pointer = self.builder.gep(native_payload, payload, indices.as_slice(), false, "");
             let stored = self.builder.store(self.get(*field)?, pointer);
@@ -156,6 +162,8 @@ impl FunctionLowering {
         };
         let source = self.cfg.value(address)?.type_id;
         let base = self.memory_address(source, self.get(address)?)?;
+        // A zero-sized field has no storage slot to address.
+        if types.is_zst(type_id)? { return Result<IrValue, CodegenError>.Ok(module.const_null(native)); }
         let payload = self.enum_address(enumeration, base)?;
         let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), field)];
         let pointer = self.builder.gep(types.value_type(payload_type)?, payload, indices.as_slice(), false, "");

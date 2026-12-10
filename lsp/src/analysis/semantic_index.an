@@ -66,7 +66,7 @@ fn signature_text(analysis: CompilerAnalysis&, type_id: TypeId) -> Option<String
     }
     text.push(')');
     let rendered = stored_type_text(analysis.type_space(), analysis.names, signature.result);
-    if rendered.as_str() != "void" {
+    if rendered.as_str() != "()" {
         text.push_str(" -> ");
         text.push_str(rendered.as_str());
     }
@@ -91,7 +91,7 @@ fn callable_text(analysis: CompilerAnalysis&, name: str, body: CallableDefinitio
     }
     text.push(')');
     let rendered = stored_type_text(analysis.type_space(), analysis.names, body.result);
-    if rendered.as_str() != "void" {
+    if rendered.as_str() != "()" {
         text.push_str(" -> ");
         text.push_str(rendered.as_str());
     }
@@ -131,7 +131,6 @@ fn displayable_type(types: TypeSpace&, type_id: TypeId, depth: u64) -> bool {
         None => return false,
     };
     match *data {
-        Void => false,
         Never => false,
         Error => false,
         Bool => true,

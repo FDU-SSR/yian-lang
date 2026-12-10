@@ -77,12 +77,12 @@ fn do_work(flag: bool) {
     @panic("should not reach here");
 }
 
-fn call_void() {
+fn call_unit_fn() {
     do_work(true);
 }
 
-fn case_void_return() {
-    call_void();
+fn case_unit_return() {
+    call_unit_fn();
 }
 
 fn scope_identity<T>(value: T) -> T {
@@ -111,5 +111,5 @@ fn case_callable_scope_contexts() {
 fn main() {
     case_callable_scope_contexts();
     case_aggregate_and_early_returns();
-    case_void_return();
+    case_unit_return();
 }

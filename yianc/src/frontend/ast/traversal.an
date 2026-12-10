@@ -1008,8 +1008,6 @@ pub fn rewrite_type_syntax_children(node: TypeSyntax&, rewriter: AstRewriter&) {
         },
         CharType => {
         },
-        VoidType => {
-        },
         NeverType => {
         },
         DeducedType => {

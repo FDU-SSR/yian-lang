@@ -5,10 +5,10 @@
 //
 // Expected output: 0
 
-struct Mixed { a: i32, z: void }
-struct AllZst { x: void, y: void }
+struct Mixed { a: i32, z: () }
+struct AllZst { x: (), y: () }
 
-fn unit_struct() -> void { return; }
+fn unit_struct() -> () { return; }
 
 fn case_struct_layout_operations() {
     let s: Mixed = Mixed(10, unit_struct());
@@ -23,21 +23,21 @@ fn case_struct_layout_operations() {
 
 }
 
-struct WrapMixed { p: (i32, void) }
-struct WrapAll { p: (void, void) }
+struct WrapMixed { p: (i32, ()) }
+struct WrapAll { p: ((), ()) }
 
-fn unit_tuple() -> void { return; }
+fn unit_tuple() -> () { return; }
 
 fn case_tuple_layout_operations() {
-    let m: (i32, void) = (7, unit_tuple());
+    let m: (i32, ()) = (7, unit_tuple());
     assert m[0] == 7: "real tuple element around a zst element works";
 
     // all-zst tuple: construct and no-op copy, must not crash
-    let z: (void, void) = (unit_tuple(), unit_tuple());
-    let z2: (void, void) = z;
+    let z: ((), ()) = (unit_tuple(), unit_tuple());
+    let z2: ((), ()) = z;
 
-    assert @sizeof<WrapMixed> == @sizeof<i32>: "(i32, void) contributes only i32";
-    assert @sizeof<WrapAll> == 0: "(void, void) is zero-sized";
+    assert @sizeof<WrapMixed> == @sizeof<i32>: "(i32, ()) contributes only i32";
+    assert @sizeof<WrapAll> == 0: "((), ()) is zero-sized";
 
 }
 
@@ -47,28 +47,28 @@ fn case_zero_array_operations() {
     b = a; // no-op copy of a zero-sized array
 
     // an array whose element is itself zero-sized is also zero-sized
-    let c: void[4];
-    let d: void[4];
+    let c: ()[4];
+    let d: ()[4];
     d = c;
 
-    assert @sizeof<void> == 0: "@sizeof<void> should be 0";
+    assert @sizeof<()> == 0: "@sizeof<()> should be 0";
 }
 
 struct NoZst { a: i32, c: f64 } // i32+f64, no zst field
-struct Mixed3 { a: i32, z: void, c: f64 }
-struct Mixed5 { a: void, b: i32, c: void, d: f64, e: void }
-struct NestedZ { x: (void, void), y: i32 }
-struct AllZst2 { a: void, b: ! }
+struct Mixed3 { a: i32, z: (), c: f64 }
+struct Mixed5 { a: (), b: i32, c: (), d: f64, e: () }
+struct NestedZ { x: ((), ()), y: i32 }
+struct AllZst2 { a: (), b: ! }
 
 fn case_mixed_layouts() {
     // mixed tuple / struct with zst fields — compare with equivalent no-zst struct
-    assert @sizeof<(i32, void, f64)> == @sizeof<NoZst>: "triple with zst";
-    assert @sizeof<(void, i32, void, f64, void)> == @sizeof<NoZst>: "quintuple with 3 zst";
+    assert @sizeof<(i32, (), f64)> == @sizeof<NoZst>: "triple with zst";
+    assert @sizeof<((), i32, (), f64, ())> == @sizeof<NoZst>: "quintuple with 3 zst";
     assert @sizeof<Mixed3> == @sizeof<NoZst>: "Mixed3 struct";
 
     // ZST array with non-zero length
-    assert @sizeof<void[4]> == 0: "void[4]";
-    assert @sizeof<void[2][3]> == 0: "void[2][3] nested zst array";
+    assert @sizeof<()[4]> == 0: "()[4]";
+    assert @sizeof<()[2][3]> == 0: "()[2][3] nested zst array";
 
     // all-zst struct
     assert @sizeof<AllZst2> == 0: "all-zst struct with never";
@@ -81,14 +81,14 @@ impl<T, const N: u64> T[N] {
 
 fn case_extended_arrays() {
     // non-zero length ZST arrays (element is ZST → whole array is ZST)
-    assert @sizeof<void[3]> == 0: "void[3]";
-    assert @sizeof<void[100]> == 0: "void[100]";
+    assert @sizeof<()[3]> == 0: "()[3]";
+    assert @sizeof<()[100]> == 0: "()[100]";
 
     // multi-dimensional ZST arrays
-    assert @sizeof<void[2][4]> == 0: "void[2][4]";
+    assert @sizeof<()[2][4]> == 0: "()[2][4]";
 
     // ZST array in generic context
-    let arr: void[5];
+    let arr: ()[5];
     assert arr.count() == 5: "generic count on ZST array";
 
     // zero-length array of non-ZST element (length=0 → whole array is ZST)

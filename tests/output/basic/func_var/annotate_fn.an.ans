@@ -1,1 +1,1 @@
-Expected type 'fn() -> void' but got 'foo'
+Expected type 'fn() -> ()' but got 'foo'

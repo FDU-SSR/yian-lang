@@ -241,7 +241,7 @@ impl Drop for TypeDefinition {
 }
 
 pub enum TypeData {
-    Void, Never, Error, Bool, Char, Str, IntLiteral, FloatLiteral,
+    Never, Error, Bool, Char, Str, IntLiteral, FloatLiteral,
     Integer {
         bits: u32,
         signed: bool

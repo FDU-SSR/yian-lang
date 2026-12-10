@@ -19,11 +19,10 @@ from std.core.iter import Iterator, IntoIterator;
 from std.collections.hash_map import HashMap;
 from yianc.frontend.source import Span;
 from std.core.convert import From;
-from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID, C_CHAR_TYPE_ID, C_INT_TYPE_ID, C_SIZE_TYPE_ID, C_UINT_TYPE_ID, ERROR_TYPE_ID, F16_TYPE_ID, F32_TYPE_ID, F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I8_TYPE_ID, I16_TYPE_ID, I32_TYPE_ID, I64_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, U8_TYPE_ID, U16_TYPE_ID, U32_TYPE_ID, U64_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID, C_CHAR_TYPE_ID, C_INT_TYPE_ID, C_SIZE_TYPE_ID, C_UINT_TYPE_ID, ERROR_TYPE_ID, F16_TYPE_ID, F32_TYPE_ID, F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I8_TYPE_ID, I16_TYPE_ID, I32_TYPE_ID, I64_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, U8_TYPE_ID, U16_TYPE_ID, U32_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
 
 pub fn scalar_name(ctx: ResolutionContext&, name: str) -> Option<TypeId> {
     match name {
-        "void" => Option<TypeId>.Some(TypeId(VOID_TYPE_ID)),
         "i8" => Option<TypeId>.Some(TypeId(I8_TYPE_ID)),
         "i16" => Option<TypeId>.Some(TypeId(I16_TYPE_ID)),
         "i32" | "int" => Option<TypeId>.Some(TypeId(I32_TYPE_ID)),
@@ -274,7 +273,6 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
         BoolType => Result<TypeId, AnalysisError>.Ok(TypeId(BOOL_TYPE_ID)),
         StrType => Result<TypeId, AnalysisError>.Ok(TypeId(STR_TYPE_ID)),
         CharType => Result<TypeId, AnalysisError>.Ok(TypeId(CHAR_TYPE_ID)),
-        VoidType => Result<TypeId, AnalysisError>.Ok(TypeId(VOID_TYPE_ID)),
         NeverType => Result<TypeId, AnalysisError>.Ok(TypeId(NEVER_TYPE_ID)),
         DeducedType => Result<TypeId, AnalysisError>.Ok(TypeId(ERROR_TYPE_ID)),
         CScalarType(name) => {

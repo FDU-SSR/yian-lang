@@ -40,7 +40,6 @@ class SymbolCtx:
         self.__exportable_shared = False
 
         # add built-in types
-        self.add_symbol(name="void", type_id=IntrinsicIds.void_id, kind=SymbolKind.Type)
         self.add_symbol(name="bool", type_id=IntrinsicIds.bool_id, kind=SymbolKind.Type)
         self.add_symbol(name="char", type_id=IntrinsicIds.char_id, kind=SymbolKind.Type)
         self.add_symbol(name="str", type_id=IntrinsicIds.str_id, kind=SymbolKind.Type)

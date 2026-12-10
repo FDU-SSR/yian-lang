@@ -71,12 +71,12 @@ impl AstVisitor for ContextValidator {
 }
 
 // Validate propagation return contexts without changing the tree; return the first error encountered during traversal.
-pub fn validate_propagation(program: Program&) -> Result<void, DesugarError> {
+pub fn validate_propagation(program: Program&) -> Result<(), DesugarError> {
     let validator = ContextValidator(in_callable=false, problem=Option<DesugarError>.None);
     walk_program(program, &validator);
     match validator.problem.take() {
-        Some(problem) => Result<void, DesugarError>.Err(problem),
-        None => Result<void, DesugarError>.Ok({}),
+        Some(problem) => Result<(), DesugarError>.Err(problem),
+        None => Result<(), DesugarError>.Ok(val=()),
     }
 }
 

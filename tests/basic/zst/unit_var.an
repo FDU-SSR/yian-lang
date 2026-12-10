@@ -1,0 +1,10 @@
+// Test zero-sized unit locals: declaration, no-op assignment, sizeof
+//
+// Expected output: 0
+
+fn main() {
+    let v1: ();
+    let v2: ();
+    v1 = v2; // no-op copy of a zero-sized value
+    assert @sizeof<()> == 0: "@sizeof<()> should be 0";
+}

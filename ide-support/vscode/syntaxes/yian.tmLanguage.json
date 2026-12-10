@@ -231,7 +231,7 @@
             "patterns": [
                 {
                     "name": "storage.type.primitive.yian",
-                    "match": "\\b(?:void|bool|char|str|i8|i16|i32|i64|u8|u16|u32|u64|f16|f32|f64|int|uint|float)\\b"
+                    "match": "\\b(?:bool|char|str|i8|i16|i32|i64|u8|u16|u32|u64|f16|f32|f64|int|uint|float)\\b"
                 },
                 {
                     "name": "entity.name.type.yian",

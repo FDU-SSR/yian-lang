@@ -7,7 +7,3 @@
 pub trait Drop {
     fn drop();
 }
-
-impl void {
-    static pub fn new() -> void { return; }
-}

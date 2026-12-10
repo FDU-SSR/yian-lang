@@ -6,7 +6,7 @@ from yianc.analysis.ty.relations import compatible;
 from yianc.common.ids import HirId, TypeId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.types.space import ERROR_TYPE_ID, U64_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.space import ERROR_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
 from yianc.types.substitution import has_generic;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -77,7 +77,7 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
                         }
                     },
                     Break(None) => {
-                        if expected != TypeId(VOID_TYPE_ID) {
+                        if expected != TypeId(UNIT_TYPE_ID) {
                             return Result<bool, AnalysisError>.Ok(false);
                         }
                     },

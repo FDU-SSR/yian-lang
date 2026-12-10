@@ -467,14 +467,6 @@ impl Format for String {
     }
 }
 
-impl Format for void {
-    fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {
-        spec.require_default()?;
-        out.write_str("void")
-    }
-}
-
-// The zero-item tuple and the void type have distinct textual and type identities.
 impl Format for () {
     fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {
         spec.require_default()?;

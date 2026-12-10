@@ -17,7 +17,7 @@ from std.core.iter import Iterator, IntoIterator;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
 from std.core.convert import From;
-from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, VOID_TYPE_ID;
+from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, UNIT_TYPE_ID;
 
 impl ExprChecker {
     pub fn condition(condition: Condition&) -> Result<HirId, AnalysisError> {
@@ -117,7 +117,7 @@ impl ExprChecker {
                 let result = if self.type_of(lowered) == TypeId(NEVER_TYPE_ID) {
                     TypeId(NEVER_TYPE_ID)
                 } else {
-                    TypeId(VOID_TYPE_ID)
+                    TypeId(UNIT_TYPE_ID)
                 };
                 Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Semi(lowered)))
             },
@@ -164,7 +164,7 @@ impl ExprChecker {
                 let symbol = self.bind(name.data.name.as_str(), type_id, name.span, SymbolKind.Variable, true)?;
                 validate_value(self.ctx, type_id, self.ctx.span(self.unit, span))?;
 
-                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Let(HirLet(converted, Option<SymbolId>.Some(symbol)))))
+                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Let(HirLet(converted, Option<SymbolId>.Some(symbol)))))
             },
             Unary(op, operand) => self.unary(span, *op, *operand),
             Binary(op, left, right) => self.binary(span, *op, *left, *right),
@@ -261,14 +261,21 @@ impl ExprChecker {
 
                 let result = match value {
                     Some(value) => {
-                        if return_type == TypeId(VOID_TYPE_ID) {
-                            return Result<HirId, AnalysisError>.Err(self.error(value.span, "void function cannot return a value"));
-                        }
+                        // A unit function returns an operand only when it is the unit value or diverges.
+                        if return_type == TypeId(UNIT_TYPE_ID) {
+                            let operand = self.expression(*value)?;
+                            let kind = self.type_of(operand);
+                            if kind != return_type && kind != TypeId(NEVER_TYPE_ID) {
+                                return Result<HirId, AnalysisError>.Err(self.error(value.span, "function returning '()' cannot return a value"));
+                            }
 
-                        Option<HirId>.Some(self.expression_expected(*value, return_type)?)
+                            Option<HirId>.Some(operand)
+                        } else {
+                            Option<HirId>.Some(self.expression_expected(*value, return_type)?)
+                        }
                     },
                     None => {
-                        if return_type != TypeId(VOID_TYPE_ID) {
+                        if return_type != TypeId(UNIT_TYPE_ID) {
                             return Result<HirId, AnalysisError>.Err(self.error(span, "return value is required"));
                         }
 
@@ -351,8 +358,8 @@ impl ExprChecker {
                 let cond = self.condition(condition)?;
                 let body = self.block(*body)?;
                 let exit = self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Break(Option<HirId>.None));
-                let branch = self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.If(HirIf(cond, body, Option<HirId>.Some(exit))));
-                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Loop(branch)))
+                let branch = self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.If(HirIf(cond, body, Option<HirId>.Some(exit))));
+                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Loop(branch)))
             },
             Break(value) => {
                 if self.at_defer_loop_base() {
@@ -396,7 +403,7 @@ impl ExprChecker {
                 self.defer_loop_base = Option<u64>.Some(self.loops.len());
                 defer self.defer_loop_base = Option<u64>.None;
                 let action = self.expression(*action)?;
-                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Defer(action)))
+                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Defer(action)))
             },
             Assert(condition, message) => {
                 let condition_id = self.expression_expected(*condition, TypeId(BOOL_TYPE_ID))?;
@@ -418,8 +425,8 @@ impl ExprChecker {
                         self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Builtin(HirBuiltin(BuiltinKind.Panic, Vec<TypeId>.new(), args)))
                     },
                 };
-                let success = self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Block(HirBlock(Vec<HirId>.new())));
-                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.If(HirIf(condition_id, success, Option<HirId>.Some(failure)))))
+                let success = self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Block(HirBlock(Vec<HirId>.new())));
+                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.If(HirIf(condition_id, success, Option<HirId>.Some(failure)))))
             },
             Builtin(kind, type_args, args) => {
                 self.builtin(span, *kind, type_args, args)
@@ -441,7 +448,7 @@ impl ExprChecker {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "delete requires a pointer, slice, or reference"));
                 }
 
-                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(VOID_TYPE_ID), false, HirKind.Delete(value)))
+                Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Delete(value)))
             },
             For(_, _, _) => @panic("for must be desugared before lowering"),
             Matches(_, _) => @panic("matches operator must be desugared before lowering"),

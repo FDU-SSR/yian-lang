@@ -51,7 +51,6 @@ class KeywordKind(Enum):
     False_ = "false"
     IsRawMode = "IS_RAW_MODE"
     Underscore = "_"
-    Void = "void"
     Bool = "bool"
     Char = "char"
     Str = "str"

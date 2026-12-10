@@ -48,7 +48,6 @@ class SemanticToken:
 
 PRIMITIVE_TYPE_KEYWORDS = frozenset(
     {
-        "void",
         "bool",
         "char",
         "str",

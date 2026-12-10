@@ -1,9 +1,9 @@
-// `!` is a zero-sized type and maps to void in code generation. It can appear
+// `!` is a zero-sized type and lowers like the unit type. It can appear
 // as an array or tuple element, parameter, and return type.
 //
 // Expected output: 0
 
-fn consume_never(z: !) -> void { return; }
+fn consume_never(z: !) -> () { return; }
 
 fn produce_never() -> ! {
     loop {} // diverges, never returns

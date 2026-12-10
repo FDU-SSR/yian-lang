@@ -25,7 +25,7 @@ fn assert_visit(types: TypeSpace&, type_id: TypeId, visited: HashSet<u64>&) {
     };
 
     match &data {
-        Void | Never | Bool | Char | Str | Integer(_, _) | CScalar(_) | Float(_) | Opaque(_, _) => {},
+        Never | Bool | Char | Str | Integer(_, _) | CScalar(_) | Float(_) | Opaque(_, _) => {},
         IntLiteral | FloatLiteral => @panic("literal type reached CFG"),
         Error | Generic(_) | ConstGeneric(_, _) | SelfType(_) | ConstUnary(_, _) | ConstBinary(_, _, _) | LiteralValue(_, _, _) => @panic("unresolved type reached CFG"),
         Pointer(inner) | CPointer(inner) | Reference(inner) | Slice(inner) => assert_visit(types, *inner, visited),
