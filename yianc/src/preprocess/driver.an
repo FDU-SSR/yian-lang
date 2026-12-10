@@ -10,8 +10,7 @@ from yianc.package.source_info import SourceInfo;
 from yianc.package.unit import UnitInput;
 from yianc.preprocess.common import release_paths;
 from yianc.preprocess.unit import collect_unit_sources, validate_closure, build_unit_packages;
-from std.core.convert import From;
-from std.core.io import IoError;
+from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -58,7 +57,7 @@ impl Preprocessor {
         let is_file = match Path.new(path).is_file() {
             Ok(value) => value,
             Err(problem) => {
-                defer problem.drop();
+                if problem.kind() != IoErrorKind.NotFound { @panic(f"inspect source file {path}: {problem.msg()}"); }
                 exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()))
             },
         };
@@ -68,20 +67,16 @@ impl Preprocessor {
         }
         let entry = match Path.new(path).canonicalize() {
             Ok(value) => value,
-            Err(problem) => exit_with_error(From<IoError>.from<Diagnostic>(problem)),
+            Err(problem) => @panic(f"canonicalize source file {path}: {problem.msg()}"),
         };
         let root = match config.root.canonicalize() {
             Ok(value) => value,
-            Err(problem) => exit_with_error(From<IoError>.from<Diagnostic>(problem)),
+            Err(problem) => @panic(f"canonicalize compiler root {config.root.as_str()}: {problem.msg()}"),
         };
         defer root.drop();
         let is_dir = match root.is_dir() {
             Ok(value) => value,
-            Err(problem) => {
-                defer problem.drop();
-                exit_with_error(Diagnostic.input(
-                    DiagnosticLocation.File(String.from(root.as_str())), problem.msg()))
-            },
+            Err(problem) => @panic(f"inspect compiler root {root.as_str()}: {problem.msg()}"),
         };
         if !is_dir {
             exit_with_error(Diagnostic.input(DiagnosticLocation.File(String.from(root.as_str())),
@@ -89,7 +84,16 @@ impl Preprocessor {
         }
         match PackageMap.standalone(entry, root.as_path()) {
             Ok(value) => value,
-            Err(problem) => exit_with_error(problem),
+            Err(problem) => {
+                if problem.code == DiagnosticCode.Internal {
+                    let path = match &problem.location {
+                        File(value) => value.as_str(),
+                        _ => @panic("resource I/O error has no file location"),
+                    };
+                    @panic(f"load compiler resource {path}: {problem.message.as_str()}");
+                }
+                exit_with_error(problem)
+            },
         }
     }
 
@@ -118,12 +122,11 @@ impl Preprocessor {
                     collected.drop();
                 },
                 Err(error) => {
-                    let problem = error.error;
-                    let path = error.path;
-                    let result = Diagnostic.input(DiagnosticLocation.File(String.from(path.as_str())), problem.msg());
-                    problem.drop();
-                    path.drop();
-                    exit_with_error(result);
+                    if error.error.kind() == IoErrorKind.InvalidInput && error.error.raw_os_error().is_none() {
+                        exit_with_error(Diagnostic.input(
+                            DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()));
+                    }
+                    @panic(f"collect source files {error.path.as_str()}: {error.error.msg()}");
                 },
             }
             index += 1u64;
@@ -136,9 +139,11 @@ impl Preprocessor {
                 value
             },
             Err(error) => {
-                release_paths(&paths);
-                exit_with_error(Diagnostic.input(
-                    DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()))
+                if error.error.kind() == IoErrorKind.InvalidData {
+                    exit_with_error(Diagnostic.input(
+                        DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()));
+                }
+                @panic(f"read source file {error.path.as_str()}: {error.error.msg()}");
             },
         }
     }

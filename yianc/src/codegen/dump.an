@@ -1,7 +1,6 @@
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, SafetyCheck, OperationGuard, LiveProof, CheckLocation, Terminator, SafetyStage, GuardKind, GuardSite;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation;
-from yianc.diagnostics.model import Diagnostic;
 from json.write import JsonWriter, SerializeObject;
 from std.core.convert import From;
 from std.core.fmt import ToString;
@@ -297,7 +296,7 @@ impl SerializeObject for Terminator {
     }
 }
 
-pub fn cfg_dump(module: CfgModule&, directory: Path) -> Result<(), Diagnostic> {
+pub fn cfg_dump(module: CfgModule&, directory: Path) {
     let path = directory.join("cfg.txt");
     defer path.drop();
     let output = JsonWriter.with_max_depth(512u64);
@@ -308,18 +307,18 @@ pub fn cfg_dump(module: CfgModule&, directory: Path) -> Result<(), Diagnostic> {
         output.write_object(&function);
     }
     output.end_array();
-    output.finish_to_file(path.as_path())?;
-    Result<(), Diagnostic>.Ok(())
+    if let Err(problem) = output.finish_to_file(&path) {
+        match problem {
+            Json(_) => @panic("stage dump exceeds JSON writer limits"),
+            Io(error) => @panic(f"write CFG dump {path.as_str()}: {error.msg()}"),
+        }
+    }
 }
 
-pub fn ir_dump(text: str, directory: Path) -> Result<(), Diagnostic> {
+pub fn ir_dump(text: str, directory: Path) {
     let path = directory.join("ir.ll");
     defer path.drop();
-    match path.write_string(text) {
-        Ok(_) => Result<(), Diagnostic>.Ok(()),
-        Err(problem) => {
-            defer problem.drop();
-            Result<(), Diagnostic>.Err(Diagnostic.output(path.as_path(), problem.msg()))
-        },
+    if let Err(problem) = path.write_string(text) {
+        @panic(f"write IR dump {path.as_str()}: {problem.msg()}");
     }
 }

@@ -1,10 +1,10 @@
 from std.core.path import Path, PathBuf;
 from std.core.fs import metadata, read_to_string, resolve;
-from std.core.io import File, OpenMode, Read, IoError;
+from std.core.io import File, OpenMode, Read, IoError, IoErrorKind;
 from std.core.fmt import ToString;
 from toml.parse import Document, NodeId, NodeKind, ParseError, parse, array_len;
 from toml.parse import array_child, boolean_value, integer_u64, node_kind, string_value, table_child, table_entry, table_len;
-from anx.diagnostics.model import AX_BAD_MANIFEST, Diagnostic;
+from anx.diagnostics.model import AX_BAD_MANIFEST, Diagnostic, release_diagnostics;
 from anx.diagnostics.model import release_diagnostics;
 from anx.manifest.model import DependencySpec, Manifest, ManifestReport, NativeC, NativeLLVM, PackageKind;
 
@@ -62,302 +62,324 @@ fn is_array(document: Document&, id: NodeId) -> bool {
     }
 }
 
-fn normal_archive(path: str) -> bool {
+fn resolve_native_path(path: Path) -> Result<Option<PathBuf>, IoError> {
+    match resolve(path) {
+        Ok(value) => Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.Some(value)),
+        Err(problem) => {
+            if problem.kind() != IoErrorKind.NotFound {
+                return Result<Option<PathBuf>, IoError>.Err(problem);
+            }
+            problem.drop();
+            Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None)
+        },
+    }
+}
+
+fn native_path_exists(path: Path, directory: bool) -> Result<bool, IoError> {
+    match metadata(path) {
+        Ok(info) => Result<bool, IoError>.Ok(if directory { info.is_dir() } else { info.is_file() }),
+        Err(problem) => {
+            if problem.kind() != IoErrorKind.NotFound { return Result<bool, IoError>.Err(problem); }
+            problem.drop();
+            Result<bool, IoError>.Ok(false)
+        },
+    }
+}
+
+fn normal_archive(path: str) -> Result<bool, IoError> {
     let file = match File.open(Path.new(path), OpenMode.Read) {
         Ok(value) => value,
-        Err(problem) => { problem.drop(); return false; },
+        Err(problem) => return Result<bool, IoError>.Err(problem),
     };
     defer file.drop();
     let header: u8[8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     match file.read_exact(header.as_slice()) {
-        Ok(_) => header[0] == b'!' && header[1] == b'<' && header[2] == b'a' &&
+        Ok(_) => Result<bool, IoError>.Ok(header[0] == b'!' && header[1] == b'<' && header[2] == b'a' &&
             header[3] == b'r' && header[4] == b'c' && header[5] == b'h' &&
-            header[6] == b'>' && header[7] == b'\n',
-        Err(problem) => { problem.drop(); false },
+            header[6] == b'>' && header[7] == b'\n'),
+        Err(problem) => {
+            defer problem.drop();
+            if problem.kind() != IoErrorKind.UnexpectedEof {
+                return Result<bool, IoError>.Err(problem.with_path(Path.new(path)));
+            }
+            Result<bool, IoError>.Ok(false)
+        },
     }
 }
 
 fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manifest_path: str,
-    ffi_allowed: bool, diagnostics: Vec<Diagnostic>&) -> Option<NativeLLVM> {
-    let native_id = match table_child(document, root, "native") {
-        Some(id) => id,
-        None => return Option<NativeLLVM>.None,
-    };
-    match node_kind(document, native_id) {
-        Some(NodeKind.Table) => {},
-        _ => {
-            diagnostic(diagnostics, AX_BAD_MANIFEST, "[native] must be a table", manifest_path, Option<str>.None);
-            return Option<NativeLLVM>.None;
-        },
-    }
-
-    let index = 0u64;
-    while index < table_len(document, native_id) {
-        let(key, _) = match table_entry(document, native_id, index) {
-            Some(value) => value,
-            None => { index += 1u64; continue; },
+    ffi_allowed: bool, diagnostics: Vec<Diagnostic>&) -> Result<Option<NativeLLVM>, IoError> {
+        let native_id = match table_child(document, root, "native") {
+            Some(id) => id,
+            None => return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None),
         };
-        let supported = key.as_str() == "llvm" || key.as_str() == "c";
-        key.drop();
-        if !supported {
-            diagnostic(diagnostics, AX_BAD_MANIFEST, "Only [native.llvm] and [native.c] are supported", manifest_path, Option<str>.None);
-            return Option<NativeLLVM>.None;
+        match node_kind(document, native_id) {
+            Some(NodeKind.Table) => {},
+            _ => {
+                diagnostic(diagnostics, AX_BAD_MANIFEST, "[native] must be a table", manifest_path, Option<str>.None);
+                return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None);
+            },
         }
-        index += 1u64;
-    }
 
-    let llvm_id = match table_child(document, native_id, "llvm") {
-        Some(id) => id,
-        None => return Option<NativeLLVM>.None,
-    };
-    match node_kind(document, llvm_id) {
-        Some(NodeKind.Table) => {},
-        _ => {
-            diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.llvm] must be a table", manifest_path, Option<str>.None);
-            return Option<NativeLLVM>.None;
-        },
-    }
-
-    let unknown_field = false;
-    let field_index = 0u64;
-    while field_index < table_len(document, llvm_id) {
-        let(key, _) = match table_entry(document, llvm_id, field_index) {
-            Some(value) => value,
-            None => { field_index += 1u64; continue; },
-        };
-        if key.as_str() != "major" && key.as_str() != "components" && key.as_str() != "sources" {
-            unknown_field = true;
-        }
-        key.drop();
-        field_index += 1u64;
-    }
-    if unknown_field {
-        diagnostic(diagnostics, AX_BAD_MANIFEST, "Unknown [native.llvm] field", manifest_path, Option<str>.None);
-    }
-
-    if !ffi_allowed {
-        diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.llvm] requires [package].ffi = true", manifest_path, Option<str>.None);
-    }
-
-    let major = match table_child(document, llvm_id, "major") {
-        Some(id) => match integer_u64(document, id) { Some(value) => value, None => 0u64 },
-        None => 0u64,
-    };
-    let valid_major = major == 22u64;
-
-    let components = Vec<String>.new();
-    let components_ok = match table_child(document, llvm_id, "components") {
-        Some(array_id) => {
-            if !is_array(document, array_id) { false } else {
-                let count = array_len(document, array_id);
-                let valid = count > 0u64;
-                let item = 0u64;
-                while item < count {
-                    let value_id = match array_child(document, array_id, item) {
-                        Some(value) => value,
-                        None => { valid = false; item += 1u64; continue; },
-                    };
-                    match string_value(document, value_id) {
-                        Some(value) => {
-                            if !llvm_component(value.as_str()) { valid = false; }
-                            components.push(value);
-                        },
-                        None => { valid = false; },
-                    }
-                    item += 1u64;
-                }
-                valid
+        let index = 0u64;
+        while index < table_len(document, native_id) {
+            let (key, _) = match table_entry(document, native_id, index) {
+                Some(value) => value,
+                None => { index += 1u64; continue; },
+            };
+            let supported = key.as_str() == "llvm" || key.as_str() == "c";
+            key.drop();
+            if !supported {
+                diagnostic(diagnostics, AX_BAD_MANIFEST, "Only [native.llvm] and [native.c] are supported", manifest_path, Option<str>.None);
+                return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None);
             }
-        },
-        None => false,
-    };
+            index += 1u64;
+        }
 
-    let sources = Vec<PathBuf>.new();
-    let sources_ok = match table_child(document, llvm_id, "sources") {
-        Some(array_id) => {
-            if !is_array(document, array_id) { false } else {
-                let count = array_len(document, array_id);
-                let valid = true;
-                let item = 0u64;
-                while item < count {
-                    let value_id = match array_child(document, array_id, item) {
-                        Some(value) => value,
-                        None => { valid = false; item += 1u64; continue; },
-                    };
-                    match string_value(document, value_id) {
-                        Some(value) => {
-                            let source_path = value.as_str();
-                            if !source_path.ends_with(".c") || Path.new(source_path).is_absolute() ||
-                            has_parent_component(source_path) {
-                                valid = false;
-                                value.drop();
-                            } else {
-                                let root_path = Path.new(package_root);
-                                let unresolved = root_path.join(source_path);
-                                let resolved = match resolve(unresolved.as_path()) {
-                                    Ok(path) => path,
-                                    Err(problem) => { problem.drop(); valid = false; unresolved.drop(); item += 1u64; continue; },
-                                };
-                                unresolved.drop();
-                                let in_package = within_directory(package_root, resolved.as_str());
-                                let is_file = match metadata(resolved.as_path()) {
-                                    Ok(info) => info.is_file(),
-                                    Err(problem) => { problem.drop(); false },
-                                };
-                                if !in_package || !is_file {
+        let llvm_id = match table_child(document, native_id, "llvm") {
+            Some(id) => id,
+            None => return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None),
+        };
+        match node_kind(document, llvm_id) {
+            Some(NodeKind.Table) => {},
+            _ => {
+                diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.llvm] must be a table", manifest_path, Option<str>.None);
+                return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None);
+            },
+        }
+
+        let unknown_field = false;
+        let field_index = 0u64;
+        while field_index < table_len(document, llvm_id) {
+            let (key, _) = match table_entry(document, llvm_id, field_index) {
+                Some(value) => value,
+                None => { field_index += 1u64; continue; },
+            };
+            if key.as_str() != "major" && key.as_str() != "components" && key.as_str() != "sources" {
+                unknown_field = true;
+            }
+            key.drop();
+            field_index += 1u64;
+        }
+        if unknown_field {
+            diagnostic(diagnostics, AX_BAD_MANIFEST, "Unknown [native.llvm] field", manifest_path, Option<str>.None);
+        }
+
+        if !ffi_allowed {
+            diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.llvm] requires [package].ffi = true", manifest_path, Option<str>.None);
+        }
+
+        let major = match table_child(document, llvm_id, "major") {
+            Some(id) => match integer_u64(document, id) { Some(value) => value, None => 0u64 },
+            None => 0u64,
+        };
+        let valid_major = major == 22u64;
+
+        let components = Vec<String>.new();
+        rollback release_strings(&components);
+        let components_ok = match table_child(document, llvm_id, "components") {
+            Some(array_id) => {
+                if !is_array(document, array_id) { false } else {
+                    let count = array_len(document, array_id);
+                    let valid = count > 0u64;
+                    let item = 0u64;
+                    while item < count {
+                        let value_id = match array_child(document, array_id, item) {
+                            Some(value) => value,
+                            None => { valid = false; item += 1u64; continue; },
+                        };
+                        match string_value(document, value_id) {
+                            Some(value) => {
+                                if !llvm_component(value.as_str()) { valid = false; }
+                                components.push(value);
+                            },
+                            None => { valid = false; },
+                        }
+                        item += 1u64;
+                    }
+                    valid
+                }
+            },
+            None => false,
+        };
+
+        let sources = Vec<PathBuf>.new();
+        rollback release_paths(&sources);
+        let sources_ok = match table_child(document, llvm_id, "sources") {
+            Some(array_id) => {
+                if !is_array(document, array_id) { false } else {
+                    let count = array_len(document, array_id);
+                    let valid = true;
+                    let item = 0u64;
+                    while item < count {
+                        let value_id = match array_child(document, array_id, item) {
+                            Some(value) => value,
+                            None => { valid = false; item += 1u64; continue; },
+                        };
+                        match string_value(document, value_id) {
+                            Some(value) => {
+                                let source_path = value.as_str();
+                                if !source_path.ends_with(".c") || Path.new(source_path).is_absolute() ||
+                                has_parent_component(source_path) {
                                     valid = false;
-                                    resolved.drop();
+                                    value.drop();
                                 } else {
-                                    sources.push(resolved);
+                                    defer value.drop();
+                                    let unresolved = Path.new(package_root).join(source_path);
+                                    defer unresolved.drop();
+                                    match resolve_native_path(&unresolved)? {
+                                        Some(resolved) => {
+                                            let stored = false;
+                                            defer { if !stored { resolved.drop(); } };
+                                            if within_directory(package_root, resolved.as_str()) &&
+                                            native_path_exists(&resolved, false)? {
+                                                sources.push(resolved);
+                                                stored = true;
+                                            } else {
+                                                valid = false;
+                                            }
+                                        },
+                                        None => valid = false,
+                                    }
                                 }
-                                value.drop();
-                            }
-                        },
-                        None => { valid = false; },
+                            },
+                            None => { valid = false; },
+                        }
+                        item += 1u64;
                     }
-                    item += 1u64;
+                    valid
                 }
-                valid
-            }
-        },
-        None => true,
-    };
+            },
+            None => true,
+        };
 
-    if !valid_major || !components_ok || !sources_ok {
-        diagnostic(diagnostics, AX_BAD_MANIFEST,
-            "[native.llvm] requires major = 22, component names, and in-package .c sources",
-            manifest_path, Option<str>.None);
-        release_strings(&components);
-        release_paths(&sources);
-        return Option<NativeLLVM>.None;
+        if !valid_major || !components_ok || !sources_ok {
+            diagnostic(diagnostics, AX_BAD_MANIFEST,
+                "[native.llvm] requires major = 22, component names, and in-package .c sources",
+                manifest_path, Option<str>.None);
+            return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None);
+        }
+
+        commit;
+        Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.Some(NativeLLVM.new(major, components, sources)))
     }
-
-    Option<NativeLLVM>.Some(NativeLLVM.new(major, components, sources))
-}
 
 fn read_native_c_paths(document: Document&, native_c_id: NodeId, key: str, package_root: str,
-    suffix: str, directory: bool, archive: bool, output: Vec<PathBuf>&) -> bool {
-    let array_id = match table_child(document, native_c_id, key) {
-        Some(id) => id,
-        None => return true,
-    };
-    if !is_array(document, array_id) { return false; }
-
-    let root = match resolve(Path.new(package_root)) {
-        Ok(value) => value,
-        Err(problem) => { problem.drop(); return false; },
-    };
-    defer root.drop();
-
-    let valid = true;
-    let count = array_len(document, array_id);
-    let item = 0u64;
-    while item < count {
-        let value_id = match array_child(document, array_id, item) {
-            Some(value) => value,
-            None => { valid = false; item += 1u64; continue; },
+    suffix: str, directory: bool, archive: bool, output: Vec<PathBuf>&) -> Result<bool, IoError> {
+        let array_id = match table_child(document, native_c_id, key) {
+            Some(id) => id,
+            None => return Result<bool, IoError>.Ok(true),
         };
-        let value = match string_value(document, value_id) {
+        if !is_array(document, array_id) { return Result<bool, IoError>.Ok(false); }
+
+        let root = match resolve_native_path(Path.new(package_root))? {
             Some(value) => value,
-            None => { valid = false; item += 1u64; continue; },
+            None => return Result<bool, IoError>.Ok(false),
         };
-        let relative = value.as_str();
-        if relative == "" || Path.new(relative).is_absolute() || has_parent_component(relative) ||
+        defer root.drop();
+
+        let valid = true;
+        let count = array_len(document, array_id);
+        let item = 0u64;
+        while item < count {
+            let value_id = match array_child(document, array_id, item) {
+                Some(value) => value,
+                None => { valid = false; item += 1u64; continue; },
+            };
+            let value = match string_value(document, value_id) {
+                Some(value) => value,
+                None => { valid = false; item += 1u64; continue; },
+            };
+            defer value.drop();
+            let relative = value.as_str();
+            if relative == "" || Path.new(relative).is_absolute() || has_parent_component(relative) ||
             (suffix != "" && !relative.ends_with(suffix)) {
-            valid = false;
-            value.drop();
-            item += 1u64;
-            continue;
-        }
-
-        let unresolved = Path.new(root.as_str()).join(relative);
-        let resolved = match resolve(unresolved.as_path()) {
-            Ok(path) => path,
-            Err(problem) => { problem.drop(); unresolved.drop(); value.drop(); valid = false; item += 1u64; continue; },
-        };
-        unresolved.drop();
-        let in_package = within_directory(root.as_str(), resolved.as_str());
-        let correct_kind = match metadata(resolved.as_path()) {
-            Ok(info) => if directory { info.is_dir() } else { info.is_file() },
-            Err(problem) => { problem.drop(); false },
-        };
-        let archive_ok = !archive || normal_archive(resolved.as_str());
-        if !in_package || !correct_kind || !archive_ok {
-            valid = false;
-            resolved.drop();
-        } else {
-            let duplicate = false;
-            let existing = 0u64;
-            while existing < output.len() {
-                if output[existing].as_str() == resolved.as_str() { duplicate = true; break; }
-                existing += 1u64;
-            }
-            if duplicate {
                 valid = false;
-                resolved.drop();
-            } else {
-                output.push(resolved);
+                item += 1u64;
+                continue;
             }
+
+            let unresolved = Path.new(root.as_str()).join(relative);
+            defer unresolved.drop();
+            let resolved = match resolve_native_path(&unresolved)? {
+                Some(path) => path,
+                None => { valid = false; item += 1u64; continue; },
+            };
+            let stored = false;
+            defer { if !stored { resolved.drop(); } };
+            if within_directory(root.as_str(), resolved.as_str()) &&
+            native_path_exists(&resolved, directory)? &&
+            (!archive || normal_archive(resolved.as_str())?) {
+                let duplicate = false;
+                let existing = 0u64;
+                while existing < output.len() {
+                    if output[existing].as_str() == resolved.as_str() { duplicate = true; break; }
+                    existing += 1u64;
+                }
+                if duplicate {
+                    valid = false;
+                } else {
+                    output.push(resolved);
+                    stored = true;
+                }
+            } else {
+                valid = false;
+            }
+            item += 1u64;
         }
-        value.drop();
-        item += 1u64;
+        Result<bool, IoError>.Ok(valid)
     }
-    valid
-}
 
 fn read_native_c(document: Document&, root: NodeId, package_root: str, manifest_path: str,
-    ffi_allowed: bool, diagnostics: Vec<Diagnostic>&) -> Option<NativeC> {
-    let native_id = match table_child(document, root, "native") {
-        Some(id) => id,
-        None => return Option<NativeC>.None,
-    };
-    let native_c_id = match table_child(document, native_id, "c") {
-        Some(id) => id,
-        None => return Option<NativeC>.None,
-    };
-    match node_kind(document, native_c_id) {
-        Some(NodeKind.Table) => {},
-        _ => {
-            diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.c] must be a table", manifest_path, Option<str>.None);
-            return Option<NativeC>.None;
-        },
-    }
-
-    let unknown_field = false;
-    let field_index = 0u64;
-    while field_index < table_len(document, native_c_id) {
-        let(key, _) = match table_entry(document, native_c_id, field_index) {
-            Some(value) => value,
-            None => { field_index += 1u64; continue; },
+    ffi_allowed: bool, diagnostics: Vec<Diagnostic>&) -> Result<Option<NativeC>, IoError> {
+        let native_id = match table_child(document, root, "native") {
+            Some(id) => id,
+            None => return Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.None),
         };
-        if key.as_str() != "sources" && key.as_str() != "include-dirs" && key.as_str() != "archives" {
-            unknown_field = true;
+        let native_c_id = match table_child(document, native_id, "c") {
+            Some(id) => id,
+            None => return Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.None),
+        };
+        match node_kind(document, native_c_id) {
+            Some(NodeKind.Table) => {},
+            _ => {
+                diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.c] must be a table", manifest_path, Option<str>.None);
+                return Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.None);
+            },
         }
-        key.drop();
-        field_index += 1u64;
-    }
 
-    let sources = Vec<PathBuf>.new();
-    let include_dirs = Vec<PathBuf>.new();
-    let archives = Vec<PathBuf>.new();
-    let sources_ok = read_native_c_paths(document, native_c_id, "sources", package_root, ".c", false, false, &sources);
-    let include_dirs_ok = read_native_c_paths(document, native_c_id, "include-dirs", package_root, "", true, false, &include_dirs);
-    let archives_ok = read_native_c_paths(document, native_c_id, "archives", package_root, ".a", false, true, &archives);
-    let nonempty = sources.len() > 0u64 || archives.len() > 0u64;
-    if unknown_field || !ffi_allowed || !sources_ok || !include_dirs_ok || !archives_ok || !nonempty {
-        let message = if !ffi_allowed { "[native.c] requires [package].ffi = true" }
-            elif unknown_field { "Unknown [native.c] field" }
-            elif !sources_ok || !include_dirs_ok || !archives_ok { "[native.c] paths must be unique, in-package, and have the declared file kind" }
-            elif !nonempty { "[native.c] requires at least one source or archive" }
-            else { "[native.c] paths must be unique, in-package, and have the declared file kind" };
-        diagnostic(diagnostics, AX_BAD_MANIFEST, message, manifest_path, Option<str>.None);
-        release_paths(&sources);
-        release_paths(&include_dirs);
-        release_paths(&archives);
-        return Option<NativeC>.None;
+        let unknown_field = false;
+        let field_index = 0u64;
+        while field_index < table_len(document, native_c_id) {
+            let (key, _) = match table_entry(document, native_c_id, field_index) {
+                Some(value) => value,
+                None => { field_index += 1u64; continue; },
+            };
+            if key.as_str() != "sources" && key.as_str() != "include-dirs" && key.as_str() != "archives" {
+                unknown_field = true;
+            }
+            key.drop();
+            field_index += 1u64;
+        }
+
+        let sources = Vec<PathBuf>.new();
+        rollback release_paths(&sources);
+        let include_dirs = Vec<PathBuf>.new();
+        rollback release_paths(&include_dirs);
+        let archives = Vec<PathBuf>.new();
+        rollback release_paths(&archives);
+        let sources_ok = read_native_c_paths(document, native_c_id, "sources", package_root, ".c", false, false, &sources)?;
+        let include_dirs_ok = read_native_c_paths(document, native_c_id, "include-dirs", package_root, "", true, false, &include_dirs)?;
+        let archives_ok = read_native_c_paths(document, native_c_id, "archives", package_root, ".a", false, true, &archives)?;
+        let nonempty = sources.len() > 0u64 || archives.len() > 0u64;
+        if unknown_field || !ffi_allowed || !sources_ok || !include_dirs_ok || !archives_ok || !nonempty {
+            let message = if !ffi_allowed { "[native.c] requires [package].ffi = true" } elif unknown_field { "Unknown [native.c] field" } elif !sources_ok || !include_dirs_ok || !archives_ok { "[native.c] paths must be unique, in-package, and have the declared file kind" } elif !nonempty { "[native.c] requires at least one source or archive" } else { "[native.c] paths must be unique, in-package, and have the declared file kind" };
+            diagnostic(diagnostics, AX_BAD_MANIFEST, message, manifest_path, Option<str>.None);
+            return Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.None);
+        }
+        commit;
+        Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.Some(NativeC.new(sources, include_dirs, archives)))
     }
-    Option<NativeC>.Some(NativeC.new(sources, include_dirs, archives))
-}
 
 fn release_strings(values: Vec<String>&) {
     let index = 0u64;
@@ -429,98 +451,98 @@ fn version_string(value: str) -> bool {
 
 fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifest_path: str,
     diagnostics: Vec<Diagnostic>&) -> Vec<DependencySpec> {
-    let dependencies = Vec<DependencySpec>.new();
-    let table_id = match table_child(document, root, table_name) {
-        Some(id) => id,
-        None => return dependencies,
-    };
-    match node_kind(document, table_id) {
-        Some(NodeKind.Table) => {},
-        _ => {
-            let message = String.from("[");
-            message.push_str(table_name);
-            message.push_str("] must be a table");
-            defer message.drop();
-            diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
-            return dependencies;
-        },
-    }
-
-    let index = 0u64;
-    while index < table_len(document, table_id) {
-        let(key, value_id) = match table_entry(document, table_id, index) {
-            Some(entry) => entry,
-            None => { index += 1u64; continue; },
-        };
-        defer key.drop();
-
-        if !identifier(key.as_str()) {
-            let message = String.from("'");
-            message.push_str(key.as_str());
-            message.push_str("' is not a valid dependency name");
-            defer message.drop();
-            diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
-            index += 1u64;
-            continue;
-        }
-
-        let dependency_table = match node_kind(document, value_id) {
-            Some(NodeKind.Table) => table_child(document, value_id, "path"),
-            _ => Option<NodeId>.None,
-        };
-        let path_id = match dependency_table {
+        let dependencies = Vec<DependencySpec>.new();
+        let table_id = match table_child(document, root, table_name) {
             Some(id) => id,
-            None => {
-                let message = String.from("Dependency '");
-                message.push_str(key.as_str());
-                message.push_str("' in [");
+            None => return dependencies,
+        };
+        match node_kind(document, table_id) {
+            Some(NodeKind.Table) => {},
+            _ => {
+                let message = String.from("[");
                 message.push_str(table_name);
-                message.push_str("] must set a non-empty string 'path'");
+                message.push_str("] must be a table");
                 defer message.drop();
                 diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
-                index += 1u64;
-                continue;
+                return dependencies;
             },
-        };
-        let dependency_path = match string_value(document, path_id) {
-            Some(path) => path,
-            None => {
-                let message = String.from("Dependency '");
-                message.push_str(key.as_str());
-                message.push_str("' in [");
-                message.push_str(table_name);
-                message.push_str("] must set a non-empty string 'path'");
-                defer message.drop();
-                diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
-                index += 1u64;
-                continue;
-            },
-        };
-        defer dependency_path.drop();
-        if dependency_path.as_str() == "" {
-            let message = String.from("Dependency '");
-            message.push_str(key.as_str());
-            message.push_str("' in [");
-            message.push_str(table_name);
-            message.push_str("] must set a non-empty string 'path'");
-            defer message.drop();
-            diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
-            index += 1u64;
-            continue;
         }
 
-        let parent = match Path.new(manifest_path).parent() {
-            Some(value) => value,
-            None => Path.new("."),
-        };
-        // The source graph consumer resolves dependency paths; library builds never visit them.
-        dependencies.push(DependencySpec.new(key.as_str(), parent.join(dependency_path.as_str())));
-        index += 1u64;
-    }
-    dependencies
-}
+        let index = 0u64;
+        while index < table_len(document, table_id) {
+            let (key, value_id) = match table_entry(document, table_id, index) {
+                Some(entry) => entry,
+                None => { index += 1u64; continue; },
+            };
+            defer key.drop();
 
-fn read_failure(path: str, problem: IoError) -> ManifestReport {
+            if !identifier(key.as_str()) {
+                let message = String.from("'");
+                message.push_str(key.as_str());
+                message.push_str("' is not a valid dependency name");
+                defer message.drop();
+                diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
+                index += 1u64;
+                continue;
+            }
+
+            let dependency_table = match node_kind(document, value_id) {
+                Some(NodeKind.Table) => table_child(document, value_id, "path"),
+                _ => Option<NodeId>.None,
+            };
+            let path_id = match dependency_table {
+                Some(id) => id,
+                None => {
+                    let message = String.from("Dependency '");
+                    message.push_str(key.as_str());
+                    message.push_str("' in [");
+                    message.push_str(table_name);
+                    message.push_str("] must set a non-empty string 'path'");
+                    defer message.drop();
+                    diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
+                    index += 1u64;
+                    continue;
+                },
+            };
+            let dependency_path = match string_value(document, path_id) {
+                Some(path) => path,
+                None => {
+                    let message = String.from("Dependency '");
+                    message.push_str(key.as_str());
+                    message.push_str("' in [");
+                    message.push_str(table_name);
+                    message.push_str("] must set a non-empty string 'path'");
+                    defer message.drop();
+                    diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
+                    index += 1u64;
+                    continue;
+                },
+            };
+            defer dependency_path.drop();
+            if dependency_path.as_str() == "" {
+                let message = String.from("Dependency '");
+                message.push_str(key.as_str());
+                message.push_str("' in [");
+                message.push_str(table_name);
+                message.push_str("] must set a non-empty string 'path'");
+                defer message.drop();
+                diagnostic(diagnostics, AX_BAD_MANIFEST, message.as_str(), manifest_path, Option<str>.None);
+                index += 1u64;
+                continue;
+            }
+
+            let parent = match Path.new(manifest_path).parent() {
+                Some(value) => value,
+                None => Path.new("."),
+            };
+            // The source graph consumer resolves dependency paths; library builds never visit them.
+            dependencies.push(DependencySpec.new(key.as_str(), parent.join(dependency_path.as_str())));
+            index += 1u64;
+        }
+        dependencies
+    }
+
+fn encoding_failure(path: str, problem: IoError) -> ManifestReport {
     let diagnostics = Vec<Diagnostic>.new();
     let message = String.from("Could not read manifest: ");
     message.push_str(problem.msg());
@@ -539,15 +561,20 @@ fn parse_failure(path: str, problem: ParseError) -> ManifestReport {
     ManifestReport.new(Option<Manifest>.None, diagnostics)
 }
 
-pub fn read_manifest(path: str) -> ManifestReport {
+pub fn read_manifest(path: str) -> Result<ManifestReport, IoError> {
     let text = match read_to_string(Path.new(path)) {
         Ok(value) => value,
-        Err(problem) => return read_failure(path, problem),
+        Err(problem) => {
+            if problem.kind() == IoErrorKind.InvalidData {
+                return Result<ManifestReport, IoError>.Ok(encoding_failure(path, problem));
+            }
+            return Result<ManifestReport, IoError>.Err(problem);
+        },
     };
     defer text.drop();
     let document = match parse(text.as_str()) {
         Ok(value) => value,
-        Err(problem) => return parse_failure(path, problem),
+        Err(problem) => return Result<ManifestReport, IoError>.Ok(parse_failure(path, problem)),
     };
     defer document.drop();
 
@@ -557,7 +584,7 @@ pub fn read_manifest(path: str) -> ManifestReport {
         Some(id) => id,
         None => {
             diagnostic(&diagnostics, AX_BAD_MANIFEST, "Missing [package] table", path, Option<str>.None);
-            return ManifestReport.new(Option<Manifest>.None, diagnostics);
+            return Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.None, diagnostics));
         },
     };
     let package_is_table = match node_kind(&document, package_id) {
@@ -566,7 +593,7 @@ pub fn read_manifest(path: str) -> ManifestReport {
     };
     if !package_is_table {
         diagnostic(&diagnostics, AX_BAD_MANIFEST, "Missing [package] table", path, Option<str>.None);
-        return ManifestReport.new(Option<Manifest>.None, diagnostics);
+        return Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.None, diagnostics));
     }
 
     let name = match table_child(&document, package_id, "name") {
@@ -666,29 +693,30 @@ pub fn read_manifest(path: str) -> ManifestReport {
         Some(value) => value,
         None => Path.new("."),
     };
-    let native_llvm = read_native_llvm(&document, root, package_root.as_str(), path,
-        ffi_allowed, &diagnostics);
-    let native_c = read_native_c(&document, root, package_root.as_str(), path,
-        ffi_allowed, &diagnostics);
-
-    if !name_ok || !kind_ok {
-        name.drop();
-        kind_value.drop();
-        version.drop();
+    defer { name.drop(); kind_value.drop(); version.drop(); };
+    rollback {
         match entry { Some(value) => value.drop(), None => {}, }
-        match native_llvm { Some(value) => value.drop(), None => {}, }
-        match native_c { Some(value) => value.drop(), None => {}, }
         release_dependency_specs(&dependencies);
         release_dependency_specs(&dev_dependencies);
-        return ManifestReport.new(Option<Manifest>.None, diagnostics);
+    };
+    let returned = false;
+    defer { if !returned { release_diagnostics(&diagnostics); } };
+    let native_llvm = read_native_llvm(&document, root, package_root.as_str(), path,
+        ffi_allowed, &diagnostics)?;
+    rollback { if let Some(value) = &native_llvm { value.drop(); } };
+    let native_c = read_native_c(&document, root, package_root.as_str(), path,
+        ffi_allowed, &diagnostics)?;
+    rollback { if let Some(value) = &native_c { value.drop(); } };
+
+    returned = true;
+    if !name_ok || !kind_ok {
+        return Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.None, diagnostics));
     }
 
     let manifest = Manifest.new(name.as_str(), *kind.unwrap(), entry, version.as_str(),
         dependencies, dev_dependencies, ffi_allowed, restricted_allowed, native_llvm, native_c);
-    name.drop();
-    kind_value.drop();
-    version.drop();
-    ManifestReport.new(Option<Manifest>.Some(manifest), diagnostics)
+    commit;
+    Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.Some(manifest), diagnostics))
 }
 
 fn release_dependency_specs(items: Vec<DependencySpec>&) {

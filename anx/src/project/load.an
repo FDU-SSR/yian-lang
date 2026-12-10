@@ -1,6 +1,6 @@
 from std.collections.sort import sort_by;
-from std.core.fs import Directory, DirEntryKind, canonicalize, metadata, resolve, try_exists;
-from std.core.io import IoError;
+from std.core.fs import Metadata, canonicalize, metadata, resolve;
+from std.core.io import IoError, IoErrorKind;
 from std.core.path import Path, PathBuf;
 from yianc.frontend.source import collect_sources;
 from anx.diagnostics.model import AX_BAD_MANIFEST, AX_BIN_AS_DEPENDENCY;
@@ -170,130 +170,155 @@ fn merge_dependency_list(target: Vec<String>&, source: Vec<String>&) {
 }
 
 fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>,
-    records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Option<String> {
-    let name = String.from(manifest.name());
+    records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Result<Option<String>, IoError> {
+        let name = String.from(manifest.name());
 
-    match dependency_key {
-        Some(key) => {
-            if key != name.as_str() {
-                let message = String.from("Dependency key '");
-                message.push_str(key);
-                message.push_str("' does not match the package name '");
-                message.push_str(name.as_str());
-                message.push('\'');
-                defer message.drop();
-                let hint = String.from("Rename the key to \"");
-                hint.push_str(name.as_str());
-                hint.push_str("\", or rename the package to \"");
-                hint.push_str(key);
-                hint.push_str("\".");
-                defer hint.drop();
-                let dependency_manifest_path = manifest_path_for(root.as_str());
-                defer dependency_manifest_path.drop();
-                add_diagnostic(diagnostics, AX_DEPENDENCY_NAME_MISMATCH, message.as_str(),
-                    Option<str>.Some(dependency_manifest_path.as_str()), Option<str>.Some(hint.as_str()));
-            }
-        },
-        None => {},
-    }
+        match dependency_key {
+            Some(key) => {
+                if key != name.as_str() {
+                    let message = String.from("Dependency key '");
+                    message.push_str(key);
+                    message.push_str("' does not match the package name '");
+                    message.push_str(name.as_str());
+                    message.push('\'');
+                    defer message.drop();
+                    let hint = String.from("Rename the key to \"");
+                    hint.push_str(name.as_str());
+                    hint.push_str("\", or rename the package to \"");
+                    hint.push_str(key);
+                    hint.push_str("\".");
+                    defer hint.drop();
+                    let dependency_manifest_path = manifest_path_for(root.as_str());
+                    defer dependency_manifest_path.drop();
+                    add_diagnostic(diagnostics, AX_DEPENDENCY_NAME_MISMATCH, message.as_str(),
+                        Option<str>.Some(dependency_manifest_path.as_str()), Option<str>.Some(hint.as_str()));
+                }
+            },
+            None => {},
+        }
 
-    match find_record(records, name.as_str()) {
-        Some(existing) => {
-            if records[existing].root.as_str() != root.as_str() {
-                let message = String.from("Package '");
-                message.push_str(name.as_str());
-                message.push_str("' is already resolved to ");
-                message.push_str(records[existing].root.as_str());
-                message.push_str(", but ");
-                message.push('\'');
-                match dependency_key { Some(key) => message.push_str(key), None => message.push_str(name.as_str()), }
-                message.push('\'');
-                message.push_str(" points at ");
-                message.push_str(root.as_str());
-                defer message.drop();
-                let manifest_path = manifest_path_for(root.as_str());
-                defer manifest_path.drop();
-                add_diagnostic(diagnostics, AX_DUPLICATE_PACKAGE, message.as_str(),
-                    Option<str>.Some(manifest_path.as_str()), Option<str>.None);
+        match find_record(records, name.as_str()) {
+            Some(existing) => {
+                if records[existing].root.as_str() != root.as_str() {
+                    let message = String.from("Package '");
+                    message.push_str(name.as_str());
+                    message.push_str("' is already resolved to ");
+                    message.push_str(records[existing].root.as_str());
+                    message.push_str(", but ");
+                    message.push('\'');
+                    match dependency_key { Some(key) => message.push_str(key), None => message.push_str(name.as_str()), }
+                    message.push('\'');
+                    message.push_str(" points at ");
+                    message.push_str(root.as_str());
+                    defer message.drop();
+                    let manifest_path = manifest_path_for(root.as_str());
+                    defer manifest_path.drop();
+                    add_diagnostic(diagnostics, AX_DUPLICATE_PACKAGE, message.as_str(),
+                        Option<str>.Some(manifest_path.as_str()), Option<str>.None);
+                    manifest.drop();
+                    root.drop();
+                    name.drop();
+                    return Result<Option<String>, IoError>.Ok(Option<String>.None);
+                }
                 manifest.drop();
                 root.drop();
-                name.drop();
-                return Option<String>.None;
-            }
-            manifest.drop();
-            root.drop();
-            return Option<String>.Some(name);
-        },
-        None => {},
+                return Result<Option<String>, IoError>.Ok(Option<String>.Some(name));
+            },
+            None => {},
+        }
+
+        match dependency_key {
+            Some(_) => {
+                if manifest.kind() == PackageKind.Bin {
+                    let message = String.from("Dependency '");
+                    message.push_str(name.as_str());
+                    message.push_str("' has kind 'bin' and cannot be used as a dependency");
+                    defer message.drop();
+                    let hint = String.from("Declare the package as kind \"lib\" or \"hybrid\" to expose a library interface.");
+                    defer hint.drop();
+                    let manifest_path = manifest_path_for(root.as_str());
+                    defer manifest_path.drop();
+                    add_diagnostic(diagnostics, AX_BIN_AS_DEPENDENCY, message.as_str(),
+                        Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
+                    manifest.drop();
+                    root.drop();
+                    name.drop();
+                    return Result<Option<String>, IoError>.Ok(Option<String>.None);
+                }
+            },
+            None => {},
+        }
+
+        let index = records.len();
+        records.push(PackageRecord.new(manifest, PathBuf.from(root.as_str())));
+        root.drop();
+
+        rollback name.drop();
+        let normal = Vec<String>.new();
+        rollback release_strings(&normal);
+        let dependency_index = 0u64;
+        while dependency_index < records[index].manifest.dependency_count() {
+            let key = String.from(records[index].manifest.dependency(dependency_index).key());
+            let path = PathBuf.from(records[index].manifest.dependency(dependency_index).path());
+            let parent = manifest_path_for(records[index].root.as_str());
+            defer { key.drop(); parent.drop(); };
+            let child = visit_dependency(key.as_str(), path, parent.as_str(), records, cycle_order, diagnostics)?;
+            match child { Some(value) => { push_unique(&normal, value.as_str()); value.drop(); }, None => {}, }
+            dependency_index += 1u64;
+        }
+        sort_unique_names(&normal);
+
+        cycle_order.push(String.from(records[index].manifest.name()));
+
+        let development = Vec<String>.new();
+        rollback release_strings(&development);
+        let development_index = 0u64;
+        while development_index < records[index].manifest.dev_dependency_count() {
+            let key = String.from(records[index].manifest.dev_dependency(development_index).key());
+            let path = PathBuf.from(records[index].manifest.dev_dependency(development_index).path());
+            let parent = manifest_path_for(records[index].root.as_str());
+            defer { key.drop(); parent.drop(); };
+            let child = visit_dependency(key.as_str(), path, parent.as_str(), records, cycle_order, diagnostics)?;
+            match child { Some(value) => { push_unique(&development, value.as_str()); value.drop(); }, None => {}, }
+            development_index += 1u64;
+        }
+        sort_unique_names(&development);
+        release_strings(&records[index].dependencies);
+        release_strings(&records[index].dev_dependencies);
+        records[index].dependencies = normal;
+        records[index].dev_dependencies = development;
+        commit;
+        records[index].state = 2u8;
+        Result<Option<String>, IoError>.Ok(Option<String>.Some(name))
     }
-
-    match dependency_key {
-        Some(_) => {
-            if manifest.kind() == PackageKind.Bin {
-                let message = String.from("Dependency '");
-                message.push_str(name.as_str());
-                message.push_str("' has kind 'bin' and cannot be used as a dependency");
-                defer message.drop();
-                let hint = String.from("Declare the package as kind \"lib\" or \"hybrid\" to expose a library interface.");
-                defer hint.drop();
-                let manifest_path = manifest_path_for(root.as_str());
-                defer manifest_path.drop();
-                add_diagnostic(diagnostics, AX_BIN_AS_DEPENDENCY, message.as_str(),
-                    Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
-                manifest.drop();
-                root.drop();
-                name.drop();
-                return Option<String>.None;
-            }
-        },
-        None => {},
-    }
-
-    let index = records.len();
-    records.push(PackageRecord.new(manifest, PathBuf.from(root.as_str())));
-    root.drop();
-
-    let normal = Vec<String>.new();
-    let dependency_index = 0u64;
-    while dependency_index < records[index].manifest.dependency_count() {
-        let key = String.from(records[index].manifest.dependency(dependency_index).key());
-        let path = PathBuf.from(records[index].manifest.dependency(dependency_index).path());
-        let parent = manifest_path_for(records[index].root.as_str());
-        let child = visit_dependency(key.as_str(), path, parent.as_str(), records, cycle_order, diagnostics);
-        match child { Some(value) => { push_unique(&normal, value.as_str()); value.drop(); }, None => {}, }
-        key.drop();
-        parent.drop();
-        dependency_index += 1u64;
-    }
-    sort_unique_names(&normal);
-    records[index].dependencies = normal;
-
-    cycle_order.push(String.from(records[index].manifest.name()));
-
-    let development = Vec<String>.new();
-    let development_index = 0u64;
-    while development_index < records[index].manifest.dev_dependency_count() {
-        let key = String.from(records[index].manifest.dev_dependency(development_index).key());
-        let path = PathBuf.from(records[index].manifest.dev_dependency(development_index).path());
-        let parent = manifest_path_for(records[index].root.as_str());
-        let child = visit_dependency(key.as_str(), path, parent.as_str(), records, cycle_order, diagnostics);
-        match child { Some(value) => { push_unique(&development, value.as_str()); value.drop(); }, None => {}, }
-        key.drop();
-        parent.drop();
-        development_index += 1u64;
-    }
-    sort_unique_names(&development);
-    records[index].dev_dependencies = development;
-    records[index].state = 2u8;
-    Option<String>.Some(name)
-}
 
 fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
-    records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Option<String> {
-    let resolved = match resolve(root.as_path()) {
-        Ok(value) => value,
-        Err(problem) => {
-            problem.drop();
+    records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Result<Option<String>, IoError> {
+        let resolved = match resolve(root.as_path()) {
+            Ok(value) => value,
+            Err(problem) => {
+                if problem.kind() != IoErrorKind.NotFound {
+                    root.drop();
+                    return Result<Option<String>, IoError>.Err(problem);
+                }
+                problem.drop();
+                let message = String.from("Dependency '");
+                message.push_str(key);
+                message.push_str("': path ");
+                message.push_str(root.as_str());
+                message.push_str(" does not exist");
+                defer message.drop();
+                add_diagnostic(diagnostics, AX_DEPENDENCY_PATH_MISSING, message.as_str(),
+                    Option<str>.Some(parent_manifest), Option<str>.None);
+                root.drop();
+                return Result<Option<String>, IoError>.Ok(Option<String>.None);
+            },
+        };
+        root.drop();
+        root = resolved;
+        rollback root.drop();
+        let directory = match optional_metadata(&root)? { Some(value) => value.is_dir(), None => false, };
+        if !directory {
             let message = String.from("Dependency '");
             message.push_str(key);
             message.push_str("': path ");
@@ -302,59 +327,35 @@ fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
             defer message.drop();
             add_diagnostic(diagnostics, AX_DEPENDENCY_PATH_MISSING, message.as_str(),
                 Option<str>.Some(parent_manifest), Option<str>.None);
-            root.drop();
-            return Option<String>.None;
-        },
-    };
-    root.drop();
-    root = resolved;
-    let directory = match metadata(root.as_path()) {
-        Ok(value) => value.is_dir(),
-        Err(problem) => { problem.drop(); false },
-    };
-    if !directory {
-        let message = String.from("Dependency '");
-        message.push_str(key);
-        message.push_str("': path ");
-        message.push_str(root.as_str());
-        message.push_str(" does not exist");
-        defer message.drop();
-        add_diagnostic(diagnostics, AX_DEPENDENCY_PATH_MISSING, message.as_str(),
-            Option<str>.Some(parent_manifest), Option<str>.None);
-        root.drop();
-        return Option<String>.None;
-    }
+            return Result<Option<String>, IoError>.Ok(Option<String>.None);
+        }
 
-    let manifest_path = manifest_path_for(root.as_str());
-    let exists = match metadata(Path.new(manifest_path.as_str())) {
-        Ok(value) => value.is_file(),
-        Err(problem) => { problem.drop(); false },
-    };
-    if !exists {
-        let message = String.from("Dependency '");
-        message.push_str(key);
-        message.push_str("': no package.anx in ");
-        message.push_str(root.as_str());
-        defer message.drop();
-        add_diagnostic(diagnostics, AX_DEPENDENCY_MANIFEST_MISSING, message.as_str(),
-            Option<str>.Some(root.as_str()), Option<str>.None);
-        manifest_path.drop();
-        root.drop();
-        return Option<String>.None;
-    }
+        let manifest_path = manifest_path_for(root.as_str());
+        defer manifest_path.drop();
+        let exists = manifest_exists(manifest_path.as_str())?;
+        if !exists {
+            let message = String.from("Dependency '");
+            message.push_str(key);
+            message.push_str("': no package.anx in ");
+            message.push_str(root.as_str());
+            defer message.drop();
+            add_diagnostic(diagnostics, AX_DEPENDENCY_MANIFEST_MISSING, message.as_str(),
+                Option<str>.Some(root.as_str()), Option<str>.None);
+            return Result<Option<String>, IoError>.Ok(Option<String>.None);
+        }
 
-    let report = read_manifest(manifest_path.as_str());
-    let collected = report.take_diagnostics();
-    append_diagnostics(diagnostics, &collected);
-    let manifest = report.take_manifest();
-    report.drop();
-    manifest_path.drop();
-    let loaded = match manifest {
-        Some(value) => value,
-        None => { root.drop(); return Option<String>.None; },
-    };
-    visit_manifest(loaded, root, Option<str>.Some(key), records, cycle_order, diagnostics)
-}
+        let report = read_manifest(manifest_path.as_str())?;
+        let collected = report.take_diagnostics();
+        append_diagnostics(diagnostics, &collected);
+        let manifest = report.take_manifest();
+        report.drop();
+        let loaded = match manifest {
+            Some(value) => value,
+            None => return Result<Option<String>, IoError>.Ok(Option<String>.None),
+        };
+        commit;
+        visit_manifest(loaded, root, Option<str>.Some(key), records, cycle_order, diagnostics)
+    }
 
 fn manifest_path_for(root: str) -> String {
     Path.new(root).join(MANIFEST_NAME).into_string()
@@ -362,59 +363,59 @@ fn manifest_path_for(root: str) -> String {
 
 fn find_cycle_from(index: u64, records: Vec<PackageRecord>&, colors: Vec<u8>&,
     stack: Vec<String>&) -> Option<String> {
-    colors[index] = 1u8;
-    stack.push(String.from(records[index].manifest.name()));
-    let edges = Vec<String>.new();
-    for name in records[index].dependencies { push_unique(&edges, name.as_str()); }
-    for name in records[index].dev_dependencies { push_unique(&edges, name.as_str()); }
-    sort_unique_names(&edges);
+        colors[index] = 1u8;
+        stack.push(String.from(records[index].manifest.name()));
+        let edges = Vec<String>.new();
+        for name in records[index].dependencies { push_unique(&edges, name.as_str()); }
+        for name in records[index].dev_dependencies { push_unique(&edges, name.as_str()); }
+        sort_unique_names(&edges);
 
-    let edge_index = 0u64;
-    while edge_index < edges.len() {
-        let target_name = edges[edge_index].as_str();
-        match find_record(records, target_name) {
-            Some(target) => {
-                if colors[target] == 1u8 {
-                    let cycle = String.from("Circular dependency: ");
-                    let start = 0u64;
-                    while start < stack.len() && stack[start].as_str() != target_name { start += 1u64; }
-                    while start < stack.len() {
-                        if start > 0u64 && cycle.as_str() != "Circular dependency: " { cycle.push_str(" → "); }
-                        cycle.push_str(stack[start].as_str());
-                        start += 1u64;
+        let edge_index = 0u64;
+        while edge_index < edges.len() {
+            let target_name = edges[edge_index].as_str();
+            match find_record(records, target_name) {
+                Some(target) => {
+                    if colors[target] == 1u8 {
+                        let cycle = String.from("Circular dependency: ");
+                        let start = 0u64;
+                        while start < stack.len() && stack[start].as_str() != target_name { start += 1u64; }
+                        while start < stack.len() {
+                            if start > 0u64 && cycle.as_str() != "Circular dependency: " { cycle.push_str(" → "); }
+                            cycle.push_str(stack[start].as_str());
+                            start += 1u64;
+                        }
+                        cycle.push_str(" → ");
+                        cycle.push_str(target_name);
+                        release_strings(&edges);
+                        let popped = stack.pop();
+                        match popped { Some(value) => value.drop(), None => {}, }
+                        colors[index] = 2u8;
+                        return Option<String>.Some(cycle);
                     }
-                    cycle.push_str(" → ");
-                    cycle.push_str(target_name);
-                    release_strings(&edges);
-                    let popped = stack.pop();
-                    match popped { Some(value) => value.drop(), None => {}, }
-                    colors[index] = 2u8;
-                    return Option<String>.Some(cycle);
-                }
-                if colors[target] == 0u8 {
-                    match find_cycle_from(target, records, colors, stack) {
-                        Some(cycle) => {
-                            release_strings(&edges);
-                            let popped = stack.pop();
-                            match popped { Some(value) => value.drop(), None => {}, }
-                            colors[index] = 2u8;
-                            return Option<String>.Some(cycle);
-                        },
-                        None => {},
+                    if colors[target] == 0u8 {
+                        match find_cycle_from(target, records, colors, stack) {
+                            Some(cycle) => {
+                                release_strings(&edges);
+                                let popped = stack.pop();
+                                match popped { Some(value) => value.drop(), None => {}, }
+                                colors[index] = 2u8;
+                                return Option<String>.Some(cycle);
+                            },
+                            None => {},
+                        }
                     }
-                }
-            },
-            None => {},
+                },
+                None => {},
+            }
+            edge_index += 1u64;
         }
-        edge_index += 1u64;
-    }
 
-    release_strings(&edges);
-    let popped = stack.pop();
-    match popped { Some(value) => value.drop(), None => {}, }
-    colors[index] = 2u8;
-    Option<String>.None
-}
+        release_strings(&edges);
+        let popped = stack.pop();
+        match popped { Some(value) => value.drop(), None => {}, }
+        colors[index] = 2u8;
+        Option<String>.None
+    }
 
 fn find_cycle(records: Vec<PackageRecord>&, order: Vec<String>&) -> Option<String> {
     let colors = Vec<u8>.new();
@@ -449,15 +450,12 @@ fn within_directory(root: str, path: str) -> bool {
     root_bytes[root_bytes.len() - 1u64] == b'/' || path_bytes[root_bytes.len()] == b'/'
 }
 
-fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option<PackageLayout> {
+fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Result<Option<PackageLayout>, IoError> {
     let manifest_path = manifest_path_for(record.root.as_str());
     defer manifest_path.drop();
     let unresolved_source = Path.new(record.root.as_str()).join("src");
     defer unresolved_source.drop();
-    let source_is_dir = match metadata(unresolved_source.as_path()) {
-        Ok(info) => info.is_dir(),
-        Err(problem) => { problem.drop(); false },
-    };
+    let source_is_dir = match optional_metadata(&unresolved_source)? { Some(info) => info.is_dir(), None => false, };
     if !source_is_dir {
         let message = String.from("Package '");
         message.push_str(record.manifest.name());
@@ -468,13 +466,14 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
         defer hint.drop();
         add_diagnostic(diagnostics, AX_ENTRY_MISMATCH, message.as_str(),
             Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
-        return Option<PackageLayout>.None;
+        return Result<Option<PackageLayout>, IoError>.Ok(Option<PackageLayout>.None);
     }
     let source_root = match canonicalize(unresolved_source.as_path()) {
         Ok(value) => value,
-        Err(problem) => { problem.drop(); return Option<PackageLayout>.None; },
+        Err(problem) => return Result<Option<PackageLayout>, IoError>.Err(problem),
     };
 
+    rollback source_root.drop();
     let entry = Option<PathBuf>.None;
     let valid = true;
     if record.manifest.kind() == PackageKind.Lib {
@@ -493,10 +492,8 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
             None => {},
         }
         let default_entry = Path.new(source_root.as_str()).join("main.an");
-        let has_main = match metadata(default_entry.as_path()) {
-            Ok(info) => info.is_file(),
-            Err(problem) => { problem.drop(); false },
-        };
+        defer default_entry.drop();
+        let has_main = match optional_metadata(&default_entry)? { Some(info) => info.is_file(), None => false, };
         if has_main {
             valid = false;
             let message = String.from("Package '");
@@ -509,19 +506,13 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
             add_diagnostic(diagnostics, AX_ENTRY_MISMATCH, message.as_str(),
                 Option<str>.Some(default_entry.as_str()), Option<str>.Some(hint.as_str()));
         }
-        default_entry.drop();
     } else {
         let raw_entry = match record.manifest.entry() { Some(value) => value, None => DEFAULT_ENTRY };
         let unresolved_entry = Path.new(record.root.as_str()).join(raw_entry);
-        let candidate = match resolve(unresolved_entry.as_path()) {
-            Ok(value) => value,
-            Err(problem) => { problem.drop(); unresolved_entry.drop(); source_root.drop(); return Option<PackageLayout>.None; },
-        };
-        unresolved_entry.drop();
-        let candidate_is_file = match metadata(candidate.as_path()) {
-            Ok(info) => info.is_file(),
-            Err(problem) => { problem.drop(); false },
-        };
+        defer unresolved_entry.drop();
+        let candidate = resolve(&unresolved_entry)?;
+        defer { if entry.is_none() { candidate.drop(); } };
+        let candidate_is_file = match optional_metadata(&candidate)? { Some(info) => info.is_file(), None => false, };
         if !candidate_is_file {
             valid = false;
             let message = String.from("Package '");
@@ -560,68 +551,67 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Option
         } else {
             entry = Option<PathBuf>.Some(candidate);
         }
-        if entry.is_none() { candidate.drop(); }
     }
 
     if !valid {
-        source_root.drop();
         match entry.take() { Some(value) => value.drop(), None => {}, }
-        return Option<PackageLayout>.None;
+        return Result<Option<PackageLayout>, IoError>.Ok(Option<PackageLayout>.None);
     }
-    Option<PackageLayout>.Some(PackageLayout(source_root=source_root, entry=entry))
+    commit;
+    Result<Option<PackageLayout>, IoError>.Ok(Option<PackageLayout>.Some(PackageLayout(source_root=source_root, entry=entry)))
 }
 
 fn record_index(records: Vec<PackageRecord>&, name: str) -> Option<u64> { find_record(records, name) }
 
 fn package_from_record(record: PackageRecord&, layout: PackageLayout&, records: Vec<PackageRecord>&,
     layouts: Vec<Option<PackageLayout>>&, root_index: u64) -> Package {
-    let dependencies = Vec<String>.new();
-    let index = 0u64;
-    while index < record.dependencies.len() {
-        match record_index(records, record.dependencies[index].as_str()) {
-            Some(dependency_index) => {
-                if layouts[dependency_index].is_some() {
-                    dependencies.push(String.from(record.dependencies[index].as_str()));
-                }
-            },
-            None => {},
+        let dependencies = Vec<String>.new();
+        let index = 0u64;
+        while index < record.dependencies.len() {
+            match record_index(records, record.dependencies[index].as_str()) {
+                Some(dependency_index) => {
+                    if layouts[dependency_index].is_some() {
+                        dependencies.push(String.from(record.dependencies[index].as_str()));
+                    }
+                },
+                None => {},
+            }
+            index += 1u64;
         }
-        index += 1u64;
-    }
-    let dev_dependencies = Vec<String>.new();
-    index = 0u64;
-    while index < record.dev_dependencies.len() {
-        match record_index(records, record.dev_dependencies[index].as_str()) {
-            Some(dependency_index) => {
-                if layouts[dependency_index].is_some() {
-                    dev_dependencies.push(String.from(record.dev_dependencies[index].as_str()));
-                }
-            },
-            None => {},
+        let dev_dependencies = Vec<String>.new();
+        index = 0u64;
+        while index < record.dev_dependencies.len() {
+            match record_index(records, record.dev_dependencies[index].as_str()) {
+                Some(dependency_index) => {
+                    if layouts[dependency_index].is_some() {
+                        dev_dependencies.push(String.from(record.dev_dependencies[index].as_str()));
+                    }
+                },
+                None => {},
+            }
+            index += 1u64;
         }
-        index += 1u64;
+        let native = match record.manifest.native_llvm() {
+            Some(value) => Option<NativeLLVM>.Some(value.clone_native()),
+            None => Option<NativeLLVM>.None,
+        };
+        let native_c = match record.manifest.native_c() {
+            Some(value) => Option<NativeC>.Some(value.clone_native()),
+            None => Option<NativeC>.None,
+        };
+        let entry = match &layout.entry {
+            Some(value) => Option<PathBuf>.Some(PathBuf.from(value.as_str())),
+            None => Option<PathBuf>.None,
+        };
+        let manifest_text = manifest_path_for(record.root.as_str());
+        let manifest_path = PathBuf.from(manifest_text.as_str());
+        manifest_text.drop();
+        let package = Package.new(record.manifest.name(), record.manifest.kind(), record.manifest.version(),
+            PathBuf.from(record.root.as_str()), manifest_path,
+            PathBuf.from(layout.source_root.as_str()), entry, dependencies, dev_dependencies,
+            record.manifest.allows_ffi(), record.manifest.allows_restricted(), native, native_c);
+        package
     }
-    let native = match record.manifest.native_llvm() {
-        Some(value) => Option<NativeLLVM>.Some(value.clone_native()),
-        None => Option<NativeLLVM>.None,
-    };
-    let native_c = match record.manifest.native_c() {
-        Some(value) => Option<NativeC>.Some(value.clone_native()),
-        None => Option<NativeC>.None,
-    };
-    let entry = match &layout.entry {
-        Some(value) => Option<PathBuf>.Some(PathBuf.from(value.as_str())),
-        None => Option<PathBuf>.None,
-    };
-    let manifest_text = manifest_path_for(record.root.as_str());
-    let manifest_path = PathBuf.from(manifest_text.as_str());
-    manifest_text.drop();
-    let package = Package.new(record.manifest.name(), record.manifest.kind(), record.manifest.version(),
-        PathBuf.from(record.root.as_str()), manifest_path,
-        PathBuf.from(layout.source_root.as_str()), entry, dependencies, dev_dependencies,
-        record.manifest.allows_ffi(), record.manifest.allows_restricted(), native, native_c);
-    package
-}
 
 fn index_package_files(packages: Vec<Package>&, paths: Vec<IndexedPath>&) -> Vec<SourceFile> {
     let files = Vec<SourceFile>.new();
@@ -698,7 +688,9 @@ pub fn discover(start: str) -> Option<PathBuf> {
             current.drop();
             return Option<PathBuf>.None;
         }
-        current = PathBuf.from(parent.as_str());
+        let next = PathBuf.from(parent.as_str());
+        current.drop();
+        current = next;
         if current.as_str() == "/" {
             let root_manifest = manifest_path_for(current.as_str());
             let root_found = match metadata(Path.new(root_manifest.as_str())) {
@@ -713,11 +705,32 @@ pub fn discover(start: str) -> Option<PathBuf> {
     }
 }
 
-pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
+fn optional_metadata(path: Path) -> Result<Option<Metadata>, IoError> {
+    match metadata(path) {
+        Ok(info) => Result<Option<Metadata>, IoError>.Ok(Option<Metadata>.Some(info)),
+        Err(problem) => {
+            if problem.kind() != IoErrorKind.NotFound {
+                return Result<Option<Metadata>, IoError>.Err(problem);
+            }
+            problem.drop();
+            Result<Option<Metadata>, IoError>.Ok(Option<Metadata>.None)
+        },
+    }
+}
+
+fn manifest_exists(path: str) -> Result<bool, IoError> {
+    let info = optional_metadata(Path.new(path))?;
+    Result<bool, IoError>.Ok(match info { Some(value) => value.is_file(), None => false, })
+}
+
+pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoError> {
     let diagnostics = Vec<Diagnostic>.new();
+    let returned = false;
+    defer { if !returned { release_diagnostics(&diagnostics); } };
     let root_path = match canonicalize(Path.new(root)) {
         Ok(value) => value,
         Err(problem) => {
+            if problem.kind() != IoErrorKind.NotFound { return Result<LoadReport, IoError>.Err(problem); }
             let resolved = match resolve(Path.new(root)) {
                 Ok(value) => value,
                 Err(error) => { error.drop(); PathBuf.from(root) },
@@ -728,41 +741,39 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
             defer { message.drop(); resolved.drop(); problem.drop(); };
             add_diagnostic(&diagnostics, AX_NO_PROJECT_ROOT, message.as_str(),
                 Option<str>.Some(resolved.as_str()), Option<str>.None);
-            return LoadReport.new(Option<Project>.None, diagnostics);
+            returned = true;
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
         },
     };
+    defer root_path.drop();
     let implicit_manifest = manifest_path_for(implicit_package_root.as_str());
-    let implicit_exists = match metadata(Path.new(implicit_manifest.as_str())) {
-        Ok(info) => info.is_file(),
-        Err(problem) => { problem.drop(); false },
-    };
+    defer implicit_manifest.drop();
+    let implicit_exists = manifest_exists(implicit_manifest.as_str())?;
     if !implicit_exists {
         let message = String.from("Standard library package manifest does not exist: ");
         message.push_str(implicit_manifest.as_str());
-        defer { message.drop(); implicit_manifest.drop(); root_path.drop(); };
+        defer message.drop();
         add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(),
             Option<str>.Some(implicit_manifest.as_str()), Option<str>.None);
-        return LoadReport.new(Option<Project>.None, diagnostics);
+        returned = true;
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
     }
 
     let root_manifest_path = manifest_path_for(root_path.as_str());
-    let root_exists = match metadata(Path.new(root_manifest_path.as_str())) {
-        Ok(info) => info.is_file(),
-        Err(problem) => { problem.drop(); false },
-    };
+    defer root_manifest_path.drop();
+    let root_exists = manifest_exists(root_manifest_path.as_str())?;
     if !root_exists {
         let message = String.from("No package.anx found in ");
         message.push_str(root_path.as_str());
         message.push_str(" or any parent directory");
-        defer { message.drop(); implicit_manifest.drop(); };
+        defer message.drop();
         add_diagnostic(&diagnostics, AX_NO_PROJECT_ROOT, message.as_str(),
             Option<str>.Some(root_path.as_str()), Option<str>.None);
-        root_manifest_path.drop();
-        root_path.drop();
-        return LoadReport.new(Option<Project>.None, diagnostics);
+        returned = true;
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
     }
 
-    let report = read_manifest(root_manifest_path.as_str());
+    let report = read_manifest(root_manifest_path.as_str())?;
     let root_diagnostics = report.take_diagnostics();
     append_diagnostics(&diagnostics, &root_diagnostics);
     let root_manifest = report.take_manifest();
@@ -770,23 +781,24 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
     let manifest = match root_manifest {
         Some(value) => value,
         None => {
-            root_manifest_path.drop();
-            implicit_manifest.drop();
-            root_path.drop();
             sort_diagnostics(&diagnostics);
-            return LoadReport.new(Option<Project>.None, diagnostics);
+            returned = true;
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
         },
     };
 
     let records = Vec<PackageRecord>.new();
+    defer release_records(&records);
     let root_name = String.from(manifest.name());
+    defer root_name.drop();
     let cycle_order = Vec<String>.new();
+    defer release_strings(&cycle_order);
     let accepted = visit_manifest(manifest, PathBuf.from(root_path.as_str()), Option<str>.None,
-        &records, &cycle_order, &diagnostics);
+        &records, &cycle_order, &diagnostics)?;
     match accepted { Some(name) => name.drop(), None => {}, }
 
     // The resource package joins the same graph; its manifest supplies identity and permissions.
-    let implicit_report = read_manifest(implicit_manifest.as_str());
+    let implicit_report = read_manifest(implicit_manifest.as_str())?;
     let implicit_diagnostics = implicit_report.take_diagnostics();
     append_diagnostics(&diagnostics, &implicit_diagnostics);
     let implicit_value = implicit_report.take_manifest();
@@ -794,30 +806,20 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
     let implicit = match implicit_value {
         Some(value) => value,
         None => {
-            implicit_manifest.drop();
-            root_manifest_path.drop();
-            root_name.drop();
-            root_path.drop();
-            release_records(&records);
-            release_strings(&cycle_order);
             sort_diagnostics(&diagnostics);
-            return LoadReport.new(Option<Project>.None, diagnostics);
+            returned = true;
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
         },
     };
     let std_name = String.from(implicit.name());
+    defer std_name.drop();
     let std_root = PathBuf.from(implicit_package_root.as_str());
-    let imported = visit_manifest(implicit, std_root, Option<str>.None, &records, &cycle_order, &diagnostics);
+    let imported = visit_manifest(implicit, std_root, Option<str>.None, &records, &cycle_order, &diagnostics)?;
     let joined = match imported { Some(name) => { name.drop(); true }, None => false };
-    implicit_manifest.drop();
     if !joined {
-        root_manifest_path.drop();
-        root_name.drop();
-        std_name.drop();
-        root_path.drop();
-        release_records(&records);
-        release_strings(&cycle_order);
         sort_diagnostics(&diagnostics);
-        return LoadReport.new(Option<Project>.None, diagnostics);
+        returned = true;
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
     }
 
     // Every package outside the resource closure gains one implicit direct edge.
@@ -838,36 +840,30 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
             defer { hint.drop(); cycle.drop(); };
             add_diagnostic(&cycle_diagnostics, AX_DEPENDENCY_CYCLE, cycle.as_str(),
                 Option<str>.Some(root_manifest_path.as_str()), Option<str>.Some(hint.as_str()));
-            release_records(&records);
-            release_strings(&cycle_order);
-            root_manifest_path.drop();
-            root_name.drop();
-            std_name.drop();
-            root_path.drop();
-            return LoadReport.new(Option<Project>.None, cycle_diagnostics);
+            returned = true;
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, cycle_diagnostics));
         },
         None => {},
     }
-    release_strings(&cycle_order);
-    root_manifest_path.drop();
 
     let layouts = Vec<Option<PackageLayout>>.new();
+    defer release_layouts(&layouts);
     let layout_index = 0u64;
     while layout_index < records.len() {
-        layouts.push(build_layout(&records[layout_index], &diagnostics));
+        layouts.push(build_layout(&records[layout_index], &diagnostics)?);
         layout_index += 1u64;
     }
     if layouts[0].is_none() {
-        release_layouts(&layouts);
-        release_records(&records);
-        root_name.drop();
-        std_name.drop();
-        root_path.drop();
         sort_diagnostics(&diagnostics);
-        return LoadReport.new(Option<Project>.None, diagnostics);
+        returned = true;
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
     }
 
     let packages = Vec<Package>.new();
+    rollback {
+        for package in packages { package.drop(); }
+        packages.drop();
+    };
     layout_index = 0u64;
     while layout_index < records.len() {
         match &layouts[layout_index] {
@@ -880,6 +876,10 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
 
     add_nested_source_diagnostics(&packages, &diagnostics);
     let file_paths = Vec<IndexedPath>.new();
+    defer {
+        for path in file_paths { path.drop(); }
+        file_paths.drop();
+    };
     let package_index = 0u64;
     while package_index < packages.len() {
         let package_root = PathBuf.from(packages[package_index].source_root());
@@ -888,15 +888,8 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
         let collected = match collect_sources(input.as_slice()) {
             Ok(value) => value,
             Err(problem) => {
-                let message = String.from("Could not index sources: ");
-                message.push_str(problem.error.msg());
-                defer message.drop();
-                let path = String.from(packages[package_index].source_root());
-                defer path.drop();
-                add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(),
-                    Option<str>.Some(path.as_str()), Option<str>.None);
-                problem.drop();
-                Vec<PathBuf>.new()
+                problem.path.drop();
+                return Result<LoadReport, IoError>.Err(problem.error);
             },
         };
         let path_index = 0u64;
@@ -908,18 +901,12 @@ pub fn load(root: str, implicit_package_root: Path) -> LoadReport {
         package_index += 1u64;
     }
     let files = index_package_files(&packages, &file_paths);
-    let file_index = 0u64;
-    while file_index < file_paths.len() { file_paths[file_index].drop(); file_index += 1u64; }
-    file_paths.drop();
 
     let project = Project.new(root_name.as_str(), packages, files, std_name.as_str());
-    release_layouts(&layouts);
-    release_records(&records);
-    root_name.drop();
-    std_name.drop();
-    root_path.drop();
     sort_diagnostics(&diagnostics);
-    LoadReport.new(Option<Project>.Some(project), diagnostics)
+    returned = true;
+    commit;
+    Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.Some(project), diagnostics))
 }
 
 fn release_layouts(layouts: Vec<Option<PackageLayout>>&) {

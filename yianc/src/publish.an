@@ -2,7 +2,7 @@ from yianc.host import NativeTarget;
 from yianc.common.ids import UnitId;
 from yianc.codegen.session import Artifact;
 from yianc.config import Config, OutputKind;
-from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.diagnostics.model import Diagnostic;
 from yianc.frontend.artifact import encode_module;
 from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
 from yianc.frontend.unit import UnitTable;
@@ -52,13 +52,14 @@ pub fn publish(
         } else {
             publish_executable(bytes, session)
         },
-        LibObj(bytes) => publish_package(
+        LibObj(bytes) => return publish_package(
             target,
             units,
             PkgOutput.Library(bytes, procedures, types),
             session
         ),
     }
+    Result<(), Diagnostic>.Ok(())
 }
 
 // A check artifact keeps the module trees and definition index but no objects or native members.
@@ -69,52 +70,71 @@ pub fn publish_check_library(target: NativeTarget&, units: UnitTable&, session: 
 // Final linking validates the object and the selected artifacts without source inputs.
 pub fn publish_link(config: Config&, target: NativeTarget&, log: Option<CompilerLog&>,
     timing: Option<Tracer&>) -> Result<(), Diagnostic> {
-    let span = stage(log, timing, "native_pipeline", "native linking");
-    defer end_stage(timing, span);
-    let descriptor: Path = match &config.input.link {
-        Some(path) => path,
-        None => @panic("link action has no descriptor"),
-    };
-    let link = LinkInput.load(descriptor)?;
-    defer link.drop();
+        let span = stage(log, timing, "native_pipeline", "native linking");
+        defer end_stage(timing, span);
+        let descriptor: Path = match &config.input.link {
+            Some(path) => path,
+            None => @panic("link action has no descriptor"),
+        };
+        let link = LinkInput.load(descriptor)?;
+        defer link.drop();
 
-    let libraries = Libraries.load(target, config, link.libraries)?;
-    defer libraries.drop();
-    let roots = Vec<String>.new();
-    defer {
-        for name in roots { name.drop(); }
-        roots.drop();
-    };
-    for entry in libraries.iter() {
-        roots.push(String.from(entry.name()));
+        let libraries = Libraries.load(target, config, link.libraries)?;
+        defer libraries.drop();
+        let roots = Vec<String>.new();
+        defer {
+            for name in roots { name.drop(); }
+            roots.drop();
+        };
+        for entry in libraries.iter() {
+            roots.push(String.from(entry.name()));
+        }
+        validate_closure(&roots, &libraries, descriptor)?;
+
+        let checkout = match config.root.canonicalize() {
+            Ok(path) => path,
+            Err(problem) => @panic(f"canonicalize compiler root {config.root.as_str()}: {problem.msg()}"),
+        };
+        defer checkout.drop();
+        let driver = match NativeDriver.new(&checkout, link.native_c.as_ref(), link.native_llvm.as_ref(), libraries.as_slice()) {
+            Ok(value) => value,
+            Err(problem) => problem.fail(),
+        };
+        defer driver.drop();
+        let directory = work_directory(&config.output.directory);
+        defer directory.drop();
+        if let Err(problem) = driver.link(&directory, &link.object, &config.output.path, config.opt.level,
+            &config.output.link_libraries, &config.output.link_searches) {
+                problem.fail();
+            }
+        Result<(), Diagnostic>.Ok(())
     }
-    validate_closure(&roots, &libraries, descriptor)?;
 
-    let checkout = config.root.canonicalize()?;
-    defer checkout.drop();
-    let driver = NativeDriver.new(&checkout, link.native_c.as_ref(), link.native_llvm.as_ref(), libraries.as_slice())?;
-    defer driver.drop();
-    let directory = TemporaryDirectory.new(&config.output.directory)?;
-    defer directory.drop();
-    driver.link(&directory, &link.object, &config.output.path, config.opt.level, &config.output.link_libraries, &config.output.link_searches)?;
-    Result<(), Diagnostic>.Ok(())
+fn publish_file(bytes: u8[], session: Session&) {
+    let output: Path = &session.config.output.path;
+    if let Err(problem) = output.write_atomic(bytes) {
+        @panic(f"write output file {output.as_str()}: {problem.msg()}");
+    }
 }
 
-fn publish_file(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
-    let output: Path = &session.config.output.path;
-    output.write_atomic(bytes)?;
-    Result<(), Diagnostic>.Ok(())
+fn work_directory(parent: Path) -> TemporaryDirectory {
+    match TemporaryDirectory.new(parent) {
+        Ok(value) => value,
+        Err(problem) => @panic(f"create temporary directory in {parent.as_str()}: {problem.msg()}"),
+    }
 }
 
-fn publish_executable(bytes: u8[], session: Session&) -> Result<(), Diagnostic> {
+fn publish_executable(bytes: u8[], session: Session&) {
     let output: Path = &session.config.output.path;
 
-    let directory = TemporaryDirectory.new(&session.config.output.directory)?;
+    let directory = work_directory(&session.config.output.directory);
     defer directory.drop();
     let input = directory.join("input.o");
     defer input.drop();
-    input.write(bytes)?;
-    link_executable(&directory, &input, output, session)
+    if let Err(problem) = input.write(bytes) {
+        @panic(f"write temporary object {input.as_str()}: {problem.msg()}");
+    }
+    link_executable(&directory, &input, output, session);
 }
 
 fn stage(log: Option<CompilerLog&>, timing: Option<Tracer&>, name: str, label: str) -> Option<Span> {
@@ -126,21 +146,28 @@ fn end_stage(timing: Option<Tracer&>, span: Option<Span>) {
     if let Some(value) = timing { if let Some(handle) = span { value.end(handle); } }
 }
 
-fn link_executable(directory: Path, object: Path, output: Path, session: Session&) -> Result<(), Diagnostic> {
+fn link_executable(directory: Path, object: Path, output: Path, session: Session&) {
     let config = session.config;
     let timing = session.timing.as_ref();
     let span = stage(session.log.as_ref(), timing, "native_pipeline", "native linking");
     defer end_stage(timing, span);
-    let root = config.root.canonicalize()?;
+    let root = match config.root.canonicalize() {
+        Ok(path) => path,
+        Err(problem) => @panic(f"canonicalize compiler root {config.root.as_str()}: {problem.msg()}"),
+    };
     defer root.drop();
     let package = session.source_info.root_package();
     let libraries = Libraries.new();
     defer libraries.drop();
-    let driver = NativeDriver.new(&root, package.native_c.as_ref(), package.native_llvm.as_ref(), libraries.as_slice())?;
+    let driver = match NativeDriver.new(&root, package.native_c.as_ref(), package.native_llvm.as_ref(), libraries.as_slice()) {
+        Ok(value) => value,
+        Err(problem) => problem.fail(),
+    };
     defer driver.drop();
-    driver.link(directory, object, output, config.opt.level,
-        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice())?;
-    Result<(), Diagnostic>.Ok(())
+    if let Err(problem) = driver.link(directory, object, output, config.opt.level,
+        config.output.link_libraries.as_slice(), config.output.link_searches.as_slice()) {
+            problem.fail();
+        }
 }
 
 struct PendingModule {
@@ -158,30 +185,22 @@ impl Drop for PendingModule {
     }
 }
 
-fn failure(message: str) -> Diagnostic {
-    Diagnostic.input(DiagnosticLocation.Global, message)
-}
-
-fn relative_from(root: str, path: str) -> Result<str, Diagnostic> {
+fn relative_from(root: str, path: str) -> str {
     match Path.new(path).strip_prefix(Path.new(root)) {
-        Some(value) => Result<str, Diagnostic>.Ok(value.as_str()),
-        None => Result<str, Diagnostic>.Err(failure("unit source is outside its package")),
+        Some(value) => value.as_str(),
+        None => @panic(f"locate unit source {path}: it is outside {root}"),
     }
 }
 
-fn module_name(relative: str) -> Result<str, Diagnostic> {
+fn module_name(relative: str) -> str {
     match relative.strip_suffix(".an") {
-        Some(value) => Result<str, Diagnostic>.Ok(value),
-        None => Result<str, Diagnostic>.Err(failure("unit source is not an .an file")),
+        Some(value) => value,
+        None => @panic(f"name module {relative}: unit source is not an .an file"),
     }
 }
 
-fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> Result<Vec<PendingModule>, Diagnostic> {
+fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> Vec<PendingModule> {
     let modules = Vec<PendingModule>.new();
-    rollback {
-        for module in modules { module.drop(); }
-        modules.drop();
-    };
     let root = info.root_name();
     let root_package = info.root_package();
     let source_root = root_package.source_root.as_str();
@@ -191,9 +210,9 @@ fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> 
         let path = units.file(unit).path().as_str();
         match info.owner(path) {
             Some(owner) => if owner.name.as_str() == root {
-                let source = relative_from(package_root.as_str(), path)?;
-                let relative_in_sources = relative_from(source_root, path)?;
-                let module_path = module_name(relative_in_sources)?;
+                let source = relative_from(package_root.as_str(), path);
+                let relative_in_sources = relative_from(source_root, path);
+                let module_path = module_name(relative_in_sources);
                 let bytes = encode_module(&units[unit].tree);
                 modules.push(PendingModule(String.from(module_path), String.from(source), bytes, unit));
             },
@@ -204,8 +223,7 @@ fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> 
     modules.sort_unstable_by(|| (left: PendingModule&, right: PendingModule&) -> bool {
         left.path.as_str() < right.path.as_str()
     });
-    commit;
-    Result<Vec<PendingModule>, Diagnostic>.Ok(modules)
+    modules
 }
 
 fn publish_package(
@@ -236,9 +254,9 @@ fn write_package(
     let source_root = root_package.source_root.as_str();
     let package_root = match Path.new(source_root).parent() {
         Some(value) => value,
-        None => return Result<(), Diagnostic>.Err(failure("package source root has no parent")),
+        None => @panic(f"locate package root: source root {source_root} has no parent"),
     };
-    let modules = collect_modules(info, package_root, units)?;
+    let modules = collect_modules(info, package_root, units);
     defer {
         for module in modules { module.drop(); }
         modules.drop();
@@ -257,16 +275,22 @@ fn write_package(
     };
     let directory = match &package {
         Interface => Option<TemporaryDirectory>.None,
-        Library(_, _, _) => Option<TemporaryDirectory>.Some(TemporaryDirectory.new(&config.output.directory)?),
+        Library(_, _, _) => Option<TemporaryDirectory>.Some(work_directory(&config.output.directory)),
     };
     defer { if let Some(work) = &directory { work.drop(); } };
     let native_set = match &directory {
         Some(work) => {
             let libraries = Libraries.new();
             defer libraries.drop();
-            let driver = NativeDriver.new(&config.root, root_package.native_c.as_ref(), llvm, libraries.as_slice())?;
+            let driver = match NativeDriver.new(&config.root, root_package.native_c.as_ref(), llvm, libraries.as_slice()) {
+                Ok(value) => value,
+                Err(problem) => problem.fail(),
+            };
             defer driver.drop();
-            prepare_native_inputs(&driver, work)?
+            match prepare_native_inputs(&driver, work) {
+                Ok(value) => value,
+                Err(problem) => problem.fail(),
+            }
         },
         None => NativeObjectSet(Vec<String>.new(), Vec<String>.new()),
     };
@@ -303,7 +327,7 @@ fn write_package(
     metadata.insert("packageKey", Value.string(package_key.as_str()));
     metadata.insert("kind", Value.string(artifact_kind));
     let entry_value = match &root_package.entry {
-        Some(path) => Value.string(relative_from(package_root.as_str(), path.as_str())?),
+        Some(path) => Value.string(relative_from(package_root.as_str(), path.as_str())),
         None => Value.Null,
     };
     metadata.insert("entry", entry_value);
@@ -315,7 +339,7 @@ fn write_package(
     for dependency in root_package.dependencies {
         let library = match info.libraries().get(dependency.as_str()) {
             Some(value) => value,
-            None => return Result<(), Diagnostic>.Err(failure("declared dependency has no library")),
+            None => @panic(f"load dependency {dependency.as_str()}: declared dependency has no library"),
         };
         let entry = Object.new();
         entry.insert("name", Value.string(dependency.as_str()));
@@ -396,7 +420,7 @@ fn write_package(
         for bytes in native_bytes { bytes.drop(); }
         native_bytes.drop();
     };
-    let native = native_metadata(llvm, &native_set, &sections, &native_bytes, &section_values)?;
+    let native = native_metadata(llvm, &native_set, &sections, &native_bytes, &section_values);
     metadata.insert("native", Value.Object(native));
     metadata.insert("sections", Value.Array(section_values));
 

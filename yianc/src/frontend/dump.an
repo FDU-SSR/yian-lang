@@ -1,5 +1,4 @@
 from yianc.common.ids import UnitId;
-from yianc.diagnostics.model import Diagnostic;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.unit import UnitData, UnitTable;
 from json.write import JsonWriter, SerializeObject;
@@ -16,7 +15,7 @@ impl SerializeObject for AstFile {
     }
 }
 
-pub fn dump_ast(units: UnitTable&, directory: Path) -> Result<(), Diagnostic> {
+pub fn dump_ast(units: UnitTable&, directory: Path) {
     let path = directory.join("ast.txt");
     defer path.drop();
     let ast = JsonWriter.with_max_depth(512u64);
@@ -30,6 +29,10 @@ pub fn dump_ast(units: UnitTable&, directory: Path) -> Result<(), Diagnostic> {
         index += 1u64;
     }
     ast.end_array();
-    ast.finish_to_file(path.as_path())?;
-    Result<(), Diagnostic>.Ok(())
+    if let Err(problem) = ast.finish_to_file(&path) {
+        match problem {
+            Json(_) => @panic("stage dump exceeds JSON writer limits"),
+            Io(error) => @panic(f"write ast dump {path.as_str()}: {error.msg()}"),
+        }
+    }
 }

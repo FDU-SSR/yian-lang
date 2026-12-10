@@ -9,6 +9,7 @@ from yianc.package.metadata import drop_modules;
 from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
 from yianc.package.provenance import within;
 from yianc.package.unit import UnitInput;
+from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator, IteratorExt;
 
@@ -218,7 +219,10 @@ pub fn collect_unit_sources(config: Config&, names: TextPool&, unit: UnitInput&)
         paths.drop();
     };
     for input in config.input.paths {
-        let path = Path.new(input.as_str()).canonicalize()?;
+        let path = match Path.new(input.as_str()).canonicalize() {
+            Ok(value) => value,
+            Err(problem) => @panic(f"canonicalize source file {input.as_str()}: {problem.msg()}"),
+        };
         rollback path.drop();
         if !path.as_str().ends_with(".an") {
             return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(),
@@ -226,10 +230,7 @@ pub fn collect_unit_sources(config: Config&, names: TextPool&, unit: UnitInput&)
         }
         let is_file = match path.is_file() {
             Ok(value) => value,
-            Err(problem) => {
-                defer problem.drop();
-                return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(), problem.msg()));
-            },
+            Err(problem) => @panic(f"inspect source file {path.as_str()}: {problem.msg()}"),
         };
         if !is_file {
             return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(),
@@ -268,6 +269,9 @@ pub fn collect_unit_sources(config: Config&, names: TextPool&, unit: UnitInput&)
     match result {
         Ok(value) => Result<SourceTable, Diagnostic>.Ok(value),
         Err(problem) => {
+            if problem.error.kind() != IoErrorKind.InvalidData {
+                @panic(f"read source file {problem.path.as_str()}: {problem.error.msg()}");
+            }
             let path = String.from(problem.path.as_str());
             let message = String.from(problem.error.msg());
             problem.drop();

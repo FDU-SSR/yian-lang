@@ -181,7 +181,7 @@ fn resolve_requested(requested: str) -> Result<String, String> {
 // Select the formatter without falling back to another tool or an in-process implementation.
 // A nonempty YIAN_FMT is authoritative; otherwise the folder holding the calling executable
 // is preferred over PATH only when it actually contains yian-fmt.
-pub fn formatter_program() -> Result<String, String> {
+fn resolve_formatter() -> Result<String, String> {
     let configured = match env_var("YIAN_FMT") {
         Ok(value) => value,
         Err(problem) => {
@@ -232,6 +232,13 @@ pub fn formatter_program() -> Result<String, String> {
     search_path("yian-fmt")
 }
 
+pub fn formatter_program() -> String {
+    match resolve_formatter() {
+        Ok(program) => program,
+        Err(message) => @panic(f"locate native YIAN formatter: {message.as_str()}"),
+    }
+}
+
 fn decode_stdout(bytes: Vec<u8>&) -> Result<Option<String>, String> {
     match str.from_slice(bytes.as_slice()) {
         Some(text) => Result<Option<String>, String>.Ok(val=Option<String>.Some(String.from(text))),
@@ -270,7 +277,7 @@ fn child_failure(status: ExitStatus&, stderr: Vec<u8>&) -> String {
 // Send the in-memory source through the formatter's stdin protocol and own the result.
 // Exit status 3 means the source cannot be parsed; other failures own a diagnostic message.
 pub fn format_stdin(text: str, path: str) -> Result<Option<String>, String> {
-    let program = formatter_program()?;
+    let program = resolve_formatter()?;
     defer program.drop();
     let command = Command.new(Path.new(program.as_str()));
     defer command.drop();

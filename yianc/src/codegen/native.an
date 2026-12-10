@@ -1,9 +1,7 @@
 from yianc.config import OptimizationLevel;
 from yianc.package.library import Library;
 from yianc.package.model import NativeC, NativeLLVM;
-from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from std.collections.sort import sort_by;
-from std.core.convert import From;
 from std.core.fs import Directory, canonicalize, metadata, rename, write;
 from std.core.io import File, OpenMode, Read, IoError;
 from std.core.iter import Iterator, IntoIterator, IteratorExt;
@@ -35,16 +33,12 @@ fn copied(values: Vec<String>&) -> Vec<String> {
 }
 
 impl DriverError {
-    static pub fn message(tool: str, message: str) -> Self {
+    static pub fn new(tool: str, message: str) -> Self {
         Self(String.from(tool), Vec<String>.new(), Option<ExitStatus>.None, Option<i32>.None,
             String.from(message), Vec<u8>.new(), Vec<u8>.new())
     }
-}
 
-impl UserDiagnostic for DriverError {
-    fn code() -> DiagnosticCode { DiagnosticCode.NativeTool }
-    fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
-    fn message() -> String {
+    pub fn describe() -> String {
         let text = String.from("native tool ");
         text.push_str(self.tool.as_str());
         text.push_str(": ");
@@ -64,14 +58,8 @@ impl UserDiagnostic for DriverError {
         }
         text
     }
-}
 
-// Driver failures are native tool failures; UserDiagnostic fixes the code, location and message.
-impl From<DriverError> for Diagnostic {
-    static fn from(problem: DriverError) -> Self {
-        defer problem.drop();
-        Diagnostic(problem.code(), problem.location(), problem.message())
-    }
+    pub fn fail() -> ! { @panic(self.describe()); }
 }
 
 impl Drop for DriverError {
@@ -92,7 +80,7 @@ pub fn execute(tool: str, arguments: Vec<String>&) -> Result<ProcessOutput, Driv
         Ok(value) => value,
         Err(problem) => {
             defer problem.drop();
-            let error = DriverError.message(tool, problem.msg());
+            let error = DriverError.new(tool, problem.msg());
             error.arguments = copied(arguments);
             error.os_error = problem.raw_os_error();
             return Result<ProcessOutput, DriverError>.Err(error);
@@ -152,7 +140,7 @@ pub fn split_flags(text: str) -> Result<Vec<String>, DriverError> {
         }
     }
     if escaped || quote != 0u8 {
-        return Result<Vec<String>, DriverError>.Err(DriverError.message("llvm-config", "unterminated quoting in native flags"));
+        return Result<Vec<String>, DriverError>.Err(DriverError.new("llvm-config", "unterminated quoting in native flags"));
     }
     if started { result.push(flag_word(&word)?); }
     accepted = true;
@@ -162,13 +150,13 @@ pub fn split_flags(text: str) -> Result<Vec<String>, DriverError> {
 fn flag_word(bytes: Vec<u8>&) -> Result<String, DriverError> {
     match str.from_slice(bytes.as_slice()) {
         Some(value) => Result<String, DriverError>.Ok(String.from(value)),
-        None => Result<String, DriverError>.Err(DriverError.message("llvm-config", "native flag is not UTF-8")),
+        None => Result<String, DriverError>.Err(DriverError.new("llvm-config", "native flag is not UTF-8")),
     }
 }
 
 fn io_error(tool: str, problem: IoError) -> DriverError {
     defer problem.drop();
-    let error = DriverError.message(tool, problem.msg());
+    let error = DriverError.new(tool, problem.msg());
     error.os_error = problem.raw_os_error();
     error
 }
@@ -178,7 +166,7 @@ fn text_query(arguments: Vec<String>&) -> Result<String, DriverError> {
     defer output.drop();
     match str.from_slice(output.stdout.as_slice()) {
         Some(value) => Result<String, DriverError>.Ok(String.from(value.trim())),
-        None => Result<String, DriverError>.Err(DriverError.message("llvm-config", "tool output is not UTF-8")),
+        None => Result<String, DriverError>.Err(DriverError.new("llvm-config", "tool output is not UTF-8")),
     }
 }
 
@@ -343,7 +331,7 @@ impl NativeDriver {
             Some(native) => {
                 if native.major != 22u32 {
                     return Result<NativeInputs, DriverError>.Err(
-                        DriverError.message("llvm-config", "native package requires an unsupported LLVM major"));
+                        DriverError.new("llvm-config", "native package requires an unsupported LLVM major"));
                 }
                 for component in native.components {
                     unique(&inputs.components, component.as_str());
@@ -380,13 +368,13 @@ impl NativeDriver {
                 Err(problem) => {
                     problem.drop();
                     return Result<NativeInputs, DriverError>.Err(
-                        DriverError.message("library", "invalid native input directory"));
+                        DriverError.new("library", "invalid native input directory"));
                 },
             };
             defer native.drop();
             if native.llvm_major != 22u64 {
                 return Result<NativeInputs, DriverError>.Err(
-                    DriverError.message("llvm-config", "native package requires an unsupported LLVM major"));
+                    DriverError.new("llvm-config", "native package requires an unsupported LLVM major"));
             }
             for component in native.components {
                 unique(&inputs.components, component.as_str());
@@ -398,7 +386,7 @@ impl NativeDriver {
         for source in inputs.c_sources {
             if has_text(&inputs.sources, source.path.as_str()) {
                 return Result<NativeInputs, DriverError>.Err(
-                    DriverError.message("native source", "source is declared as both LLVM and generic C"));
+                    DriverError.new("native source", "source is declared as both LLVM and generic C"));
             }
         }
         accepted = true;
@@ -412,7 +400,7 @@ impl NativeDriver {
         let version = text_query(&arguments)?;
         defer version.drop();
         if !version.as_str().starts_with("22.") {
-            return Result<(), DriverError>.Err(DriverError.message("llvm-config", "LLVM 22 is required"));
+            return Result<(), DriverError>.Err(DriverError.new("llvm-config", "LLVM 22 is required"));
         }
 
         arguments[0].drop();
@@ -420,7 +408,7 @@ impl NativeDriver {
         let target = text_query(&arguments)?;
         defer target.drop();
         if !target.as_str().starts_with("x86_64-") || !target.as_str().contains("linux") || target.as_str().contains("x32") {
-            return Result<(), DriverError>.Err(DriverError.message("llvm-config", "Linux x86-64 is required"));
+            return Result<(), DriverError>.Err(DriverError.new("llvm-config", "Linux x86-64 is required"));
         }
 
         Result<(), DriverError>.Ok(())
@@ -434,10 +422,10 @@ impl NativeDriver {
         defer output.drop();
         let compiler_target = match str.from_slice(output.stdout.as_slice()) {
             Some(value) => value.trim(),
-            None => return Result<(), DriverError>.Err(DriverError.message(self.compiler.as_str(), "compiler target is not UTF-8")),
+            None => return Result<(), DriverError>.Err(DriverError.new(self.compiler.as_str(), "compiler target is not UTF-8")),
         };
         if !compiler_target.starts_with("x86_64-") || !compiler_target.contains("linux") || compiler_target.contains("x32") {
-            return Result<(), DriverError>.Err(DriverError.message(self.compiler.as_str(), "Linux x86-64 compiler is required"));
+            return Result<(), DriverError>.Err(DriverError.new(self.compiler.as_str(), "Linux x86-64 compiler is required"));
         }
 
         Result<(), DriverError>.Ok(())
@@ -566,11 +554,11 @@ impl NativeDriver {
             let name = library.name();
             let declared = match library.objects() {
                 Ok(value) => value,
-                Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid YIAN object directory")); },
+                Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.new("library", "invalid YIAN object directory")); },
             };
             defer declared.drop();
             if declared.len() == 0 {
-                return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "library has no YIAN object"));
+                return Result<Vec<PathBuf>, DriverError>.Err(DriverError.new("library", "library has no YIAN object"));
             }
             for (index, object) in declared.into_iter().enumerate() {
                 members.push(write_member(directory, "library-object-", name, index, ".o",
@@ -578,7 +566,7 @@ impl NativeDriver {
             }
             let native = match library.native() {
                 Ok(value) => value,
-                Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.message("library", "invalid native input directory")); },
+                Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, DriverError>.Err(DriverError.new("library", "invalid native input directory")); },
             };
             defer native.drop();
             let objects = library.native_objects(&native);

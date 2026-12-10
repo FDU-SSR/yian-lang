@@ -3,9 +3,6 @@ from yianc.config import Config;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.source_info import SourceInfo;
 from yianc.telemetry.log import CompilerLog;
-from yianc.telemetry.timing import ProfileWarning;
-from std.core.convert import From;
-from std.core.io import IoError;
 from trace.tracer import Tracer;
 
 // The entry point keeps the interner, source info, config and reporter alive for this session.
@@ -33,17 +30,13 @@ impl Session {
     pub fn publish_profile() {
         if let Some(timing) = &self.timing {
             let directory = self.config.debug.profile_output.as_ref().unwrap();
-            if let Err(problem) = timing.finish() { self.warn_profile(problem); }
+            if let Err(problem) = timing.finish() { @panic(f"finish profile trace: {problem.msg()}"); }
             let path = directory.join("profile.txt");
             defer path.drop();
-            if let Err(problem) = timing.write_summary(&path) { self.warn_profile(problem); }
+            if let Err(problem) = timing.write_summary(&path) {
+                @panic(f"write profile report {path.as_str()}: {problem.msg()}");
+            }
         }
-    }
-
-    fn warn_profile(problem: IoError) {
-        let warning = From<IoError>.from<ProfileWarning>(problem);
-        defer warning.drop();
-        self.reporter.report(&warning);
     }
 }
 

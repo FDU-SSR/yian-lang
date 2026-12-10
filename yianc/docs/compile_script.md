@@ -12,7 +12,7 @@ yianc [options] <source.an>
 - Standalone 按配置的资源根自动加入标准库源码，不需要把 `lib/src` 放进参数；源文件只能导入该标准库包下的模块，其他首段报未知包 `E308`。
 - 多文件项目使用 `anx build`。手工交接时，`--unit` 描述一个包的源码与依赖产物，程序对象再由 `--link` 与选定产物链接；`-t ll|bc` 也接受单包描述（见 2.6、2.7）。
 - 程序目标要求有效入口；`-t lib` 构建库且不需要入口。`--check` 对 `lib` 不需要入口，并按动作和包种类选择函数体检查起点（见 2.11 `--check`）。
-- 成功和 `--help` 的退出状态为 `0`。命令形状错误报 `E601`；描述文件、产物和依赖的解析与校验错误报 `E399`；路径规范化失败报 `E603` 并指出失败路径；编译诊断保留自己的码。`yianc` 显式报错退出时状态为 `1`。
+- 成功和 `--help` 的退出状态为 `0`。命令行用法错误报 `E601`，日志规则错误报 `E602`，描述文件、产物和依赖的内容校验失败报 `E399`。编译诊断保留自己的码。环境失败在 stderr 打印 `yian: panic: <操作>: <原因>`。诊断错误和 panic 都以状态 `1` 退出。panic 直接终止进程，可能留下私有工作目录或未完成的文件。
 
 ```bash
 # Compile one test file; the standard library is added implicitly.
@@ -85,7 +85,7 @@ yianc --output-dir dist -o my_prog tests/basic/array/assign.an
 成品是 `dist/my_prog`。`-o` 接受单个文件名，`--check -t lib` 与 `--link` 要求显式提供。缺省文件名为
 `a.out`（exe）、`a.ll`（ll）、`a.bc`（bc）、`a.ylib`（lib）和 `a.o`（obj）。`-t` 决定内容格式，显式指定的文件名和后缀原样保留。文件名与已启用的 `dump`、`profile` 或 `compile.log` 输出位置冲突时报告命令行错误。
 
-请求写出成品、日志或转储时，编译器在启动各阶段前创建一次输出根目录。单文件产物通过标准库在目标目录原子写入。原生链接和库打包在输出目录下使用私有工作目录，发布阶段退出时由 `TemporaryDirectory.drop()` 清理。纯 `--check` 和兼容性查询无需创建输出目录。只请求计时报告时，报告写出阶段准备其目录。
+请求写出成品、日志或转储时，编译器在启动各阶段前创建一次输出根目录。单文件产物通过标准库在目标目录原子写入。原生链接和库打包在输出目录下使用私有工作目录，发布阶段正常返回时由 `TemporaryDirectory.drop()` 清理，panic 可能留下该目录。纯 `--check` 和兼容性查询无需创建输出目录。只请求计时报告时，报告写出阶段准备其目录。
 
 ### 2.4 `-O` — 优化等级
 
@@ -112,7 +112,7 @@ yianc --output-dir build --profile tests/basic/array/assign.an
 
 `compiler.total` 是根阶段。其余记录按实际动作产生，包括 `preprocessing`、`frontend`、`semantic_analysis`、`cfg_pipeline`、`llvm_pipeline`、`native_pipeline` 和 `library_publish`。`--link` 运行原生链接，`--check -t lib` 发布接口。
 
-成功收尾时，编译器写出带状态、结束时刻和问题的 `end` 记录，并把同一批阶段计时汇总为 `profile.txt`。anx 使用 `end.t` 结束子进程等待计量，将后续写报告的时间排除在 `build_total_ns` 之外。直接退出的编译错误分支留下已记录的阶段，缺少 end 表示报告不可用。打开文件、收尾和生成文本的错误以 `W601` 报告，编译结果保持原值。
+成功收尾时，编译器写出带状态、结束时刻和问题的 `end` 记录，并把同一批阶段计时汇总为 `profile.txt`。anx 使用 `end.t` 结束子进程等待计量，将后续写报告的时间排除在 `build_total_ns` 之外。直接退出的编译错误分支留下已记录的阶段，缺少 end 表示报告不可用。打开记录文件、收尾或写出报告失败时，编译器以 panic 终止。
 
 编译目标记为 `exe`、`ll`、`bc`、`lib` 或 `obj`，`--link` 记为 `link`，`--check` 记为 `check`。记录字段见 [trace 库](../../bootstrap/trace/README.md)。anx 会收集每次编译器调用的记录，见 [anx CLI](../../docs/anx/03.cli.md)。
 
@@ -153,7 +153,7 @@ yianc --unit app.unit.json -t ll -o app.ll src
 - `ffi`、`allowRestricted` 缺省为 `false`，只作用于本包源码。
 - `nativeC` / `nativeLLVM` 复用包清单字段；声明原生输入时必须提供 `nativeRoot`。原生子路径相对 `nativeRoot` 解析为规范绝对路径，且必须留在该目录内。`nativeLLVM.major` 必须为 `22`。
 - 所有相对路径按描述文件所在目录解析；命令行位置参数按调用工作目录解析。未知字段被拒绝。
-- 描述文件中的 `sourceRoot`、`entry`、`libraries` 和 `nativeRoot` 无法规范化时报 `E399`，位置指向描述文件；位置参数中的源码无法规范化时报 `E603` 并指出失败路径。
+- 描述文件中的 `sourceRoot`、`entry`、`libraries` 和 `nativeRoot` 与位置参数中的源码在规范化失败时以 panic 终止，消息包含路径。
 
 编译器读取每个产物容器的格式、成员摘要、兼容记录、依赖闭包、模块树和实例索引；不完整、不匹配、混搭或不可达的依赖在输入阶段报 `E399` 并指出文件或包名。产物单元的诊断路径为 `<包名>/<原始相对源文件>`，不读取生产者源码。
 
@@ -181,9 +181,10 @@ yianc --link app.link.json -o app
 - `object` 和 `libraries` 必填；`object` 是 `--unit -t obj` 生成的程序对象，`libraries` 是本次链接选定的全部库产物。`-o NAME` 必填。
 - `--link` 不接受 YIAN 源码参数，也不能与 `--unit` 或 `--check` 组合。它不读取资源清单来获得标准库包，标准库身份来自选定的产物。
 - `ffi`、`nativeRoot`、`nativeC`、`nativeLLVM` 描述**本程序自己的**原生输入；库包的原生成员已在编库时打包进对应产物，链接不从生产者源码树重新发现头文件、C 源或归档。声明原生输入时必须提供 `nativeRoot`。
+- 归档头截断或格式无效时报告 `E399`。归档打开或读取失败时以 panic 终止。
 - 链接验证每个产物的包身份、依赖键和内容摘要，以及产物中记录的编译器与配置兼容条件。任一失败报 `E399` 并指出文件或包名；平台链接器失败保留其输出。
 - `--link-lib` / `--link-search` 在这里与 Standalone 可执行文件一样作用于实际链接（见 2.14）。
-- `object` 和 `nativeRoot` 无法规范化时按 I/O 错误报 `E603` 并指出失败路径；`libraries` 无法规范化时报位置指向描述文件的 `E399`。
+- `object`、`nativeRoot` 和 `libraries` 无法规范化时以 panic 终止，消息包含路径。
 
 不传 `--unit`、`--link` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入标准库包下的模块；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或单包描述。Standalone 虚拟根包只拥有唯一显式输入；若入口被资源包拥有，按入口缺失退出。资源包的身份、种类和权限由 `<资源根>/lib/package.anx` 提供，`--compiler-root` 或 `YIAN_ROOT` 定位该资源根。
 
@@ -193,7 +194,7 @@ yianc --link app.link.json -o app
 yianc --dump tests/basic/array/assign.an
 ```
 
-前端整体成功后，编译器在输出根下创建 `dump/`。创建失败时报 `E603` 并退出。
+运行前端前，编译器创建转储目录。创建目录或写出转储失败时以 panic 终止。
 
 编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`tokens.txt` 在词法阶段成功后写出源码 token（含宏定义和调用），`ast.txt` 在前端成功后写出宏展开并脱糖后的 AST，`hir.txt` 在中端成功后写出，`cfg.txt` 和 `ir.ll` 在后端成功后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
 
@@ -261,7 +262,7 @@ yian-fmt --stdin --stdin-filepath label.an < main.an
 ```
 
 `yian-fmt` 只做词法与语法分析，再按规范化空白、换行与注释位置重新发射。文件模式无法格式化的文件
-打印 `skip <path>: cannot be formatted` 并继续处理；退出码 2 优先于 3，差异检查为 1。stdin 模式只
+打印 `skip <path>: cannot be formatted` 并继续处理；语法失败退出 3，参数错误退出 2，差异检查退出 1。I/O 失败以 panic 终止并退出 1。stdin 模式只
 输出格式化文本。`anx fmt` 与语言服务器通过子进程调用同一命令。完整契约见
 [格式化器](../../docs/manual/28.formatter.md)。
 
@@ -288,7 +289,7 @@ yianc --print-compatibility --no-cfg-inline --no-fat-check-elimination
 
 在不读取源码、不生成产物的前提下，输出当前编译器 ELF、资源根 runtime 输入、target triple、data layout、
 LLVM 版本、指针模式、优化等级、CFG 内联和胖检查消除设置的版本化 SHA-256。成功时 stdout 只有一行
-64 个小写十六进制字符，失败时退出非零并把诊断写到 stderr。摘要按固定字段顺序和 `compatibility-v1`
+64 个小写十六进制字符，失败时退出非零并把原因写到 stderr。摘要按固定字段顺序和 `compatibility-v1`
 域标签编码；同一编译器、资源根和选项得到同一行。
 
 查询不接受源码参数、`--unit`、`--link`、`--check`、`-t`、`-o`、`--dump`、`--profile`、
@@ -325,7 +326,7 @@ yianc --log --log-spec "all=DEBUG" tests/basic/array/assign.an
 
 ### 3.3 日志文件
 
-通过筛选的日志写到 stderr 和输出根下的 `compile.log`。
+通过筛选的日志写到 stderr 和日志文件（默认为输出根下的 `compile.log`）。打开或写入日志文件失败时以 panic 终止。
 
 ```bash
 yianc --output-dir out --log --log-spec "all=DEBUG" tests/basic/array/assign.an

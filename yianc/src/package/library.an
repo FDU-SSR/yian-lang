@@ -10,6 +10,7 @@ from std.core.fs import read, write_atomic;
 from std.core.hex import decode as hex_decode;
 from std.core.io import IoError;
 from std.core.ops import Index;
+from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.sha256 import sha256;
 from json.parse import parse;
@@ -82,6 +83,9 @@ impl Library {
         let bytes = match read(path) {
             Ok(value) => value,
             Err(problem) => {
+                if problem.kind() != IoErrorKind.NotFound {
+                    @panic(f"read library {path.as_str()}: {problem.msg()}");
+                }
                 defer problem.drop();
                 return Result<Self, Diagnostic>.Err(invalid(path, problem.msg()));
             },
@@ -419,12 +423,8 @@ pub fn write_library(path: Path, metadata: Object&, sections: u8[][]) -> Result<
     output.extend_from_slice(text.as_slice());
     for section in sections { output.extend_from_slice(section); }
 
-    match write_atomic(path, output.as_slice()) {
-        Ok(_) => {},
-        Err(problem) => {
-            defer problem.drop();
-            return Result<(), Diagnostic>.Err(Diagnostic.output(path, problem.msg()));
-        },
+    if let Err(problem) = write_atomic(path, output.as_slice()) {
+        @panic(f"write library {path.as_str()}: {problem.msg()}");
     }
     commit;
     Result<(), Diagnostic>.Ok(())

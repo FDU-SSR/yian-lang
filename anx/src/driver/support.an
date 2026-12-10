@@ -17,12 +17,7 @@ fn print_diagnostic(item: Diagnostic&) {
 pub fn load_project(start: str) -> Option<Project> {
     let std_root = match standard_library_package_root() {
         Ok(value) => value,
-        Err(message) => {
-            @eprint("error: ");
-            @eprintln(f"{message.as_str()}");
-            message.drop();
-            return Option<Project>.None;
-        },
+        Err(message) => @panic(f"locate standard library: {message.as_str()}"),
     };
     defer std_root.drop();
     let root = discover(start);
@@ -45,7 +40,10 @@ pub fn load_project(start: str) -> Option<Project> {
         },
     };
     defer root_path.drop();
-    let report = load(root_path.as_str(), std_root.as_path());
+    let report = match load(root_path.as_str(), std_root.as_path()) {
+        Ok(value) => value,
+        Err(problem) => @panic(f"load project {root_path.as_str()}: {problem.msg()}"),
+    };
     defer report.drop();
     let diagnostics = report.diagnostics();
     let index = 0u64;

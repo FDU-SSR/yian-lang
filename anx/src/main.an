@@ -338,17 +338,15 @@ fn render_graph(project_arg: String, json: bool) -> i32 {
     defer project_arg.drop();
     let std_root = match standard_library_package_root() {
         Ok(value) => value,
-        Err(message) => {
-            @eprint("error: ");
-            @eprintln(f"{message.as_str()}");
-            message.drop();
-            return 1i32;
-        },
+        Err(message) => @panic(f"locate standard library: {message.as_str()}"),
     };
     let root = discover(project_arg.as_str());
     let report = match root {
         Some(path) => {
-            let loaded = load(path.as_str(), std_root.as_path());
+            let loaded = match load(path.as_str(), std_root.as_path()) {
+                Ok(value) => value,
+                Err(problem) => @panic(f"load project {path.as_str()}: {problem.msg()}"),
+            };
             path.drop();
             loaded
         },

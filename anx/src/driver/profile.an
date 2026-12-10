@@ -357,7 +357,7 @@ impl BuildProfile {
         if !self.project_root.is_empty() { return; }
         let canonical = match canonicalize(Path.new(root)) {
             Ok(value) => value,
-            Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
+            Err(problem) => @panic(f"canonicalize project root {root}: {problem.msg()}"),
         };
         self.project_root = String.from(canonical.as_str());
         canonical.drop();
@@ -373,11 +373,11 @@ impl BuildProfile {
         defer base.drop();
         match create_dir_all(base.as_path()) {
             Ok(_) => {},
-            Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
+            Err(problem) => @panic(f"create profile directory {base.as_str()}: {problem.msg()}"),
         }
         let directory = match temporary_directory(base.as_path()) {
             Ok(value) => value,
-            Err(problem) => { self.warning(problem.msg()); problem.drop(); return; },
+            Err(problem) => @panic(f"create profile run directory in {base.as_str()}: {problem.msg()}"),
         };
         self.run_id = leaf(directory.as_str());
         self.run_dir = directory.into_string();
@@ -385,7 +385,7 @@ impl BuildProfile {
         defer compiler_dir.drop();
         match create_dir_all(compiler_dir.as_path()) {
             Ok(_) => self.compiler_dir_ready = true,
-            Err(problem) => { self.warning(problem.msg()); problem.drop(); },
+            Err(problem) => @panic(f"create compiler profile directory {compiler_dir.as_str()}: {problem.msg()}"),
         }
     }
 
@@ -464,24 +464,24 @@ impl BuildProfile {
 
     pub fn begin_invocation(test_path: Option<str>, pointer_mode: str, target: str,
         optimization: u8, compiler_program: str) -> InvocationHandle {
-        let ordinal = self.next_ordinal;
-        self.next_ordinal += 1u64;
-        let profile_path = if self.compiler_dir_ready {
-            let number = ordinal.to_string();
-            defer number.drop();
-            let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
-            defer compiler_dir.drop();
-            let invocation_dir = compiler_dir.as_path().join(number.as_str());
-            defer invocation_dir.drop();
-            invocation_dir.as_path().join("profile.jsonl").into_string()
-        } else { String.new() };
-        let report_status = if profile_path.is_empty() { "unavailable" } else { "pending" };
-        let test_path = match test_path { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
-        self.invocations.push(Invocation(ordinal, test_path, String.from(pointer_mode), String.from(target), optimization,
-            String.from(compiler_program), Option<i32>.None, String.from(profile_path.as_str()), String.from(report_status),
-            String.from("unavailable"), Vec<CompilerPhase>.new()));
-        InvocationHandle(ordinal, profile_path)
-    }
+            let ordinal = self.next_ordinal;
+            self.next_ordinal += 1u64;
+            let profile_path = if self.compiler_dir_ready {
+                let number = ordinal.to_string();
+                defer number.drop();
+                let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
+                defer compiler_dir.drop();
+                let invocation_dir = compiler_dir.as_path().join(number.as_str());
+                defer invocation_dir.drop();
+                invocation_dir.as_path().join("profile.jsonl").into_string()
+            } else { String.new() };
+            let report_status = if profile_path.is_empty() { "unavailable" } else { "pending" };
+            let test_path = match test_path { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
+            self.invocations.push(Invocation(ordinal, test_path, String.from(pointer_mode), String.from(target), optimization,
+                String.from(compiler_program), Option<i32>.None, String.from(profile_path.as_str()), String.from(report_status),
+                String.from("unavailable"), Vec<CompilerPhase>.new()));
+            InvocationHandle(ordinal, profile_path)
+        }
 
     pub fn collect_invocation_profile(handle: InvocationHandle&, output: Path) {
         let report = output.join("profile");
@@ -492,29 +492,29 @@ impl BuildProfile {
         let json_bytes = match read(&json) {
             Ok(bytes) => bytes,
             Err(problem) => {
-                defer problem.drop();
-                if problem.kind() != IoErrorKind.NotFound { self.warning(problem.msg()); }
+                if problem.kind() != IoErrorKind.NotFound {
+                    @panic(f"read compiler profile {json.as_str()}: {problem.msg()}");
+                }
+                problem.drop();
                 return;
             },
         };
         defer json_bytes.drop();
         if let Err(problem) = create_dir_all(destination) {
-            defer problem.drop();
-            self.warning(problem.msg());
-            return;
+            @panic(f"create compiler profile directory {destination.as_str()}: {problem.msg()}");
         }
         if let Err(problem) = write_atomic(Path.new(handle.profile_path.as_str()), json_bytes.as_slice()) {
-            defer problem.drop();
-            self.warning(problem.msg());
-            return;
+            @panic(f"write compiler profile {handle.profile_path.as_str()}: {problem.msg()}");
         }
         let text = report.join("profile.txt");
         defer text.drop();
         let text_bytes = match read(&text) {
             Ok(bytes) => bytes,
             Err(problem) => {
-                defer problem.drop();
-                if problem.kind() != IoErrorKind.NotFound { self.warning(problem.msg()); }
+                if problem.kind() != IoErrorKind.NotFound {
+                    @panic(f"read compiler profile {text.as_str()}: {problem.msg()}");
+                }
+                problem.drop();
                 return;
             },
         };
@@ -522,8 +522,7 @@ impl BuildProfile {
         let text_target = destination.join("profile.txt");
         defer text_target.drop();
         if let Err(problem) = write_atomic(&text_target, text_bytes.as_slice()) {
-            defer problem.drop();
-            self.warning(problem.msg());
+            @panic(f"write compiler profile summary {text_target.as_str()}: {problem.msg()}");
         }
     }
 
@@ -550,6 +549,9 @@ impl BuildProfile {
         let text = match read_to_string(Path.new(path.as_str())) {
             Ok(value) => value,
             Err(problem) => {
+                if problem.kind() != IoErrorKind.NotFound && problem.kind() != IoErrorKind.InvalidData {
+                    @panic(f"read compiler profile {path.as_str()}: {problem.msg()}");
+                }
                 self.invocations[index].report_status.drop();
                 self.invocations[index].report_status = String.from("missing");
                 self.warning(problem.msg());
@@ -872,7 +874,7 @@ impl BuildProfile {
         defer text_path.drop();
         match write_atomic(text_path.as_path(), summary.as_slice()) {
             Ok(_) => {},
-            Err(problem) => { self.warning(problem.msg()); problem.drop(); },
+            Err(problem) => @panic(f"write profile report {text_path.as_str()}: {problem.msg()}"),
         }
         let json = match self.json(build_ok, exit_code) {
             Ok(value) => value,
@@ -883,7 +885,7 @@ impl BuildProfile {
         defer json_path.drop();
         match write_atomic(json_path.as_path(), json.as_slice()) {
             Ok(_) => {},
-            Err(problem) => { self.warning(problem.msg()); problem.drop(); },
+            Err(problem) => @panic(f"write profile report {json_path.as_str()}: {problem.msg()}"),
         }
     }
 }

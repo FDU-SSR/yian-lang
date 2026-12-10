@@ -5,7 +5,6 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import string_global as json_string, boolean_global as json_boolean, unsigned_global as json_unsigned;
 from yianc.host import NativeTarget;
 from std.core.fs import Directory, DirectoryWalk, read;
-from std.core.io import IoError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path;
 from std.core.process import executable_path;
@@ -49,16 +48,6 @@ fn at_file(path: str, message: String) -> Diagnostic {
     result
 }
 
-fn io_failure(operation: str, path: str, error: IoError) -> Diagnostic {
-    let message = String.from(operation);
-    message.push_str(" ");
-    message.push_str(path);
-    message.push_str(": ");
-    message.push_str(error.msg());
-    error.drop();
-    at_file(path, message)
-}
-
 fn relative_path(root: str, path: str) -> str {
     match Path.new(path).strip_prefix(Path.new(root)) {
         Some(value) => value.as_str(),
@@ -66,33 +55,32 @@ fn relative_path(root: str, path: str) -> str {
     }
 }
 
-fn collect_tree(root: Path, suffix: str, relative: Vec<String>&) -> Result<(), Diagnostic> {
+fn collect_tree(root: Path, suffix: str, relative: Vec<String>&) {
     let directory = match Directory.open(root) {
         Ok(value) => value,
-        Err(problem) => return Result<(), Diagnostic>.Err(io_failure("read directory", root.as_str(), problem)),
+        Err(problem) => @panic(f"read directory {root.as_str()}: {problem.msg()}"),
     };
     let walk = DirectoryWalk.new(directory);
     defer walk.drop();
     for item in walk {
         let file = match item {
             Ok(value) => value,
-            Err(problem) => return Result<(), Diagnostic>.Err(io_failure("walk directory", root.as_str(), problem)),
+            Err(problem) => @panic(f"walk directory {root.as_str()}: {problem.msg()}"),
         };
         defer file.drop();
         let path = file.as_str();
         if suffix.as_slice().len() != 0 && !path.ends_with(suffix) { continue; }
         relative.push(String.from(relative_path(root.as_str(), path)));
     }
-    Result<(), Diagnostic>.Ok(())
 }
 
-fn append_tree(root: Path, suffix: str, output: Vec<u8>&) -> Result<(), Diagnostic> {
+fn append_tree(root: Path, suffix: str, output: Vec<u8>&) {
     let relative = Vec<String>.new();
     defer {
         for name in relative { name.drop(); }
         relative.drop();
     };
-    collect_tree(root, suffix, &relative)?;
+    collect_tree(root, suffix, &relative);
     relative.sort_unstable_by(|| (left: String&, right: String&) -> bool {
         left.as_str() < right.as_str()
     });
@@ -101,7 +89,7 @@ fn append_tree(root: Path, suffix: str, output: Vec<u8>&) -> Result<(), Diagnost
         defer path.drop();
         let data = match read(path.as_path()) {
             Ok(value) => value,
-            Err(problem) => return Result<(), Diagnostic>.Err(io_failure("read resource", path.as_str(), problem)),
+            Err(problem) => @panic(f"read resource {path.as_str()}: {problem.msg()}"),
         };
         defer data.drop();
         append_u64(&output, u64(name.as_slice().len()));
@@ -109,7 +97,6 @@ fn append_tree(root: Path, suffix: str, output: Vec<u8>&) -> Result<(), Diagnost
         append_u64(&output, u64(data.len()));
         output.extend_from_slice(data.as_slice());
     }
-    Result<(), Diagnostic>.Ok(())
 }
 
 fn append_domain(output: Vec<u8>&, name: str) {
@@ -118,7 +105,7 @@ fn append_domain(output: Vec<u8>&, name: str) {
 }
 
 // The runtime digest covers the C sources and headers that the native link compiles.
-fn runtime_digest(root: Path) -> Result<String, Diagnostic> {
+fn runtime_digest(root: Path) -> String {
     let sources = root.join("runtime/src");
     defer sources.drop();
     let include = root.join("runtime/include");
@@ -126,31 +113,31 @@ fn runtime_digest(root: Path) -> Result<String, Diagnostic> {
     let encoded = Vec<u8>.new();
     defer encoded.drop();
     append_domain(&encoded, "runtime");
-    append_tree(sources.as_path(), ".c", &encoded)?;
-    append_tree(include.as_path(), ".h", &encoded)?;
-    Result<String, Diagnostic>.Ok(sha256(encoded.as_slice()))
+    append_tree(sources.as_path(), ".c", &encoded);
+    append_tree(include.as_path(), ".h", &encoded);
+    sha256(encoded.as_slice())
 }
 
-fn compiler_digest() -> Result<String, Diagnostic> {
+fn compiler_digest() -> String {
     let executable = match executable_path() {
         Ok(value) => value,
-        Err(problem) => {
-            defer problem.drop();
-            return Result<String, Diagnostic>.Err(failure(problem.msg()));
-        },
+        Err(problem) => @panic(f"locate compiler executable: {problem.msg()}"),
     };
     defer executable.drop();
     let data = match read(executable.as_path()) {
         Ok(value) => value,
-        Err(problem) => return Result<String, Diagnostic>.Err(io_failure("read compiler", executable.as_str(), problem)),
+        Err(problem) => @panic(f"read compiler {executable.as_str()}: {problem.msg()}"),
     };
     defer data.drop();
-    Result<String, Diagnostic>.Ok(sha256(data.as_slice()))
+    sha256(data.as_slice())
 }
 
 impl Compatibility {
     static pub fn compute(target: NativeTarget&, config: Config&) -> Result<Self, Diagnostic> {
-        let root = config.root.canonicalize()?;
+        let root = match config.root.canonicalize() {
+            Ok(value) => value,
+            Err(problem) => @panic(f"canonicalize compiler root {config.root.as_str()}: {problem.msg()}"),
+        };
         defer root.drop();
         let (major, minor, patch) = target.llvm_version;
         let version = String.new();
@@ -167,10 +154,8 @@ impl Compatibility {
         defer patch_text.drop();
         version.push_str(patch_text.as_str());
 
-        let compiler = compiler_digest()?;
-        rollback compiler.drop();
-        let runtime = runtime_digest(root.as_path())?;
-        commit;
+        let compiler = compiler_digest();
+        let runtime = runtime_digest(root.as_path());
         Result<Self, Diagnostic>.Ok(Self(
             compiler=compiler,
             runtime=runtime,

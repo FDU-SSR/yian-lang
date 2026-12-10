@@ -14,9 +14,7 @@ from yianc.frontend.lex.token import Token;
 from yianc.frontend.artifact import decode_module;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.metadata import drop_modules;
-from json.error import WriteFileError;
 from json.write import JsonWriter;
-from std.core.convert import From;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator;
 from std.core.ops import Index;
@@ -108,8 +106,10 @@ impl FrontendDriver {
             let path = directory.join("tokens.txt");
             defer path.drop();
             if let Err(problem) = observation.finish_to_file(&path) {
-                let diagnostic = From<WriteFileError>.from<Diagnostic>(problem);
-                return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Input(diagnostic));
+                match problem {
+                    Json(_) => @panic("stage dump exceeds JSON writer limits"),
+                    Io(error) => @panic(f"write token dump {path.as_str()}: {error.msg()}"),
+                }
             }
         }
 

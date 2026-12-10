@@ -1,7 +1,8 @@
 from yianc.package.provenance import within;
-from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from std.core.fs import metadata, read_to_string;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.convert import From;
 from toml.parse import Document, NodeId, NodeKind, parse, table_child, table_entry, table_len, string_value, boolean_value, node_kind;
@@ -89,6 +90,11 @@ fn input_error(path: str, message: str) -> Diagnostic {
     Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
 }
 
+// Standalone callers choose how to handle resource I/O failures.
+fn resource_io(path: Path, message: str) -> Diagnostic {
+    Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.File(String.from(path.as_str())), String.from(message))
+}
+
 fn table_field(document: Document&, parent: NodeId, name: str) -> Option<NodeId> {
     match table_child(document, parent, name) {
         Some(value) => match node_kind(document, value) {
@@ -143,6 +149,10 @@ fn dependency_manifest(document: Document&, root: NodeId, key: str, base: Path, 
         },
         Err(problem) => {
             defer problem.drop();
+            if problem.kind() != IoErrorKind.NotFound {
+                return Result<PathBuf, Diagnostic>.Err(resource_io(&manifest, problem.msg()));
+            }
+
             return Result<PathBuf, Diagnostic>.Err(input_error(context, problem.msg()));
         },
     }
@@ -155,6 +165,9 @@ fn add_resource_package(manifest: Path, context: str, packages: Vec<PackageSpec>
         Ok(value) => value,
         Err(problem) => {
             defer problem.drop();
+            if problem.kind() != IoErrorKind.InvalidData && problem.kind() != IoErrorKind.NotFound {
+                return Result<u64, Diagnostic>.Err(resource_io(manifest, problem.msg()));
+            }
             return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
         },
     };
@@ -227,11 +240,14 @@ fn add_resource_package(manifest: Path, context: str, packages: Vec<PackageSpec>
     }
     let unresolved = Path.new(base.as_str()).join("src");
     defer unresolved.drop();
-    let source_root = match unresolved.as_path().canonicalize() {
+    let source_root = match unresolved.canonicalize() {
         Ok(value) => value,
         Err(problem) => {
             defer problem.drop();
-            return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
+            if problem.kind() == IoErrorKind.NotFound {
+                return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
+            }
+            return Result<u64, Diagnostic>.Err(resource_io(&unresolved, problem.msg()));
         },
     };
     let slot = packages.len();
@@ -246,7 +262,7 @@ fn add_resource_package(manifest: Path, context: str, packages: Vec<PackageSpec>
             while entry_index < table_len(&document, value) {
                 match table_entry(&document, value, entry_index) {
                     Some(entry) => {
-                        let(key, _) = entry;
+                        let (key, _) = entry;
                         let dependency = dependency_manifest(&document, root, key.as_str(), base.as_path(), context)?;
                         defer dependency.drop();
                         let existing = add_resource_package(dependency.as_path(), context, packages)?;
@@ -287,6 +303,10 @@ impl PackageMap {
             },
             Err(problem) => {
                 defer problem.drop();
+                if problem.kind() != IoErrorKind.NotFound {
+                    return Result<Self, Diagnostic>.Err(resource_io(&manifest, problem.msg()));
+                }
+
                 return Result<Self, Diagnostic>.Err(input_error(context.as_str(), problem.msg()));
             },
         }

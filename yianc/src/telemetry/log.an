@@ -1,19 +1,9 @@
-from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
-from std.core.convert import From;
 from std.core.io import File, OpenMode, Write;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path;
 
 pub enum LogLevel { Off, Error, Warn, Info, Debug, Trace }
-
-pub struct LogConfigError { pub message: String }
-impl UserDiagnostic for LogConfigError {
-    fn message() -> String { String.from(self.message.as_str()) }
-    fn location() -> DiagnosticLocation { DiagnosticLocation.Global }
-    fn code() -> DiagnosticCode { DiagnosticCode.LogConfiguration }
-}
-impl Drop for LogConfigError { fn drop() { self.message.drop(); } }
 
 impl LogLevel {
     static pub fn from_str(text: str) -> Result<Self, String> {
@@ -97,19 +87,16 @@ impl Drop for LogRule { fn drop() { self.channel.drop(); self.filter.drop(); } }
 pub struct CompilerLog { rules: Vec<LogRule>, file: File }
 
 impl CompilerLog {
-    static pub fn new(rules: LogRule[], path: Path) -> Result<Self, LogConfigError> {
+    static pub fn new(rules: LogRule[], path: Path) -> Self {
         let file = match File.open(path, OpenMode.Write) {
             Ok(value) => value,
-            Err(problem) => {
-                defer problem.drop();
-                return Result<Self, LogConfigError>.Err(LogConfigError(String.from(problem.msg())));
-            },
+            Err(problem) => @panic(f"open log file {path.as_str()}: {problem.msg()}"),
         };
         let owned_rules = Vec<LogRule>.new();
         for rule in rules {
             owned_rules.push(LogRule.new(rule.channel.as_str(), rule.level, rule.filter.as_str()));
         }
-        Result<Self, LogConfigError>.Ok(Self(owned_rules, file))
+        Self(owned_rules, file)
     }
 
     pub fn event(channel: str, severity: LogLevel, message: str, path: Option<str>) {
@@ -134,7 +121,7 @@ impl CompilerLog {
         text.push_str(message);
         text.push('\n');
         @eprint(text);
-        if let Err(problem) = self.file.write_all(text.as_slice()) { problem.drop(); }
+        if let Err(problem) = self.file.write_all(text.as_slice()) { @panic(f"write log file: {problem.msg()}"); }
     }
 
 }

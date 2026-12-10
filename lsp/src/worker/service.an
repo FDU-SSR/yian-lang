@@ -163,47 +163,47 @@ fn field_string(object: Object&, key: str) -> Option<str> {
 
 fn semantic_input_identity(unit_key: str, mode: str, raw_pointers: bool,
     std_root: str, package_map: str, manifests: Vec<String>&) -> Result<String, String> {
-    let writer = JsonWriter.new();
-    defer writer.drop();
-    writer.begin_object();
-    writer.key("unit_key");
-    writer.write_string(unit_key);
-    writer.key("mode");
-    writer.write_string(mode);
-    writer.key("pointer_mode");
-    writer.write_string(if raw_pointers { "raw" } else { "fat" });
-    writer.key("standard_library_root");
-    writer.write_string(std_root);
-    writer.key("package_map");
-    writer.write_string(package_map);
-    writer.key("manifests");
-    writer.begin_array();
-    for path in *manifests {
-        let text = match read_to_string(Path.new(path.as_str())) {
-            Ok(value) => value,
-            Err(problem) => {
-                problem.drop();
-                return Result<String, String>.Err(failure(
-                    "could not freeze a package manifest for input identity"));
-            },
-        };
+        let writer = JsonWriter.new();
+        defer writer.drop();
         writer.begin_object();
-        writer.key("path");
-        writer.write_string(path.as_str());
-        writer.key("text");
-        writer.write_string(text.as_str());
+        writer.key("unit_key");
+        writer.write_string(unit_key);
+        writer.key("mode");
+        writer.write_string(mode);
+        writer.key("pointer_mode");
+        writer.write_string(if raw_pointers { "raw" } else { "fat" });
+        writer.key("standard_library_root");
+        writer.write_string(std_root);
+        writer.key("package_map");
+        writer.write_string(package_map);
+        writer.key("manifests");
+        writer.begin_array();
+        for path in *manifests {
+            let text = match read_to_string(Path.new(path.as_str())) {
+                Ok(value) => value,
+                Err(problem) => {
+                    problem.drop();
+                    return Result<String, String>.Err(failure(
+                        "could not freeze a package manifest for input identity"));
+                },
+            };
+            writer.begin_object();
+            writer.key("path");
+            writer.write_string(path.as_str());
+            writer.key("text");
+            writer.write_string(text.as_str());
+            writer.end_object();
+            text.drop();
+        }
+        writer.end_array();
         writer.end_object();
-        text.drop();
+        match writer.finish() {
+            Ok(value) => Result<String, String>.Ok(value),
+            Err(_) => {
+                Result<String, String>.Err(failure("could not encode semantic input identity"))
+            },
+        }
     }
-    writer.end_array();
-    writer.end_object();
-    match writer.finish() {
-        Ok(value) => Result<String, String>.Ok(value),
-        Err(_) => {
-            Result<String, String>.Err(failure("could not encode semantic input identity"))
-        },
-    }
-}
 
 fn field_u64(object: Object&, key: str) -> Option<u64> {
     match object.get(key) {
@@ -382,12 +382,12 @@ fn target_kind(query: QuerySnapshot&, target: u64) -> DeclKind {
 
 fn append_location(dedup: HashMap<String, bool>&, values: Vec<Value>&, query: QuerySnapshot&,
     file: u64, span: Span) {
-    let key = dedup_key(file, span);
-    if dedup.contains(&key) { key.drop(); return; }
-    dedup.insert(key, true);
-    let value = location_value(query, file, span);
-    match value { Value.Null => {}, _ => values.push(value), }
-}
+        let key = dedup_key(file, span);
+        if dedup.contains(&key) { key.drop(); return; }
+        dedup.insert(key, true);
+        let value = location_value(query, file, span);
+        match value { Value.Null => {}, _ => values.push(value), }
+    }
 
 fn definition_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
     let targets = targets_at(query, file, row, column);
@@ -550,25 +550,25 @@ fn hover_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value
 
 fn references_value(query: QuerySnapshot&, file: u64, row: u64, column: u64,
     include_declaration: bool) -> Value {
-    let targets = targets_at(query, file, row, column);
-    defer targets.drop();
-    let dedup = HashMap<String, bool>.new();
-    defer dedup.drop();
-    let values = Vec<Value>.new();
-    for target in targets {
-        let occurrences = query.occurrences_of(*target);
-        defer occurrences.drop();
-        for occurrence_id in occurrences {
-            let occurrence = match query.occurrence(*occurrence_id) {
-                Some(value) => value,
-                None => continue,
-            };
-            if !include_declaration && occurrence.is_declaration { continue; }
-            append_location(&dedup, &values, query, occurrence.file, occurrence.span);
+        let targets = targets_at(query, file, row, column);
+        defer targets.drop();
+        let dedup = HashMap<String, bool>.new();
+        defer dedup.drop();
+        let values = Vec<Value>.new();
+        for target in targets {
+            let occurrences = query.occurrences_of(*target);
+            defer occurrences.drop();
+            for occurrence_id in occurrences {
+                let occurrence = match query.occurrence(*occurrence_id) {
+                    Some(value) => value,
+                    None => continue,
+                };
+                if !include_declaration && occurrence.is_declaration { continue; }
+                append_location(&dedup, &values, query, occurrence.file, occurrence.span);
+            }
         }
+        Value.Array(values)
     }
-    Value.Array(values)
-}
 
 fn highlight_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
     let targets = targets_at(query, file, row, column);
@@ -915,36 +915,36 @@ fn string_array(values: Vec<String>&) -> Value {
 fn unit_result(key: str, revision: u64, ready: bool, full_analysis: bool,
     reuse_kind: str, strict_analysis_ns: i64, source_index_ns: i64,
     semantic_index_ns: i64, query_index_ns: i64, cache_state: str, diagnostics: Object&) -> Value {
-    let result = Object.new();
-    json_put(&result, "key", Value.String(String.from(key)));
-    json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
-    json_put(&result, "analysis_ready", Value.Boolean(ready));
-    json_put(&result, "full_analysis", Value.Boolean(full_analysis));
-    json_put(&result, "reuse_kind", Value.String(String.from(reuse_kind)));
-    json_put(&result, "cache_state", Value.String(String.from(cache_state)));
-    json_put(&result, "session_released", Value.Boolean(ready));
-    json_put(&result, "strict_analysis_count",
-        Value.Number(Number.Unsigned(if full_analysis { 1u64 } else { 0u64 })));
-    let indexes_built = full_analysis && ready;
-    json_put(&result, "source_index_build_count",
-        Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
-    json_put(&result, "semantic_index_build_count",
-        Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
-    json_put(&result, "query_index_build_count",
-        Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
-    let timings = Object.new();
-    timings.insert("strict_analysis_ms",
-        Value.Number(Number.Float(f64(strict_analysis_ns) / f64(NANOS_PER_MILLISECOND))));
-    timings.insert("source_index_ms",
-        Value.Number(Number.Float(f64(source_index_ns) / f64(NANOS_PER_MILLISECOND))));
-    timings.insert("semantic_index_ms",
-        Value.Number(Number.Float(f64(semantic_index_ns) / f64(NANOS_PER_MILLISECOND))));
-    timings.insert("query_index_ms",
-        Value.Number(Number.Float(f64(query_index_ns) / f64(NANOS_PER_MILLISECOND))));
-    json_put(&result, "analysis_timings", Value.Object(timings));
-    json_put(&result, "diagnostics", Value.Object(diagnostics.clone()));
-    Value.Object(result)
-}
+        let result = Object.new();
+        json_put(&result, "key", Value.String(String.from(key)));
+        json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
+        json_put(&result, "analysis_ready", Value.Boolean(ready));
+        json_put(&result, "full_analysis", Value.Boolean(full_analysis));
+        json_put(&result, "reuse_kind", Value.String(String.from(reuse_kind)));
+        json_put(&result, "cache_state", Value.String(String.from(cache_state)));
+        json_put(&result, "session_released", Value.Boolean(ready));
+        json_put(&result, "strict_analysis_count",
+            Value.Number(Number.Unsigned(if full_analysis { 1u64 } else { 0u64 })));
+        let indexes_built = full_analysis && ready;
+        json_put(&result, "source_index_build_count",
+            Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
+        json_put(&result, "semantic_index_build_count",
+            Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
+        json_put(&result, "query_index_build_count",
+            Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
+        let timings = Object.new();
+        timings.insert("strict_analysis_ms",
+            Value.Number(Number.Float(f64(strict_analysis_ns) / f64(NANOS_PER_MILLISECOND))));
+        timings.insert("source_index_ms",
+            Value.Number(Number.Float(f64(source_index_ns) / f64(NANOS_PER_MILLISECOND))));
+        timings.insert("semantic_index_ms",
+            Value.Number(Number.Float(f64(semantic_index_ns) / f64(NANOS_PER_MILLISECOND))));
+        timings.insert("query_index_ms",
+            Value.Number(Number.Float(f64(query_index_ns) / f64(NANOS_PER_MILLISECOND))));
+        json_put(&result, "analysis_timings", Value.Object(timings));
+        json_put(&result, "diagnostics", Value.Object(diagnostics.clone()));
+        Value.Object(result)
+    }
 
 fn query_document_uri(params: Value&) -> Option<String> {
     let object = match params.as_object() {
@@ -1000,31 +1000,31 @@ fn append_diagnostic_groups(target: Object&, source: Object&) {
 
 fn json_diagnostic(path: String, span: Span, code: str, severity: u64,
     source: str, message: str, text: str) -> Value {
-    let uri = match path_to_uri(path.as_str()) {
-        Ok(value) => value,
-        Err(problem) => { let _ = problem.kind; path.drop(); return Value.Null; },
-    };
-    defer { uri.drop(); path.drop(); };
-    let index = LineIndex.new(text);
-    defer index.drop();
-    let range = Object.new();
-    let start = Object.new();
-    json_put(&start, "line", Value.Number(Number.Unsigned(span.start.row)));
-    json_put(&start, "character", Value.Number(Number.Unsigned(index.utf16_column(span.start.row, span.start.column))));
-    json_put(&range, "start", Value.Object(start));
-    let end = Object.new();
-    json_put(&end, "line", Value.Number(Number.Unsigned(span.end.row)));
-    json_put(&end, "character", Value.Number(Number.Unsigned(index.utf16_column(span.end.row, span.end.column))));
-    json_put(&range, "end", Value.Object(end));
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(problem) => { let _ = problem.kind; path.drop(); return Value.Null; },
+        };
+        defer { uri.drop(); path.drop(); };
+        let index = LineIndex.new(text);
+        defer index.drop();
+        let range = Object.new();
+        let start = Object.new();
+        json_put(&start, "line", Value.Number(Number.Unsigned(span.start.row)));
+        json_put(&start, "character", Value.Number(Number.Unsigned(index.utf16_column(span.start.row, span.start.column))));
+        json_put(&range, "start", Value.Object(start));
+        let end = Object.new();
+        json_put(&end, "line", Value.Number(Number.Unsigned(span.end.row)));
+        json_put(&end, "character", Value.Number(Number.Unsigned(index.utf16_column(span.end.row, span.end.column))));
+        json_put(&range, "end", Value.Object(end));
 
-    let result = Object.new();
-    json_put(&result, "range", Value.Object(range));
-    json_put(&result, "severity", Value.Number(Number.Unsigned(severity)));
-    json_put(&result, "code", Value.String(String.from(code)));
-    json_put(&result, "source", Value.String(String.from(source)));
-    json_put(&result, "message", Value.String(String.from(message)));
-    Value.Object(result)
-}
+        let result = Object.new();
+        json_put(&result, "range", Value.Object(range));
+        json_put(&result, "severity", Value.Number(Number.Unsigned(severity)));
+        json_put(&result, "code", Value.String(String.from(code)));
+        json_put(&result, "source", Value.String(String.from(source)));
+        json_put(&result, "message", Value.String(String.from(message)));
+        Value.Object(result)
+    }
 
 fn append_grouped(groups: Object&, uri: str, diagnostic: Value) {
     match groups.get(uri) {
@@ -1042,85 +1042,85 @@ fn append_grouped(groups: Object&, uri: str, diagnostic: Value) {
 
 fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, groups: Object&,
     global_path: Option<str>) {
-    let (source_path, span) = match &diagnostic.path {
-        Some(path) => match &diagnostic.span {
-            Some(span) => (path.as_str(), *span),
-            None => { return; },
-        },
-        None => match global_path {
-            Some(path) => (path, Span(SourcePosition(0, 0), SourcePosition(0, 0))),
-            None => { return; },
-        },
-    };
-    let path = String.from(source_path);
-    let text = match snapshot.text_for_path(source_path) {
-        Some(value) => String.from(value),
-        None => String.new(),
-    };
-    let severity = match diagnostic.code.severity() {
-        Severity.Error => 1u64,
-        Severity.Warning => 2u64,
-        Severity.Note => 3u64,
-    };
-    let uri = match path_to_uri(path.as_str()) {
-        Ok(value) => value,
-        Err(problem) => { let _ = problem.kind; path.drop(); text.drop(); return; },
-    };
-    let item = json_diagnostic(path, span, diagnostic.code.text(), severity, "yian",
-        diagnostic.message.as_str(), text.as_str());
-    text.drop();
-    if let Value.Null = item { uri.drop(); return; }
-    append_grouped(groups, uri.as_str(), item);
-    uri.drop();
-}
+        let (source_path, span) = match &diagnostic.path {
+            Some(path) => match &diagnostic.span {
+                Some(span) => (path.as_str(), *span),
+                None => { return; },
+            },
+            None => match global_path {
+                Some(path) => (path, Span(SourcePosition(0, 0), SourcePosition(0, 0))),
+                None => { return; },
+            },
+        };
+        let path = String.from(source_path);
+        let text = match snapshot.text_for_path(source_path) {
+            Some(value) => String.from(value),
+            None => String.new(),
+        };
+        let severity = match diagnostic.code.severity() {
+            Severity.Error => 1u64,
+            Severity.Warning => 2u64,
+            Severity.Note => 3u64,
+        };
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(problem) => { let _ = problem.kind; path.drop(); text.drop(); return; },
+        };
+        let item = json_diagnostic(path, span, diagnostic.code.text(), severity, "yian",
+            diagnostic.message.as_str(), text.as_str());
+        text.drop();
+        if let Value.Null = item { uri.drop(); return; }
+        append_grouped(groups, uri.as_str(), item);
+        uri.drop();
+    }
 
 fn snapshot_diagnostics(snapshot: Snapshot&, open: PathBuf[], project_diagnostics: Value,
     global_path: Option<str>) -> Value {
-    let groups = Object.new();
-    let failure_index = 0u64;
-    while failure_index < snapshot.failure_count() {
-        match snapshot.failure_diagnostic(failure_index) {
-            Some(diagnostic) => add_analysis_diagnostic(snapshot, diagnostic, &groups, global_path),
+        let groups = Object.new();
+        let failure_index = 0u64;
+        while failure_index < snapshot.failure_count() {
+            match snapshot.failure_diagnostic(failure_index) {
+                Some(diagnostic) => add_analysis_diagnostic(snapshot, diagnostic, &groups, global_path),
+                None => {},
+            }
+            failure_index += 1u64;
+        }
+        match snapshot.query() {
+            Some(query) => {
+                let warning_index = 0u64;
+                while warning_index < query.warnings_len() {
+                    match query.warning(warning_index) {
+                        Some(warning) => add_analysis_diagnostic(snapshot, warning, &groups, Option<str>.None),
+                        None => {},
+                    }
+                    warning_index += 1u64;
+                }
+            },
             None => {},
         }
-        failure_index += 1u64;
-    }
-    match snapshot.query() {
-        Some(query) => {
-            let warning_index = 0u64;
-            while warning_index < query.warnings_len() {
-                match query.warning(warning_index) {
-                    Some(warning) => add_analysis_diagnostic(snapshot, warning, &groups, Option<str>.None),
-                    None => {},
-                }
-                warning_index += 1u64;
-            }
-        },
-        None => {},
-    }
-    for path in open {
-        let uri = match path_to_uri(path.as_str()) {
-            Ok(value) => value,
-            Err(problem) => { let _ = problem.kind; continue; },
-        };
-        if groups.get(uri.as_str()).is_none() { json_put(&groups, uri.as_str(), empty_array()); }
-        uri.drop();
-    }
-    if let Some(project_items) = project_diagnostics.as_array() {
-        for record in *project_items {
-            if let Some(fields) = record.as_object() {
-                match (field_string(fields, "uri"), fields.get("diagnostic")) {
-                    (Some(uri), Some(diagnostic)) => append_grouped(&groups, uri, diagnostic.clone()),
-                    _ => {},
+        for path in open {
+            let uri = match path_to_uri(path.as_str()) {
+                Ok(value) => value,
+                Err(problem) => { let _ = problem.kind; continue; },
+            };
+            if groups.get(uri.as_str()).is_none() { json_put(&groups, uri.as_str(), empty_array()); }
+            uri.drop();
+        }
+        if let Some(project_items) = project_diagnostics.as_array() {
+            for record in *project_items {
+                if let Some(fields) = record.as_object() {
+                    match (field_string(fields, "uri"), fields.get("diagnostic")) {
+                        (Some(uri), Some(diagnostic)) => append_grouped(&groups, uri, diagnostic.clone()),
+                        _ => {},
+                    }
                 }
             }
         }
+        let result = Object.new();
+        json_put(&result, "diagnostics", Value.Object(groups));
+        json_put(&result, "project_diagnostics", project_diagnostics);
+        Value.Object(result)
     }
-    let result = Object.new();
-    json_put(&result, "diagnostics", Value.Object(groups));
-    json_put(&result, "project_diagnostics", project_diagnostics);
-    Value.Object(result)
-}
 
 fn project_diagnostic_groups(open: Vec<PathBuf>&, project_diagnostics: Value&) -> Object {
     let groups = Object.new();
@@ -1237,7 +1237,14 @@ impl WorkerState {
         self.routes.set_primary_manifests(fallback_manifests);
         let std_package_root = standard_library_package_root_from_source(self.std_root.as_str());
         defer std_package_root.drop();
-        let report = load(project_root.as_str(), std_package_root.as_path());
+        let report = match load(project_root.as_str(), std_package_root.as_path()) {
+            Ok(value) => value,
+            Err(problem) => {
+                defer problem.drop();
+                self.project_invalid = true;
+                return Result<(), String>.Err(f"Could not load project {project_root.as_str()}: {problem.msg()}");
+            },
+        };
         let diagnostics = Vec<Value>.new();
         for problem in report.diagnostics() {
             let path = match problem.path() {
@@ -1477,12 +1484,12 @@ impl WorkerState {
                     defer release_string_paths(&manifest_paths);
                     let configuration_identity = match semantic_input_identity("primary", "primary",
                         self.raw_pointers, self.std_root.as_str(), package_identity.as_str(), &manifest_paths) {
-                        Ok(value) => value,
-                        Err(message) => {
-                            match package_map { Some(value) => value.drop(), None => {}, }
-                            return Result<Value, String>.Err(message);
-                        },
-                    };
+                            Ok(value) => value,
+                            Err(message) => {
+                                match package_map { Some(value) => value.drop(), None => {}, }
+                                return Result<Value, String>.Err(message);
+                            },
+                        };
                     let config_digest = sha256(configuration_identity.as_str().as_slice());
                     defer config_digest.drop();
                     let previous = self.primary_snapshot.take();
@@ -1526,9 +1533,9 @@ impl WorkerState {
                                 let source_info = SourceInfo.new(*package_map.unwrap());
                                 match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
                                     &primary_documents, &sources, &names, source_info, self.raw_pointers, self.std_root.as_str()) {
-                                    Ok(value) => value,
-                                    Err(message) => { configuration_identity.drop(); return Result<Value, String>.Err(message); },
-                                }
+                                        Ok(value) => value,
+                                        Err(message) => { configuration_identity.drop(); return Result<Value, String>.Err(message); },
+                                    }
                             },
                         }
                     };
@@ -1573,13 +1580,13 @@ impl WorkerState {
                                             Some(query) => {
                                                 match cache_publish(path.as_str(), identity, config_digest.as_str(),
                                                     &primary_documents, query) {
-                                                    Ok(_) => { cache_state = "published"; },
-                                                    Err(message) => {
-                                                        report_cache_error(message.as_str());
-                                                        message.drop();
-                                                        cache_state = "write_failed";
-                                                    },
-                                                }
+                                                        Ok(_) => { cache_state = "published"; },
+                                                        Err(message) => {
+                                                            report_cache_error(message.as_str());
+                                                            message.drop();
+                                                            cache_state = "write_failed";
+                                                        },
+                                                    }
                                             },
                                             None => {},
                                         }
@@ -1698,9 +1705,9 @@ impl WorkerState {
                 match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
                     &documents, &sources, &names, source_info, self.raw_pointers,
                     self.std_root.as_str()) {
-                    Ok(value) => value,
-                    Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
-                }
+                        Ok(value) => value,
+                        Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
+                    }
             };
             identity.drop();
             let standalone_open = [*input];

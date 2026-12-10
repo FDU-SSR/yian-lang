@@ -155,23 +155,14 @@ fn run_stdin(options: Options&) -> i32 {
     let input = Stdin.new();
     let text = match input.read_to_string() {
         Ok(value) => value,
-        Err(problem) => {
-            @eprint("yian-fmt: ");
-            @eprintln(f"{problem.msg()}");
-            problem.drop();
-            return EXIT_USAGE;
-        },
+        Err(problem) => @panic(f"read formatter stdin: {problem.msg()}"),
     };
     defer text.drop();
 
     let formatted = match format_text(text.as_str()) {
         Ok(Some(value)) => value,
         Ok(None) => return EXIT_SYNTAX,
-        Err(problem) => {
-            problem.drop();
-            @eprintln("yian-fmt: formatter failed");
-            return EXIT_USAGE;
-        },
+        Err(problem) => @panic(f"format stdin: {problem.message.as_str()}"),
     };
     defer formatted.drop();
     @print(f"{formatted.as_str()}");
@@ -181,12 +172,7 @@ fn run_stdin(options: Options&) -> i32 {
 fn run_sources(options: Options&) -> i32 {
     let paths = match collect_sources(&options.paths) {
         Ok(value) => value,
-        Err(problem) => {
-            @eprint("yian-fmt: ");
-            @eprintln(f"{problem.error.msg()}");
-            problem.drop();
-            return EXIT_USAGE;
-        },
+        Err(problem) => @panic(f"collect source files {problem.path.as_str()}: {problem.error.msg()}"),
     };
     defer release_paths(&paths);
     if paths.is_empty() {
@@ -201,19 +187,12 @@ fn run_sources(options: Options&) -> i32 {
         return EXIT_USAGE;
     }
 
-    let io_error = false;
     let syntax_error = false;
     let changed = 0u64;
     for path in paths {
         let source = match path.read_to_string() {
             Ok(value) => value,
-            Err(problem) => {
-                @eprint("yian-fmt: ");
-                @eprintln(f"{problem.msg()}");
-                problem.drop();
-                io_error = true;
-                continue;
-            },
+            Err(problem) => @panic(f"read source file {path.as_str()}: {problem.msg()}"),
         };
         defer source.drop();
 
@@ -226,12 +205,7 @@ fn run_sources(options: Options&) -> i32 {
                 syntax_error = true;
                 continue;
             },
-            Err(problem) => {
-                problem.drop();
-                @eprintln("yian-fmt: formatter failed");
-                io_error = true;
-                continue;
-            },
+            Err(problem) => @panic(f"format source file {path.as_str()}: {problem.message.as_str()}"),
         };
         defer formatted.drop();
         let different = formatted.as_str() != source.as_str();
@@ -244,12 +218,7 @@ fn run_sources(options: Options&) -> i32 {
             if different {
                 match write_string(path.as_path(), formatted.as_str()) {
                     Ok(_) => changed += 1u64,
-                    Err(problem) => {
-                        @eprint("yian-fmt: ");
-                        @eprintln(f"{problem.msg()}");
-                        problem.drop();
-                        io_error = true;
-                    },
+                    Err(problem) => @panic(f"write formatted file {path.as_str()}: {problem.msg()}"),
                 }
             }
         } else {
@@ -259,7 +228,6 @@ fn run_sources(options: Options&) -> i32 {
 
     if check { @println(f"{changed} of {paths.len()} file(s) need formatting"); }
     if write { @println(f"{paths.len()} file(s) checked, {changed} rewritten"); }
-    if io_error { return EXIT_USAGE; }
     if syntax_error { return EXIT_SYNTAX; }
     if check && changed > 0u64 { return 1i32; }
     0i32

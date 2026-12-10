@@ -1,111 +1,56 @@
 from std.core.fs import canonicalize, metadata;
-from std.core.io import File, IoError, IoErrorKind, OpenMode, Read;
+from std.core.io import File, IoErrorKind, OpenMode, Read;
 from std.core.path import Path, PathBuf;
 from std.core.process import Command, env_var;
 
-fn invalid_compiler(path: str, reason: str) -> String {
-    let message = String.from("native YIAN compiler '");
-    message.push_str(path);
-    message.push_str("' ");
-    message.push_str(reason);
-    message
-}
-
-fn validate_compiler(path: PathBuf) -> Result<String, String> {
-    defer path.drop();
-    let canonical = String.from(path.as_str());
-    defer canonical.drop();
-
-    let info = match metadata(Path.new(canonical.as_str())) {
+fn validate_compiler(path: Path) {
+    let info = match metadata(path) {
         Ok(value) => value,
-        Err(problem) => {
-            let message = invalid_compiler(canonical.as_str(), "cannot be inspected");
-            let detail = String.from(": ");
-            let combined = String.from(message.as_str());
-            combined.push_str(detail.as_str());
-            combined.push_str(problem.msg());
-            message.drop();
-            detail.drop();
-            problem.drop();
-            return Result<String, String>.Err(msg=combined);
-        },
+        Err(problem) => @panic(f"inspect native YIAN compiler {path.as_str()}: {problem.msg()}"),
     };
     if !info.is_file() {
-        return Result<String, String>.Err(msg=invalid_compiler(canonical.as_str(), "is not a regular file"));
+        @panic(f"select native YIAN compiler {path.as_str()}: not a regular file");
     }
 
     let permission = Command.new(Path.new("/usr/bin/test"));
     defer permission.drop();
     permission.arg("-x");
-    permission.arg(canonical.as_str());
+    permission.arg(path.as_str());
     let executable = match permission.status() {
         Ok(status) => status.success(),
-        Err(problem) => {
-            let message = invalid_compiler(canonical.as_str(), "could not be checked for execute permission");
-            let combined = String.from(message.as_str());
-            combined.push_str(": ");
-            combined.push_str(problem.msg());
-            message.drop();
-            problem.drop();
-            return Result<String, String>.Err(msg=combined);
-        },
+        Err(problem) => @panic(f"check execute permission for {path.as_str()}: {problem.msg()}"),
     };
     if !executable {
-        return Result<String, String>.Err(msg=invalid_compiler(canonical.as_str(), "is not executable"));
+        @panic(f"select native YIAN compiler {path.as_str()}: not executable");
     }
 
-    let file = match File.open(Path.new(canonical.as_str()), OpenMode.Read) {
+    let file = match File.open(path, OpenMode.Read) {
         Ok(value) => value,
-        Err(problem) => {
-            let message = invalid_compiler(canonical.as_str(), "cannot be read");
-            let combined = String.from(message.as_str());
-            combined.push_str(": ");
-            combined.push_str(problem.msg());
-            message.drop();
-            problem.drop();
-            return Result<String, String>.Err(msg=combined);
-        },
+        Err(problem) => @panic(f"open native YIAN compiler {path.as_str()}: {problem.msg()}"),
     };
     defer file.drop();
     let header: u8[4] = [0u8, 0u8, 0u8, 0u8];
-    match file.read_exact(header.as_slice()) {
-        Ok(_) => {},
-        Err(problem) => {
-            let message = invalid_compiler(canonical.as_str(), "does not contain a complete ELF header");
-            let combined = String.from(message.as_str());
-            combined.push_str(": ");
-            combined.push_str(problem.msg());
-            message.drop();
-            problem.drop();
-            return Result<String, String>.Err(msg=combined);
-        },
+    if let Err(problem) = file.read_exact(header.as_slice()) {
+        @panic(f"read ELF header of {path.as_str()}: {problem.msg()}");
     }
-    if header[0u64] != 127u8 || header[1u64] != 69u8 || header[2u64] != 76u8 || header[3u64] != 70u8 {
-        return Result<String, String>.Err(msg=invalid_compiler(canonical.as_str(), "is not an ELF executable"));
+    if header[0] != 127 || header[1] != b'E' || header[2] != b'L' || header[3] != b'F' {
+        @panic(f"select native YIAN compiler {path.as_str()}: not an ELF executable");
     }
-    Result<String, String>.Ok(val=String.from(canonical.as_str()))
 }
 
-fn inspect_candidate(candidate: str) -> Result<Option<String>, String> {
+fn inspect_candidate(candidate: str) -> Option<String> {
     match canonicalize(Path.new(candidate)) {
         Ok(path) => {
-            match validate_compiler(path) {
-                Ok(program) => Result<Option<String>, String>.Ok(val=Option<String>.Some(program)),
-                Err(message) => Result<Option<String>, String>.Err(msg=message),
-            }
+            defer path.drop();
+            validate_compiler(&path);
+            Option<String>.Some(String.from(path.as_str()))
         },
         Err(problem) => {
-            if problem.kind() == IoErrorKind.NotFound {
-                problem.drop();
-                return Result<Option<String>, String>.Ok(val=Option<String>.None);
+            if problem.kind() != IoErrorKind.NotFound {
+                @panic(f"resolve native YIAN compiler {candidate}: {problem.msg()}");
             }
-            let message = invalid_compiler(candidate, "could not be resolved");
-            let combined = String.from(message.as_str());
-            combined.push_str(": ");
-            combined.push_str(problem.msg());
-            message.drop();
             problem.drop();
-            Result<Option<String>, String>.Err(msg=combined)
+            Option<String>.None
         },
     }
 }
@@ -120,31 +65,18 @@ fn has_path_separator(value: str) -> bool {
     false
 }
 
-fn resolve_name(requested: str) -> Result<String, String> {
-    if requested.as_slice().len() == 0u64 {
-        return Result<String, String>.Err(msg=String.from("native YIAN compiler name is empty"));
-    }
+fn resolve_name(requested: str) -> String {
     if has_path_separator(requested) {
-        match inspect_candidate(requested)? {
-            Some(program) => return Result<String, String>.Ok(val=program),
-            None => return Result<String, String>.Err(msg=invalid_compiler(requested, "was not found or has a dangling link")),
+        match inspect_candidate(requested) {
+            Some(program) => return program,
+            None => @panic(f"locate native YIAN compiler {requested}: missing file or dangling link"),
         }
     }
 
-    let path_value = match env_var("PATH") {
-        Ok(value) => value,
-        Err(problem) => {
-            let message = String.from("could not read PATH: ");
-            let combined = String.from(message.as_str());
-            combined.push_str(problem.msg());
-            message.drop();
-            problem.drop();
-            return Result<String, String>.Err(msg=combined);
-        },
-    };
-    let search_path = match path_value {
-        Some(value) => value,
-        None => return Result<String, String>.Err(msg=String.from("PATH is unset; cannot locate yianc")),
+    let search_path = match env_var("PATH") {
+        Ok(Some(value)) => value,
+        Ok(None) => @panic("locate native YIAN compiler: PATH is unset"),
+        Err(problem) => @panic(f"read PATH: {problem.msg()}"),
     };
     defer search_path.drop();
 
@@ -155,38 +87,19 @@ fn resolve_name(requested: str) -> Result<String, String> {
         if index == bytes.len() || bytes[index] == b':' {
             let directory = str.from_slice_unchecked(bytes[start..index]);
             let candidate = Path.new(directory).join(requested);
-            match inspect_candidate(candidate.as_str()) {
-                Ok(Some(program)) => {
-                    candidate.drop();
-                    return Result<String, String>.Ok(val=program);
-                },
-                Ok(None) => {},
-                Err(message) => {
-                    candidate.drop();
-                    return Result<String, String>.Err(msg=message);
-                },
-            }
-            candidate.drop();
+            defer candidate.drop();
+            if let Some(program) = inspect_candidate(candidate.as_str()) { return program; }
             start = index + 1u64;
         }
         index += 1u64;
     }
-    let message = String.from("native YIAN compiler was not found on PATH: ");
-    message.push_str(requested);
-    Result<String, String>.Err(msg=message)
+    @panic(f"locate native YIAN compiler {requested}: missing from PATH");
 }
 
-pub fn compiler_program() -> Result<String, String> {
+pub fn compiler_program() -> String {
     let configured = match env_var("YIANC") {
         Ok(value) => value,
-        Err(problem) => {
-            let message = String.from("could not read YIANC: ");
-            let combined = String.from(message.as_str());
-            combined.push_str(problem.msg());
-            message.drop();
-            problem.drop();
-            return Result<String, String>.Err(msg=combined);
-        },
+        Err(problem) => @panic(f"read YIANC: {problem.msg()}"),
     };
     let requested = match configured {
         Some(value) => {

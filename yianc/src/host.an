@@ -1,38 +1,50 @@
-from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from std.core.convert import From;
 from std.core.fs import metadata;
-from std.core.io import IoError;
+from std.core.io import IoError, IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.process import env_var, executable_path;
 from llvm.core import llvm_version;
 from llvm.error import LlvmError;
 from llvm.object import Module;
 
-fn installed_root(executable: Path) -> Option<PathBuf> {
-    let bin = executable.parent()?;
-    let bin_name = bin.file_name()?;
-    if bin_name != "bin" {
-        return Option<PathBuf>.None;
+fn installed_root(executable: Path) -> Result<Option<PathBuf>, IoError> {
+    let bin = match executable.parent() {
+        Some(path) => path,
+        None => return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None),
+    };
+    let name = match bin.file_name() {
+        Some(value) => value,
+        None => return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None),
+    };
+    if name != "bin" {
+        return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None);
     }
-
-    let prefix = bin.parent()?;
+    let prefix = match bin.parent() {
+        Some(path) => path,
+        None => return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None),
+    };
     let root = prefix.join("share/yian");
+    rollback root.drop();
     for subdirectory in ["lib/src", "runtime/src", "runtime/include"] {
         let path = root.join(*subdirectory);
         defer path.drop();
         let directory = match metadata(path.as_path()) {
             Ok(info) => info.is_dir(),
             Err(problem) => {
+                if problem.kind() != IoErrorKind.NotFound && problem.kind() != IoErrorKind.NotADirectory {
+                    return Result<Option<PathBuf>, IoError>.Err(problem);
+                }
                 problem.drop();
                 false
             },
         };
         if !directory {
-            root.drop();
-            return Option<PathBuf>.None;
+            return Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.None);
         }
     }
-    Option<PathBuf>.Some(root)
+    commit;
+    Result<Option<PathBuf>, IoError>.Ok(Option<PathBuf>.Some(root))
 }
 
 fn find_associated_root() -> Result<Option<PathBuf>, IoError> {
@@ -45,18 +57,19 @@ fn find_associated_root() -> Result<Option<PathBuf>, IoError> {
 
     let executable = executable_path()?;
     defer executable.drop();
-    Result<Option<PathBuf>, IoError>.Ok(installed_root(executable.as_path()))
+    installed_root(&executable)
 }
 
 // Uses nonempty YIAN_ROOT first, then looks for share/yian in the executable's installation prefix.
-// Returns a global input diagnostic if no resource root can be located.
+// Missing resources and errors while locating resources use distinct diagnostic codes.
 pub fn associated_root() -> Result<PathBuf, Diagnostic> {
     match find_associated_root() {
         Ok(Some(root)) => Result<PathBuf, Diagnostic>.Ok(root),
         Ok(None) => Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, "cannot locate compiler resources")),
         Err(problem) => {
             defer problem.drop();
-            Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, problem.msg()))
+            Result<PathBuf, Diagnostic>.Err(Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global,
+                String.from(problem.msg())))
         },
     }
 }

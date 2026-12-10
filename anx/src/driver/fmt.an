@@ -19,7 +19,7 @@ fn print_diagnostic(item: Diagnostic&) {
 fn load_project(start: str) -> Option<Project> {
     let std_root = match standard_library_package_root() {
         Ok(value) => value,
-        Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return Option<Project>.None; },
+        Err(message) => @panic(f"locate standard library: {message.as_str()}"),
     };
     defer std_root.drop();
     let root = discover(start);
@@ -42,7 +42,10 @@ fn load_project(start: str) -> Option<Project> {
         },
     };
     defer root_path.drop();
-    let report = load(root_path.as_str(), std_root.as_path());
+    let report = match load(root_path.as_str(), std_root.as_path()) {
+        Ok(value) => value,
+        Err(problem) => @panic(f"load project {root_path.as_str()}: {problem.msg()}"),
+    };
     defer report.drop();
     let diagnostics = report.diagnostics();
     let index = 0u64;
@@ -77,10 +80,7 @@ pub fn format_project(start: str, check: bool) -> i32 {
         return 0i32;
     }
 
-    let program = match formatter_program() {
-        Ok(value) => value,
-        Err(message) => { @eprintln(f"{message.as_str()}"); message.drop(); return 1i32; },
-    };
+    let program = formatter_program();
     defer program.drop();
     let command = Command.new(Path.new(program.as_str()));
     defer command.drop();
@@ -94,11 +94,6 @@ pub fn format_project(start: str, check: bool) -> i32 {
     }
     match command.status() {
         Ok(status) => if status.success() { 0i32 } else { 1i32 },
-        Err(problem) => {
-            @eprint("error: could not run yian-fmt: ");
-            @eprintln(f"{problem.msg()}");
-            problem.drop();
-            1i32
-        },
+        Err(problem) => @panic(f"start yian-fmt {program.as_str()}: {problem.msg()}"),
     }
 }

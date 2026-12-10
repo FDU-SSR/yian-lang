@@ -2,7 +2,7 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.model import NativeC, NativeLLVM;
 from yianc.package.provenance import within;
 from std.core.fs import metadata;
-from std.core.io import File, OpenMode, Read;
+from std.core.io import IoErrorKind, File, OpenMode, Read;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import Path, PathBuf;
 from json.value import Number, Object, Value;
@@ -42,6 +42,7 @@ fn require_path_kind(path: str, directory: bool) -> Result<(), Diagnostic> {
     let info = match metadata(Path.new(path)) {
         Ok(value) => value,
         Err(error) => {
+            if error.kind() != IoErrorKind.NotFound { @panic(f"inspect native package path {path}: {error.msg()}"); }
             defer error.drop();
             return Result<(), Diagnostic>.Err(invalid(error.msg()));
         },
@@ -83,7 +84,7 @@ fn has_path(values: Vec<PathBuf>&, path: str) -> bool {
 fn normal_archive(path: str) -> bool {
     let file = match File.open(Path.new(path), OpenMode.Read) {
         Ok(value) => value,
-        Err(problem) => { problem.drop(); return false; },
+        Err(problem) => @panic(f"open native archive {path}: {problem.msg()}"),
     };
     defer file.drop();
     let header: u8[8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -91,59 +92,62 @@ fn normal_archive(path: str) -> bool {
         Ok(_) => header[0] == b'!' && header[1] == b'<' && header[2] == b'a' &&
         header[3] == b'r' && header[4] == b'c' && header[5] == b'h' &&
         header[6] == b'>' && header[7] == b'\n',
-        Err(problem) => { problem.drop(); false },
+        Err(problem) => {
+            if problem.kind() != IoErrorKind.UnexpectedEof {
+                @panic(f"read native archive header {path}: {problem.msg()}");
+            }
+            problem.drop();
+            false
+        },
     }
 }
 
 // Declared native paths resolve once against the package root and stay absolute.
 fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
     directory: bool, archive: bool) -> Result<Vec<PathBuf>, Diagnostic> {
-    let value = match data.get(field_name) {
-        None => return Result<Vec<PathBuf>, Diagnostic>.Ok(Vec<PathBuf>.new()),
-        Some(value) => value,
-    };
-    let raw = string_array(value)?;
-    defer drop_strings(&raw);
-    let output = Vec<PathBuf>.new();
-    let transferred = false;
-    defer { if !transferred { release_paths(&output); } };
-    for input in raw {
-        let path = input.as_str();
-        if path == "" || Path.new(path).is_absolute() || (suffix != "" && !path.ends_with(suffix)) {
-            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("invalid native package path"));
-        }
-        let parts = path.split("/");
-        loop {
-            let part = match parts.next() { Some(value) => value, None => break };
-            if part == ".." {
+        let value = match data.get(field_name) {
+            None => return Result<Vec<PathBuf>, Diagnostic>.Ok(Vec<PathBuf>.new()),
+            Some(value) => value,
+        };
+        let raw = string_array(value)?;
+        defer drop_strings(&raw);
+        let output = Vec<PathBuf>.new();
+        let transferred = false;
+        defer { if !transferred { release_paths(&output); } };
+        for input in raw {
+            let path = input.as_str();
+            if path == "" || Path.new(path).is_absolute() || (suffix != "" && !path.ends_with(suffix)) {
+                return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("invalid native package path"));
+            }
+            let parts = path.split("/");
+            loop {
+                let part = match parts.next() { Some(value) => value, None => break };
+                if part == ".." {
+                    return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native package path escapes the package"));
+                }
+            }
+            let joined = package_root.join(path);
+            defer joined.drop();
+            let canonical = match joined.as_path().canonicalize() {
+                Ok(value) => value,
+                Err(problem) => @panic(f"canonicalize native package path {joined.as_str()}: {problem.msg()}"),
+            };
+            defer canonical.drop();
+            if !within(canonical.as_str(), package_root.as_str()) {
                 return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native package path escapes the package"));
             }
+            require_path_kind(canonical.as_str(), directory)?;
+            if archive && !normal_archive(canonical.as_str()) {
+                return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native archive is not a regular ar archive"));
+            }
+            if has_path(&output, canonical.as_str()) {
+                return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("duplicate native package path"));
+            }
+            output.push(PathBuf.from(canonical.as_str()));
         }
-        let joined = package_root.join(path);
-        defer joined.drop();
-        let canonical = match joined.as_path().canonicalize() {
-            Ok(value) => value,
-            Err(problem) => {
-                defer problem.drop();
-                return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(problem.msg()));
-            },
-        };
-        defer canonical.drop();
-        if !within(canonical.as_str(), package_root.as_str()) {
-            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native package path escapes the package"));
-        }
-        require_path_kind(canonical.as_str(), directory)?;
-        if archive && !normal_archive(canonical.as_str()) {
-            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("native archive is not a regular ar archive"));
-        }
-        if has_path(&output, canonical.as_str()) {
-            return Result<Vec<PathBuf>, Diagnostic>.Err(invalid("duplicate native package path"));
-        }
-        output.push(PathBuf.from(canonical.as_str()));
+        transferred = true;
+        Result<Vec<PathBuf>, Diagnostic>.Ok(output)
     }
-    transferred = true;
-    Result<Vec<PathBuf>, Diagnostic>.Ok(output)
-}
 
 fn release_paths(values: Vec<PathBuf>&) {
     for value in *values { value.drop(); }

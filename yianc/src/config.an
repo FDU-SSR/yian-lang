@@ -391,6 +391,7 @@ impl Config {
             match associated_root() {
                 Ok(value) => value,
                 Err(error) => {
+                    if error.code == DiagnosticCode.Internal { @panic(f"locate compiler resources: {error.message.as_str()}"); }
                     error.location.drop();
                     return Result<Self, CliError>.Err(CliError(error.code, error.message, Option<String>.None));
                 },

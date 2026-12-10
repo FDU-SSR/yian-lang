@@ -1,5 +1,4 @@
 from yianc.codegen.native import NativeObjectSet;
-from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.model import NativeLLVM;
 from std.core.fs import read;
 from std.core.path import Path;
@@ -11,17 +10,13 @@ fn append_sections(
     sections: Vec<u8[]>&,
     native_bytes: Vec<Vec<u8>>&,
     section_values: Vec<Value>&
-) -> Result<Vec<Value>, Diagnostic> {
+) -> Vec<Value> {
     let result = Vec<Value>.new();
     for path_text in *paths {
         let path = Path.new(path_text.as_str());
         let bytes = match read(path) {
             Ok(value) => value,
-            Err(problem) => {
-                defer problem.drop();
-                return Result<Vec<Value>, Diagnostic>.Err(Diagnostic.input(
-                    DiagnosticLocation.File(String.from(path.as_str())), problem.msg()));
-            },
+            Err(problem) => @panic(f"read native member {path.as_str()}: {problem.msg()}"),
         };
         let section = sections.len();
         native_bytes.push(bytes);
@@ -31,7 +26,7 @@ fn append_sections(
         section_values.push(Value.Object(descriptor));
         result.push(Value.Number(Number.Unsigned(section)));
     }
-    Result<Vec<Value>, Diagnostic>.Ok(result)
+    result
 }
 
 // Native section slices refer to buffers held by native_bytes.
@@ -41,10 +36,10 @@ pub fn metadata(
     sections: Vec<u8[]>&,
     native_bytes: Vec<Vec<u8>>&,
     section_values: Vec<Value>&
-) -> Result<Object, Diagnostic> {
+) -> Object {
     let result = Object.new();
-    let objects = append_sections(&native.objects, "native-object", sections, native_bytes, section_values)?;
-    let archives = append_sections(&native.archives, "native-archive", sections, native_bytes, section_values)?;
+    let objects = append_sections(&native.objects, "native-object", sections, native_bytes, section_values);
+    let archives = append_sections(&native.archives, "native-archive", sections, native_bytes, section_values);
     result.insert("objects", Value.Array(objects));
     result.insert("archives", Value.Array(archives));
     let major: u64 = match &native_llvm {
@@ -59,5 +54,5 @@ pub fn metadata(
         }
     }
     result.insert("llvmComponents", Value.Array(components));
-    Result<Object, Diagnostic>.Ok(result)
+    result
 }

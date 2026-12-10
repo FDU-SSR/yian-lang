@@ -28,34 +28,23 @@ fn test_text() -> String {
     String.from("// `anx test` runs every .an file under tests/ as its own program.\n// Expected output lives in tests/output/<name>.an.ans.\n\nfn main() {\n    @print(\"tests ok\\n\");\n}\n")
 }
 
-fn write_file(path: str, text: str) -> bool {
-    match write_string(Path.new(path), text) {
-        Ok(_) => true,
-        Err(problem) => {
-            @eprint("error: ");
-            @eprintln(f"{problem.msg()}");
-            problem.drop();
-            false
-        },
+fn write_file(path: Path, text: str) {
+    if let Err(problem) = write_string(path, text) {
+        @panic(f"write new package file {path.as_str()}: {problem.msg()}");
     }
 }
 
 pub fn scaffold(name: str, kind: str) -> i32 {
     let current = match current_dir() {
         Ok(value) => value,
-        Err(problem) => {
-            @eprint("error: ");
-            @eprintln(f"{problem.msg()}");
-            problem.drop();
-            return 1i32;
-        },
+        Err(problem) => @panic(f"read current directory: {problem.msg()}"),
     };
     defer current.drop();
     let unresolved = Path.new(current.as_str()).join(name);
     defer unresolved.drop();
     let package_dir = match resolve(unresolved.as_path()) {
         Ok(value) => value,
-        Err(problem) => { @eprint("error: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
+        Err(problem) => @panic(f"resolve target directory {unresolved.as_str()}: {problem.msg()}"),
     };
     defer package_dir.drop();
     match try_exists(package_dir.as_path()) {
@@ -64,7 +53,7 @@ pub fn scaffold(name: str, kind: str) -> i32 {
             @eprintln(f"{package_dir.as_str()}");
             return 1i32;
         },
-        Err(problem) => { @eprint("error: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
+        Err(problem) => @panic(f"inspect target directory {package_dir.as_str()}: {problem.msg()}"),
         _ => {},
     }
 
@@ -75,7 +64,7 @@ pub fn scaffold(name: str, kind: str) -> i32 {
     for directory in [package_dir.as_str(), source_dir.as_str(), tests_dir.as_str()] {
         match create_dir_all(Path.new(*directory)) {
             Ok(_) => {},
-            Err(problem) => { @eprint("error: "); @eprintln(f"{problem.msg()}"); problem.drop(); return 1i32; },
+            Err(problem) => @panic(f"create directory {*directory}: {problem.msg()}"),
         }
     }
 
@@ -85,29 +74,29 @@ pub fn scaffold(name: str, kind: str) -> i32 {
     defer manifest.drop();
     let manifest_path = Path.new(package_dir.as_str()).join("package.anx");
     defer manifest_path.drop();
-    if !write_file(manifest_path.as_str(), manifest.as_str()) { return 1i32; }
+    write_file(&manifest_path, manifest.as_str());
 
     if kind != "lib" {
         let source = main_text(package_name.as_str());
         defer source.drop();
         let entry = Path.new(source_dir.as_str()).join("main.an");
         defer entry.drop();
-        if !write_file(entry.as_str(), source.as_str()) { return 1i32; }
+        write_file(&entry, source.as_str());
     }
 
     let test = test_text();
     defer test.drop();
     let test_path = Path.new(package_dir.as_str()).join("tests/smoke.an");
     defer test_path.drop();
-    if !write_file(test_path.as_str(), test.as_str()) { return 1i32; }
+    write_file(&test_path, test.as_str());
 
     let expected_path = Path.new(tests_dir.as_str()).join("smoke.an.ans");
     defer expected_path.drop();
-    if !write_file(expected_path.as_str(), "tests ok\n") { return 1i32; }
+    write_file(&expected_path, "tests ok\n");
 
     let gitignore_path = Path.new(package_dir.as_str()).join(".gitignore");
     defer gitignore_path.drop();
-    if !write_file(gitignore_path.as_str(), "# anx build artifacts\nbuild/\n") { return 1i32; }
+    write_file(&gitignore_path, "# anx build artifacts\nbuild/\n");
 
     let message = String.from("Created package '");
     message.push_str(package_name.as_str());
