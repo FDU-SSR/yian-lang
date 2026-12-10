@@ -25,6 +25,7 @@ from std.core.path import Path;
 from json.value import Number, Object, Value;
 from trace.tracer import Span, Tracer;
 
+const EXIT_SUCCESS: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 
 struct CliReporter {
@@ -124,6 +125,27 @@ fn publish_link_profile(timing: Option<Tracer>&, config: Config&) {
     }
 }
 
+fn print_compatibility(config: Config&, target: NativeTarget&) -> ! {
+    let compatibility = match Compatibility.compute(target, config) {
+        Ok(value) => value,
+        Err(problem) => {
+            @eprint(problem.message());
+            exit(EXIT_FAILURE);
+        },
+    };
+    defer compatibility.drop();
+    let digest = match compatibility.digest() {
+        Ok(value) => value,
+        Err(problem) => {
+            @eprint(problem.message());
+            exit(EXIT_FAILURE);
+        },
+    };
+    defer digest.drop();
+    @println(digest);
+    exit(EXIT_SUCCESS);
+}
+
 fn main() {
     // Empty source table
     let sources = SourceTable.new();
@@ -165,26 +187,7 @@ fn main() {
     };
 
     // A compatibility query describes the initialized target and settings without reading sources.
-    if config.input.print_compatibility {
-        let compatibility = match Compatibility.compute(&target, &config) {
-            Ok(value) => value,
-            Err(problem) => {
-                report(&problem, &sources);
-                exit(EXIT_FAILURE);
-            },
-        };
-        defer compatibility.drop();
-        let digest = match compatibility.digest() {
-            Ok(value) => value,
-            Err(problem) => {
-                report(&problem, &sources);
-                exit(EXIT_FAILURE);
-            },
-        };
-        defer digest.drop();
-        @println(digest);
-        return;
-    }
+    if config.input.print_compatibility { print_compatibility(&config, &target); }
 
     // Final linking consumes one object and the selected artifacts without source inputs.
     if config.input.link.is_some() {
