@@ -19,12 +19,8 @@ macro define_id($name: ident, $field: ident) {
     }
 }
 
-// IDs identify append-only records within one analysis session.
 define_id!(UnitId, id);
-
-// Identifies an append-only record within one loaded library set.
 define_id!(LibId, index);
-
 define_id!(NameId, index);
 define_id!(TypeId, index);
 define_id!(SymbolId, index);
