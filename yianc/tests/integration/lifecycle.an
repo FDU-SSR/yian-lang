@@ -175,7 +175,7 @@ fn check_strict_lifecycle(raw: bool) {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(&types, &compilation, &target);
     defer codegen.drop();
@@ -217,7 +217,7 @@ fn strict_analysis_reports_first_error() {
     defer types.drop();
     let symbols = SymbolSpace.new();
     defer symbols.drop();
-    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(&types, &compilation, &target);
     defer codegen.drop();

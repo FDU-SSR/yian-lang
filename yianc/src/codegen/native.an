@@ -1,4 +1,4 @@
-from yianc.config import OptimizationLevel;
+from yianc.config import OptLevel;
 from yianc.package.library import Library;
 from yianc.package.model import NativeC, NativeLLVM;
 from std.collections.sort import sort_by;
@@ -584,7 +584,7 @@ impl NativeDriver {
         Result<Vec<PathBuf>, DriverError>.Ok(members)
     }
 
-    pub fn link(directory: Path, object: Path, output: Path, level: OptimizationLevel,
+    pub fn link(directory: Path, object: Path, output: Path, level: OptLevel,
         libraries: String[], searches: PathBuf[]) -> Result<(), DriverError> {
             let sources = Vec<String>.new();
             defer release_strings(&sources);

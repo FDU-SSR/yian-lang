@@ -5,7 +5,7 @@ from yianc.common.text_pool import TextPool;
 from yianc.session import Session;
 from yianc.telemetry.log import CompilerLog;
 from trace.tracer import Tracer;
-from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig, OutputKind;
+from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OptLevel, OutputConfig, OutputKind;
 from yianc.codegen.session import CodegenSession;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.analysis.driver import MiddleEndDriver;
@@ -205,7 +205,7 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
         };
         defer { if !analysis_transferred { units.drop(); } };
 
-        let target = match NativeTarget.new(compilation.config.opt.level.number()) {
+        let target = match NativeTarget.new(compilation.config.opt.level) {
             Ok(value) => value,
             Err(error) => {
                 defer error.drop();

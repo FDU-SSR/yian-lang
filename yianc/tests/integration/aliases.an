@@ -95,7 +95,7 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
-    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();
@@ -126,7 +126,7 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     defer compilation.drop();
     let units = parse_units(&sources, &compilation);
     let symbols = SymbolSpace.new();
-    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();
@@ -211,7 +211,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer worklist.drop();
     let impls = ImplRegistry.new();
     defer impls.drop();
-    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();

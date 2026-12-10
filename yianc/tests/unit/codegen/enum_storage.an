@@ -344,7 +344,7 @@ fn probe_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
 }
 
 fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, compilation: Session&) -> ProcTable {
-    let target = *NativeTarget.new(compilation.config.opt.level.number()).unwrap();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
     defer target.drop();
     let codegen = CodegenSession.new(types, compilation, &target);
     defer codegen.drop();

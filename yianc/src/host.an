@@ -1,3 +1,4 @@
+from yianc.config import OptLevel;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
 from std.core.convert import From;
 from std.core.fs import metadata;
@@ -92,8 +93,8 @@ pub struct NativeTarget {
 }
 
 impl NativeTarget {
-    static pub fn new(optimization: u8) -> Result<Self, Diagnostic> {
-        let module = Module.try_new("yian", optimization)?;
+    static pub fn new(level: OptLevel) -> Result<Self, Diagnostic> {
+        let module = Module.try_new("yian", level.number())?;
         rollback module.close();
         let triple = module.target_triple()?;
         rollback triple.drop();

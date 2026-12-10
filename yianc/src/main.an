@@ -84,7 +84,13 @@ fn start_profile(config: Config&) -> Option<Tracer> {
         None => return Option<Tracer>.None,
     };
     let timing = open_profile(directory);
-    let target = if config.check { "check" } elif config.input.link.is_some() { "link" } else { match config.output.kind { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib", Obj => "obj", } };
+    let target = if config.check {
+        "check"
+    } elif config.input.link.is_some() {
+        "link"
+    } else {
+        match config.output.kind { Exe => "exe", Ll => "ll", Bc => "bc", Lib => "lib", Obj => "obj", }
+    };
     let fields = Object.new();
     defer fields.drop();
     fields.insert("tool", Value.string("yianc"));
@@ -135,16 +141,22 @@ fn main() {
     prepare_output_directory(&config);
 
     let log = open_log(&config);
-    let timing = if config.input.print_compatibility { Option<Tracer>.None } else { start_profile(&config) };
+    let timing = if config.input.print_compatibility {
+        Option<Tracer>.None
+    } else {
+        start_profile(&config)
+    };
     let total = stage(&log, &timing, "compiler.total", "compiler.total");
     if !config.check {
-        if let Some(value) = &log { value.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None); }
+        if let Some(value) = &log {
+            value.event("main", LogLevel.Info, "compiling source inputs", Option<str>.None);
+        }
     }
 
     // Name interner is used to manage all immutable strings in the compiler
     let names = TextPool.new();
 
-    let target = match NativeTarget.new(config.opt.level.number()) {
+    let target = match NativeTarget.new(config.opt.level) {
         Ok(value) => value,
         Err(error) => {
             report(&error, &sources);

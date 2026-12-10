@@ -2,6 +2,7 @@ from std.core.sha256 import sha256;
 from lsp.analysis.inputs import SourceDocument;
 from lsp.analysis.query_index import QueryDecl, QueryFileSpec, QueryOccurrence, QuerySnapshot;
 from lsp.analysis.source_index import DeclKind;
+from yianc.config import OptLevel;
 from yianc.host import NativeTarget;
 from yianc.diagnostics.model import DiagnosticCode;
 from lsp.analysis.diagnostic import LspDiagnostic;
@@ -53,7 +54,7 @@ pub fn gather_identity(raw_pointers: bool) -> Result<CacheIdentity, String> {
         Err(error) => { error.drop(); return Result<CacheIdentity, String>.Err(String.from("could not read the server executable")); },
     };
     defer executable.drop();
-    let target = match NativeTarget.new(0) {
+    let target = match NativeTarget.new(OptLevel.O0) {
         Ok(value) => value,
         Err(error) => {
             defer error.drop();
