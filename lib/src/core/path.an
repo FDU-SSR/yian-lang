@@ -3,6 +3,9 @@ from std.core.option import Option;
 from std.core.drop import Drop;
 from std.core.range import Range;
 from std.core.ops import Deref, Index;
+from std.core.fmt import Format, Formatter, FormatSpec;
+from std.core.result import Result;
+from std.core.io import IoError;
 
 pub struct Path { value: str }
 impl Path {
@@ -87,6 +90,15 @@ impl Path {
         PathBuf(value=output)
     }
 }
+
+// A path is written as its text without quoting or escaping and accepts only the default specification.
+impl Format for Path {
+    fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {
+        spec.require_default()?;
+        out.write_str(self.value)
+    }
+}
+
 pub struct PathBuf { value: String }
 impl PathBuf {
     static pub fn new() -> Self { Self(value=String.new()) }
@@ -110,3 +122,10 @@ impl Deref<Path> for PathBuf {
 }
 
 impl Drop for PathBuf { fn drop() { self.value.drop(); } }
+
+impl Format for PathBuf {
+    fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {
+        spec.require_default()?;
+        out.write_str(self.value.as_str())
+    }
+}

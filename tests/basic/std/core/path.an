@@ -42,4 +42,14 @@ fn main() {
     let resolved = resolve(Path.new("/tmp/../tmp/yian-resolve-missing/child")).unwrap();
     defer resolved.drop();
     assert resolved.as_str() == "/tmp/yian-resolve-missing/child": "resolve normalizes a missing suffix";
+
+    let view = Path.new("/a/中.txt");
+    assert f"{view}" == "/a/中.txt": "path interpolation writes its text";
+    assert view.to_string().as_str() == "/a/中.txt": "path to_string writes its text";
+    assert f"{Path.new("")}" == "": "empty path formats as empty text";
+    let formatted = PathBuf.from("a/b");
+    defer formatted.drop();
+    assert f"{formatted}" == "a/b": "path buf interpolation writes its text";
+    assert formatted.to_string().as_str() == "a/b": "path buf to_string writes its text";
+    assert f"{Path.new("a").parent()}" == "Some()": "path inside a container";
 }
