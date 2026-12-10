@@ -13,7 +13,7 @@ pub struct Arena<T> {
 
 impl<T> Arena<T> {
     static pub fn new() -> Self {
-        Self(RawArena.new(@sizeof<T>))
+        Self(RawArena.new(@sizeof<T>()))
     }
 
     pub fn len() -> u64 {
@@ -31,7 +31,7 @@ impl<T> Arena<T> {
     }
 
     pub fn alloc(value: T) -> T& {
-        let (root, offset) = self.raw.prepare_slot(@sizeof<T>);
+        let (root, offset) = self.raw.prepare_slot(@sizeof<T>());
         let slot = Self.slot(root, offset);
         *slot = value;
         self.raw.count += 1;
@@ -40,11 +40,11 @@ impl<T> Arena<T> {
 
     // All issued references and iterators expire here; payloads are not dropped.
     pub fn clear() {
-        self.raw.clear(@sizeof<T>);
+        self.raw.clear(@sizeof<T>());
     }
 
     static fn slot(root: u8*, offset: u64) -> T* {
-        comptime if @sizeof<T> == 0u64 {
+        comptime if @sizeof<T>() == 0u64 {
             @dangling<T>()
         } else {
             @bitcast<T*>(root) + offset

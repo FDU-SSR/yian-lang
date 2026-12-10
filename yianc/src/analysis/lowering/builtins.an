@@ -8,7 +8,7 @@ from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_value;
-from yianc.analysis.ty.relations import is_u64_range;
+from yianc.analysis.ty.relations import default_type, is_u64_range;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from std.core.fmt import ToString;
@@ -53,27 +53,35 @@ impl ExprChecker {
     }
 
     pub fn builtin(span: Span, kind: BuiltinKind, type_args: Vec<TypeSyntax&>&, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
-        let counts = arity(kind);
-
-        if type_args.len() != counts[0] || args.len() != counts[1] {
-            let generic = type_args.len() != counts[0];
-            let expected = if generic { counts[0] } else { counts[1] };
-            let actual = if generic { type_args.len() } else { args.len() };
-            let message = String.from("'@");
-            defer message.drop();
-            message.push_str(kind.spelling());
-            message.push_str("' expects exactly ");
-            let count = expected.to_string();
-            defer count.drop();
-            let provided = actual.to_string();
-            defer provided.drop();
-            message.push_str(count.as_str());
-            message.push_str(if generic { " type argument" } else { " argument" });
-            if expected != 1 { message.push_str("s"); }
-            message.push_str(", got ");
-            message.push_str(provided.as_str());
-            let code = if !generic && expected != 1 { DiagnosticCode.GenericArguments } else { DiagnosticCode.Type };
-            return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, span, code, message.as_str()));
+        if kind == BuiltinKind.SizeOf {
+            let type_form = type_args.len() == 1 && args.len() == 0;
+            let value_form = type_args.len() == 0 && args.len() == 1;
+            if !type_form && !value_form {
+                return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Type,
+                    "'@sizeof' expects exactly one type argument or exactly one value argument"));
+            }
+        } else {
+            let counts = arity(kind);
+            if type_args.len() != counts[0] || args.len() != counts[1] {
+                let generic = type_args.len() != counts[0];
+                let expected = if generic { counts[0] } else { counts[1] };
+                let actual = if generic { type_args.len() } else { args.len() };
+                let message = String.from("'@");
+                defer message.drop();
+                message.push_str(kind.spelling());
+                message.push_str("' expects exactly ");
+                let count = expected.to_string();
+                defer count.drop();
+                let provided = actual.to_string();
+                defer provided.drop();
+                message.push_str(count.as_str());
+                message.push_str(if generic { " type argument" } else { " argument" });
+                if expected != 1 { message.push_str("s"); }
+                message.push_str(", got ");
+                message.push_str(provided.as_str());
+                let code = if !generic && expected != 1 { DiagnosticCode.GenericArguments } else { DiagnosticCode.Type };
+                return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, span, code, message.as_str()));
+            }
         }
 
         if kind == BuiltinKind.Append || kind == BuiltinKind.Write || kind == BuiltinKind.Print || kind == BuiltinKind.Println || kind == BuiltinKind.Eprint || kind == BuiltinKind.Eprintln || kind == BuiltinKind.Panic {
@@ -124,6 +132,27 @@ impl ExprChecker {
                 self.expression(arg.data.value)?
             };
             values.push(value);
+        }
+
+        // The value form keeps only the operand type so constant evaluation and codegen
+        // see the same node shape as the type form. A type item written in parentheses is a
+        // type in the value position; const generic operands keep their declared value type.
+        if kind == BuiltinKind.SizeOf && types.len() == 0 {
+            let operand = self.ctx.hir.require(values[0])?;
+            let operand_type = operand.type_id;
+            let represented = match &operand.kind {
+                Ty => match self.ctx.types.require(operand_type)? {
+                    LiteralValue(_, _, value_type) => *value_type,
+                    ConstGeneric(_, value_type) => *value_type,
+                    _ => return Result<HirId, AnalysisError>.Err(self.error(span,
+                        "'@sizeof' takes a value here; use @sizeof<T>() for a type")),
+                },
+                _ => operand_type,
+            };
+            let normalized = default_type(self.ctx, represented);
+            validate_value(self.ctx, normalized, self.ctx.span(self.unit, args[0].data.value.span))?;
+            types.push(normalized);
+            values.clear();
         }
 
         let byte = self.ctx.types.primitive(TypeData.Integer(8, false))?;

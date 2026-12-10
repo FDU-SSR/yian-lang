@@ -10,7 +10,7 @@ fn case_option_niche() {
     let some: Option<i32*> = Option<i32*>.Some(p);
     let none: Option<i32*> = Option<i32*>.None;
 
-    assert @sizeof<Option<i32*>> == @sizeof<i32*>: "pointer niche layout";
+    assert @sizeof<Option<i32*>>() == @sizeof<i32*>(): "pointer niche layout";
     assert some.is_some(): "Some pointer";
     assert none.is_none(): "None pointer";
     assert (*some.unwrap())[0] == 42: "pointer payload";
@@ -33,7 +33,7 @@ fn case_option_niche() {
     let f: fn(i32) -> i32 = &add_one;
     let function_some: Option<fn(i32) -> i32> = Option<fn(i32) -> i32>.Some(f);
     let function_none: Option<fn(i32) -> i32> = Option<fn(i32) -> i32>.None;
-    assert @sizeof<Option<fn(i32) -> i32>> == @sizeof<fn(i32) -> i32>: "function pointer niche layout";
+    assert @sizeof<Option<fn(i32) -> i32>>() == @sizeof<fn(i32) -> i32>(): "function pointer niche layout";
     assert function_some.is_some(): "Some function pointer";
     assert function_none.is_none(): "None function pointer";
 
@@ -67,9 +67,9 @@ enum Bytes {
 }
 
 fn case_custom_payload_niches() {
-    assert @sizeof<Link> == @sizeof<i32*>: "pointer niche layout";
-    assert @sizeof<Marker> == @sizeof<i32*>: "reversed pointer niche layout";
-    assert @sizeof<Bytes> == @sizeof<u8[]>: "slice niche layout";
+    assert @sizeof<Link>() == @sizeof<i32*>(): "pointer niche layout";
+    assert @sizeof<Marker>() == @sizeof<i32*>(): "reversed pointer niche layout";
+    assert @sizeof<Bytes>() == @sizeof<u8[]>(): "slice niche layout";
 
     let values = [3i32, 4];
     let p = values.ptr();
@@ -161,14 +161,14 @@ fn case_tagged_layouts() {
         28u64
     };
 
-    assert @sizeof<Three> == tagged_pointer_size: "three variants retain tag";
-    assert @sizeof<TwoPayloads> == tagged_pointer_size: "two payload variants retain tag";
-    assert @sizeof<NamedWrapper> == tagged_pointer_size: "named wrapper retains tag";
-    assert @sizeof<ZstPointer> == 4: "ZST pointer payload retains tag";
-    assert @sizeof<ZstSlice> == tagged_view_size: "ZST slice payload retains tag";
-    assert @sizeof<Option<()*>> == 4: "Option<()*> retains tag";
-    assert @sizeof<Option<Option<i32*>>> == tagged_pointer_size: "nested option retains outer tag";
-    assert @sizeof<Result<i32*, str>> == tagged_pointer_or_view_size: "result retains tag";
+    assert @sizeof<Three>() == tagged_pointer_size: "three variants retain tag";
+    assert @sizeof<TwoPayloads>() == tagged_pointer_size: "two payload variants retain tag";
+    assert @sizeof<NamedWrapper>() == tagged_pointer_size: "named wrapper retains tag";
+    assert @sizeof<ZstPointer>() == 4: "ZST pointer payload retains tag";
+    assert @sizeof<ZstSlice>() == tagged_view_size: "ZST slice payload retains tag";
+    assert @sizeof<Option<()*>>() == 4: "Option<()*> retains tag";
+    assert @sizeof<Option<Option<i32*>>>() == tagged_pointer_size: "nested option retains outer tag";
+    assert @sizeof<Result<i32*, str>>() == tagged_pointer_or_view_size: "result retains tag";
 }
 
 fn case_slice_and_string_niches() {
@@ -180,7 +180,7 @@ fn case_slice_and_string_niches() {
     let empty_array: i32[0];
     let empty_array_slice: i32[] = empty_array.as_slice();
     let array_some: Option<i32[]> = Option<i32[]>.Some(empty_array_slice);
-    assert @sizeof<Option<i32[]>> == @sizeof<i32[]>: "slice niche layout";
+    assert @sizeof<Option<i32[]>>() == @sizeof<i32[]>(): "slice niche layout";
     assert slice_some.is_some(): "empty slice is Some";
     assert slice_none.is_none(): "empty slice None";
     assert array_some.is_some(): "zero-length array slice is Some";
@@ -188,7 +188,7 @@ fn case_slice_and_string_niches() {
     let empty: str = "";
     let str_some: Option<str> = Option<str>.Some(empty);
     let str_none: Option<str> = Option<str>.None;
-    assert @sizeof<Option<str>> == @sizeof<str>: "str niche layout";
+    assert @sizeof<Option<str>>() == @sizeof<str>(): "str niche layout";
     assert str_some.is_some(): "empty str is Some";
     assert str_none.is_none(): "empty str None";
 

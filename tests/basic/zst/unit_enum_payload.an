@@ -20,8 +20,8 @@ fn main() {
         Some(v) => { let stored: () = v; @panic("absent variant carried a value"); },
         None => {},
     }
-    assert @sizeof<MaybeUnit> > 0: "the tag survives a zero-sized payload";
-    assert @sizeof<Holder> == @sizeof<i32>: "an empty field adds no bytes";
+    assert @sizeof<MaybeUnit>() > 0: "the tag survives a zero-sized payload";
+    assert @sizeof<Holder>() == @sizeof<i32>(): "an empty field adds no bytes";
     let holder = Holder(unit=(), count=7);
     assert holder.count == 7: "the remaining field is stored";
     let option = Option<()>.Some(());

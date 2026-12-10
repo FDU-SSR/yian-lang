@@ -207,7 +207,7 @@ fn case_nested_layout_drop() {
     let pointer: i32* = &value;
     let present: Option<i32*> = Option<i32*>.Some(pointer);
     let absent: Option<i32*> = Option<i32*>.None;
-    assert @sizeof<Option<i32*>> == @sizeof<i32*>: "pointer niche layout";
+    assert @sizeof<Option<i32*>>() == @sizeof<i32*>(): "pointer niche layout";
     match present {
         Some(inner) => assert *inner == 4,
         None => assert false,

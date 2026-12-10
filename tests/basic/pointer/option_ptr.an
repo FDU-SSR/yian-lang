@@ -9,8 +9,8 @@ fn case_pointer_array() {
     } else {
         24u64
     };
-    assert @sizeof<i32*> == expected_ptr_size: "pointer ABI size"
-    assert @sizeof<i32*[3]> == @sizeof<i32*> * 3: "ptr-array size"
+    assert @sizeof<i32*>() == expected_ptr_size: "pointer ABI size"
+    assert @sizeof<i32*[3]>() == @sizeof<i32*>() * 3: "ptr-array size"
 
     // Stack array of Option pointers; each element points to a heap-allocated
     // scalar, and None represents an empty slot.

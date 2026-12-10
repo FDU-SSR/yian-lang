@@ -451,12 +451,9 @@ fn builtin_expr(parser: Parser&) -> Option<Expr&> {
         parser.ready()?;
     }
 
-    let args = Vec<Argument&>.new();
+    let args = arguments(parser)?;
     defer args.drop();
-    if parser.at_punct(PunctuatorKind.LParen) {
-        args = arguments(parser)?;
-        end = parser.previous_span();
-    }
+    end = parser.previous_span();
 
     Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Builtin(kind=*kind.unwrap(), type_args=types.take(), args=args.take()), start + end))
 }

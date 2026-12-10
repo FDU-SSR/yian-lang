@@ -10,8 +10,8 @@ struct VoidPointerEmpty {}
 
 fn case_unit_and_empty_layout() {
     // The pointer itself is a ZST regardless of the fat-pointer representation.
-    assert @sizeof<()*> == 0: "@sizeof<()*> == 0"
-    assert @sizeof<VoidPointerEmpty*> == 0: "@sizeof<VoidPointerEmpty*> == 0"
+    assert @sizeof<()*>() == 0: "@sizeof<()*>() == 0"
+    assert @sizeof<VoidPointerEmpty*>() == 0: "@sizeof<VoidPointerEmpty*>() == 0"
 
     // ZST pointers compare equal (all indistinguishable).
     let p: ()* = dyn[1] ()
@@ -45,7 +45,7 @@ fn case_empty_zst_comparisons() {
     // -- == / != on ZST pointers: all indistinguishable --
     let p: ZstCmpEmpty* = dyn[1] ZstCmpEmpty;
     let q: ZstCmpEmpty* = dyn[1] ZstCmpEmpty;
-    assert @sizeof<ZstCmpEmpty*> == 0: "ZstCmpEmpty* is a ZST";
+    assert @sizeof<ZstCmpEmpty*>() == 0: "ZstCmpEmpty* is a ZST";
     assert p == p: "ZST ptr == itself";
     assert p == q: "two ZST ptrs equal (indistinguishable)";
     assert !(p != q): "ZST ptr != is false (indistinguishable)";
@@ -72,9 +72,9 @@ fn case_empty_zst_comparisons() {
 struct PointerZstEmpty {}
 
 fn case_pointer_zst_layout_and_equality() {
-    // @sizeof<ptr-to-ZST> == 0  (pointer itself is ZST)
-    assert @sizeof<()*> == 0: "@sizeof<*()> == 0";
-    assert @sizeof<PointerZstEmpty*> == 0: "@sizeof<*PointerZstEmpty> == 0";
+    // @sizeof<ptr-to-ZST>() == 0  (pointer itself is ZST)
+    assert @sizeof<()*>() == 0: "@sizeof<*()>() == 0";
+    assert @sizeof<PointerZstEmpty*>() == 0: "@sizeof<*PointerZstEmpty>() == 0";
 
     // ZST pointers created by dyn; equality always true (indistinguishable)
     let p: ()* = dyn[1] ();
@@ -94,8 +94,8 @@ fn case_zst_pointer_fields() {
     // indistinguishable (erased at codegen).
     let p: ()* = dyn[1] ();
     let q: ZstOpsEmpty* = dyn[1] ZstOpsEmpty;
-    assert @sizeof<()*> == 0: "sizeof pointer to the unit type";
-    assert @sizeof<ZstOpsEmpty*> == 0: "sizeof ptr to empty struct";
+    assert @sizeof<()*>() == 0: "sizeof pointer to the unit type";
+    assert @sizeof<ZstOpsEmpty*>() == 0: "sizeof ptr to empty struct";
 
     // ZST pointer comparison always true (all indistinguishable)
     assert p == p: "same ZST ptr == itself";
@@ -103,7 +103,7 @@ fn case_zst_pointer_fields() {
     assert p == r: "two ()* ZST ptrs equal (indistinguishable)";
 
     // struct containing ZST pointer fields (the pointers are ZST)
-    assert @sizeof<WrapZ> == 0: "struct of ZST ptr fields";
+    assert @sizeof<WrapZ>() == 0: "struct of ZST ptr fields";
 
 }
 

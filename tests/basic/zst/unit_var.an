@@ -6,5 +6,5 @@ fn main() {
     let v1: ();
     let v2: ();
     v1 = v2; // no-op copy of a zero-sized value
-    assert @sizeof<()> == 0: "@sizeof<()> should be 0";
+    assert @sizeof<()>() == 0: "@sizeof<()>() should be 0";
 }

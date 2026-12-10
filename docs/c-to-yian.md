@@ -447,9 +447,11 @@ order when program behavior depends on it.
   arrays. Library-internal string representation and scanning may be
   simplified under Section 12. Translate explicit C access expressions
   according to their original operations.
-- Rewrite `sizeof(T)` as `@sizeof<T>`; check byte counts and element
-  counts separately. Physical size changes from fat pointers cannot simply
-  replace C protocol lengths, offsets or allocation formulas. Pointer
+- Rewrite `sizeof(T)` as `@sizeof<T>()`; check byte counts and element
+  counts separately. An expression's size uses `@sizeof(expr)`, which reads the
+  operand type without evaluating the operand. Physical size changes from fat
+  pointers cannot simply replace C protocol lengths, offsets or allocation
+  formulas. Pointer
   reinterpretation, `void*` and integer addresses have no universal template:
   establish a typed representation for actual accesses and preserve objects,
   offsets and access widths.

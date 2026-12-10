@@ -23,7 +23,7 @@ fn case_comprehensive_integration() {
     let v1: ();
     let v2: ();
     v1 = v2;
-    assert @sizeof<()> == 0: "@sizeof<()>";
+    assert @sizeof<()>() == 0: "@sizeof<()>()";
 
     // ---- struct with ZST fields ----
     let s: Mixed;
@@ -31,41 +31,41 @@ fn case_comprehensive_integration() {
     s.z = unit();
     s.c = 3.14;
     assert s.a == 42: "struct real field survives zst field";
-    assert @sizeof<Mixed> == @sizeof<Real>: "mixed struct layout ok";
+    assert @sizeof<Mixed>() == @sizeof<Real>(): "mixed struct layout ok";
 
     // ---- all-ZST struct ----
     let az: AllZst = AllZst(x=unit(), y=unit());
-    assert @sizeof<AllZst> == 0: "sizeof all-zst struct";
+    assert @sizeof<AllZst>() == 0: "sizeof all-zst struct";
 
     // ---- struct with ZST pointer field (pointers to ZST are ZST) ----
-    assert @sizeof<WrapZst> == 0: "sizeof struct with zst ptr field";
+    assert @sizeof<WrapZst>() == 0: "sizeof struct with zst ptr field";
 
     // ---- tuple with ZST elements ----
-    assert @sizeof<(i32, ())> == @sizeof<i32>: "tuple with zst element";
-    assert @sizeof<((), ())> == 0: "all-zst tuple";
+    assert @sizeof<(i32, ())>() == @sizeof<i32>(): "tuple with zst element";
+    assert @sizeof<((), ())>() == 0: "all-zst tuple";
 
     // ---- ZST function parameter (must still align real params) ----
     assert pass_through_zst(unit(), 7) == 7: "zst param stripped, real param aligned";
 
     // ---- zero-length array ----
-    assert @sizeof<i32[0]> == 0: "zero-length array";
+    assert @sizeof<i32[0]>() == 0: "zero-length array";
 
     // ---- array of ZST elements (non-zero length, still ZST) ----
-    assert @sizeof<()[4]> == 0: "unit array";
+    assert @sizeof<()[4]>() == 0: "unit array";
 
     // ---- never type ----
-    assert @sizeof<!> == 0: "sizeof never";
+    assert @sizeof<!>() == 0: "sizeof never";
 
     // ---- single-variant ZST enum ----
-    assert @sizeof<E0> == 0: "unit enum zst";
-    assert @sizeof<EZst> == 0: "single-variant zst payload";
+    assert @sizeof<E0>() == 0: "unit enum zst";
+    assert @sizeof<EZst>() == 0: "single-variant zst payload";
 
     // ---- multi-variant enum is NOT zst ----
-    assert @sizeof<EMany> > 0: "multi-variant enum has discriminant";
+    assert @sizeof<EMany>() > 0: "multi-variant enum has discriminant";
 
     // ---- ptr-to-ZST ----
     let p: Empty* = dyn[1] Empty;
-    assert @sizeof<Empty*> == 0: "ptr to zst struct is zst";
+    assert @sizeof<Empty*>() == 0: "ptr to zst struct is zst";
     assert p == p: "zst ptr equality";
 
 }
@@ -79,13 +79,13 @@ enum EN { N { v: i32 } }
 
 fn case_enum_layout() {
     // ZST enums
-    assert @sizeof<E0Focused> == 0: "unit enum";
-    assert @sizeof<EZ> == 0: "single variant ZST payload (empty struct)";
-    assert @sizeof<EV> == 0: "single variant ZST payload (unit)";
+    assert @sizeof<E0Focused>() == 0: "unit enum";
+    assert @sizeof<EZ>() == 0: "single variant ZST payload (empty struct)";
+    assert @sizeof<EV>() == 0: "single variant ZST payload (unit)";
 
     // non-ZST: verify unchanged
-    assert @sizeof<E2> > 0: "multi-variant enum still has discriminant";
-    assert @sizeof<EN> > 0: "single non-zst payload > 0";
+    assert @sizeof<E2>() > 0: "multi-variant enum still has discriminant";
+    assert @sizeof<EN>() > 0: "single non-zst payload > 0";
 
 }
 

@@ -36,9 +36,9 @@ struct WP { p: i32* }
 struct WS { p: u8[] }
 
 fn case_derived_type_aliases() {
-    assert @sizeof<IntPtr> == @sizeof<WP>: "alias to pointer"
-    assert @sizeof<Bytes> == @sizeof<WS>: "alias to slice"
-    assert @sizeof<Quad> == @sizeof<i32> * 4: "alias to array"
+    assert @sizeof<IntPtr>() == @sizeof<WP>(): "alias to pointer"
+    assert @sizeof<Bytes>() == @sizeof<WS>(): "alias to slice"
+    assert @sizeof<Quad>() == @sizeof<i32>() * 4: "alias to array"
     let value: i32 = 0;
     let p: IntPtr = &value
 }
@@ -55,7 +55,7 @@ fn case_named_struct_aliases() {
     let p: Point = Point(3, 4)
     assert p.x == 3: "alias-to-struct: construct + field access"
     let n: Int = 5
-    assert @sizeof<Int> == @sizeof<i64>: "alias-to-named: sizeof"
+    assert @sizeof<Int>() == @sizeof<i64>(): "alias-to-named: sizeof"
 }
 
 // Named scenario: case_reference_aliases

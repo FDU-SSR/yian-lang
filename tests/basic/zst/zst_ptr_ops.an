@@ -9,8 +9,8 @@ struct WrapZ { e: Empty*, v: ()* }
 fn case_pointer_to_zst_operations() {
     let p: ()* = dyn[1] ();
     let q: Empty* = dyn[1] Empty;
-    assert @sizeof<()*> == 0: "sizeof pointer to the unit type";
-    assert @sizeof<Empty*> == 0: "sizeof ptr to empty struct";
+    assert @sizeof<()*>() == 0: "sizeof pointer to the unit type";
+    assert @sizeof<Empty*>() == 0: "sizeof ptr to empty struct";
 
     // ZST pointer comparison always true (all indistinguishable)
     assert p == p: "same ZST ptr == itself";
@@ -18,16 +18,16 @@ fn case_pointer_to_zst_operations() {
     assert p == r: "all ()* values are indistinguishable";
 
     // struct containing ZST pointer fields (the pointers are ZST)
-    assert @sizeof<WrapZ> == 0: "struct of ZST ptr fields";
+    assert @sizeof<WrapZ>() == 0: "struct of ZST ptr fields";
 
 }
 
 struct PointerPointeeEmpty {}
 
 fn case_ptr_to_zst_layout() {
-    // @sizeof<ptr-to-ZST> == 0  (pointer itself is ZST)
-    assert @sizeof<()*> == 0: "@sizeof<*()> == 0";
-    assert @sizeof<PointerPointeeEmpty*> == 0: "@sizeof<*Empty> == 0";
+    // @sizeof<ptr-to-ZST>() == 0  (pointer itself is ZST)
+    assert @sizeof<()*>() == 0: "@sizeof<*()>() == 0";
+    assert @sizeof<PointerPointeeEmpty*>() == 0: "@sizeof<*Empty>() == 0";
 
     // ZST pointers are created by dyn and carry no runtime representation.
     let p: ()* = dyn[1] ();

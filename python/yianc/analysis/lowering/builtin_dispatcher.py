@@ -65,19 +65,28 @@ class BuiltinDispatcher:
                          BuiltinKind.FfiPtrCast):
             if not self.__ctx.ffi_allowed:
                 raise AnalysisError(f"'{node.kind.spelling}' requires an ffi fn", node.span)
-        if len(node.type_args) != spec.type_arg_count:
-            type_arg_label = "type argument" if spec.type_arg_count == 1 else "type arguments"
-            raise AnalysisError(
-                f"'{node.kind.spelling}' expects exactly {spec.type_arg_count} {type_arg_label}, "
-                f"got {len(node.type_args)}",
-                node.span,
-            )
-        if len(node.args) != spec.value_arg_count:
-            arg_label = "argument" if spec.value_arg_count == 1 else "arguments"
-            raise AnalysisError(
-                f"'{node.kind.spelling}' expects exactly {spec.value_arg_count} {arg_label}, got {len(node.args)}",
-                node.span,
-            )
+        if node.kind is BuiltinKind.SizeOf:
+            type_form = len(node.type_args) == 1 and len(node.args) == 0
+            value_form = len(node.type_args) == 0 and len(node.args) == 1
+            if not (type_form or value_form):
+                raise AnalysisError(
+                    "'@sizeof' expects exactly one type argument or exactly one value argument",
+                    node.span,
+                )
+        else:
+            if len(node.type_args) != spec.type_arg_count:
+                type_arg_label = "type argument" if spec.type_arg_count == 1 else "type arguments"
+                raise AnalysisError(
+                    f"'{node.kind.spelling}' expects exactly {spec.type_arg_count} {type_arg_label}, "
+                    f"got {len(node.type_args)}",
+                    node.span,
+                )
+            if len(node.args) != spec.value_arg_count:
+                arg_label = "argument" if spec.value_arg_count == 1 else "arguments"
+                raise AnalysisError(
+                    f"'{node.kind.spelling}' expects exactly {spec.value_arg_count} {arg_label}, got {len(node.args)}",
+                    node.span,
+                )
         if self.__has_named_arg(node.args):
             raise AnalysisError(f"named arguments are not supported for '{node.kind.spelling}'", node.span)
         type_args = [self.__ctx.resolve_type(type_arg) for type_arg in node.type_args]
@@ -136,7 +145,16 @@ class BuiltinDispatcher:
         return self.__builtin(node, types, [value], self.__ctx.type_ctx.alloc_cptr(types[0]))
 
     def __lower_size_of(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
-        return self.__builtin(node, types, [], self.__ctx.type_ctx.u64_id)
+        if types:
+            return self.__builtin(node, types, [], self.__ctx.type_ctx.u64_id)
+        value = self.__arg(node, 0)
+        if isinstance(value, HIR.Ty):
+            represented = self.__ctx.type_ctx[value.type_id]
+            if isinstance(represented, (Type.LiteralValueType, Type.ConstGenericType)):
+                return self.__builtin(node, [represented.value_type], [], self.__ctx.type_ctx.u64_id)
+            raise AnalysisError("'@sizeof' takes a value here; use @sizeof<T>() for a type", node.span)
+        represented = self.__ctx.type_ctx.default_literals(value.type_id)
+        return self.__builtin(node, [represented], [], self.__ctx.type_ctx.u64_id)
 
     def __lower_undef(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
         return self.__builtin(node, types, [], types[0])

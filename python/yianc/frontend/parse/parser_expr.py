@@ -643,11 +643,9 @@ class ExprParser:
             end_span = self.__stream.consume_punctuator(Tok.PunctuatorKind.RAngle).span
 
         args: list[AST.Arg] = []
-        token = self.__stream.peek()
-        if isinstance(token, Tok.Punctuator) and token.kind == Tok.PunctuatorKind.LParen:
-            self.__stream.consume_punctuator(Tok.PunctuatorKind.LParen)
-            args = self.__stream.consume_separated(self.parse_arg, SEP_COMMA, TERM_RPAREN)
-            end_span = self.__stream.consume_punctuator(Tok.PunctuatorKind.RParen).span
+        self.__stream.consume_punctuator(Tok.PunctuatorKind.LParen)
+        args = self.__stream.consume_separated(self.parse_arg, SEP_COMMA, TERM_RPAREN)
+        end_span = self.__stream.consume_punctuator(Tok.PunctuatorKind.RParen).span
 
         return AST.Builtin(
             span=at.span + end_span,

@@ -17,7 +17,7 @@ pub struct Vec<T> {
 
 impl<T> Vec<T> {
     static fn empty_data() -> u8* {
-        comptime if @sizeof<T> == 0u64 {
+        comptime if @sizeof<T>() == 0u64 {
             @dangling<u8>()
         } else {
             // A nonzero, type-aligned address also preserves Some(empty).
@@ -26,7 +26,7 @@ impl<T> Vec<T> {
     }
 
     fn ptr() -> T* {
-        comptime if @sizeof<T> == 0u64 {
+        comptime if @sizeof<T>() == 0u64 {
             @dangling<T>()
         } else {
             @bitcast<T*>(self.raw_vec.data)
@@ -48,7 +48,7 @@ impl<T> Vec<T> {
 
     // Create a Vec with specified capacity
     static pub fn with_capacity(capacity: u64) -> Self {
-        Self(raw_vec=RawVec.with_capacity(capacity, @sizeof<T>, Self.empty_data()))
+        Self(raw_vec=RawVec.with_capacity(capacity, @sizeof<T>(), Self.empty_data()))
     }
 
     // Get a slice reference to the elements
@@ -58,7 +58,7 @@ impl<T> Vec<T> {
 
     // Push an element to the end. The argument is copied by value.
     pub fn push(value: T) {
-        let len = self.raw_vec.prepare_slot(@sizeof<T>);
+        let len = self.raw_vec.prepare_slot(@sizeof<T>());
         *(self.ptr() + len) = value;
         self.raw_vec.len = len + 1;
     }
@@ -67,7 +67,7 @@ impl<T> Vec<T> {
     // `other` may be this same Vec, so its data pointer is read only after
     // `reserve`: growing moves the buffer that `other` pointed at before.
     pub fn extend(other: Vec<T>&) {
-        self.raw_vec.extend(&other.raw_vec.data, other.raw_vec.len, @sizeof<T>);
+        self.raw_vec.extend(&other.raw_vec.data, other.raw_vec.len, @sizeof<T>());
     }
 
     // Pop an element from the end, returning None if empty
@@ -84,7 +84,7 @@ impl<T> Vec<T> {
     // Insert an element at index, shifting elements to the right
     // Panics if index > len
     pub fn insert(index: u64, value: T) {
-        self.raw_vec.prepare_insert(index, @sizeof<T>);
+        self.raw_vec.prepare_insert(index, @sizeof<T>());
         self.ptr()[index] = value;
         self.raw_vec.len += 1;
     }
@@ -96,7 +96,7 @@ impl<T> Vec<T> {
             @runtime_fail("S001");
         }
         let value = self.ptr()[index];
-        self.raw_vec.remove(index, @sizeof<T>);
+        self.raw_vec.remove(index, @sizeof<T>());
         value
     }
 
@@ -107,7 +107,7 @@ impl<T> Vec<T> {
             @runtime_fail("S001");
         }
         let value = self.ptr()[index];
-        self.raw_vec.swap_remove(index, @sizeof<T>);
+        self.raw_vec.swap_remove(index, @sizeof<T>());
         value
     }
 
@@ -118,11 +118,11 @@ impl<T> Vec<T> {
     // the slice keeps the address it was built with.
     pub fn extend_from_slice(slice: T[]) {
         let count = slice.len();
-        comptime if @sizeof<T> == 0u64 {
+        comptime if @sizeof<T>() == 0u64 {
             self.raw_vec.len += count;
         } else {
             let source = @bitcast<u8*>(slice.ptr());
-            self.raw_vec.extend(&source, count, @sizeof<T>);
+            self.raw_vec.extend(&source, count, @sizeof<T>());
         }
     }
 
@@ -144,7 +144,7 @@ impl<T> Vec<T> {
 
     // Reserve capacity for at least `additional` more elements
     pub fn reserve(additional: u64) {
-        self.raw_vec.reserve(additional, @sizeof<T>);
+        self.raw_vec.reserve(additional, @sizeof<T>());
     }
 
     // Reserve `additional` elements and return a writable pointer at `len`.
@@ -162,7 +162,7 @@ impl<T> Vec<T> {
 
     // Shrinks the capacity as much as possible
     pub fn shrink_to_fit() {
-        self.raw_vec.shrink_to_fit(@sizeof<T>, Self.empty_data());
+        self.raw_vec.shrink_to_fit(@sizeof<T>(), Self.empty_data());
     }
 
     // Check if the Vec is empty
@@ -172,7 +172,7 @@ impl<T> Vec<T> {
 
     // Get the capacity
     pub fn capacity() -> u64 {
-        comptime if @sizeof<T> == 0u64 {
+        comptime if @sizeof<T>() == 0u64 {
             u64.max()
         } else {
             self.raw_vec.cap

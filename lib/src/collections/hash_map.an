@@ -29,7 +29,7 @@ impl<K, V> HashMap<K, V> {
     }
 
     static pub fn with_capacity_and_hasher(capacity: u64, hasher_builder: Murmur3BuildHasher) -> Self {
-        Self(RawTable.with_capacity(capacity, @sizeof<Bucket<K, V>>), hasher_builder)
+        Self(RawTable.with_capacity(capacity, @sizeof<Bucket<K, V>>()), hasher_builder)
     }
 
     static pub fn calculate_growth_left(capacity: u64) -> u64 {
@@ -39,7 +39,7 @@ impl<K, V> HashMap<K, V> {
     fn typed_buckets() -> Bucket<K, V>* {
         // A pointer to a zero-sized bucket is itself zero-sized. Querying the
         // pointer keeps the bucket layout in the backend for recovery builds.
-        comptime if @sizeof<Bucket<K, V>*> == 0u64 {
+        comptime if @sizeof<Bucket<K, V>*>() == 0u64 {
             @dangling<Bucket<K, V>>()
         } else {
             @bitcast<Bucket<K, V>*>(self.raw.buckets)
@@ -186,7 +186,7 @@ impl<K, V> HashMap<K, V> {
     }
 
     fn grow() {
-        let stride = @sizeof<Bucket<K, V>>;
+        let stride = @sizeof<Bucket<K, V>>();
         let old = self.raw;
         let old_buckets = self.typed_buckets();
         let next = self.raw.prepare_growth(stride);
@@ -210,7 +210,7 @@ impl<K, V> HashMap<K, V> {
 
 impl<K, V> Drop for HashMap<K, V> {
     fn drop() {
-        self.raw.drop_storage(@sizeof<Bucket<K, V>>);
+        self.raw.drop_storage(@sizeof<Bucket<K, V>>());
     }
 }
 
@@ -218,7 +218,7 @@ impl<K, V> Clone for HashMap<K, V> {
     // Copy only the two owned buffers (ctrls + buckets); do not recursively copy resources owned by K/V.
     // Container clone has these semantics; callers explicitly clone keys and values when a deep copy is required.
     fn clone() -> Self {
-        Self(self.raw.clone_storage(@sizeof<Bucket<K, V>>), self.hasher_builder)
+        Self(self.raw.clone_storage(@sizeof<Bucket<K, V>>()), self.hasher_builder)
     }
 }
 
