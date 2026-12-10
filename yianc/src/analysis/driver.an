@@ -4,6 +4,7 @@ from yianc.analysis.permissions import SourcePermissions;
 from yianc.analysis.definition.registry import DefinitionRegistry;
 from yianc.analysis.definition.worklist import DefinitionWorklist;
 from yianc.analysis.hir.store import HirStore;
+from yianc.analysis.dump import hir_dump;
 from yianc.analysis.ty.impl_registry import ImplRegistry;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.session.output import drop_procedures, ProcTable;
@@ -113,7 +114,14 @@ impl MiddleEndDriver {
         }
 
         transferred = true;
-        Result<ProcTable, AnalysisError>.Ok(ProcTable.new(procedures, hir, entry))
+        let table = ProcTable.new(procedures, hir, entry);
+        if let Some(directory) = &self.compilation.config.debug.dump {
+            if let Err(problem) = directory.create_dir_all() {
+                @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
+            }
+            hir_dump(&table, directory);
+        }
+        Result<ProcTable, AnalysisError>.Ok(table)
     }
 }
 

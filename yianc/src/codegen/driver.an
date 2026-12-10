@@ -2,6 +2,7 @@ from yianc.analysis.session.output import ProcTable;
 from yianc.session import Session;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.session import CodegenSession, Artifact;
+from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.codegen.cfg.model import CfgModule;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.telemetry.log import LogLevel;
@@ -29,16 +30,11 @@ impl BackendDriver {
                 Option<CfgModule>.None, pass_options)
         }
 
-    pub fn cfg() -> CfgModule& {
+    fn cfg() -> CfgModule& {
         match &self.cfg {
             Some(value) => value,
             None => @panic("E599: CFG is not available"),
         }
-    }
-
-    // Serializes the generated LLVM module for dumps.
-    pub fn snapshot() -> Result<String, LlvmError> {
-        self.session.ir_text()
     }
 
     fn stage(channel: str, name: str, message: str) -> Option<Span> {
@@ -58,7 +54,15 @@ impl BackendDriver {
         let prepared = self.session.prepare_cfg(self.table, self.symbols, self.compilation.names, self.pass_options);
         self.end_stage(cfg_span);
         match prepared {
-            Ok(cfg) => { self.cfg = Option<CfgModule>.Some(cfg); },
+            Ok(cfg) => {
+                self.cfg = Option<CfgModule>.Some(cfg);
+                if let Some(directory) = &self.compilation.config.debug.dump {
+                    if let Err(problem) = directory.create_dir_all() {
+                        @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
+                    }
+                    cfg_dump(self.cfg(), directory);
+                }
+            },
             Err(problem) => @panic(problem.message.as_str()),
         }
 
@@ -67,7 +71,19 @@ impl BackendDriver {
         if let Err(problem) = self.session.generate_llvm(self.compilation.names, self.cfg()) {
             @panic(problem.message.as_str());
         }
-        self.session.emit(self.compilation.config.output.kind)
+        let artifact = self.session.emit(self.compilation.config.output.kind)?;
+        if let Some(directory) = &self.compilation.config.debug.dump {
+            let ir = match self.session.ir_text() {
+                Ok(value) => value,
+                Err(problem) => {
+                    artifact.drop();
+                    return Result<Artifact, LlvmError>.Err(problem);
+                },
+            };
+            defer ir.drop();
+            ir_dump(&ir, directory);
+        }
+        Result<Artifact, LlvmError>.Ok(artifact)
     }
 }
 

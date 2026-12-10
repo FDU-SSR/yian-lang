@@ -5,6 +5,7 @@ from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.prepare import DesugarDiagnostic, FrontendStageError, LexDiagnostic, ParseDiagnostic;
 from yianc.frontend.desugar import desugar;
 from yianc.frontend.diagnostics import lex_code, parse_code;
+from yianc.frontend.dump import dump_ast;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.observe import append_token_file;
 from yianc.frontend.parse.entry import parse_source;
@@ -74,6 +75,11 @@ impl FrontendDriver {
         let names = self.compilation.names;
         let count = self.sources.len();
         let dump: Option<PathBuf>& = &self.compilation.config.debug.dump;
+        if let Some(directory) = dump {
+            if let Err(problem) = directory.create_dir_all() {
+                @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
+            }
+        }
         let observation = JsonWriter.with_max_depth(512u64);
         defer observation.drop();
         if dump.is_some() { observation.begin_array(); }
@@ -164,6 +170,7 @@ impl FrontendDriver {
         desugared.clear();
         self.append_artifacts(&units)?;
         commit;
+        if let Some(directory) = dump { dump_ast(&units, directory); }
         Result<UnitTable, FrontendStageError>.Ok(units)
     }
 }

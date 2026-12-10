@@ -1,14 +1,11 @@
 from yianc.host import NativeTarget;
-from yianc.analysis.dump import hir_dump;
 from yianc.analysis.driver import MiddleEndDriver;
 from yianc.codegen.session import CodegenSession;
 from yianc.codegen.driver import BackendDriver;
-from yianc.codegen.dump import cfg_dump, ir_dump;
 from yianc.session import Session;
 from yianc.config import parse_args, Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation, DiagnosticReporter, UserDiagnostic;
 from yianc.diagnostics.report import report;
-from yianc.frontend.dump import dump_ast;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.driver import FrontendDriver;
 from yianc.preprocess.driver import Preprocessor;
@@ -219,12 +216,6 @@ fn main() {
     let reporter = CliReporter(&sources);
     let session = Session.new(log, timing, &names, &source_info, &config, &reporter);
 
-    if let Some(directory) = &config.debug.dump {
-        if let Err(problem) = directory.create_dir_all() {
-            @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
-        }
-    }
-
     // Run the frontend
     let frontend_span = stage(&session.log, &session.timing, "frontend", "frontend");
     let frontend = FrontendDriver.new(&sources, &session);
@@ -236,9 +227,6 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
-    if let Some(directory) = &config.debug.dump {
-        dump_ast(&units, &directory);
-    }
     end_stage(&session.timing, frontend_span);
 
     // A published library or interface uses its package identity from the first analysis step.
@@ -272,9 +260,6 @@ fn main() {
             exit(EXIT_FAILURE);
         },
     };
-    if let Some(directory) = &config.debug.dump {
-        hir_dump(&procedures, &directory);
-    }
     end_stage(&session.timing, analysis_span);
 
     // A check action either writes one interface artifact or stops after analysis.
@@ -302,20 +287,6 @@ fn main() {
         },
     };
     defer artifact.drop();
-    if let Some(directory) = &config.debug.dump {
-        cfg_dump(backend.cfg(), &directory);
-        let ir = match backend.snapshot() {
-            Ok(value) => value,
-            Err(error) => {
-                if error matches VerificationFailed(_) { @panic(error.message()); }
-                let diagnostic = Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.Global, error.message());
-                session.report(&diagnostic);
-                exit(EXIT_FAILURE);
-            },
-        };
-        defer ir.drop();
-        ir_dump(&ir, &directory);
-    }
     if let Err(problem) = publish(&target, &units, &artifact, &procedures, &types, &session) {
         session.report(&problem);
         exit(EXIT_FAILURE);
