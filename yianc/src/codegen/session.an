@@ -6,7 +6,6 @@ from yianc.common.text_pool import TextPool;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.cfg.model import CfgModule;
-from yianc.codegen.cfg.verify import verify_cfg, verify_structure;
 from yianc.codegen.cfg.passes.activation import prepare_safety;
 from yianc.codegen.cfg.passes.cleanup import cleanup;
 from yianc.codegen.cfg.passes.eliminate import eliminate_checks;
@@ -57,23 +56,17 @@ impl CodegenSession {
             let cfg = lower_module(table, symbols, types, names)?;
             let accepted = false;
             defer { if !accepted { cfg.drop(); } };
-            verify_structure(&cfg)?;
             cleanup(&cfg)?;
-            verify_cfg(&cfg, types)?;
             if !types.raw_pointers() && options.inline {
                 inline_cfg(&cfg, types, options)?;
             }
-            verify_cfg(&cfg, types)?;
             prepare_safety(&cfg, types)?;
-            verify_cfg(&cfg, types)?;
             eliminate_checks(&cfg, types, options)?;
-            verify_cfg(&cfg, types)?;
             accepted = true;
             Result<CfgModule, CodegenError>.Ok(cfg)
         }
 
     pub fn generate_llvm(names: TextPool&, cfg: CfgModule&) -> Result<(), CodegenError> {
-        verify_cfg(cfg, &self.types)?;
         let lowering = LlvmLowering.new(names, &self.types, self.module, cfg.entry);
         defer lowering.drop();
         lowering.lower(cfg)

@@ -5,42 +5,50 @@ from yianc.types.layout import TypeSizeProvider;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
-// Lifetime regions per local, expressed as the locals to start/end at each block
-// boundary. LLVM's stack coloring merges allocas from disjoint regions.
+// A lifetime boundary inside one block: start before `position`, or end after it.
+pub struct Marker {
+    pub position: u64,
+    pub value: u64,
+    pub is_value: bool,
+    pub start: bool,
+}
+
+struct Event {
+    block: u64,
+    position: u64,
+    use: bool,
+    def: bool,
+}
+
+// Locals and slot values keep one alloca; these markers let LLVM merge slots
+// whose regions do not overlap, down to instruction granularity inside a block.
 pub struct LifetimePlan {
-    starts: Vec<Vec<u64>>,
-    ends: Vec<Vec<u64>>,
-    value_starts: Vec<Vec<u64>>,
-    value_ends: Vec<Vec<u64>>,
+    markers: Vec<Vec<Marker>>,
     escaped: Vec<bool>,
+    used_locals: Vec<bool>,
+    used_values: Vec<bool>,
     marked: u64,
 }
 
 impl LifetimePlan {
-    pub fn starts(block: BlockId) -> Vec<u64>& { &self.starts[block.index] }
-
-    pub fn ends(block: BlockId) -> Vec<u64>& { &self.ends[block.index] }
-
-    pub fn value_starts(block: BlockId) -> Vec<u64>& { &self.value_starts[block.index] }
-
-    pub fn value_ends(block: BlockId) -> Vec<u64>& { &self.value_ends[block.index] }
+    pub fn markers(block: BlockId) -> Vec<Marker>& { &self.markers[block.index] }
 
     pub fn escaped(local: LocalId) -> bool { self.escaped[local.index] }
+
+    pub fn used_local(local: LocalId) -> bool { self.used_locals[local.index] }
+
+    pub fn used_value(value: ValueId) -> bool { self.used_values[value.index] }
 
     pub fn marked() -> u64 { self.marked }
 }
 
 impl Drop for LifetimePlan {
     fn drop() {
-        for group in self.starts { group.drop(); }
-        self.starts.drop();
-        for group in self.ends { group.drop(); }
-        self.ends.drop();
-        for group in self.value_starts { group.drop(); }
-        self.value_starts.drop();
-        for group in self.value_ends { group.drop(); }
-        self.value_ends.drop();
+        for group in self.markers { group.drop(); }
+        self.markers.drop();
         self.escaped.drop();
+        self.used_locals.drop();
+        self.used_values.drop();
     }
 }
 
@@ -61,13 +69,21 @@ fn successors(cfg: CfgFunction&, block: u64) -> Vec<u64> {
 pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan, AnalysisError> {
     let blocks = cfg.block_count();
     let locals = cfg.local_count();
+    let values = cfg.value_count();
     let width = locals;
     let cells = blocks * width;
 
     let used = Vec<bool>.with_capacity(cells);
     let defined = Vec<bool>.with_capacity(cells);
     let index = 0u64;
-    while index < cells { used.push(false); defined.push(false); index += 1u64; }
+    while index < cells {
+        used.push(false);
+        defined.push(false);
+        index += 1u64;
+    }
+    let local_events = Vec<Vec<Event>>.with_capacity(locals);
+    let local_index = 0u64;
+    while local_index < locals { local_events.push(Vec<Event>.new()); local_index += 1u64; }
 
     // Address-derived values that reach an escaping position keep a whole-function
     // lifetime, so their storage is never merged with another local.
@@ -103,15 +119,23 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
         let instruction_index = 0u64;
         while instruction_index < block.instructions.len() {
             let instruction = &block.instructions[instruction_index];
+            let position = instruction_index;
             instruction_index += 1u64;
             match &instruction.operation {
                 Load(local) | Address(local) => {
                     let cell = block_index * width + local.index;
-                    if cell < cells { used[cell] = true; }
+                    if cell < cells {
+                        used[cell] = true;
+                        local_events[local.index].push(Event(block_index, position, true, false));
+                    }
                 },
                 Store(local, _) => {
                     let cell = block_index * width + local.index;
-                    if cell < cells { defined[cell] = true; }
+                    if cell < cells {
+                        used[cell] = true;
+                        defined[cell] = true;
+                        local_events[local.index].push(Event(block_index, position, true, true));
+                    }
                 },
                 _ => {},
             }
@@ -119,18 +143,25 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
                 match derived.get(&operand.index) {
                     Some(origin) => {
                         let cell = block_index * width + *origin;
-                        if cell < cells { used[cell] = true; }
+                        if cell < cells {
+                            used[cell] = true;
+                            local_events[*origin].push(Event(block_index, position, true, false));
+                        }
                     },
                     None => {},
                 }
             }
         }
+        let exit = block.instructions.len();
         match &block.terminator {
             Some(value) => match value {
                 Return(Some(returned)) | Branch(returned, _, _) => match derived.get(&returned.index) {
                     Some(origin) => {
                         let cell = block_index * width + *origin;
-                        if cell < cells { used[cell] = true; }
+                        if cell < cells {
+                            used[cell] = true;
+                            local_events[*origin].push(Event(block_index, exit, true, false));
+                        }
                     },
                     None => {},
                 },
@@ -173,19 +204,6 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
         }
     }
 
-    let predecessors = Vec<Vec<u64>>.with_capacity(blocks);
-    let block_index = 0u64;
-    while block_index < blocks { predecessors.push(Vec<u64>.new()); block_index += 1u64; }
-    let source = 0u64;
-    while source < blocks {
-        let target_index = 0u64;
-        while target_index < edges[source].len() {
-            predecessors[edges[source][target_index]].push(source);
-            target_index += 1u64;
-        }
-        source += 1u64;
-    }
-
     let escaped = Vec<bool>.with_capacity(locals);
     let local_index = 0u64;
     while local_index < locals { escaped.push(false); local_index += 1u64; }
@@ -224,94 +242,62 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
         block_index += 1u64;
     }
 
-    let starts = Vec<Vec<u64>>.with_capacity(blocks);
-    let ends = Vec<Vec<u64>>.with_capacity(blocks);
-    let block_index = 0u64;
-    while block_index < blocks {
-        starts.push(Vec<u64>.new());
-        ends.push(Vec<u64>.new());
-        block_index += 1u64;
-    }
-    let marked = 0u64;
-    let local_index = 0u64;
-    while local_index < locals {
-        let size = sizes.size_of(cfg.local(LocalId(local_index)).unwrap().type_id)?;
-        if size != 0u64 {
-            if escaped[local_index] {
-                starts[0].push(local_index);
-                marked += 2u64;
-            } else {
-                let block_index = 0u64;
-                while block_index < blocks {
-                    let cell = block_index * width + local_index;
-                    let live_before = live_in[cell];
-                    let live_after = live_out[cell];
-                    let touched = used[cell] || defined[cell];
-                    let boundary = false;
-                    if block_index == 0u64 {
-                        boundary = true;
-                    } else {
-                        let predecessor_index = 0u64;
-                        while predecessor_index < predecessors[block_index].len() {
-                            let predecessor = predecessors[block_index][predecessor_index];
-                            if !live_out[predecessor * width + local_index] { boundary = true; }
-                            predecessor_index += 1u64;
-                        }
-                    }
-                    let begin = if live_before { boundary } else { touched };
-                    if begin {
-                        starts[block_index].push(local_index);
-                        marked += 2u64;
-                    }
-                    if live_before || touched {
-                        if !live_after {
-                            ends[block_index].push(local_index);
-                            marked += 2u64;
-                        }
-                    }
-                    block_index += 1u64;
-                }
-            }
-        }
-        local_index += 1u64;
-    }
-
-    // Value slots (enum reinterpretation, Repeat results) use the same block-granularity
-    // regions; their pointers are internal, so no escape exemption is needed.
-    let values = cfg.value_count();
+    // Value slots use the same block-level liveness; their pointers stay internal,
+    // so only the instruction positions are needed.
     let value_cells = blocks * values;
     let value_used = Vec<bool>.with_capacity(value_cells);
     let value_defined = Vec<bool>.with_capacity(value_cells);
     let index = 0u64;
-    while index < value_cells { value_used.push(false); value_defined.push(false); index += 1u64; }
+    while index < value_cells {
+        value_used.push(false);
+        value_defined.push(false);
+        index += 1u64;
+    }
+    let value_events = Vec<Vec<Event>>.with_capacity(values);
+    let value_index = 0u64;
+    while value_index < values { value_events.push(Vec<Event>.new()); value_index += 1u64; }
     let block_index = 0u64;
     while block_index < blocks {
         let block = cfg.block(BlockId(block_index)).unwrap();
         let instruction_index = 0u64;
         while instruction_index < block.instructions.len() {
             let instruction = &block.instructions[instruction_index];
+            let position = instruction_index;
             instruction_index += 1u64;
             match instruction.result {
                 Some(result) => {
                     let cell = block_index * values + result.index;
-                    if cell < value_cells { value_defined[cell] = true; }
+                    if cell < value_cells {
+                        value_defined[cell] = true;
+                        value_events[result.index].push(Event(block_index, position, false, true));
+                    }
                 },
                 None => {},
             }
             for operand in instruction.operation.operands() {
                 let cell = block_index * values + operand.index;
-                if cell < value_cells { value_used[cell] = true; }
+                if cell < value_cells {
+                    value_used[cell] = true;
+                    value_events[operand.index].push(Event(block_index, position, true, false));
+                }
             }
         }
+        let exit = block.instructions.len();
         match &block.terminator {
             Some(value) => match value {
                 Return(Some(returned)) => {
                     let cell = block_index * values + returned.index;
-                    if cell < value_cells { value_used[cell] = true; }
+                    if cell < value_cells {
+                        value_used[cell] = true;
+                        value_events[returned.index].push(Event(block_index, exit, true, false));
+                    }
                 },
                 Branch(condition, _, _) => {
                     let cell = block_index * values + condition.index;
-                    if cell < value_cells { value_used[cell] = true; }
+                    if cell < value_cells {
+                        value_used[cell] = true;
+                        value_events[condition.index].push(Event(block_index, exit, true, false));
+                    }
                 },
                 _ => {},
             },
@@ -345,50 +331,124 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
             block_index += 1u64;
         }
     }
-    let value_starts = Vec<Vec<u64>>.with_capacity(blocks);
-    let value_ends = Vec<Vec<u64>>.with_capacity(blocks);
+
+    let markers = Vec<Vec<Marker>>.with_capacity(blocks);
     let block_index = 0u64;
-    while block_index < blocks { value_starts.push(Vec<u64>.new()); value_ends.push(Vec<u64>.new()); block_index += 1u64; }
+    while block_index < blocks { markers.push(Vec<Marker>.new()); block_index += 1u64; }
+
+    let used_locals = Vec<bool>.with_capacity(locals);
+    let local_index = 0u64;
+    while local_index < locals { used_locals.push(false); local_index += 1u64; }
+    let marked = 0u64;
+
+    let local_index = 0u64;
+    while local_index < locals {
+        let size = sizes.size_of(cfg.local(LocalId(local_index)).unwrap().type_id)?;
+        let events = &local_events[local_index];
+        if size != 0u64 && events.len() != 0u64 {
+            used_locals[local_index] = true;
+            if escaped[local_index] {
+                markers[0].push(Marker(0u64, local_index, false, true));
+                marked += 1u64;
+            } else {
+                let live = false;
+                let current = blocks;
+                let index = events.len();
+                while index != 0u64 {
+                    index -= 1u64;
+                    let event = events[index];
+                    if event.block != current {
+                        if current != blocks {
+                            live = live;
+                        }
+                        current = event.block;
+                        live = live_out[event.block * width + local_index];
+                    }
+                    let after = live;
+                    let before = event.use || (live && !event.def);
+                    if after && !before {
+                        markers[event.block].push(Marker(event.position, local_index, false, true));
+                        marked += 1u64;
+                    }
+                    if !after && before {
+                        let exit = cfg.block(BlockId(event.block)).unwrap().instructions.len();
+                        if event.position < exit {
+                            markers[event.block].push(Marker(event.position + 1u64, local_index, false, false));
+                            marked += 1u64;
+                        }
+                    }
+                    live = before;
+                }
+
+            }
+        }
+        local_index += 1u64;
+    }
+
+    let used_values = Vec<bool>.with_capacity(values);
+    let value_index = 0u64;
+    while value_index < values { used_values.push(false); value_index += 1u64; }
     let value_index = 0u64;
     while value_index < values {
-        let block_index = 0u64;
-        while block_index < blocks {
-            let cell = block_index * values + value_index;
-            let live_before = value_in[cell];
-            let live_after = value_out[cell];
-            let touched = value_used[cell] || value_defined[cell];
-            let boundary = false;
-            if block_index == 0u64 {
-                boundary = true;
-            } else {
-                let predecessor_index = 0u64;
-                while predecessor_index < predecessors[block_index].len() {
-                    let predecessor = predecessors[block_index][predecessor_index];
-                    if !value_out[predecessor * values + value_index] { boundary = true; }
-                    predecessor_index += 1u64;
+        let events = &value_events[value_index];
+        if events.len() != 0u64 {
+            used_values[value_index] = true;
+            let live = false;
+            let current = blocks;
+            let index = events.len();
+            while index != 0u64 {
+                index -= 1u64;
+                let event = events[index];
+                if event.block != current {
+                    if current != blocks {
+                        live = live;
+                    }
+                    current = event.block;
+                    live = value_out[event.block * values + value_index];
                 }
+                let after = live;
+                let before = event.use || (live && !event.def);
+                if after && !before {
+                    markers[event.block].push(Marker(event.position, value_index, true, true));
+                    marked += 1u64;
+                }
+                if !after && before {
+                    let exit = cfg.block(BlockId(event.block)).unwrap().instructions.len();
+                    if event.position < exit {
+                        markers[event.block].push(Marker(event.position + 1u64, value_index, true, false));
+                        marked += 1u64;
+                    }
+                }
+                live = before;
             }
-            let begin = if live_before { boundary } else { touched };
-            if begin { value_starts[block_index].push(value_index); }
-            if live_before || touched {
-                if !live_after { value_ends[block_index].push(value_index); }
-            }
-            block_index += 1u64;
+
         }
         value_index += 1u64;
     }
 
+    let block_index = 0u64;
+    while block_index < blocks {
+        markers[block_index].sort_unstable_by(|| (left: Marker&, right: Marker&) -> bool {
+            if left.position != right.position { return left.position < right.position; }
+            if left.start != right.start { return !left.start; }
+            left.value < right.value
+        });
+        block_index += 1u64;
+    }
+
     used.drop();
     defined.drop();
+    for group in local_events { group.drop(); }
+    local_events.drop();
     live_in.drop();
     live_out.drop();
     edges.drop();
-    predecessors.drop();
     derived.drop();
-
     value_used.drop();
     value_defined.drop();
+    for group in value_events { group.drop(); }
+    value_events.drop();
     value_in.drop();
     value_out.drop();
-    Result<LifetimePlan, AnalysisError>.Ok(LifetimePlan(starts, ends, value_starts, value_ends, escaped, marked))
+    Result<LifetimePlan, AnalysisError>.Ok(LifetimePlan(markers, escaped, used_locals, used_values, marked))
 }

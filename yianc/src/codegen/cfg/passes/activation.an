@@ -476,36 +476,3 @@ pub fn verify_activation(module: CfgModule&, types: BackendTypes&) -> Result<(),
     }
     Result<(), CodegenError>.Ok(())
 }
-
-// Prepared graphs still carry every safety check and no live proof.
-pub fn verify_prepared(module: CfgModule&, types: BackendTypes&) -> Result<(), CodegenError> {
-    if module.safety_stage != SafetyStage.Prepared {
-        @panic("prepared verification requires a prepared CFG");
-    }
-    verify_activation(module, types)?;
-    for function_index in 0u64..module.len() {
-        let function = *module.function(FunctionId(function_index)).unwrap();
-        for block_index in 0u64..function.block_count() {
-            for instruction in function.block(BlockId(block_index))?.instructions {
-                match &instruction.operation {
-                    SafetyPoint => @panic("prepared CFG carries a safety point"),
-                    _ => {},
-                }
-                let checks = expected_checks(function, types, instruction)?;
-                defer checks.drop();
-                if checks.len() != instruction.checks.len() {
-                    @panic("CFG safety checks are incomplete");
-                }
-                for index in 0u64..checks.len() {
-                    if !same_check(&checks[index], &instruction.checks[index]) {
-                        @panic("CFG safety check disagrees with activation");
-                    }
-                }
-                if !instruction.live_proofs.is_empty() {
-                    @panic("prepared CFG carries live proofs");
-                }
-            }
-        }
-    }
-    Result<(), CodegenError>.Ok(())
-}

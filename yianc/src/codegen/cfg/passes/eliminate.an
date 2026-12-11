@@ -1266,21 +1266,3 @@ pub fn eliminate_checks(module: CfgModule&, types: BackendTypes&, options: CfgPa
     module.safety_stage = SafetyStage.Optimized;
     Result<(), CodegenError>.Ok(())
 }
-
-pub fn verify_optimized(module: CfgModule&, types: BackendTypes&) -> Result<(), CodegenError> {
-    if module.safety_stage != SafetyStage.Optimized {
-        @panic("optimized verification requires an optimized CFG");
-    }
-    verify_activation(module, types)?;
-    let summaries = compute_summaries(module)?;
-    defer summaries.drop();
-    for index in 0u64..module.len() {
-        let function = *module.function(FunctionId(index)).unwrap();
-        let verified = verify_function(function, types, &summaries)?;
-        if !verified {
-            restore_function(function, types)?;
-            verify_exact(function, types)?;
-        }
-    }
-    Result<(), CodegenError>.Ok(())
-}

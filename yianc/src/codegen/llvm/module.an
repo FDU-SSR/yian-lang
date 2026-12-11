@@ -7,7 +7,7 @@ from yianc.codegen.abi.runtime import LITERAL_WORD;
 from yianc.common.text_pool import TextPool;
 from yianc.types.model import NominalKind, ProcedureLinkage;
 from yianc.codegen.llvm.dynamic import ThunkKey;
-from yianc.codegen.llvm.lifetimes import LifetimePlan, build as build_lifetime_plan;
+from yianc.codegen.llvm.lifetimes import LifetimePlan, Marker, build as build_lifetime_plan;
 from yianc.common.ids import TypeId, NameId;
 from llvm.object import Module, Function, Builder, Global;
 from llvm.ir import IrValue, IrBlock, IrType;
@@ -270,13 +270,14 @@ impl FunctionLowering {
                 Nominal(definition, _) => owner.types.semantic_store().definition(*definition).unwrap().header().kind == NominalKind.Enum,
                 _ => false,
             };
-            if enumeration && !owner.types.is_zst(type_id)? && owner.types.niche_payload(type_id)?.is_none() {
+            if enumeration && !owner.types.is_zst(type_id)? && owner.types.niche_payload(type_id)?.is_none() &&
+                plan.used_value(id) {
                 body.enum_slots.insert(id, body.builder.alloca(owner.types.value_type(type_id)?, ""));
             }
         }
         for index in 0u64..cfg.local_count() {
             let local = cfg.local(LocalId(index))?;
-            let pointer = if owner.types.is_zst(local.type_id)? {
+            let pointer = if owner.types.is_zst(local.type_id)? || !plan.used_local(LocalId(index)) {
                 owner.module.const_null(owner.module.pointer_type(0u32))
             } else {
                 body.builder.alloca(owner.types.value_type(local.type_id)?, "")
@@ -289,7 +290,7 @@ impl FunctionLowering {
                     Repeat(_, _) => {
                         let id = *instruction.result.unwrap();
                         let type_id = cfg.value(id)?.type_id;
-                        if !owner.types.is_zst(type_id)? {
+                        if !owner.types.is_zst(type_id)? && plan.used_value(id) {
                             body.array_slots.insert(id, body.builder.alloca(owner.types.value_type(type_id)?, ""));
                         }
                     },
@@ -600,44 +601,40 @@ impl FunctionLowering {
         }
     }
 
-    fn emit_value_start(value: u64) {
-        match self.value_slot(value) {
-            Some(pointer) => {
-                let arguments = [pointer];
-                self.builder.call(self.owner.lifetime_start_signature(), self.owner.lifetime_start(), arguments.as_slice(), "");
-            },
-            None => {},
-        }
-    }
-
-    fn emit_value_end(value: u64) {
-        match self.value_slot(value) {
-            Some(pointer) => {
-                let arguments = [pointer];
-                self.builder.call(self.owner.lifetime_end_signature(), self.owner.lifetime_end(), arguments.as_slice(), "");
-            },
-            None => {},
-        }
-    }
-
-    fn emit_lifetime_starts(block: BlockId) {
-        for local in *self.plan.starts(block) {
-            match self.emit_lifetime_start(*local) {
-                Ok(_) => {},
-                Err(problem) => @panic(problem.message.as_str()),
+    fn emit_marker(marker: Marker&) -> Result<(), CodegenError> {
+        let pointer = if marker.is_value {
+            match self.value_slot(marker.value) {
+                Some(value) => value,
+                None => return Result<(), CodegenError>.Ok(()),
             }
+        } else {
+            self.locals[marker.value]
+        };
+        let arguments = [pointer];
+        if marker.start {
+            self.builder.call(self.owner.lifetime_start_signature(), self.owner.lifetime_start(), arguments.as_slice(), "");
+        } else {
+            self.builder.call(self.owner.lifetime_end_signature(), self.owner.lifetime_end(), arguments.as_slice(), "");
         }
-        for value in *self.plan.value_starts(block) { self.emit_value_start(*value); }
+        Result<(), CodegenError>.Ok(())
     }
 
-    fn emit_lifetime_ends(block: BlockId) {
-        for local in *self.plan.ends(block) {
-            match self.emit_lifetime_end(*local) {
-                Ok(_) => {},
-                Err(problem) => @panic(problem.message.as_str()),
+    // Emit all markers at one position; `starts` selects start or end markers.
+    fn emit_markers(block: BlockId, cursor: u64, position: u64, starts: bool) -> u64 {
+        let markers = self.plan.markers(block);
+        let index = cursor;
+        while index < markers.len() {
+            let marker = markers[index];
+            if marker.position != position { return index; }
+            if marker.start == starts {
+                match self.emit_marker(&marker) {
+                    Ok(_) => {},
+                    Err(problem) => @panic(problem.message.as_str()),
+                }
             }
+            index += 1u64;
         }
-        for value in *self.plan.value_ends(block) { self.emit_value_end(*value); }
+        index
     }
 
     fn lower() -> Result<(), CodegenError> {
@@ -653,14 +650,24 @@ impl FunctionLowering {
                 if !visited.insert(id) { continue; }
                 let block = self.cfg.block(id)?;
                 self.builder.position_at_end(self.blocks[id.index]);
-                self.emit_lifetime_starts(id);
-                for instruction in block.instructions {
-                    match self.instruction(instruction) {
+                let cursor = 0u64;
+                let instruction_index = 0u64;
+                while instruction_index < block.instructions.len() {
+                    let instruction = block.instructions[instruction_index];
+                    cursor = self.emit_markers(id, cursor, instruction_index, true);
+                    match self.instruction(&instruction) {
                         Ok(_) => {},
                         Err(problem) => return Result<(), CodegenError>.Err(problem.with_location(instruction.span)),
                     }
+                    cursor = self.emit_markers(id, cursor, instruction_index + 1u64, false);
+                    instruction_index += 1u64;
                 }
-                self.emit_lifetime_ends(id);
+                let exit = block.instructions.len();
+                cursor = self.emit_markers(id, cursor, exit, true);
+                if cursor != self.plan.markers(id).len() {
+                    let marker = &self.plan.markers(id)[cursor];
+                    @panic(f"unplaced lifetime marker at block {id.index} position {marker.position}");
+                }
                 self.exits[id.index] = self.builder.insertion_block();
                 match &*block.terminator.unwrap() {
                     Return(value) => {
