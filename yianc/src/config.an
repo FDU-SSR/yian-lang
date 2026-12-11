@@ -129,8 +129,8 @@ impl InputConfig {
                 return Result<Self, CliError>.Err(CliError.command_line("--link does not accept YIAN source inputs"));
             }
         } elif unit.is_some() {
-            if paths.is_empty() {
-                return Result<Self, CliError>.Err(CliError.command_line("the following arguments are required: PATH"));
+            if !paths.is_empty() {
+                return Result<Self, CliError>.Err(CliError.command_line("--unit does not accept YIAN source inputs"));
             }
         } else {
             if paths.is_empty() {

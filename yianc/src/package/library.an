@@ -1,7 +1,7 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.compat import Compatibility;
 from yianc.package.json_fields import string as json_string, unsigned as json_unsigned;
-from yianc.package.metadata import LibraryDependency, LibraryInstance, LibraryModule, LibraryNative, LibraryObject,
+from yianc.package.metadata import ArtifactKind, LibraryDependency, LibraryInstance, LibraryModule, LibraryNative, LibraryObject,
 allows_ffi as read_ffi, allows_restricted, artifact_entry, artifact_kind,
 compatibility as read_compatibility, definitions, dependencies as read_dependencies, drop_definitions,
 drop_dependencies, instances as read_instances, modules as read_modules, native as read_native,
@@ -217,7 +217,7 @@ impl Library {
     // The library owns the storage for these declarations and all member views.
     pub fn dependencies() -> LibraryDependency[] { self.dependencies.as_slice() }
 
-    pub fn kind() -> Result<String, Diagnostic> {
+    pub fn kind() -> Result<ArtifactKind, Diagnostic> {
         artifact_kind(self.metadata_object(), self.path())
     }
 

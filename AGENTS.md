@@ -98,6 +98,25 @@ Native pipeline:
 - `cve/` and `bench/` are separate from compiler self-tests. Provenance, case counts, runner semantics, benchmark sets and result-file rules are documented in [cve/README.md](cve/README.md) and [bench/README.md](bench/README.md).
 - `--all` for CVE runs and benchmark measurement require explicit batch authorization. `bench/results/` is machine-local, Git-ignored output; do not force-add result files or persist source/tool/environment metadata, sidecars or logs.
 
+## Plans and design proposals
+
+A plan is the review unit. It settles the requirement and the model before
+code exists: what each consumer needs, which single mechanism provides it,
+what the call sites read like, what the change breaks, and how it will be
+verified. Revising a plan is cheap; patching an incoherent implementation is
+not, so a plan that feels unnatural is rewritten, not implemented and
+adjusted.
+
+- Start from the requirement, and shorten it. State the consumer's needs in a few sentences and design against that list alone. A requirement that no single coherent model can satisfy is negotiable: narrowing or dropping it is a legitimate plan outcome and a better one than a mechanism that reconciles both.
+- Aim for one model and one artifact. A plan that needs a second layer to reconcile two shapes — a recorder and a reporter, a per-call tree and an aggregate table, an old and a new schema — has the wrong requirement or the wrong boundary; rewrite the plan instead of adding the layer.
+- Show the call sites. For every affected consumer, the plan contains the code it would write and the artifact it would read, including failure branches, before any type declaration. A path that needs a paragraph of setup before its first useful call is not planned yet.
+- Measure simplification in concepts, not options. Progress removes what the caller must know: identifiers it must invent, clocks it must read, modes it must select, errors it can only pass along, aliases it must keep straight. Extra parameters, paired fields and suffixes are regressions even when they are cheap.
+- Treat formats as cheap and compatibility as a choice. Output shapes, readers, scripts and documents may change as one unit. Do not preserve an old shape unless the user has asked for compatibility; when breakage is accepted, replace it rather than keep both.
+- State the cost and the boundary. Each version names what becomes impossible, which consumers and documents must change, what the library deliberately does not do, and which responsibility stays with the caller. The clean design comes first, with its cost, before any conservative fallback.
+- Position the plan against existing practice. Where comparable designs exist, say what this one does differently and why, instead of inventing in isolation.
+- Diagnose discomfort before explaining it. A report that the design still feels wrong means the requirement, boundary or model is wrong; identify which one, change it, and rewrite the affected part. More explanation is not a fix.
+- Keep the plan executable. Decisions, tasks and acceptance criteria are numbered and current; each version records its status, the authorization it already has and the verification it leaves unrun.
+
 ## Coding, navigation and documentation
 
 - Do not add interfaces, data structures, fields, methods, or abstraction layers for requirements that do not exist. Implement only what a current call path or confirmed contract requires, and remove declarations when their last caller disappears; do not keep unused parameters, variants, wrappers, or adapters for hypothetical future use.

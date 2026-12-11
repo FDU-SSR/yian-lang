@@ -41,7 +41,7 @@ fn prepare_output_directory(config: Config&) {
     let writes_observations = config.debug.log_file.is_some() || config.debug.dump.is_some();
     if !config.input.print_compatibility && (writes_artifact || writes_observations) {
         if let Err(problem) = config.output.directory.create_dir_all() {
-            @panic(f"create output directory {config.output.directory.as_str()}: {problem.msg()}");
+            @panic(f"create output directory {config.output.directory}: {problem.msg()}");
         }
     }
 }
@@ -55,24 +55,24 @@ fn open_log(config: Config&) -> Option<CompilerLog> {
 
 fn open_profile(directory: Path) -> Tracer {
     if let Err(problem) = directory.create_dir_all() {
-        @panic(f"create profile directory {directory.as_str()}: {problem.msg()}");
+        @panic(f"create profile directory {directory}: {problem.msg()}");
     }
     let summary = directory.join("profile.txt");
     defer summary.drop();
     if let Err(problem) = remove_file(&summary) {
         if problem.kind() != IoErrorKind.NotFound && problem.kind() != IoErrorKind.IsADirectory {
-            @panic(f"remove profile report {summary.as_str()}: {problem.msg()}");
+            @panic(f"remove profile report {summary}: {problem.msg()}");
         }
         problem.drop();
     }
     let path = directory.join("profile.jsonl");
     defer path.drop();
     if let Err(problem) = path.write_atomic("".as_slice()) {
-        @panic(f"write profile trace {path.as_str()}: {problem.msg()}");
+        @panic(f"write profile trace {path}: {problem.msg()}");
     }
     match Tracer.to_file(&path) {
         Ok(value) => value,
-        Err(problem) => @panic(f"open profile trace {path.as_str()}: {problem.msg()}"),
+        Err(problem) => @panic(f"open profile trace {path}: {problem.msg()}"),
     }
 }
 
@@ -117,7 +117,7 @@ fn publish_link_profile(timing: Option<Tracer>&, config: Config&) {
         let path = directory.join("profile.txt");
         defer path.drop();
         if let Err(problem) = value.write_summary(&path) {
-            @panic(f"write profile report {path.as_str()}: {problem.msg()}");
+            @panic(f"write profile report {path}: {problem.msg()}");
         }
     }
 }

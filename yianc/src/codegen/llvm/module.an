@@ -7,6 +7,7 @@ from yianc.codegen.abi.runtime import LITERAL_WORD;
 from yianc.common.text_pool import TextPool;
 from yianc.types.model import NominalKind, ProcedureLinkage;
 from yianc.codegen.llvm.dynamic import ThunkKey;
+from yianc.codegen.llvm.lifetimes import LifetimePlan, build as build_lifetime_plan;
 from yianc.common.ids import TypeId, NameId;
 from llvm.object import Module, Function, Builder, Global;
 from llvm.ir import IrValue, IrBlock, IrType;
@@ -28,6 +29,8 @@ pub struct LlvmLowering {
     runtime: HashMap<str, Function>,
     globals: HashMap<str, Global>,
     pub thunks: HashMap<ThunkKey, Function>,
+    lifetime_start: Option<IrValue>,
+    lifetime_end: Option<IrValue>,
     entry: Option<TypeId>,
 }
 
@@ -35,7 +38,42 @@ impl LlvmLowering {
     static pub fn new(names: TextPool&, types: BackendTypes&, module: Module&, entry: Option<TypeId>) -> Self {
         Self(names, types, module, HashMap<TypeId, Function>.new(),
             HashMap<NameId, TypeId>.new(), HashMap<str, Function>.new(), HashMap<str, Global>.new(),
-            HashMap<ThunkKey, Function>.new(), entry)
+            HashMap<ThunkKey, Function>.new(), Option<IrValue>.None, Option<IrValue>.None, entry)
+    }
+
+    // Lifetime intrinsics let LLVM merge stack slots whose regions are disjoint.
+    pub fn lifetime_start() -> IrValue {
+        match &self.lifetime_start { Some(value) => return *value, None => {} }
+        let parameters = [self.module.pointer_type(0u32)];
+        let signature = self.module.function_type(self.module.void_type(), parameters.as_slice());
+        let function = match self.module.declare_function("llvm.lifetime.start.p0", signature) {
+            Ok(value) => value,
+            Err(error) => @panic(error.message().as_str()),
+        };
+        self.lifetime_start = Option<IrValue>.Some(function.value());
+        function.value()
+    }
+
+    pub fn lifetime_start_signature() -> IrType {
+        let parameters = [self.module.pointer_type(0u32)];
+        self.module.function_type(self.module.void_type(), parameters.as_slice())
+    }
+
+    pub fn lifetime_end() -> IrValue {
+        match &self.lifetime_end { Some(value) => return *value, None => {} }
+        let parameters = [self.module.pointer_type(0u32)];
+        let signature = self.module.function_type(self.module.void_type(), parameters.as_slice());
+        let function = match self.module.declare_function("llvm.lifetime.end.p0", signature) {
+            Ok(value) => value,
+            Err(error) => @panic(error.message().as_str()),
+        };
+        self.lifetime_end = Option<IrValue>.Some(function.value());
+        function.value()
+    }
+
+    pub fn lifetime_end_signature() -> IrType {
+        let parameters = [self.module.pointer_type(0u32)];
+        self.module.function_type(self.module.void_type(), parameters.as_slice())
     }
 
     // Runtime names are static text; language externs and runtime declarations share LLVM symbols.
@@ -202,13 +240,18 @@ pub struct FunctionLowering {
     pub frames: Vec<Option<IrValue>>,
     guards: Vec<OperationGuard>,
     guard_position: u64,
+    plan: LifetimePlan,
 }
 
 impl FunctionLowering {
     static fn new(owner: LlvmLowering&, cfg: CfgFunction&) -> Result<Self, CodegenError> {
+        let plan = match build_lifetime_plan(cfg, owner.types) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        };
         let body = Self(owner, cfg, owner.module.builder(), owner.declare(cfg.callable)?,
             Vec<IrBlock>.new(), Vec<IrBlock>.new(), Vec<Option<IrValue>>.new(), Vec<IrValue>.new(), HashMap<ValueId, IrValue>.new(), HashMap<ValueId, IrValue>.new(),
-            Vec<Option<IrValue>>.new(), Vec<OperationGuard>.new(), 0u64);
+            Vec<Option<IrValue>>.new(), Vec<OperationGuard>.new(), 0u64, plan);
         let accepted = false;
         defer { if !accepted { body.drop(); } };
         for index in 0u64..cfg.block_count() {
@@ -531,6 +574,72 @@ impl FunctionLowering {
         Result<(), CodegenError>.Ok(())
     }
 
+    fn emit_lifetime_start(local: u64) -> Result<(), CodegenError> {
+        let pointer = self.locals[local];
+        let arguments = [pointer];
+        self.builder.call(self.owner.lifetime_start_signature(), self.owner.lifetime_start(), arguments.as_slice(), "");
+        Result<(), CodegenError>.Ok(())
+    }
+
+    fn emit_lifetime_end(local: u64) -> Result<(), CodegenError> {
+        let pointer = self.locals[local];
+        let arguments = [pointer];
+        self.builder.call(self.owner.lifetime_end_signature(), self.owner.lifetime_end(), arguments.as_slice(), "");
+        Result<(), CodegenError>.Ok(())
+    }
+
+    fn value_slot(value: u64) -> Option<IrValue> {
+        let id = ValueId(value);
+        match self.enum_slots.get(&id) {
+            Some(pointer) => return Option<IrValue>.Some(*pointer),
+            None => {},
+        }
+        match self.array_slots.get(&id) {
+            Some(pointer) => Option<IrValue>.Some(*pointer),
+            None => Option<IrValue>.None,
+        }
+    }
+
+    fn emit_value_start(value: u64) {
+        match self.value_slot(value) {
+            Some(pointer) => {
+                let arguments = [pointer];
+                self.builder.call(self.owner.lifetime_start_signature(), self.owner.lifetime_start(), arguments.as_slice(), "");
+            },
+            None => {},
+        }
+    }
+
+    fn emit_value_end(value: u64) {
+        match self.value_slot(value) {
+            Some(pointer) => {
+                let arguments = [pointer];
+                self.builder.call(self.owner.lifetime_end_signature(), self.owner.lifetime_end(), arguments.as_slice(), "");
+            },
+            None => {},
+        }
+    }
+
+    fn emit_lifetime_starts(block: BlockId) {
+        for local in *self.plan.starts(block) {
+            match self.emit_lifetime_start(*local) {
+                Ok(_) => {},
+                Err(problem) => @panic(problem.message.as_str()),
+            }
+        }
+        for value in *self.plan.value_starts(block) { self.emit_value_start(*value); }
+    }
+
+    fn emit_lifetime_ends(block: BlockId) {
+        for local in *self.plan.ends(block) {
+            match self.emit_lifetime_end(*local) {
+                Ok(_) => {},
+                Err(problem) => @panic(problem.message.as_str()),
+            }
+        }
+        for value in *self.plan.value_ends(block) { self.emit_value_end(*value); }
+    }
+
     fn lower() -> Result<(), CodegenError> {
         let pending = Vec<BlockId>.new();
         defer pending.drop();
@@ -544,12 +653,14 @@ impl FunctionLowering {
                 if !visited.insert(id) { continue; }
                 let block = self.cfg.block(id)?;
                 self.builder.position_at_end(self.blocks[id.index]);
+                self.emit_lifetime_starts(id);
                 for instruction in block.instructions {
                     match self.instruction(instruction) {
                         Ok(_) => {},
                         Err(problem) => return Result<(), CodegenError>.Err(problem.with_location(instruction.span)),
                     }
                 }
+                self.emit_lifetime_ends(id);
                 self.exits[id.index] = self.builder.insertion_block();
                 match &*block.terminator.unwrap() {
                     Return(value) => {

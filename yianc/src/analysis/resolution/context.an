@@ -15,9 +15,8 @@ from yianc.frontend.unit import UnitTable;
 from yianc.frontend.ast.node import Item;
 from yianc.frontend.source import Span;
 from yianc.package.source_info import SourceInfo;
-from yianc.package.model import PackageSpec;
+from yianc.package.model import ModuleLocation, PackageSpec;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, DiagnosticReporter, Severity;
-from std.core.io import IoError;
 from std.core.path import Path, PathBuf;
 from yianc.analysis.session.output import AnalysisWarning;
 from std.core.convert import From;
@@ -137,22 +136,22 @@ impl ResolutionContext {
         Option<Declaration&>.None
     }
 
-    // Source and artifact packages share one module lookup; the result keeps the input path.
-    pub fn find_module(package: PackageSpec&, relative: Path) -> Result<(PathBuf, Option<UnitId>), IoError> {
-        let unresolved = package.source_root.as_path().join(relative.as_str());
-        defer unresolved.drop();
-        if self.source_info.libraries().get(package.name.as_str()).is_some() {
-            let logical = String.from(unresolved.as_str());
-            defer logical.drop();
-            let found = self.unit_for(logical.as_str());
-            return Result<(PathBuf, Option<UnitId>), IoError>.Ok((PathBuf.from(logical.as_str()), found));
-        }
-        let canonical = match unresolved.as_path().canonicalize() {
-            Ok(value) => value,
-            Err(problem) => return Result<(PathBuf, Option<UnitId>), IoError>.Err(problem),
+    // Source and artifact packages share one module lookup; the result keeps the location.
+    pub fn find_module(package: PackageSpec&, name: str) -> Option<(PathBuf, Option<UnitId>)> {
+        let module = match self.source_info.module(package.name.as_str(), name) {
+            Some(value) => value,
+            None => return Option<(PathBuf, Option<UnitId>)>.None,
         };
-        let found = self.unit_for(canonical.as_str());
-        Result<(PathBuf, Option<UnitId>), IoError>.Ok((canonical, found))
+        match module.location() {
+            Local(path) => {
+                let found = self.unit_for(path.as_str());
+                Option<(PathBuf, Option<UnitId>)>.Some((PathBuf.from(path.as_str()), found))
+            },
+            Artifact(logical) => {
+                let found = self.unit_for(logical.as_str());
+                Option<(PathBuf, Option<UnitId>)>.Some((PathBuf.from(logical.as_str()), found))
+            },
+        }
     }
 
     fn unit_for(path: str) -> Option<UnitId> {
@@ -173,10 +172,9 @@ impl ResolutionContext {
             Some(value) => value,
             None => return Option<TypeId>.None,
         };
-        let module = Path.new("core/ops.an");
-        let (_, found) = match self.find_module(package, module) {
-            Ok(value) => value,
-            Err(problem) => { problem.drop(); return Option<TypeId>.None; },
+        let (_, found) = match self.find_module(package, "core/ops") {
+            Some(value) => value,
+            None => return Option<TypeId>.None,
         };
         let unit = match found {
             Some(value) => value,

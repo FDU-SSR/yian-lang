@@ -1,0 +1,394 @@
+from yianc.codegen.cfg.ids import BlockId, LocalId, ValueId;
+from yianc.codegen.cfg.model import CfgFunction, Terminator, Operation;
+from yianc.diagnostics.model import AnalysisError;
+from yianc.types.layout import TypeSizeProvider;
+from std.collections.hash_map import HashMap;
+from std.core.iter import Iterator, IntoIterator;
+
+// Lifetime regions per local, expressed as the locals to start/end at each block
+// boundary. LLVM's stack coloring merges allocas from disjoint regions.
+pub struct LifetimePlan {
+    starts: Vec<Vec<u64>>,
+    ends: Vec<Vec<u64>>,
+    value_starts: Vec<Vec<u64>>,
+    value_ends: Vec<Vec<u64>>,
+    escaped: Vec<bool>,
+    marked: u64,
+}
+
+impl LifetimePlan {
+    pub fn starts(block: BlockId) -> Vec<u64>& { &self.starts[block.index] }
+
+    pub fn ends(block: BlockId) -> Vec<u64>& { &self.ends[block.index] }
+
+    pub fn value_starts(block: BlockId) -> Vec<u64>& { &self.value_starts[block.index] }
+
+    pub fn value_ends(block: BlockId) -> Vec<u64>& { &self.value_ends[block.index] }
+
+    pub fn escaped(local: LocalId) -> bool { self.escaped[local.index] }
+
+    pub fn marked() -> u64 { self.marked }
+}
+
+impl Drop for LifetimePlan {
+    fn drop() {
+        for group in self.starts { group.drop(); }
+        self.starts.drop();
+        for group in self.ends { group.drop(); }
+        self.ends.drop();
+        for group in self.value_starts { group.drop(); }
+        self.value_starts.drop();
+        for group in self.value_ends { group.drop(); }
+        self.value_ends.drop();
+        self.escaped.drop();
+    }
+}
+
+fn successors(cfg: CfgFunction&, block: u64) -> Vec<u64> {
+    let result = Vec<u64>.new();
+    match &cfg.block(BlockId(block)).unwrap().terminator {
+        Some(value) => match value {
+            Jump(destination) => result.push(destination.index),
+            Branch(_, yes, no) => { result.push(yes.index); result.push(no.index); },
+            Return(_) => {},
+            Unreachable => {},
+        },
+        None => {},
+    }
+    result
+}
+
+pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan, AnalysisError> {
+    let blocks = cfg.block_count();
+    let locals = cfg.local_count();
+    let width = locals;
+    let cells = blocks * width;
+
+    let used = Vec<bool>.with_capacity(cells);
+    let defined = Vec<bool>.with_capacity(cells);
+    let index = 0u64;
+    while index < cells { used.push(false); defined.push(false); index += 1u64; }
+
+    // Address-derived values that reach an escaping position keep a whole-function
+    // lifetime, so their storage is never merged with another local.
+    let derived = HashMap<u64, u64>.new();
+    let pass = 0u64;
+    while pass < 3u64 {
+        pass += 1u64;
+        let block_index = 0u64;
+        while block_index < blocks {
+            let block = cfg.block(BlockId(block_index)).unwrap();
+            let instruction_index = 0u64;
+            while instruction_index < block.instructions.len() {
+                let instruction = &block.instructions[instruction_index];
+                instruction_index += 1u64;
+                let result = match instruction.result { Some(value) => value.index, None => { continue; }, };
+                match &instruction.operation {
+                    Address(local) => { derived.insert(result, local.index); },
+                    Cast(value) | FieldAddress(value, _, _) | IndexAddress(value, _, _, _) |
+                    EnumPayloadAddress(value, _) | EnumFieldAt(value, _, _, _) => match derived.get(&value.index) {
+                        Some(origin) => { derived.insert(result, *origin); },
+                        None => {},
+                    },
+                    _ => {},
+                }
+            }
+            block_index += 1u64;
+        }
+    }
+
+    let block_index = 0u64;
+    while block_index < blocks {
+        let block = cfg.block(BlockId(block_index)).unwrap();
+        let instruction_index = 0u64;
+        while instruction_index < block.instructions.len() {
+            let instruction = &block.instructions[instruction_index];
+            instruction_index += 1u64;
+            match &instruction.operation {
+                Load(local) | Address(local) => {
+                    let cell = block_index * width + local.index;
+                    if cell < cells { used[cell] = true; }
+                },
+                Store(local, _) => {
+                    let cell = block_index * width + local.index;
+                    if cell < cells { defined[cell] = true; }
+                },
+                _ => {},
+            }
+            for operand in instruction.operation.operands() {
+                match derived.get(&operand.index) {
+                    Some(origin) => {
+                        let cell = block_index * width + *origin;
+                        if cell < cells { used[cell] = true; }
+                    },
+                    None => {},
+                }
+            }
+        }
+        match &block.terminator {
+            Some(value) => match value {
+                Return(Some(returned)) | Branch(returned, _, _) => match derived.get(&returned.index) {
+                    Some(origin) => {
+                        let cell = block_index * width + *origin;
+                        if cell < cells { used[cell] = true; }
+                    },
+                    None => {},
+                },
+                _ => {},
+            },
+            None => {},
+        }
+        block_index += 1u64;
+    }
+
+    let edges = Vec<Vec<u64>>.with_capacity(blocks);
+    let block_index = 0u64;
+    while block_index < blocks { edges.push(successors(cfg, block_index)); block_index += 1u64; }
+
+    let live_in = Vec<bool>.with_capacity(cells);
+    let live_out = Vec<bool>.with_capacity(cells);
+    let index = 0u64;
+    while index < cells { live_in.push(false); live_out.push(false); index += 1u64; }
+
+    let changed = true;
+    while changed {
+        changed = false;
+        let block_index = 0u64;
+        while block_index < blocks {
+            let local_index = 0u64;
+            while local_index < width {
+                let cell = block_index * width + local_index;
+                let out = false;
+                let edge_index = 0u64;
+                while edge_index < edges[block_index].len() {
+                    if live_in[edges[block_index][edge_index] * width + local_index] { out = true; }
+                    edge_index += 1u64;
+                }
+                let inn = used[cell] || (out && !defined[cell]);
+                if live_in[cell] != inn { live_in[cell] = inn; changed = true; }
+                if live_out[cell] != out { live_out[cell] = out; changed = true; }
+                local_index += 1u64;
+            }
+            block_index += 1u64;
+        }
+    }
+
+    let predecessors = Vec<Vec<u64>>.with_capacity(blocks);
+    let block_index = 0u64;
+    while block_index < blocks { predecessors.push(Vec<u64>.new()); block_index += 1u64; }
+    let source = 0u64;
+    while source < blocks {
+        let target_index = 0u64;
+        while target_index < edges[source].len() {
+            predecessors[edges[source][target_index]].push(source);
+            target_index += 1u64;
+        }
+        source += 1u64;
+    }
+
+    let escaped = Vec<bool>.with_capacity(locals);
+    let local_index = 0u64;
+    while local_index < locals { escaped.push(false); local_index += 1u64; }
+
+    let block_index = 0u64;
+    while block_index < blocks {
+        let block = cfg.block(BlockId(block_index)).unwrap();
+        let instruction_index = 0u64;
+        while instruction_index < block.instructions.len() {
+            let instruction = &block.instructions[instruction_index];
+            instruction_index += 1u64;
+            for operand in instruction.operation.operands() {
+                match &instruction.operation {
+                    Store(_, _) | Write(_, _) | Aggregate(_) | Call(_, _) | Invoke(_, _) |
+                    Builtin(_, _, _) | DynamicCall(_, _, _, _) | TraitObject(_, _) |
+                    EnumConstruct(_, _) | EnumInitAt(_, _, _, _) | Delete(_) | Phi(_) => {
+                        match derived.get(&operand.index) {
+                            Some(origin) => { escaped[*origin] = true; },
+                            None => {},
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        match &block.terminator {
+            Some(value) => match value {
+                Return(Some(returned)) => match derived.get(&returned.index) {
+                    Some(origin) => { escaped[*origin] = true; },
+                    None => {},
+                },
+                _ => {},
+            },
+            None => {},
+        }
+        block_index += 1u64;
+    }
+
+    let starts = Vec<Vec<u64>>.with_capacity(blocks);
+    let ends = Vec<Vec<u64>>.with_capacity(blocks);
+    let block_index = 0u64;
+    while block_index < blocks {
+        starts.push(Vec<u64>.new());
+        ends.push(Vec<u64>.new());
+        block_index += 1u64;
+    }
+    let marked = 0u64;
+    let local_index = 0u64;
+    while local_index < locals {
+        let size = sizes.size_of(cfg.local(LocalId(local_index)).unwrap().type_id)?;
+        if size != 0u64 {
+            if escaped[local_index] {
+                starts[0].push(local_index);
+                marked += 2u64;
+            } else {
+                let block_index = 0u64;
+                while block_index < blocks {
+                    let cell = block_index * width + local_index;
+                    let live_before = live_in[cell];
+                    let live_after = live_out[cell];
+                    let touched = used[cell] || defined[cell];
+                    let boundary = false;
+                    if block_index == 0u64 {
+                        boundary = true;
+                    } else {
+                        let predecessor_index = 0u64;
+                        while predecessor_index < predecessors[block_index].len() {
+                            let predecessor = predecessors[block_index][predecessor_index];
+                            if !live_out[predecessor * width + local_index] { boundary = true; }
+                            predecessor_index += 1u64;
+                        }
+                    }
+                    let begin = if live_before { boundary } else { touched };
+                    if begin {
+                        starts[block_index].push(local_index);
+                        marked += 2u64;
+                    }
+                    if live_before || touched {
+                        if !live_after {
+                            ends[block_index].push(local_index);
+                            marked += 2u64;
+                        }
+                    }
+                    block_index += 1u64;
+                }
+            }
+        }
+        local_index += 1u64;
+    }
+
+    // Value slots (enum reinterpretation, Repeat results) use the same block-granularity
+    // regions; their pointers are internal, so no escape exemption is needed.
+    let values = cfg.value_count();
+    let value_cells = blocks * values;
+    let value_used = Vec<bool>.with_capacity(value_cells);
+    let value_defined = Vec<bool>.with_capacity(value_cells);
+    let index = 0u64;
+    while index < value_cells { value_used.push(false); value_defined.push(false); index += 1u64; }
+    let block_index = 0u64;
+    while block_index < blocks {
+        let block = cfg.block(BlockId(block_index)).unwrap();
+        let instruction_index = 0u64;
+        while instruction_index < block.instructions.len() {
+            let instruction = &block.instructions[instruction_index];
+            instruction_index += 1u64;
+            match instruction.result {
+                Some(result) => {
+                    let cell = block_index * values + result.index;
+                    if cell < value_cells { value_defined[cell] = true; }
+                },
+                None => {},
+            }
+            for operand in instruction.operation.operands() {
+                let cell = block_index * values + operand.index;
+                if cell < value_cells { value_used[cell] = true; }
+            }
+        }
+        match &block.terminator {
+            Some(value) => match value {
+                Return(Some(returned)) => {
+                    let cell = block_index * values + returned.index;
+                    if cell < value_cells { value_used[cell] = true; }
+                },
+                Branch(condition, _, _) => {
+                    let cell = block_index * values + condition.index;
+                    if cell < value_cells { value_used[cell] = true; }
+                },
+                _ => {},
+            },
+            None => {},
+        }
+        block_index += 1u64;
+    }
+    let value_in = Vec<bool>.with_capacity(value_cells);
+    let value_out = Vec<bool>.with_capacity(value_cells);
+    let index = 0u64;
+    while index < value_cells { value_in.push(false); value_out.push(false); index += 1u64; }
+    let changed_values = true;
+    while changed_values {
+        changed_values = false;
+        let block_index = 0u64;
+        while block_index < blocks {
+            let value_index = 0u64;
+            while value_index < values {
+                let cell = block_index * values + value_index;
+                let out = false;
+                let edge_index = 0u64;
+                while edge_index < edges[block_index].len() {
+                    if value_in[edges[block_index][edge_index] * values + value_index] { out = true; }
+                    edge_index += 1u64;
+                }
+                let inn = value_used[cell] || (out && !value_defined[cell]);
+                if value_in[cell] != inn { value_in[cell] = inn; changed_values = true; }
+                if value_out[cell] != out { value_out[cell] = out; changed_values = true; }
+                value_index += 1u64;
+            }
+            block_index += 1u64;
+        }
+    }
+    let value_starts = Vec<Vec<u64>>.with_capacity(blocks);
+    let value_ends = Vec<Vec<u64>>.with_capacity(blocks);
+    let block_index = 0u64;
+    while block_index < blocks { value_starts.push(Vec<u64>.new()); value_ends.push(Vec<u64>.new()); block_index += 1u64; }
+    let value_index = 0u64;
+    while value_index < values {
+        let block_index = 0u64;
+        while block_index < blocks {
+            let cell = block_index * values + value_index;
+            let live_before = value_in[cell];
+            let live_after = value_out[cell];
+            let touched = value_used[cell] || value_defined[cell];
+            let boundary = false;
+            if block_index == 0u64 {
+                boundary = true;
+            } else {
+                let predecessor_index = 0u64;
+                while predecessor_index < predecessors[block_index].len() {
+                    let predecessor = predecessors[block_index][predecessor_index];
+                    if !value_out[predecessor * values + value_index] { boundary = true; }
+                    predecessor_index += 1u64;
+                }
+            }
+            let begin = if live_before { boundary } else { touched };
+            if begin { value_starts[block_index].push(value_index); }
+            if live_before || touched {
+                if !live_after { value_ends[block_index].push(value_index); }
+            }
+            block_index += 1u64;
+        }
+        value_index += 1u64;
+    }
+
+    used.drop();
+    defined.drop();
+    live_in.drop();
+    live_out.drop();
+    edges.drop();
+    predecessors.drop();
+    derived.drop();
+
+    value_used.drop();
+    value_defined.drop();
+    value_in.drop();
+    value_out.drop();
+    Result<LifetimePlan, AnalysisError>.Ok(LifetimePlan(starts, ends, value_starts, value_ends, escaped, marked))
+}

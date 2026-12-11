@@ -329,7 +329,7 @@ class LspProtocolTests(unittest.TestCase):
                     and message.get("params", {}).get("uri") == uri
                     and bool(message.get("params", {}).get("diagnostics"))
                 ))
-                self.assertEqual(published["params"]["diagnostics"][0]["message"], "No 'main' function found")
+                self.assertEqual(published["params"]["diagnostics"][0]["message"], "No 'main' function found in helper")
                 self.assertEqual(published["params"]["diagnostics"][0]["code"], "E599")
                 self.assertNotIn("version", published["params"])
                 source.write_text(repaired, encoding="utf-8")

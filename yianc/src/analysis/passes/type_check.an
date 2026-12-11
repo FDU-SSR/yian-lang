@@ -1,6 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import has_attr;
 from yianc.analysis.definition.registry import DefinitionKind;
+from yianc.common.ids import DefId;
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.session.output import drop_procedures, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
@@ -13,6 +14,10 @@ from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
 from yianc.config import OutputKind;
+from yianc.package.model import PackageKind;
+from std.core.fs import append;
+from std.core.path import Path;
+from std.core.process import env_var;
 from std.core.iter import Iterator, IntoIterator;
 
 // Actions that check a library or hybrid project also check the root package's
@@ -65,11 +70,11 @@ fn schedule_library_roots(ctx: ResolutionContext&, entry: Option<TypeId>) -> Res
 
 pub fn check_procedures(ctx: ResolutionContext&, check: bool,
     target: OutputKind) -> Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError> {
-        let kind = ctx.source_info.root_package().kind.as_str();
+        let kind = ctx.source_info.root_package().kind;
         let library_target = target == OutputKind.Lib;
-        let library_roots = library_target || (check && (kind == "lib" || kind == "hybrid"));
+        let library_roots = library_target || (check && (kind == PackageKind.Lib || kind == PackageKind.Hybrid));
         let entry = Option<TypeId>.None;
-        if !library_target && !(check && kind == "lib") {
+        if !library_target && !(check && kind == PackageKind.Lib) {
             entry = Option<TypeId>.Some(select_entry(ctx)?);
         }
         ctx.program = entry.is_some();
@@ -139,7 +144,6 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
     for parameter in callable.parameters {
         validate_concrete_value(ctx, parameter.type_id, location)?;
     }
-
     let scope = ctx.symbols.create_callable_scope(*parent, callable.result)?;
     let checker = ExprChecker.new(ctx, procedure.unit, scope);
     defer checker.drop();
@@ -207,7 +211,6 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
         };
         parameters.push(checker.bind(ctx.names.text(parameter.name), parameter.type_id, span, SymbolKind.Parameter, false)?);
     }
-
     let root = match checker.block_expected(procedure.body, Option<TypeId>.Some(callable.result)) {
         Ok(value) => value,
         Err(error) => {

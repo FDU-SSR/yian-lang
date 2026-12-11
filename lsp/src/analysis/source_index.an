@@ -198,7 +198,7 @@ pub struct SourceIndex {
     occurrence_keys: HashMap<OccurrenceKey, bool>,
     covered_values: HashMap<SpanKey, bool>,
     std_root: String,
-    package_roots: Vec<(String, String)>,
+    module_paths: Vec<(String, String, String)>,
 }
 
 fn span_key(source: UnitId, span: SourceSpan) -> SpanKey {
@@ -758,21 +758,25 @@ impl SourceIndex {
             occurrence_keys=HashMap<OccurrenceKey, bool>.new(),
             covered_values=HashMap<SpanKey, bool>.new(),
             std_root=String.from(std_root),
-            package_roots=Vec<(String, String)>.new(),
+            module_paths=Vec<(String, String, String)>.new(),
         );
         let completed = false;
         defer { if !completed { index.drop(); } };
 
-        if source_info.standalone_entry().is_none() {
-            let package_index = 0u64;
-            while package_index < source_info.package_count() {
-                match source_info.package_at(package_index) {
-                    Some(spec) => index.package_roots.push((String.from(spec.name.as_str()),
-                        String.from(spec.source_root.as_str()))),
-                    None => {},
-                }
-                package_index += 1u64;
-            }
+        let unit_index = 0u64;
+        while unit_index < units.len() {
+            let path = units.file(UnitId(unit_index)).path().as_str();
+            unit_index += 1u64;
+            let package = match source_info.owner(path) {
+                Some(value) => value,
+                None => { continue; },
+            };
+            let name = match source_info.name_of(path) {
+                Some(value) => value,
+                None => { continue; },
+            };
+            index.module_paths.push((String.from(package.name.as_str()),
+                String.from(name), String.from(path)));
         }
 
         let source_index = 0u64;
@@ -1263,11 +1267,12 @@ impl SourceIndex {
         Option<UnitId>.None
     }
 
-    fn package_root(name: str) -> Option<String> {
+    fn module_location(package: str, name: str) -> Option<String> {
         let index = 0u64;
-        while index < self.package_roots.len() {
-            if self.package_roots[index][0].as_str() == name {
-                return Option<String>.Some(String.from(self.package_roots[index][1].as_str()));
+        while index < self.module_paths.len() {
+            if self.module_paths[index][0].as_str() == package &&
+                self.module_paths[index][1].as_str() == name {
+                return Option<String>.Some(String.from(self.module_paths[index][2].as_str()));
             }
             index += 1u64;
         }
@@ -1279,36 +1284,22 @@ impl SourceIndex {
     }
 
     fn module_source_n(paths: Vec<Identifier&>&, count: u64) -> Option<UnitId> {
-        if paths.len() == 0u64 || count == 0u64 { return Option<UnitId>.None; }
-        let first = paths[0].data.name.as_str();
-        let root = String.new();
-        let start = 0u64;
-        if first == "std" {
-            root.push_str(self.std_root.as_str());
-            start = 1u64;
-        } else {
-            match self.package_root(first) {
-                Some(value) => { root.push_str(value.as_str()); value.drop(); start = 1u64; },
-                None => { root.drop(); return Option<UnitId>.None; },
-            }
-        }
-        let index = start;
+        if paths.len() < 2u64 || count < 2u64 { return Option<UnitId>.None; }
+        let package = paths[0].data.name.as_str();
+        let name = String.new();
+        defer name.drop();
+        let index = 1u64;
         while index < count && index < paths.len() {
-            root.push('/');
-            root.push_str(paths[index].data.name.as_str());
+            if index > 1u64 { name.push('/'); }
+            name.push_str(paths[index].data.name.as_str());
             index += 1u64;
         }
-        root.push_str(".an");
-        let result = match canonicalize(Path.new(root.as_str())) {
-            Ok(value) => {
-                let found = self.source_for_path(value.as_str());
-                value.drop();
-                found
-            },
-            Err(problem) => { problem.drop(); Option<UnitId>.None },
+        let location = match self.module_location(package, name.as_str()) {
+            Some(value) => value,
+            None => return Option<UnitId>.None,
         };
-        root.drop();
-        result
+        defer location.drop();
+        self.source_for_path(location.as_str())
     }
 
     pub fn path(source: UnitId) -> Option<str> {
@@ -1403,10 +1394,11 @@ impl Drop for SourceIndex {
         self.occurrence_keys.drop();
         self.covered_values.drop();
         self.std_root.drop();
-        for entry in self.package_roots {
+        for entry in self.module_paths {
             entry[0].drop();
             entry[1].drop();
+            entry[2].drop();
         }
-        self.package_roots.drop();
+        self.module_paths.drop();
     }
 }

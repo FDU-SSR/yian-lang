@@ -49,7 +49,7 @@ yianc [options] <source.an>
 
 Standalone 的唯一位置参数必须是以 `.an` 结尾的普通文件。位置参数数量错误报 `E601`，传入目录、普通非 `.an` 文件或不存在的路径时报 `E399`。这两类错误均以状态 `1` 退出。
 
-`--unit FILE` 的位置参数是本包自己的源码：必须是 `sourceRoot` 下的普通 `.an` 文件，去重后按完整路径的 UTF-8 字节字典序统一排序。程序包（`bin`/`hybrid`）的 `entry` 必须出现在这些参数中，否则报错。`--link` 不接受 YIAN 源码参数。
+`--unit FILE` 不接受位置参数：本包源码由描述文件中的 `modules` 声明。`--link` 也不接受 YIAN 源码参数。
 
 ### 2.2 `-t` / `--target` — 输出目标类型
 
@@ -132,8 +132,11 @@ yianc --unit app.unit.json -t ll -o app.ll src
 {
   "name": "app",
   "kind": "bin",
-  "sourceRoot": "/path/to/app/src",
-  "entry": "/path/to/app/src/main.an",
+  "modules": [
+    { "name": "main", "path": "/path/to/app/src/main.an" },
+    { "name": "core/io", "path": "/path/to/app/src/core/io.an" }
+  ],
+  "entry": "main",
   "dependencies": ["math"],
   "libraries": ["/path/to/math.ylib", "/path/to/std.ylib"],
   "knownPackages": ["testkit"],
@@ -145,15 +148,15 @@ yianc --unit app.unit.json -t ll -o app.ll src
 }
 ```
 
-- `name`、`kind` 和 `sourceRoot` 必填；`kind` 为 `lib`、`bin` 或 `hybrid`。
-- `sourceRoot` 是存在的源码目录；位置参数中的源码必须是其下普通 `.an` 文件，去重并按全路径排序。
-- `entry` 对 `lib` 必须省略或为 `null`，对 `bin`/`hybrid` 必填且位于 `sourceRoot` 内。程序包的 `entry` 必须作为源码参数传入。
+- `name`、`kind` 和 `modules` 必填；`kind` 为 `lib`、`bin` 或 `hybrid`。
+- `modules` 非空；每项 `name` 非空、不重复，以 `/` 分隔模块段（`core/io` 对应 `import core.io`）；`path` 是存在的普通 `.an` 文件。模块名与文件所在目录无关。
+- `entry` 是模块名：对 `lib` 必须省略或为 `null`，对 `bin`/`hybrid` 必填且必须是 `modules` 中的名字。
 - `dependencies` 是**直接可导入**的包名。`libraries` 是本次编译可读取的全部产物路径，包含直接和传递依赖；编译器按每个产物的直接依赖身份校验闭包。`--unit` 不自动加入标准库源码，因此依赖产物必须包含标准库包，否则没有 prelude 可用。
 - `knownPackages` 可选，列出项目内存在、但不是本单元依赖的包名。编译器为每个名字建立没有源码和产物的包记录，导入报 `E309`；名字已由本单元或 `libraries` 提供时忽略，未列出的未知首段仍报 `E308`。`anx` 用它区分 dev 依赖或无关包与拼错的名字。
 - `ffi`、`allowRestricted` 缺省为 `false`，只作用于本包源码。
 - `nativeC` / `nativeLLVM` 复用包清单字段；声明原生输入时必须提供 `nativeRoot`。原生子路径相对 `nativeRoot` 解析为规范绝对路径，且必须留在该目录内。`nativeLLVM.major` 必须为 `22`。
-- 所有相对路径按描述文件所在目录解析；命令行位置参数按调用工作目录解析。未知字段被拒绝。
-- 描述文件中的 `sourceRoot`、`entry`、`libraries` 和 `nativeRoot` 与位置参数中的源码在规范化失败时以 panic 终止，消息包含路径。
+- 所有相对路径按描述文件所在目录解析。未知字段被拒绝。
+- 描述文件中的模块路径、`libraries` 和 `nativeRoot` 在规范化失败时以 panic 终止，消息包含路径。
 
 编译器读取每个产物容器的格式、成员摘要、兼容记录、依赖闭包、模块树和实例索引；不完整、不匹配、混搭或不可达的依赖在输入阶段报 `E399` 并指出文件或包名。产物单元的诊断路径为 `<包名>/<原始相对源文件>`，不读取生产者源码。
 
@@ -186,7 +189,7 @@ yianc --link app.link.json -o app
 - `--link-lib` / `--link-search` 在这里与 Standalone 可执行文件一样作用于实际链接（见 2.14）。
 - `object`、`nativeRoot` 和 `libraries` 无法规范化时以 panic 终止，消息包含路径。
 
-不传 `--unit`、`--link` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。源文件只能导入标准库包下的模块；其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或单包描述。Standalone 虚拟根包只拥有唯一显式输入；若入口被资源包拥有，按入口缺失退出。资源包的身份、种类和权限由 `<资源根>/lib/package.anx` 提供，`--compiler-root` 或 `YIAN_ROOT` 定位该资源根。
+不传 `--unit`、`--link` 时为 Standalone 模式：只接受一个 `.an` 文件，编译器按资源根自动加入标准库源码。根包名为入口文件去掉 `.an` 后的名字，只声明这一个模块，模块名同根包名；源文件只能导入该标准库包下的模块，其他首段报未知包 `E308`。编译器不扫描输入文件的兄弟文件或所在目录的清单，因此多文件程序要使用 `anx build` 或单包描述。资源包的身份、种类和权限由 `<资源根>/lib/package.anx` 提供，`--compiler-root` 或 `YIAN_ROOT` 定位该资源根。
 
 ### 2.8 `--dump` — 写出中间产物
 
@@ -196,7 +199,7 @@ yianc --dump tests/basic/array/assign.an
 
 各阶段驱动在写出转储前创建转储目录。创建目录或写出转储失败时以 panic 终止。
 
-编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`tokens.txt` 在词法阶段成功后写出源码 token（含宏定义和调用），`ast.txt` 在前端成功后写出宏展开并脱糖后的 AST，`hir.txt` 在中端成功后写出，`cfg.txt` 在 CFG 生成后写出，`ir.ll` 在生成编译产物后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。默认关闭。
+编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`types.tsv`、`symbols.tsv`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`types.tsv` 逐行给出每个定义的编号、种类、所属模块、声明行和名字，`symbols.tsv` 给出每个符号的编号、种类、单元、可见性和名字，用于把内部编号反查回源码。`tokens.txt` 在词法阶段成功后写出源码 token（含宏定义和调用），`ast.txt` 在前端成功后写出宏展开并脱糖后的 AST，`hir.txt` 在中端成功后写出，`cfg.txt` 在 CFG 生成后写出，`ir.ll` 在生成编译产物后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`、`types.tsv`、`symbols.tsv`。默认关闭。
 
 `cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
 
@@ -230,12 +233,12 @@ definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊
 `0` 表示成功，`1` 表示有错误；只有警告时仍返回 `0`。第一个错误立即终止分析并由 `main`
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程。
 诊断标题为 `error[E401]: …`、`warning[W501]: …`；编号决定等级，文件级位置带独立路径行，源码
-位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一输入文件为程序入口，其中必须定义 `main`；`--unit` 的 `bin`/`hybrid` 使用描述声明的入口文件。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `()` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
+位置带 `--> path:line:column` 与源码摘录。Standalone 以唯一模块为程序入口，其中必须定义 `main`；`--unit` 的 `bin`/`hybrid` 使用描述声明的入口模块。Standalone、`bin` 和 `hybrid` 缺少入口或 `main`、`main` 泛型或返回类型不是 `()` 都会报错。纯 `lib` 根包不需要入口。`hybrid` 的入口按程序入口规则校验，同时合并检查根包公开函数。
 全部输入（含依赖产物中的模块）都参与声明校验、受限操作预检、签名解析和常量求值；本包源码另经完整前端。函数体的类型、模式覆盖与确定赋值检查按根包种类选择起点：`bin`、standalone 和合成测试根从入口可达的具体过程开始；`lib` 从根包公开非泛型顶层函数开始；`hybrid` 合并两组起点并按具体过程去重。方法、私有函数和泛型实例只在被具体调用时检查；standalone 也按使用检查标准库函数体。程序入口存在时，合并范围遇到另一个顶层 `main` 报 `E505`。
 
 `--check` 接受 `--unit`、`--compiler-root`、`--raw-pointers`、`-t`、`-O`、`--dump`、
 `--profile`、`--output-dir` 和日志选项；`--check -t lib` 写接口产物并需要 `-o NAME`，`--check -t obj` 被拒绝。`-o`（`--output`）在普通检查模式下静默忽略，`--link-lib` 和 `--link-search` 也静默忽略，仍须按命令行语法提供参数值。
-`--dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`。
+`--dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`、`types.tsv`、`symbols.tsv`。
 
 ### 2.12 `--no-cfg-inline` 与 `--no-fat-check-elimination` — 关闭 CFG 优化
 
@@ -278,7 +281,7 @@ FFI 权限由源码所属包的 `ffi` 字段授予；Standalone 的虚拟单文�
 
 ### 2.15 前端观察
 
-`--dump` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`。
+`--dump` 输出已完成阶段的中间文件。前端写出 `tokens.txt` 和 `ast.txt`，中端写出 `hir.txt`、`types.tsv` 和 `symbols.tsv`。
 
 ### 2.16 `--print-compatibility` — 编译设置兼容摘要
 

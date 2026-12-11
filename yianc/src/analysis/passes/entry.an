@@ -60,13 +60,13 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
     let root = info.root_name();
     let spec = info.root_package();
     let entry = match &spec.entry {
-        Some(path) => path.as_str(),
+        Some(name) => name.as_str(),
         None => {
             let message = String.from("Package '");
             defer message.drop();
             message.push_str(root);
             message.push_str("' has no program entry (kind '");
-            message.push_str(spec.kind.as_str());
+            message.push_str(spec.kind.name());
             message.push_str("')");
             return Result<TypeId, AnalysisError>.Err(failure(message.as_str()));
         },
@@ -74,29 +74,27 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
     let index = 0u64;
     while index < ctx.units.len() {
         let id = UnitId(index);
-        let unit = *ctx.units.get(id).unwrap();
-        if ctx.units.file(id).path().as_str() == entry {
-            if info.standalone_entry().is_some() {
-                let owned = match info.owner(entry) {
-                    Some(package) => package.name.as_str() != info.root_name(),
-                    None => false,
-                };
-                if owned { return Result<TypeId, AnalysisError>.Err(failure("No 'main' function found")); }
-            }
-            return match main_in(ctx, id) {
-                Some(declaration) => register(ctx, declaration),
-                None => {
-                    if info.standalone_entry().is_some() {
-                        return Result<TypeId, AnalysisError>.Err(failure("No 'main' function found"));
-                    }
-                    let message = String.from("No 'main' function found in the program entry ");
-                    defer message.drop();
-                    message.push_str(entry);
-                    Result<TypeId, AnalysisError>.Err(failure(message.as_str()))
-                },
-            };
-        }
-        index += 1;
+        index += 1u64;
+        let path = ctx.units.file(id).path().as_str();
+        let own = match info.owner(path) {
+            Some(package) => package.name.as_str() == root,
+            None => false,
+        };
+        if !own { continue; }
+        let named = match info.name_of(path) {
+            Some(value) => value == entry,
+            None => false,
+        };
+        if !named { continue; }
+        return match main_in(ctx, id) {
+            Some(declaration) => register(ctx, declaration),
+            None => {
+                let message = String.from("No 'main' function found in ");
+                defer message.drop();
+                message.push_str(entry);
+                Result<TypeId, AnalysisError>.Err(failure(message.as_str()))
+            },
+        };
     }
     let message = String.from("Program entry ");
     defer message.drop();

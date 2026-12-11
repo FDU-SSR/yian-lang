@@ -13,7 +13,8 @@ from yianc.types.space import TypeSpace;
 from yianc.diagnostics.model import UserDiagnostic, DiagnosticReporter;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
-from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.libraries import Libraries;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageMap, PackageSpec;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.provenance import within;
 from yianc.common.ids import UnitId;
@@ -28,6 +29,7 @@ from std.core.path import PathBuf;
 pub struct CompilerAnalysis {
     pub units: UnitTable,
     pub source_info: SourceInfo,
+    pub project: bool,
     // The worker's text pool remains live until snapshot extraction finishes.
     pub names: TextPool&,
     pub symbols: SymbolSpace,
@@ -123,26 +125,49 @@ fn dependency_order(source_info: SourceInfo&, package: PackageSpec&, seen: HashS
     }
 }
 
+fn copy_location(location: ModuleLocation&) -> ModuleLocation {
+    match location {
+        Local(path) => ModuleLocation.Local(PathBuf.from(path.as_str())),
+        Artifact(logical) => ModuleLocation.Artifact(String.from(logical.as_str())),
+    }
+}
+
 fn library_source_info(project: SourceInfo&, root: str) -> SourceInfo {
-    let map = PackageMap.new();
-    map.root.drop();
-    map.root = String.from(root);
+    let map = PackageMap.new(root);
+    let packages = project.packages();
     let index: u64 = 0;
-    while index < project.package_count() {
-        let package = project.package_at(index).unwrap();
+    while index < packages.len() {
+        let package = packages[index];
+        index += 1u64;
         let entry = match &package.entry {
-            Some(path) => Option<PathBuf>.Some(PathBuf.from(path.as_str())),
-            None => Option<PathBuf>.None,
+            Some(name) => Option<String>.Some(String.from(name.as_str())),
+            None => Option<String>.None,
         };
         let dependencies = Vec<String>.with_capacity(package.dependencies.len());
         for name in package.dependencies { dependencies.push(String.from(name.as_str())); }
-        map.packages.push(PackageSpec(String.from(package.name.as_str()),
-            PathBuf.from(package.source_root.as_str()), String.from(package.kind.as_str()),
-            entry, dependencies, package.allows_ffi, package.allows_restricted,
+        map.add_package(PackageSpec(String.from(package.name.as_str()), package.kind, entry,
+            dependencies, package.allows_ffi, package.allows_restricted,
             Option<NativeLLVM>.None, Option<NativeC>.None));
-        index += 1;
+        let names = project.module_list(package.name.as_str());
+        let name_index = 0u64;
+        while name_index < names.len() {
+            let name = names[name_index];
+            name_index += 1u64;
+            let module = match project.module(package.name.as_str(), name) {
+                Some(value) => value,
+                None => @panic("project module is missing from the graph"),
+            };
+            map.declare_module(package.name.as_str(), name, copy_location(module.location()));
+        }
+        names.drop();
     }
-    SourceInfo.new(map)
+    match SourceInfo.new(map, Libraries.new()) {
+        Ok(value) => value,
+        Err(problem) => {
+            problem.drop();
+            @panic("dependency package graph is inconsistent");
+        },
+    }
 }
 
 fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: TextPool&,
@@ -185,7 +210,7 @@ fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: Tex
 
 // Convert diagnostics against the worker's captured source table.
 pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
-    raw_pointers: bool, std_root: str) -> Result<CompilerAnalysis, CompilerFailure> {
+    raw_pointers: bool, std_root: str, project: bool) -> Result<CompilerAnalysis, CompilerFailure> {
         let source_info_transferred = false;
         defer { if !source_info_transferred { source_info.drop(); } };
         let analysis_transferred = false;
@@ -213,7 +238,7 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
             },
         };
         defer target.drop();
-        if source_info.standalone_entry().is_none() {
+        if project {
             check_dependencies(input_sources, &units, names, &source_info, &target, raw_pointers)?;
         }
 
@@ -250,7 +275,7 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
         // Release the codegen session before transferring the type table.
         codegen.drop();
         codegen_live = false;
-        let analysis = CompilerAnalysis(units, source_info, names, symbols, stdlib, result,
+        let analysis = CompilerAnalysis(units, source_info, project, names, symbols, stdlib, result,
             Option<Vec<LspDiagnostic>>.Some(reporter.warnings), types);
         source_info_transferred = true;
         analysis_transferred = true;

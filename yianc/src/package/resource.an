@@ -1,0 +1,253 @@
+from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
+from yianc.package.model import PackageKind;
+from std.core.fs import metadata, read_to_string;
+from std.core.io import IoErrorKind;
+from std.core.path import Path, PathBuf;
+from toml.parse import Document, NodeId, NodeKind, parse, table_child, table_entry, table_len, string_value, boolean_value, node_kind;
+
+// A resource package is resolved from a manifest: it names a source tree that the
+// preprocessing layer scans. The directory never enters the package graph.
+pub struct ResourcePackage {
+    pub name: String,
+    pub kind: PackageKind,
+    pub source_root: PathBuf,
+    pub dependencies: Vec<String>,
+    pub allows_ffi: bool,
+    pub allows_restricted: bool,
+}
+
+impl Drop for ResourcePackage {
+    fn drop() {
+        self.name.drop();
+        self.source_root.drop();
+        for dependency in self.dependencies { dependency.drop(); }
+        self.dependencies.drop();
+    }
+}
+
+fn input_error(path: str, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+}
+
+fn resource_io(path: Path, message: str) -> Diagnostic {
+    Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.File(String.from(path.as_str())), String.from(message))
+}
+
+fn table_field(document: Document&, parent: NodeId, name: str) -> Option<NodeId> {
+    match table_child(document, parent, name) {
+        Some(value) => match node_kind(document, value) {
+            Some(NodeKind.Table) => Option<NodeId>.Some(value),
+            _ => Option<NodeId>.None,
+        },
+        None => Option<NodeId>.None,
+    }
+}
+
+fn string_field(document: Document&, parent: NodeId, name: str) -> Option<String> {
+    match table_child(document, parent, name) {
+        Some(value) => string_value(document, value),
+        None => Option<String>.None,
+    }
+}
+
+fn bool_field(document: Document&, parent: NodeId, name: str, context: str) -> Result<bool, Diagnostic> {
+    match table_child(document, parent, name) {
+        Some(value) => match boolean_value(document, value) {
+            Some(enabled) => Result<bool, Diagnostic>.Ok(enabled),
+            None => Result<bool, Diagnostic>.Err(input_error(context, "resource package permission must be boolean")),
+        },
+        None => Result<bool, Diagnostic>.Ok(false),
+    }
+}
+
+fn dependency_manifest(document: Document&, root: NodeId, key: str, base: Path, context: str) -> Result<PathBuf, Diagnostic> {
+    let table = match table_field(document, root, "dependencies") {
+        Some(value) => value,
+        None => return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependencies are missing")),
+    };
+    let entry = match table_child(document, table, key) {
+        Some(value) => value,
+        None => return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency is missing")),
+    };
+    let relative = match string_field(document, entry, "path") {
+        Some(value) => value,
+        None => return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency requires a path")),
+    };
+    defer relative.drop();
+    if relative.as_str() == "" {
+        return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency requires a path"));
+    }
+    let root_path = base.join(relative.as_str());
+    defer root_path.drop();
+    let manifest = root_path.join("package.anx");
+    defer manifest.drop();
+    match metadata(manifest.as_path()) {
+        Ok(info) => if !info.is_file() {
+            return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency has no package.anx"));
+        },
+        Err(problem) => {
+            defer problem.drop();
+            if problem.kind() != IoErrorKind.NotFound {
+                return Result<PathBuf, Diagnostic>.Err(resource_io(&manifest, problem.msg()));
+            }
+
+            return Result<PathBuf, Diagnostic>.Err(input_error(context, problem.msg()));
+        },
+    }
+    Result<PathBuf, Diagnostic>.Ok(PathBuf.from(manifest.as_str()))
+}
+
+// A resource package contributes its declared identity, permissions and source tree.
+fn add_package(manifest: Path, context: str, packages: Vec<ResourcePackage>&) -> Result<u64, Diagnostic> {
+    let content = match read_to_string(manifest) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            if problem.kind() != IoErrorKind.InvalidData && problem.kind() != IoErrorKind.NotFound {
+                return Result<u64, Diagnostic>.Err(resource_io(manifest, problem.msg()));
+            }
+            return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
+        },
+    };
+    defer content.drop();
+    let document = match parse(content.as_str()) {
+        Ok(value) => value,
+        Err(problem) => {
+            return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest is not valid TOML"));
+        },
+    };
+    defer document.drop();
+    let root = document.root();
+    match node_kind(&document, root) {
+        Some(NodeKind.Table) => {},
+        _ => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest must be a table")),
+    }
+    let package = match table_field(&document, root, "package") {
+        Some(value) => value,
+        None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest has no [package] table")),
+    };
+    let name = match string_field(&document, package, "name") {
+        Some(value) => value,
+        None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package name is missing")),
+    };
+    defer name.drop();
+    let raw_kind = match string_field(&document, package, "kind") {
+        Some(value) => value,
+        None => String.from("lib"),
+    };
+    defer raw_kind.drop();
+    let kind = match PackageKind.parse(raw_kind.as_str(), context) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            let message = String.from("resource package '");
+            defer message.drop();
+            message.push_str(name.as_str());
+            message.push_str("' cannot be compiled as a dependency");
+            return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
+        },
+    };
+    if kind == PackageKind.Bin {
+        let message = String.from("resource package '");
+        defer message.drop();
+        message.push_str(name.as_str());
+        message.push_str("' cannot be compiled as a dependency");
+        return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
+    }
+    let allows_ffi = bool_field(&document, package, "ffi", context)?;
+    let allows_restricted = bool_field(&document, package, "allow_restricted", context)?;
+    if table_child(&document, root, "native").is_some() {
+        let message = String.from("resource package '");
+        defer message.drop();
+        message.push_str(name.as_str());
+        message.push_str("' declares native inputs that standalone compilation cannot build");
+        return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
+    }
+
+    let base = match manifest.parent() {
+        Some(value) => PathBuf.from(value.as_str()),
+        None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest has no parent directory")),
+    };
+    defer base.drop();
+    let index = 0u64;
+    while index < packages.len() {
+        if packages[index].name.as_str() == name.as_str() {
+            let existing = match packages[index].source_root.as_path().parent() {
+                Some(value) => value,
+                None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package source root is invalid")),
+            };
+            if existing.as_str() != base.as_str() {
+                let message = String.from("resource package '");
+                defer message.drop();
+                message.push_str(name.as_str());
+                message.push_str("' is declared by more than one directory");
+                return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
+            }
+            return Result<u64, Diagnostic>.Ok(index);
+        }
+        index += 1u64;
+    }
+    let unresolved = Path.new(base.as_str()).join("src");
+    defer unresolved.drop();
+    let source_root = match unresolved.canonicalize() {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            if problem.kind() == IoErrorKind.NotFound {
+                return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
+            }
+            return Result<u64, Diagnostic>.Err(resource_io(&unresolved, problem.msg()));
+        },
+    };
+    let slot = packages.len();
+    packages.push(ResourcePackage(String.from(name.as_str()), kind, source_root,
+        Vec<String>.new(), allows_ffi, allows_restricted));
+
+    let table = table_field(&document, root, "dependencies");
+    match table {
+        Some(value) => {
+            let entry_index = 0u64;
+            while entry_index < table_len(&document, value) {
+                match table_entry(&document, value, entry_index) {
+                    Some(entry) => {
+                        let (key, _) = entry;
+                        let dependency = dependency_manifest(&document, root, key.as_str(), base.as_path(), context)?;
+                        defer dependency.drop();
+                        let existing = add_package(dependency.as_path(), context, packages)?;
+                        packages[slot].dependencies.push(String.from(packages[existing].name.as_str()));
+                        key.drop();
+                    },
+                    None => {},
+                }
+                entry_index += 1u64;
+            }
+        },
+        None => {},
+    }
+    Result<u64, Diagnostic>.Ok(slot)
+}
+
+// The returned list starts with the manifest's own package; dependencies follow it.
+pub fn load(manifest: Path, context: str) -> Result<Vec<ResourcePackage>, Diagnostic> {
+    match metadata(manifest) {
+        Ok(info) => if !info.is_file() {
+            return Result<Vec<ResourcePackage>, Diagnostic>.Err(input_error(context,
+                "the resource library manifest is not a file"));
+        },
+        Err(problem) => {
+            defer problem.drop();
+            if problem.kind() != IoErrorKind.NotFound {
+                return Result<Vec<ResourcePackage>, Diagnostic>.Err(resource_io(&manifest, problem.msg()));
+            }
+            return Result<Vec<ResourcePackage>, Diagnostic>.Err(input_error(context, problem.msg()));
+        },
+    }
+    let packages = Vec<ResourcePackage>.new();
+    rollback {
+        for package in packages { package.drop(); }
+        packages.drop();
+    };
+    add_package(manifest, context, &packages)?;
+    commit;
+    Result<Vec<ResourcePackage>, Diagnostic>.Ok(packages)
+}

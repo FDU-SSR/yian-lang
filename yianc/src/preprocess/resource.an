@@ -1,0 +1,131 @@
+from yianc.diagnostics.model import Diagnostic;
+from yianc.diagnostics.model import DiagnosticLocation;
+from yianc.frontend.source import collect_sources;
+from yianc.package.resource import ResourcePackage, load as load_manifest;
+from yianc.package.unit import UnitModule;
+from std.core.io import IoErrorKind;
+from std.core.path import Path, PathBuf;
+
+// Resource packages are resolved from the compiler resource root. The scan root stays here;
+// only the package records and their modules enter the graph.
+pub struct ResourceResolver {
+    packages: Vec<ResourcePackage>,
+    modules: Vec<Vec<UnitModule>>,
+    root: u64,
+}
+
+impl ResourceResolver {
+    // 构造
+    static pub fn load(root: Path) -> Result<Self, Diagnostic> {
+        let manifest = root.join("lib/package.anx");
+        defer manifest.drop();
+        let context = String.from(manifest.as_str());
+        defer context.drop();
+        let packages = load_manifest(manifest.as_path(), context.as_str())?;
+        let failed = false;
+        defer {
+            if !failed {
+                for package in packages { package.drop(); }
+                packages.drop();
+            }
+        };
+        let modules = Vec<Vec<UnitModule>>.new();
+        rollback {
+            for group in modules { for module in group { module.drop(); } group.drop(); }
+            modules.drop();
+        };
+        let package_index = 0u64;
+        while package_index < packages.len() {
+            let group = scan_modules(packages[package_index].source_root.as_path())?;
+            modules.push(group);
+            package_index += 1u64;
+        }
+        failed = true;
+        commit;
+        let root_index = 0u64;
+        Result<Self, Diagnostic>.Ok(Self(packages, modules, root_index))
+    }
+
+    // 查询
+    pub fn packages() -> ResourcePackage[] { self.packages.as_slice() }
+
+    pub fn package(name: str) -> Option<ResourcePackage&> {
+        let index = 0u64;
+        while index < self.packages.len() {
+            if self.packages[index].name.as_str() == name {
+                return Option<ResourcePackage&>.Some(&self.packages[index]);
+            }
+            index += 1u64;
+        }
+        Option<ResourcePackage&>.None
+    }
+
+    pub fn modules(package: str) -> Option<UnitModule[]> {
+        let index = 0u64;
+        while index < self.packages.len() {
+            if self.packages[index].name.as_str() == package {
+                return Option<UnitModule[]>.Some(self.modules[index].as_slice());
+            }
+            index += 1u64;
+        }
+        Option<UnitModule[]>.None
+    }
+
+    // The manifest's own package is the implicit dependency of a command-line compilation.
+    pub fn root_name() -> str { self.packages[self.root].name.as_str() }
+}
+
+impl Drop for ResourceResolver {
+    fn drop() {
+        for package in self.packages { package.drop(); }
+        self.packages.drop();
+        for group in self.modules { for module in group { module.drop(); } group.drop(); }
+        self.modules.drop();
+    }
+}
+
+fn at_input(path: str, message: str) -> Diagnostic {
+    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+}
+
+fn module_name(root: str, path: str) -> Option<str> {
+    if !path.starts_with(root) || path.as_slice().len() <= root.as_slice().len() + 1u64 { return Option<str>.None; }
+    let begin = root.as_slice().len() + 1;
+    let relative = str.from_slice_unchecked(path.as_slice()[begin..path.as_slice().len()]);
+    match relative.strip_suffix(".an") {
+        Some(value) => Option<str>.Some(value),
+        None => Option<str>.Some(relative),
+    }
+}
+
+fn scan_modules(root: Path) -> Result<Vec<UnitModule>, Diagnostic> {
+    let inputs = [PathBuf.from(root.as_str())];
+    defer inputs[0].drop();
+    let paths = match collect_sources(inputs.as_slice()) {
+        Ok(value) => value,
+        Err(error) => {
+            if error.error.kind() == IoErrorKind.InvalidInput && error.error.raw_os_error().is_none() {
+                let result = at_input(error.path.as_str(), error.error.msg());
+                error.drop();
+                return Result<Vec<UnitModule>, Diagnostic>.Err(result);
+            }
+            @panic(f"collect resource modules {error.path.as_str()}: {error.error.msg()}");
+        },
+    };
+    let modules = Vec<UnitModule>.new();
+    rollback {
+        for module in modules { module.drop(); }
+        modules.drop();
+    };
+    for path in paths {
+        let name = match module_name(root.as_str(), path.as_str()) {
+            Some(value) => String.from(value),
+            None => @panic(f"resource module {path.as_str()} is outside its source root"),
+        };
+        let stored = String.from(path.as_str());
+        path.drop();
+        modules.push(UnitModule(name, stored));
+    }
+    commit;
+    Result<Vec<UnitModule>, Diagnostic>.Ok(modules)
+}

@@ -13,6 +13,7 @@ from yianc.package.compat import Compatibility;
 from yianc.package.libraries import Libraries;
 from yianc.package.library import write_library;
 from yianc.package.link import LinkInput;
+from yianc.package.metadata import ArtifactKind;
 
 from yianc.package.model import NativeC, NativeLLVM, PackageSpec;
 from yianc.package.source_info import SourceInfo;
@@ -185,36 +186,30 @@ impl Drop for PendingModule {
     }
 }
 
-fn relative_from(root: str, path: str) -> str {
-    match Path.new(path).strip_prefix(Path.new(root)) {
-        Some(value) => value.as_str(),
-        None => @panic(f"locate unit source {path}: it is outside {root}"),
-    }
+// Published modules record a logical source path; no directory participates.
+fn artifact_source(module: str) -> String {
+    let text = String.from("src/");
+    text.push_str(module);
+    text.push_str(".an");
+    text
 }
 
-fn module_name(relative: str) -> str {
-    match relative.strip_suffix(".an") {
-        Some(value) => value,
-        None => @panic(f"name module {relative}: unit source is not an .an file"),
-    }
-}
-
-fn collect_modules(info: SourceInfo&, package_root: Path, units: UnitTable&) -> Vec<PendingModule> {
+fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Vec<PendingModule> {
     let modules = Vec<PendingModule>.new();
     let root = info.root_name();
-    let root_package = info.root_package();
-    let source_root = root_package.source_root.as_str();
     let index: u64 = 0;
     while index < units.len() {
         let unit = UnitId(index);
         let path = units.file(unit).path().as_str();
         match info.owner(path) {
             Some(owner) => if owner.name.as_str() == root {
-                let source = relative_from(package_root.as_str(), path);
-                let relative_in_sources = relative_from(source_root, path);
-                let module_path = module_name(relative_in_sources);
+                let module_path = match info.name_of(path) {
+                    Some(value) => String.from(value),
+                    None => @panic("root package module has no logical name"),
+                };
+                let source = artifact_source(module_path.as_str());
                 let bytes = encode_module(&units[unit].tree);
-                modules.push(PendingModule(String.from(module_path), String.from(source), bytes, unit));
+                modules.push(PendingModule(module_path, source, bytes, unit));
             },
             None => {},
         }
@@ -251,12 +246,7 @@ fn write_package(
     let config = session.config;
     let info = session.source_info;
     let root_package = info.root_package();
-    let source_root = root_package.source_root.as_str();
-    let package_root = match Path.new(source_root).parent() {
-        Some(value) => value,
-        None => @panic(f"locate package root: source root {source_root} has no parent"),
-    };
-    let modules = collect_modules(info, package_root, units);
+    let modules = collect_modules(info, units);
     defer {
         for module in modules { module.drop(); }
         modules.drop();
@@ -270,8 +260,8 @@ fn write_package(
 
     let output: Path = &config.output.path;
     let (artifact_kind, llvm) = match &package {
-        Interface => ("interface", Option<NativeLLVM&>.None),
-        Library(_, _, _) => ("library", root_package.native_llvm.as_ref()),
+        Interface => (ArtifactKind.Interface, Option<NativeLLVM&>.None),
+        Library(_, _, _) => (ArtifactKind.Library, root_package.native_llvm.as_ref()),
     };
     let directory = match &package {
         Interface => Option<TemporaryDirectory>.None,
@@ -325,9 +315,13 @@ fn write_package(
     defer metadata.drop();
     metadata.insert("package", Value.string(root_package.name.as_str()));
     metadata.insert("packageKey", Value.string(package_key.as_str()));
-    metadata.insert("kind", Value.string(artifact_kind));
+    metadata.insert("kind", Value.string(artifact_kind.name()));
     let entry_value = match &root_package.entry {
-        Some(path) => Value.string(relative_from(package_root.as_str(), path.as_str())),
+        Some(name) => {
+            let source = artifact_source(name.as_str());
+            defer source.drop();
+            Value.string(source.as_str())
+        },
         None => Value.Null,
     };
     metadata.insert("entry", entry_value);

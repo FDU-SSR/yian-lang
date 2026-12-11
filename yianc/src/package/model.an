@@ -1,11 +1,35 @@
-from yianc.package.provenance import within;
-from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
-from std.core.fs import metadata, read_to_string;
-from std.core.iter import Iterator, IntoIterator;
-from std.core.io import IoErrorKind;
-from std.core.path import Path, PathBuf;
-from std.core.convert import From;
-from toml.parse import Document, NodeId, NodeKind, parse, table_child, table_entry, table_len, string_value, boolean_value, node_kind;
+from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
+from std.collections.hash_map import HashMap;
+from std.core.path import PathBuf;
+
+pub enum PackageKind {
+    Bin,
+    Lib,
+    Hybrid,
+}
+
+impl PackageKind {
+    static pub fn parse(value: str, context: str) -> Result<Self, Diagnostic> {
+        match value {
+            "bin" => Result<Self, Diagnostic>.Ok(PackageKind.Bin),
+            "lib" => Result<Self, Diagnostic>.Ok(PackageKind.Lib),
+            "hybrid" => Result<Self, Diagnostic>.Ok(PackageKind.Hybrid),
+            _ => {
+                let message = String.from(f"invalid package kind '{value}' in {context}");
+                defer message.drop();
+                Result<Self, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, message.as_str()))
+            },
+        }
+    }
+
+    pub fn name() -> str {
+        match self {
+            Bin => "bin",
+            Lib => "lib",
+            Hybrid => "hybrid",
+        }
+    }
+}
 
 pub struct NativeLLVM {
     pub major: u32,
@@ -45,11 +69,12 @@ impl Drop for NativeLLVM {
     }
 }
 
+// A package is a declaration: name, kind, entry module, dependencies, permissions and
+// native inputs. Its modules live in the graph's module table, not here.
 pub struct PackageSpec {
     pub name: String,
-    pub source_root: PathBuf,
-    pub kind: String,
-    pub entry: Option<PathBuf>,
+    pub kind: PackageKind,
+    pub entry: Option<String>,
     pub dependencies: Vec<String>,
     pub allows_ffi: bool,
     pub allows_restricted: bool,
@@ -60,11 +85,9 @@ pub struct PackageSpec {
 impl Drop for PackageSpec {
     fn drop() {
         self.name.drop();
-        self.source_root.drop();
-        self.kind.drop();
 
         match &self.entry {
-            Some(path) => path.drop(),
+            Some(value) => value.drop(),
             None => {}
         }
 
@@ -86,306 +109,148 @@ impl Drop for PackageSpec {
     }
 }
 
-fn input_error(path: str, message: str) -> Diagnostic {
-    Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
+// A local module is the only variant that names a real file; an artifact module keeps the
+// logical path its producer recorded.
+pub enum ModuleLocation {
+    Local { path: PathBuf },
+    Artifact { logical: String },
 }
 
-// Standalone callers choose how to handle resource I/O failures.
-fn resource_io(path: Path, message: str) -> Diagnostic {
-    Diagnostic(DiagnosticCode.Internal, DiagnosticLocation.File(String.from(path.as_str())), String.from(message))
-}
-
-fn table_field(document: Document&, parent: NodeId, name: str) -> Option<NodeId> {
-    match table_child(document, parent, name) {
-        Some(value) => match node_kind(document, value) {
-            Some(NodeKind.Table) => Option<NodeId>.Some(value),
-            _ => Option<NodeId>.None,
-        },
-        None => Option<NodeId>.None,
-    }
-}
-
-fn string_field(document: Document&, parent: NodeId, name: str) -> Option<String> {
-    match table_child(document, parent, name) {
-        Some(value) => string_value(document, value),
-        None => Option<String>.None,
-    }
-}
-
-fn bool_field(document: Document&, parent: NodeId, name: str, context: str) -> Result<bool, Diagnostic> {
-    match table_child(document, parent, name) {
-        Some(value) => match boolean_value(document, value) {
-            Some(enabled) => Result<bool, Diagnostic>.Ok(enabled),
-            None => Result<bool, Diagnostic>.Err(input_error(context, "resource package permission must be boolean")),
-        },
-        None => Result<bool, Diagnostic>.Ok(false),
-    }
-}
-
-fn dependency_manifest(document: Document&, root: NodeId, key: str, base: Path, context: str) -> Result<PathBuf, Diagnostic> {
-    let table = match table_field(document, root, "dependencies") {
-        Some(value) => value,
-        None => return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependencies are missing")),
-    };
-    let entry = match table_child(document, table, key) {
-        Some(value) => value,
-        None => return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency is missing")),
-    };
-    let relative = match string_field(document, entry, "path") {
-        Some(value) => value,
-        None => return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency requires a path")),
-    };
-    defer relative.drop();
-    if relative.as_str() == "" {
-        return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency requires a path"));
-    }
-    let root_path = base.join(relative.as_str());
-    defer root_path.drop();
-    let manifest = root_path.join("package.anx");
-    defer manifest.drop();
-    match metadata(manifest.as_path()) {
-        Ok(info) => if !info.is_file() {
-            return Result<PathBuf, Diagnostic>.Err(input_error(context, "resource package dependency has no package.anx"));
-        },
-        Err(problem) => {
-            defer problem.drop();
-            if problem.kind() != IoErrorKind.NotFound {
-                return Result<PathBuf, Diagnostic>.Err(resource_io(&manifest, problem.msg()));
-            }
-
-            return Result<PathBuf, Diagnostic>.Err(input_error(context, problem.msg()));
-        },
-    }
-    Result<PathBuf, Diagnostic>.Ok(PathBuf.from(manifest.as_str()))
-}
-
-// A resource package contributes its declared identity, permissions and source tree.
-fn add_resource_package(manifest: Path, context: str, packages: Vec<PackageSpec>&) -> Result<u64, Diagnostic> {
-    let content = match read_to_string(manifest) {
-        Ok(value) => value,
-        Err(problem) => {
-            defer problem.drop();
-            if problem.kind() != IoErrorKind.InvalidData && problem.kind() != IoErrorKind.NotFound {
-                return Result<u64, Diagnostic>.Err(resource_io(manifest, problem.msg()));
-            }
-            return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
-        },
-    };
-    defer content.drop();
-    let document = match parse(content.as_str()) {
-        Ok(value) => value,
-        Err(problem) => {
-            return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest is not valid TOML"));
-        },
-    };
-    defer document.drop();
-    let root = document.root();
-    match node_kind(&document, root) {
-        Some(NodeKind.Table) => {},
-        _ => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest must be a table")),
-    }
-    let package = match table_field(&document, root, "package") {
-        Some(value) => value,
-        None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest has no [package] table")),
-    };
-    let name = match string_field(&document, package, "name") {
-        Some(value) => value,
-        None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package name is missing")),
-    };
-    defer name.drop();
-    let kind = match string_field(&document, package, "kind") {
-        Some(value) => value,
-        None => String.from("lib"),
-    };
-    defer kind.drop();
-    if kind.as_str() != "lib" && kind.as_str() != "hybrid" {
-        let message = String.from("resource package '");
-        defer message.drop();
-        message.push_str(name.as_str());
-        message.push_str("' cannot be compiled as a dependency");
-        return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
-    }
-    let allows_ffi = bool_field(&document, package, "ffi", context)?;
-    let allows_restricted = bool_field(&document, package, "allow_restricted", context)?;
-    if table_child(&document, root, "native").is_some() {
-        let message = String.from("resource package '");
-        defer message.drop();
-        message.push_str(name.as_str());
-        message.push_str("' declares native inputs that standalone compilation cannot build");
-        return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
-    }
-
-    let base = match manifest.parent() {
-        Some(value) => PathBuf.from(value.as_str()),
-        None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest has no parent directory")),
-    };
-    defer base.drop();
-    let index = 0u64;
-    while index < packages.len() {
-        if packages[index].name.as_str() == name.as_str() {
-            let existing = match packages[index].source_root.as_path().parent() {
-                Some(value) => value,
-                None => return Result<u64, Diagnostic>.Err(input_error(context, "resource package source root is invalid")),
-            };
-            if existing.as_str() != base.as_str() {
-                let message = String.from("resource package '");
-                defer message.drop();
-                message.push_str(name.as_str());
-                message.push_str("' is declared by more than one directory");
-                return Result<u64, Diagnostic>.Err(input_error(context, message.as_str()));
-            }
-            return Result<u64, Diagnostic>.Ok(index);
+impl Drop for ModuleLocation {
+    fn drop() {
+        match self {
+            Local(path) => path.drop(),
+            Artifact(text) => text.drop(),
         }
-        index += 1u64;
     }
-    let unresolved = Path.new(base.as_str()).join("src");
-    defer unresolved.drop();
-    let source_root = match unresolved.canonicalize() {
-        Ok(value) => value,
-        Err(problem) => {
-            defer problem.drop();
-            if problem.kind() == IoErrorKind.NotFound {
-                return Result<u64, Diagnostic>.Err(input_error(context, problem.msg()));
-            }
-            return Result<u64, Diagnostic>.Err(resource_io(&unresolved, problem.msg()));
-        },
-    };
-    let slot = packages.len();
-    packages.push(PackageSpec(String.from(name.as_str()), source_root, String.from(kind.as_str()),
-        Option<PathBuf>.None, Vec<String>.new(), allows_ffi, allows_restricted,
-        Option<NativeLLVM>.None, Option<NativeC>.None));
+}
 
-    let table = table_field(&document, root, "dependencies");
-    match table {
-        Some(value) => {
-            let entry_index = 0u64;
-            while entry_index < table_len(&document, value) {
-                match table_entry(&document, value, entry_index) {
-                    Some(entry) => {
-                        let (key, _) = entry;
-                        let dependency = dependency_manifest(&document, root, key.as_str(), base.as_path(), context)?;
-                        defer dependency.drop();
-                        let existing = add_resource_package(dependency.as_path(), context, packages)?;
-                        packages[slot].dependencies.push(String.from(packages[existing].name.as_str()));
-                        key.drop();
-                    },
-                    None => {},
-                }
-                entry_index += 1u64;
-            }
-        },
-        None => {},
+pub struct Module {
+    name: String,
+    package: u64,
+    location: ModuleLocation,
+}
+
+impl Drop for Module {
+    fn drop() {
+        self.name.drop();
+        self.location.drop();
     }
-    Result<u64, Diagnostic>.Ok(slot)
+}
+
+impl Module {
+    pub fn name() -> str { self.name.as_str() }
+
+    pub fn location() -> ModuleLocation& { &self.location }
 }
 
 pub struct PackageMap {
-    pub root: String,
-    pub packages: Vec<PackageSpec>,
-    is_standalone: bool,
+    root: String,
+    packages: Vec<PackageSpec>,
+    modules: Vec<Module>,
+    // Keys are views into package and module names; the graph is complete before queries.
+    module_names: HashMap<str, HashMap<str, u64>>,
+    // Keys are views into module locations: canonical paths for local modules and the
+    // recorded logical paths for artifact modules.
+    module_owners: HashMap<str, u64>,
 }
 
 impl PackageMap {
-    static pub fn new() -> Self {
-        Self(String.new(), Vec<PackageSpec>.new(), false)
+    static pub fn new(root: str) -> Self {
+        Self(root=String.from(root), packages=Vec<PackageSpec>.new(), modules=Vec<Module>.new(),
+            module_names=HashMap<str, HashMap<str, u64>>.new(), module_owners=HashMap<str, u64>.new())
     }
 
-    // The virtual program root depends on every package declared by the resource manifest.
-    static pub fn standalone(entry: PathBuf, resource_root: Path) -> Result<Self, Diagnostic> {
-        let manifest = resource_root.join("lib/package.anx");
-        defer manifest.drop();
-        let context = String.from(manifest.as_str());
-        defer context.drop();
-        match metadata(manifest.as_path()) {
-            Ok(info) => if !info.is_file() {
-                return Result<Self, Diagnostic>.Err(input_error(context.as_str(),
-                    "the resource library manifest is not a file"));
-            },
-            Err(problem) => {
-                defer problem.drop();
-                if problem.kind() != IoErrorKind.NotFound {
-                    return Result<Self, Diagnostic>.Err(resource_io(&manifest, problem.msg()));
-                }
+    // The caller has already excluded a duplicate name.
+    pub fn add_package(spec: PackageSpec) {
+        if self.find(spec.name.as_str()).is_some() { @panic(f"duplicate package in package map: {spec.name.as_str()}"); }
+        self.packages.push(spec);
+    }
 
-                return Result<Self, Diagnostic>.Err(input_error(context.as_str(), problem.msg()));
-            },
+    // Modules are declared after their package exists and before any query borrows the table.
+    pub fn declare_module(package: str, name: str, location: ModuleLocation) {
+        let owner = self.package_index(package);
+        let key = location_key(&location);
+        if self.module_owners.contains(&key) { @panic("duplicate module location in package map"); }
+        let slot = self.modules.len();
+        self.modules.push(Module(String.from(name), owner, location));
+        let stored = self.modules.last().unwrap();
+        let key = self.packages[owner].name.as_str();
+        if self.module_names.get(&key).is_none() {
+            self.module_names.insert(key, HashMap<str, u64>.new());
         }
-        let packages = Vec<PackageSpec>.new();
-        rollback {
-            for package in packages { package.drop(); }
-            packages.drop();
+        let names = match self.module_names.get(&key) {
+            Some(value) => value,
+            None => @panic("module table lost its package entry"),
         };
-        let first = add_resource_package(manifest.as_path(), context.as_str(), &packages)?;
-        let dependencies = Vec<String>.new();
-        dependencies.push(String.from(packages[first].name.as_str()));
-        let parent = match entry.as_path().parent() {
-            Some(value) => PathBuf.from(value.as_str()),
-            None => return Result<Self, Diagnostic>.Err(input_error(entry.as_str(), "standalone entry has no parent directory")),
-        };
-        packages.insert(0, PackageSpec(String.from("__standalone"), parent, String.from("bin"),
-            Option<PathBuf>.Some(entry), dependencies, false, false, Option<NativeLLVM>.None, Option<NativeC>.None));
-        commit;
-        Result<Self, Diagnostic>.Ok(Self(String.from("__standalone"), packages, true))
+        if names.contains(&stored.name.as_str()) { @panic("duplicate module name in package map"); }
+        names.insert(stored.name.as_str(), slot);
+        self.module_owners.insert(location_key(stored.location()), slot);
     }
 
-    pub fn standalone_entry() -> Option<str> {
-        if !self.is_standalone { return Option<str>.None; }
-        match &self.packages[0].entry {
-            Some(path) => Option<str>.Some(path.as_str()),
+    fn package_index(name: str) -> u64 {
+        let index = 0u64;
+        while index < self.packages.len() {
+            if self.packages[index].name.as_str() == name { return index; }
+            index += 1u64;
+        }
+        @panic(f"module declares unknown package '{name}'");
+    }
+}
+
+impl PackageMap {
+    // 查询
+    pub fn root_name() -> str { self.root.as_str() }
+
+    pub fn packages() -> PackageSpec[] { self.packages.as_slice() }
+
+    pub fn find(name: str) -> Option<PackageSpec&> {
+        let index = 0u64;
+        while index < self.packages.len() {
+            if self.packages[index].name.as_str() == name {
+                return Option<PackageSpec&>.Some(&self.packages[index]);
+            }
+            index += 1u64;
+        }
+        Option<PackageSpec&>.None
+    }
+
+    // Input must be canonical.
+    pub fn owner(path: str) -> Option<PackageSpec&> {
+        match self.module_owners.get(&path) {
+            Some(index) => Option<PackageSpec&>.Some(&self.packages[self.modules[*index].package]),
+            None => Option<PackageSpec&>.None,
+        }
+    }
+
+    pub fn name_of(path: str) -> Option<str> {
+        match self.module_owners.get(&path) {
+            Some(index) => Option<str>.Some(self.modules[*index].name.as_str()),
             None => Option<str>.None,
         }
     }
 
-    pub fn root_name() -> str { self.root.as_str() }
-}
-
-impl PackageMap {
-    pub fn len() -> u64 {
-        self.packages.len()
+    pub fn module(package: str, name: str) -> Option<Module&> {
+        match self.module_names.get(&package) {
+            Some(names) => match names.get(&name) {
+                Some(index) => Option<Module&>.Some(&self.modules[*index]),
+                None => Option<Module&>.None,
+            },
+            None => Option<Module&>.None,
+        }
     }
 
-    // Loaded maps are immutable; returned records remain borrowed until map release.
-    pub fn at(index: u64) -> Option<PackageSpec&> {
-        self.packages.as_slice().get(index)
-    }
+    // Declaration order: root modules first, then dependency packages in graph order.
+    pub fn modules() -> Module[] { self.modules.as_slice() }
 
-    pub fn find(name: str) -> Option<PackageSpec&> {
-        for package in self.packages {
-            if package.name.as_str() == name {
-                return Option<PackageSpec&>.Some(package);
-            }
+    // Names of one package's modules; the view stays valid while the graph is unmodified.
+    pub fn module_list(package: str) -> Vec<str> {
+        let result = Vec<str>.new();
+        match self.module_names.get(&package) {
+            Some(names) => for (name, _) in names.entries() { result.push(*name); },
+            None => {},
         }
-
-        Option<PackageSpec&>.None
-    }
-
-    // Input must be canonical. A standalone virtual root owns only its entry file, and only
-    // when no resource package source root already contains it.
-    pub fn package_of(path: str) -> Option<PackageSpec&> {
-        let best = Option<PackageSpec&>.None;
-        let length = 0u64;
-
-        for package in self.packages {
-            if self.is_standalone && package.name.as_str() == "__standalone" { continue; }
-            let root = package.source_root.as_str();
-
-            if within(path, root) && root.as_slice().len() > length {
-                best = Option<PackageSpec&>.Some(package);
-                length = root.as_slice().len();
-            }
-        }
-
-        if best.is_some() { return best; }
-
-        if self.is_standalone {
-            let entry = match self.standalone_entry() {
-                Some(value) => value,
-                None => return Option<PackageSpec&>.None,
-            };
-            if entry == path { return Option<PackageSpec&>.Some(&self.packages[0]); }
-        }
-
-        Option<PackageSpec&>.None
+        result
     }
 
     pub fn visible(importer: Option<PackageSpec&>, target: str) -> bool {
@@ -407,20 +272,27 @@ impl PackageMap {
         }
     }
 
-    // Compare canonical paths without filesystem access.
+    // Compare module names within the owning package; no filesystem access.
     pub fn is_entry(path: str) -> bool {
-        for package in self.packages {
-            match &package.entry {
-                Some(entry) => {
-                    if entry.as_str() == path {
-                        return true;
-                    }
-                },
-                None => {}
-            }
+        let package = match self.owner(path) {
+            Some(value) => value,
+            None => return false,
+        };
+        let entry = match &package.entry {
+            Some(value) => value.as_str(),
+            None => return false,
+        };
+        match self.name_of(path) {
+            Some(name) => name == entry,
+            None => false,
         }
+    }
+}
 
-        false
+fn location_key(location: ModuleLocation&) -> str {
+    match location {
+        Local(path) => path.as_str(),
+        Artifact(logical) => logical.as_str(),
     }
 }
 
@@ -431,7 +303,11 @@ impl Drop for PackageMap {
         }
 
         self.packages.drop();
-
+        for module in self.modules { module.drop(); }
+        self.modules.drop();
+        for (_, names) in self.module_names.entries() { names.drop(); }
+        self.module_names.drop();
+        self.module_owners.drop();
         self.root.drop();
     }
 }

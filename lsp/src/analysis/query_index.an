@@ -169,68 +169,33 @@ fn release_file_map(map: HashMap<String, u64>&) {
 }
 
 fn module_name_for_path(analysis: CompilerAnalysis&, file_path: Path) -> Option<String> {
-    let package_name = Option<String>.None;
-    let package_root = Option<String>.None;
-    if analysis.source_info.standalone_entry().is_none() {
-        match analysis.source_info.owner(file_path.as_str()) {
-            Some(package) => {
-                package_name = Option<String>.Some(String.from(package.name.as_str()));
-                package_root = Option<String>.Some(String.from(package.source_root.as_str()));
-            },
-            None => {},
-        }
-    }
-
-    let file_name = match file_path.file_name() {
-        Some(value) => value,
-        None => {
-            match package_name { Some(value) => value.drop(), None => {}, }
-            match package_root { Some(value) => value.drop(), None => {}, }
-            return Option<String>.None;
-        },
+    let name = match analysis.source_info.name_of(file_path.as_str()) {
+        Some(value) => String.from(value),
+        None => return Option<String>.None,
     };
-    if !file_name.ends_with(".an") {
-        match package_name { Some(value) => value.drop(), None => {}, }
-        match package_root { Some(value) => value.drop(), None => {}, }
-        return Option<String>.None;
+    if !analysis.project {
+        return Option<String>.Some(name);
     }
-    let stem = String.from(file_name);
-    let _ = stem.pop();
-    let _ = stem.pop();
-    let _ = stem.pop();
-
-    let result = String.new();
-    match &package_name { Some(name) => { result.push_str(name.as_str()); result.push('.'); }, None => {}, }
-
-    let directories = Vec<String>.new();
-    match &package_root {
-        Some(root) => {
-            let parent = file_path.parent();
-            while parent.is_some() {
-                let directory = *parent.unwrap();
-                if directory.as_str() == root.as_str() { break; }
-                match directory.file_name() {
-                    Some(name) => directories.push(String.from(name)),
-                    None => { break; },
-                }
-                parent = directory.parent();
-            }
-        },
-        None => {},
+    let package = match analysis.source_info.owner(file_path.as_str()) {
+        Some(value) => value,
+        None => return Option<String>.Some(name),
+    };
+    let result = String.from(package.name.as_str());
+    result.push('.');
+    let bytes = name.as_slice();
+    let length = bytes.len();
+    let index = 0u64;
+    let start = 0u64;
+    while index <= length {
+        if index == length || bytes[index] == b'/' {
+            let segment = str.from_slice_unchecked(bytes[start..index]);
+            result.push_str(segment);
+            if index != length { result.push('.'); }
+            start = index + 1u64;
+        }
+        index += 1u64;
     }
-
-    let directory_index = directories.len();
-    while directory_index != 0u64 {
-        directory_index -= 1u64;
-        result.push_str(directories[directory_index].as_str());
-        result.push('.');
-    }
-    for directory in directories { directory.drop(); }
-    directories.drop();
-    result.push_str(stem.as_str());
-    stem.drop();
-    match package_name { Some(value) => value.drop(), None => {}, }
-    match package_root { Some(value) => value.drop(), None => {}, }
+    name.drop();
     Option<String>.Some(result)
 }
 

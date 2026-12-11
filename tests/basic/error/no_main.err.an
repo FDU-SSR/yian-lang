@@ -1,6 +1,6 @@
 // Test missing main function error
 //
-// Expected compilation error: No 'main' function found
+// Expected compilation error: No 'main' function found in no_main.err
 
 fn helper() -> i32 {
     return 42;

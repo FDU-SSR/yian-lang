@@ -55,13 +55,10 @@ fn file_stem(path: str) -> str {
     }
 }
 
-// The module path is the source path below its package root without the .an suffix.
+// The module path is the graph's logical module name for the file.
 pub fn module_path(info: SourceInfo&, path: str) -> String {
-    match info.owner(path) {
-        Some(package) => match relative(package.source_root.as_str(), path) {
-            Some(value) => String.from(value.strip_suffix(".an").unwrap_or(&value)),
-            None => String.from(file_stem(path)),
-        },
+    match info.name_of(path) {
+        Some(value) => String.from(value),
         None => String.from(file_stem(path)),
     }
 }

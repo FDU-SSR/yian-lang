@@ -230,6 +230,17 @@ fn relative_to(root: str, path: str) -> Option<str> {
     }
 }
 
+// A module name is the source path below the package root without the .an suffix.
+fn module_name(root: str, path: str) -> String {
+    match relative_to(root, path) {
+        Some(value) => match value.strip_suffix(".an") {
+            Some(name) => String.from(name),
+            None => String.from(value),
+        },
+        None => @panic(f"locate module {path}: it is outside {root}"),
+    }
+}
+
 fn write_native_c(writer: JsonWriter&, native: NativeC&, root: str) {
     writer.key("nativeC");
     writer.begin_object();
@@ -324,7 +335,7 @@ fn write_libraries(writer: JsonWriter&, libraries: Vec<PathBuf>&) {
 }
 
 fn write_unit(package: Package&, dependencies: Vec<String>&, libraries: Vec<PathBuf>&,
-    known: Vec<String>&, include_native: bool, path: Path) {
+    known: Vec<String>&, sources: Vec<PathBuf>&, include_native: bool, path: Path) {
         let writer = JsonWriter.new();
         defer writer.drop();
         writer.begin_object();
@@ -332,10 +343,26 @@ fn write_unit(package: Package&, dependencies: Vec<String>&, libraries: Vec<Path
         writer.write_string(package.name());
         writer.key("kind");
         writer.write_string(kind_name(package.kind()));
-        writer.key("sourceRoot");
-        writer.write_string(package.source_root());
+        writer.key("modules");
+        writer.begin_array();
+        for source in *sources {
+            let name = module_name(package.source_root(), source.as_str());
+            defer name.drop();
+            writer.begin_object();
+            writer.key("name");
+            writer.write_string(name.as_str());
+            writer.key("path");
+            writer.write_string(source.as_str());
+            writer.end_object();
+        }
+        writer.end_array();
         match package.entry() {
-            Some(entry) => { writer.key("entry"); writer.write_string(entry); },
+            Some(entry) => {
+                let name = module_name(package.source_root(), entry);
+                defer name.drop();
+                writer.key("entry");
+                writer.write_string(name.as_str());
+            },
             None => {},
         }
         writer.key("dependencies");
@@ -490,7 +517,6 @@ fn invoke(compiler: str, project_root: str, descriptor: Path, action: str,
             command.arg(path.file_name().unwrap());
         }
         if report_requested { command.arg("--profile"); }
-        for source in *sources { command.arg(source.as_str()); }
         let wait_token = profile_begin(profile, "anx.compiler_wait");
         let executed = if capture {
             match command.output() {
@@ -1205,7 +1231,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
 
             if check {
                 let action = if name == root.name() { "check" } else { "check-library" };
-                write_unit(package, &dependencies, &libraries, &known, false, descriptor.as_path());
+                write_unit(package, &dependencies, &libraries, &known, &sources, false, descriptor.as_path());
                 let output = if action == "check" {
                     Option<PathBuf>.None
                 } else {
@@ -1242,7 +1268,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                     artifacts.push(built);
                 }
             } elif name == root.name() && !library {
-                write_unit(package, &dependencies, &libraries, &known, false, descriptor.as_path());
+                write_unit(package, &dependencies, &libraries, &known, &sources, false, descriptor.as_path());
                 let object_name = String.new();
                 defer object_name.drop();
                 object_name.push_str("program-");
@@ -1312,7 +1338,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                 }
                 return true;
             } else {
-                write_unit(package, &dependencies, &libraries, &known, true, descriptor.as_path());
+                write_unit(package, &dependencies, &libraries, &known, &sources, true, descriptor.as_path());
                 let output_name = String.new();
                 defer output_name.drop();
                 output_name.push_str("library-");
@@ -1367,10 +1393,19 @@ fn write_test_unit(root: Package&, dependencies: Vec<String>&, libraries: Vec<Pa
         writer.write_string("__anx_test");
         writer.key("kind");
         writer.write_string("bin");
-        writer.key("sourceRoot");
-        writer.write_string(source_root.as_str());
-        writer.key("entry");
+        writer.key("modules");
+        writer.begin_array();
+        writer.begin_object();
+        writer.key("name");
+        let module = module_name(source_root.as_str(), entry);
+        defer module.drop();
+        writer.write_string(module.as_str());
+        writer.key("path");
         writer.write_string(entry);
+        writer.end_object();
+        writer.end_array();
+        writer.key("entry");
+        writer.write_string(module.as_str());
         writer.key("dependencies");
         write_dependencies(&writer, dependencies);
         writer.key("libraries");
@@ -1486,7 +1521,7 @@ impl TestLibraries {
                 defer release_paths(&sources);
                 let known = unit_known_packages(project, name);
                 defer release_names(&known);
-                write_unit(package, &package_dependencies, &libraries, &known, true, descriptor.as_path());
+                write_unit(package, &package_dependencies, &libraries, &known, &sources, true, descriptor.as_path());
                 let output_name = String.new();
                 defer output_name.drop();
                 output_name.push_str("dep-");

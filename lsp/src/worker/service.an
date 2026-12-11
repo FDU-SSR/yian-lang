@@ -28,7 +28,12 @@ from lsp.analysis.diagnostic import LspDiagnostic;
 from yianc.common.ids import UnitId;
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources;
-from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.libraries import Libraries;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.model import PackageKind as TargetPackageKind;
+from yianc.package.unit import UnitInput;
+from yianc.preprocess.resource import ResourceResolver;
+from yianc.preprocess.unit import build_packages;
 from yianc.package.source_info import SourceInfo;
 from yianc.frontend.lex.token import KeywordKind, TokenPayload;
 
@@ -38,13 +43,24 @@ fn package_kind_name(kind: PackageKind) -> str {
     match kind { Bin => "bin", Lib => "lib", Hybrid => "hybrid" }
 }
 
+fn project_module_name(root: str, path: str) -> Option<String> {
+    let relative = match Path.new(path).strip_prefix(Path.new(root)) {
+        Some(value) => value.as_str(),
+        None => return Option<String>.None,
+    };
+    match relative.strip_suffix(".an") {
+        Some(value) => Option<String>.Some(String.from(value)),
+        None => Option<String>.None,
+    }
+}
+
 // The worker owns the analysis graph; the compiler receives the same records.
 fn package_map_from_project(project: Project&) -> PackageMap {
-    let map = PackageMap.new();
-    map.root = String.from(project.root_package());
+    let map = PackageMap.new(project.root_package());
     let index = 0u64;
     while index < project.package_count() {
         let package = project.package(index);
+        index += 1u64;
         let dependencies = Vec<String>.new();
         let dependency_index = 0u64;
         while dependency_index < package.dependency_count() {
@@ -52,14 +68,32 @@ fn package_map_from_project(project: Project&) -> PackageMap {
             dependency_index += 1u64;
         }
         let entry = match package.entry() {
-            Some(value) => Option<PathBuf>.Some(PathBuf.from(value)),
-            None => Option<PathBuf>.None,
+            Some(value) => project_module_name(package.source_root(), value),
+            None => Option<String>.None,
         };
-        map.packages.push(PackageSpec(String.from(package.name()),
-            PathBuf.from(package.source_root()), String.from(package_kind_name(package.kind())),
-            entry, dependencies, package.allows_ffi(), package.allows_restricted(),
+        let kind = match package.kind() {
+            Bin => TargetPackageKind.Bin,
+            Lib => TargetPackageKind.Lib,
+            Hybrid => TargetPackageKind.Hybrid,
+        };
+        map.add_package(PackageSpec(String.from(package.name()), kind, entry,
+            dependencies, package.allows_ffi(), package.allows_restricted(),
             Option<NativeLLVM>.None, Option<NativeC>.None));
-        index += 1u64;
+    }
+    let file_index = 0u64;
+    while file_index < project.file_count() {
+        let file = project.file(file_index);
+        file_index += 1u64;
+        let name = String.new();
+        defer name.drop();
+        let segment_index = 0u64;
+        while segment_index < file.module_len() {
+            if segment_index != 0u64 { name.push('/'); }
+            name.push_str(file.module_segment(segment_index));
+            segment_index += 1u64;
+        }
+        map.declare_module(file.package(), name.as_str(),
+            ModuleLocation.Local(PathBuf.from(file.path())));
     }
     map
 }
@@ -1530,9 +1564,17 @@ impl WorkerState {
                                     configuration_identity.as_str(), &primary_documents, query)
                             },
                             None => {
-                                let source_info = SourceInfo.new(*package_map.unwrap());
+                                let source_info = match SourceInfo.new(*package_map.unwrap(), Libraries.new()) {
+                                    Ok(value) => value,
+                                    Err(error) => {
+                                        let message = String.from(error.message.as_str());
+                                        error.drop();
+                                        configuration_identity.drop();
+                                        return Result<Value, String>.Err(failure(message.as_str()));
+                                    },
+                                };
                                 match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
-                                    &primary_documents, &sources, &names, source_info, self.raw_pointers, self.std_root.as_str()) {
+                                    &primary_documents, &sources, &names, source_info, self.raw_pointers, self.std_root.as_str(), true) {
                                         Ok(value) => value,
                                         Err(message) => { configuration_identity.drop(); return Result<Value, String>.Err(message); },
                                     }
@@ -1692,7 +1734,7 @@ impl WorkerState {
                 let entry = PathBuf.from(input.as_str());
                 let resource_root = resource_root_from_source(self.std_root.as_str());
                 defer resource_root.drop();
-                let packages = match PackageMap.standalone(entry, resource_root.as_path()) {
+                let resolver = match ResourceResolver.load(resource_root.as_path()) {
                     Ok(value) => value,
                     Err(error) => {
                         let message = String.from(error.message.as_str());
@@ -1701,10 +1743,42 @@ impl WorkerState {
                         return Result<Value, String>.Err(failure(message.as_str()));
                     },
                 };
-                let source_info = SourceInfo.new(packages);
+                defer resolver.drop();
+                let single = Vec<PathBuf>.new();
+                single.push(PathBuf.from(input.as_str()));
+                defer { for path in single { path.drop(); } single.drop(); };
+                let unit = match UnitInput.from_sources(&single, resolver.root_name()) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = String.from(error.message.as_str());
+                        error.drop();
+                        identity.drop();
+                        return Result<Value, String>.Err(failure(message.as_str()));
+                    },
+                };
+                defer unit.drop();
+                let libraries = Libraries.new();
+                let packages = match build_packages(&unit, &libraries, &resolver) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = String.from(error.message.as_str());
+                        error.drop();
+                        identity.drop();
+                        return Result<Value, String>.Err(failure(message.as_str()));
+                    },
+                };
+                let source_info = match SourceInfo.new(packages, libraries) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = String.from(error.message.as_str());
+                        error.drop();
+                        identity.drop();
+                        return Result<Value, String>.Err(failure(message.as_str()));
+                    },
+                };
                 match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
                     &documents, &sources, &names, source_info, self.raw_pointers,
-                    self.std_root.as_str()) {
+                    self.std_root.as_str(), false) {
                         Ok(value) => value,
                         Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
                     }

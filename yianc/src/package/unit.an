@@ -1,21 +1,32 @@
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import non_empty_string, optional_boolean, strings;
 from yianc.package.load import load_native_c, load_native_llvm;
-from yianc.package.model import NativeC, NativeLLVM;
-from yianc.package.provenance import within;
-from std.core.fs import metadata, read_to_string;
-from std.core.io import IoError;
+from yianc.package.model import NativeC, NativeLLVM, PackageKind;
+from std.core.fs import read_to_string;
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from json.parse import parse;
 from json.value import Object, Value;
 
+// One module of a unit input: a logical name and the file that provides it.
+pub struct UnitModule {
+    pub name: String,
+    pub path: String,
+}
+
+impl Drop for UnitModule {
+    fn drop() {
+        self.name.drop();
+        self.path.drop();
+    }
+}
+
 // One explicit single-package input. Relative paths are resolved against the descriptor file.
 pub struct UnitInput {
     pub name: String,
-    pub kind: String,
-    pub source_root: PathBuf,
-    pub entry: Option<PathBuf>,
+    pub kind: PackageKind,
+    pub entry: Option<String>,
+    pub modules: Vec<UnitModule>,
     pub dependencies: Vec<String>,
     pub libraries: Vec<PathBuf>,
     // Project packages that exist but are not importable from this unit.
@@ -29,12 +40,12 @@ pub struct UnitInput {
 impl Drop for UnitInput {
     fn drop() {
         self.name.drop();
-        self.kind.drop();
-        self.source_root.drop();
         match &self.entry {
-            Some(path) => path.drop(),
+            Some(value) => value.drop(),
             None => {},
         }
+        for module in self.modules { module.drop(); }
+        self.modules.drop();
         for dependency in self.dependencies { dependency.drop(); }
         self.dependencies.drop();
         for path in self.libraries { path.drop(); }
@@ -50,6 +61,226 @@ impl Drop for UnitInput {
             None => {},
         }
     }
+}
+
+impl UnitInput {
+    // 构造
+    static pub fn from_descriptor(path: Path) -> Result<Self, Diagnostic> {
+        let file = path.as_str();
+        let content = match read_to_string(path) {
+            Ok(value) => value,
+            Err(problem) => {
+                if problem.kind() != IoErrorKind.InvalidData && problem.kind() != IoErrorKind.NotFound {
+                    @panic(f"read unit descriptor {file}: {problem.msg()}");
+                }
+                defer problem.drop();
+                return Result<Self, Diagnostic>.Err(invalid(file, problem.msg()));
+            },
+        };
+        defer content.drop();
+        let document = match parse(content.as_str()) {
+            Ok(value) => value,
+            Err(problem) => {
+                return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not valid JSON"));
+            },
+        };
+        let transferred = false;
+        defer { if !transferred { document.drop(); } };
+        let data = match &document {
+            Object(value) => value,
+            _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not an object")),
+        };
+        check_fields(data, file)?;
+
+        let name = required_string(data, "name", file)?;
+        let raw_kind = required_string(data, "kind", file)?;
+        defer raw_kind.drop();
+        let kind = match PackageKind.parse(raw_kind.as_str(), "unit") {
+            Ok(value) => value,
+            Err(problem) => {
+                problem.drop();
+                name.drop();
+                return Result<Self, Diagnostic>.Err(invalid(file, "unit kind must be lib, bin, or hybrid"));
+            },
+        };
+        let base = description_base(path);
+
+        let modules = match modules_field(data, file, base) {
+            Ok(value) => value,
+            Err(problem) => {
+                name.drop();
+                return Result<Self, Diagnostic>.Err(problem);
+            },
+        };
+        let failed = false;
+        defer { if !failed { for module in modules { module.drop(); } modules.drop(); } };
+
+        let entry = match data.get("entry") {
+            None => Option<String>.None,
+            Some(value) => match value {
+                Null => Option<String>.None,
+                String(text) => {
+                    if text.as_slice().len() == 0 {
+                        name.drop();
+                        return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must not be empty"));
+                    }
+                    if !module_named(&modules, text.as_str()) {
+                        name.drop();
+                        return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must name a module"));
+                    }
+                    Option<String>.Some(String.from(text.as_str()))
+                },
+                _ => {
+                    name.drop();
+                    return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must be a string"));
+                },
+            },
+        };
+        defer { if !failed { if let Some(value) = &entry { value.drop(); } } };
+        if kind != PackageKind.Lib && entry.is_none() {
+            name.drop();
+            return Result<Self, Diagnostic>.Err(invalid(file, "unit program target requires an entry"));
+        }
+        if kind == PackageKind.Lib && entry.is_some() {
+            name.drop();
+            return Result<Self, Diagnostic>.Err(invalid(file, "library unit must omit entry"));
+        }
+
+        let dependencies = match string_array(data, "dependencies", file) {
+            Ok(value) => value,
+            Err(problem) => {
+                name.drop();
+                return Result<Self, Diagnostic>.Err(problem);
+            },
+        };
+        defer { if !failed { drop_strings(&dependencies); } };
+        unique_names(&dependencies, file, "dependency")?;
+
+        let libraries = path_array(data, "libraries", file, base)?;
+        defer { if !failed { for value in libraries { value.drop(); } libraries.drop(); } };
+        unique_paths(&libraries, file)?;
+
+        let known_packages = string_array(data, "knownPackages", file)?;
+        defer { if !failed { drop_strings(&known_packages); } };
+
+        let allows_ffi = optional_bool(data, "ffi", file)?;
+        let allows_restricted = optional_bool(data, "allowRestricted", file)?;
+
+        let native_root = match data.get("nativeRoot") {
+            None => Option<PathBuf>.None,
+            Some(value) => match value {
+                Null => Option<PathBuf>.None,
+                String(text) => {
+                    if text.as_slice().len() == 0 {
+                        return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must not be empty"));
+                    }
+                    let joined = resolve(base, text.as_str());
+                    defer joined.drop();
+                    let resolved = match joined.canonicalize() {
+                        Ok(value) => value,
+                        Err(problem) => @panic(f"canonicalize unit nativeRoot {joined.as_str()}: {problem.msg()}"),
+                    };
+                    Option<PathBuf>.Some(resolved)
+                },
+                _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must be a string")),
+            },
+        };
+        defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
+
+        let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
+        if has_native && native_root.is_none() {
+            return Result<Self, Diagnostic>.Err(invalid(file, "unit native inputs require nativeRoot"));
+        }
+        let root = match &native_root {
+            Some(value) => value.as_path(),
+            None => Path.new("."),
+        };
+        let native_c = load_native_c(data, root, allows_ffi)?;
+        defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
+        let native_llvm = load_native_llvm(data, root, allows_ffi)?;
+        defer { if !failed { if let Some(value) = &native_llvm { value.drop(); } } };
+
+        failed = true;
+        transferred = true;
+        Result<Self, Diagnostic>.Ok(Self(name, kind, entry, modules, dependencies, libraries,
+            known_packages, allows_ffi, allows_restricted, native_c, native_llvm))
+    }
+
+    // A command-line compilation builds one root package whose modules are the given files.
+    static pub fn from_sources(paths: Vec<PathBuf>&, root: str) -> Result<Self, Diagnostic> {
+        if paths.is_empty() {
+            return Result<Self, Diagnostic>.Err(invalid(".", "standalone compilation requires one .an file"));
+        }
+        let first = paths[0].as_str();
+        let name = match file_stem(first) {
+            Some(value) => String.from(value),
+            None => return Result<Self, Diagnostic>.Err(invalid(first, "standalone source file has no name")),
+        };
+        let failed = false;
+        defer { if !failed { name.drop(); } };
+        let modules = Vec<UnitModule>.new();
+        rollback {
+            for module in modules { module.drop(); }
+            modules.drop();
+        };
+        for path in *paths {
+            let text = path.as_str();
+            let canonical = match path.as_path().canonicalize() {
+                Ok(value) => value,
+                Err(problem) => @panic(f"canonicalize source file {text}: {problem.msg()}"),
+            };
+            rollback canonical.drop();
+            if !canonical.as_str().ends_with(".an") {
+                name.drop();
+                return Result<Self, Diagnostic>.Err(invalid(canonical.as_str(), "standalone input must be an .an file"));
+            }
+            let is_file = match canonical.is_file() {
+                Ok(value) => value,
+                Err(problem) => @panic(f"inspect source file {canonical.as_str()}: {problem.msg()}"),
+            };
+            if !is_file {
+                name.drop();
+                return Result<Self, Diagnostic>.Err(invalid(canonical.as_str(), "standalone input must be an .an file"));
+            }
+            let module_name = match file_stem(canonical.as_str()) {
+                Some(value) => String.from(value),
+                None => return Result<Self, Diagnostic>.Err(invalid(canonical.as_str(), "standalone source file has no name")),
+            };
+            if module_named(&modules, module_name.as_str()) {
+                let result = invalid(canonical.as_str(), "duplicate module source name");
+                module_name.drop();
+                canonical.drop();
+                name.drop();
+                return Result<Self, Diagnostic>.Err(result);
+            }
+            let stored = String.from(canonical.as_str());
+            canonical.drop();
+            modules.push(UnitModule(module_name, stored));
+        }
+        let dependencies = Vec<String>.new();
+        dependencies.push(String.from(root));
+        let stem = match file_stem(first) {
+            Some(value) => value,
+            None => first,
+        };
+        let entry = Option<String>.Some(String.from(stem));
+        commit;
+        failed = true;
+        Result<Self, Diagnostic>.Ok(Self(name, PackageKind.Bin, entry, modules, dependencies,
+            Vec<PathBuf>.new(), Vec<String>.new(), false, false, Option<NativeC>.None, Option<NativeLLVM>.None))
+    }
+
+    // 修改
+    pub fn take_native() -> (Option<NativeC>, Option<NativeLLVM>) {
+        let native_c = self.native_c;
+        self.native_c = Option<NativeC>.None;
+        let native_llvm = self.native_llvm;
+        self.native_llvm = Option<NativeLLVM>.None;
+        (native_c, native_llvm)
+    }
+
+    // 查询
+    pub fn modules() -> UnitModule[] { self.modules.as_slice() }
 }
 
 fn invalid(path: str, message: str) -> Diagnostic {
@@ -75,46 +306,22 @@ fn resolve(base: Path, value: str) -> PathBuf {
     base.join(value)
 }
 
-fn require_directory(path: str, label: str) -> Result<(), Diagnostic> {
-    let info = match metadata(Path.new(path)) {
-        Ok(value) => value,
-        Err(problem) => {
-            if problem.kind() != IoErrorKind.NotFound {
-                @panic(f"inspect {label} {path}: {problem.msg()}");
-            }
-            defer problem.drop();
-            return Result<(), Diagnostic>.Err(invalid(path, problem.msg()));
-        },
+fn file_stem(path: str) -> Option<str> {
+    let name = match Path.new(path).file_name() {
+        Some(value) => value,
+        None => return Option<str>.None,
     };
-    if !info.is_dir() {
-        let message = String.from(label);
-        message.push_str(" must be a directory");
-        let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
-        message.drop();
-        return Result<(), Diagnostic>.Err(result);
+    match name.strip_suffix(".an") {
+        Some(value) => Option<str>.Some(value),
+        None => Option<str>.Some(name),
     }
-    Result<(), Diagnostic>.Ok(())
 }
 
-fn require_file(path: str, label: str) -> Result<(), Diagnostic> {
-    let info = match metadata(Path.new(path)) {
-        Ok(value) => value,
-        Err(problem) => {
-            if problem.kind() != IoErrorKind.NotFound {
-                @panic(f"inspect {label} {path}: {problem.msg()}");
-            }
-            defer problem.drop();
-            return Result<(), Diagnostic>.Err(invalid(path, problem.msg()));
-        },
-    };
-    if !info.is_file() {
-        let message = String.from(label);
-        message.push_str(" must be a file");
-        let result = Diagnostic.input(DiagnosticLocation.File(String.from(path)), message.as_str());
-        message.drop();
-        return Result<(), Diagnostic>.Err(result);
+fn module_named(modules: Vec<UnitModule>&, name: str) -> bool {
+    for module in *modules {
+        if module.name.as_str() == name { return true; }
     }
-    Result<(), Diagnostic>.Ok(())
+    false
 }
 
 fn required_string(data: Object&, name: str, file: str) -> Result<String, Diagnostic> {
@@ -156,6 +363,108 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
     Result<Vec<PathBuf>, Diagnostic>.Ok(output)
 }
 
+fn module_name_valid(name: str) -> bool {
+    if name.as_slice().len() == 0 { return false; }
+    if name.starts_with("/") || name.ends_with("/") { return false; }
+    let bytes = name.as_slice();
+    let start = 0u64;
+    let index = 0u64;
+    while index <= bytes.len() {
+        if index == bytes.len() || bytes[index] == b'/' {
+            if index == start { return false; }
+            if index - start == 2u64 && bytes[start] == b'.' && bytes[start + 1u64] == b'.' { return false; }
+            start = index + 1u64;
+        }
+        index += 1u64;
+    }
+    true
+}
+
+fn modules_field(data: Object&, file: str, base: Path) -> Result<Vec<UnitModule>, Diagnostic> {
+    let values = match data.get("modules") {
+        None => return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit modules are missing")),
+        Some(value) => match value {
+            Array(items) => items,
+            _ => return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit modules must be an array")),
+        },
+    };
+    let output = Vec<UnitModule>.new();
+    rollback {
+        for module in output { module.drop(); }
+        output.drop();
+    };
+    if values.is_empty() {
+        return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit modules must not be empty"));
+    }
+    let index = 0u64;
+    while index < values.len() {
+        let item = &values[index];
+        index += 1u64;
+        let data = match item {
+            Object(value) => value,
+            _ => return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module must be an object")),
+        };
+        let name = match data.get("name") {
+            Some(value) => match value {
+                String(text) => String.from(text.as_str()),
+                _ => return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module name must be a string")),
+            },
+            None => return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module name is missing")),
+        };
+        if !module_name_valid(name.as_str()) {
+            name.drop();
+            return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module name is invalid"));
+        }
+        if module_named(&output, name.as_str()) {
+            name.drop();
+            return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "duplicate unit module name"));
+        }
+        let raw_path = match data.get("path") {
+            Some(value) => match value {
+                String(text) => String.from(text.as_str()),
+                _ => {
+                    name.drop();
+                    return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module path must be a string"));
+                },
+            },
+            None => {
+                name.drop();
+                return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module path is missing"));
+            },
+        };
+        defer raw_path.drop();
+        if raw_path.as_slice().len() == 0 {
+            name.drop();
+            return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module path must not be empty"));
+        }
+        let joined = resolve(base, raw_path.as_str());
+        defer joined.drop();
+        let path = match joined.canonicalize() {
+            Ok(value) => value,
+            Err(problem) => @panic(f"canonicalize unit module path {joined.as_str()}: {problem.msg()}"),
+        };
+        if !path.as_str().ends_with(".an") {
+            path.drop();
+            name.drop();
+            return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module path must be a .an file"));
+        }
+        let is_file = match path.is_file() {
+            Ok(value) => value,
+            Err(problem) => @panic(f"inspect unit module path {path.as_str()}: {problem.msg()}"),
+        };
+        if !is_file {
+            path.drop();
+            name.drop();
+            return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit module path must be a regular file"));
+        }
+        let stored = String.from(path.as_str());
+        path.drop();
+        output.push(UnitModule(name, stored));
+    }
+    commit;
+    Result<Vec<UnitModule>, Diagnostic>.Ok(output)
+}
+
 fn unique_names(values: Vec<String>&, file: str, label: str) -> Result<(), Diagnostic> {
     let index = 0u64;
     while index < values.len() {
@@ -194,7 +503,7 @@ fn unique_paths(values: Vec<PathBuf>&, file: str) -> Result<(), Diagnostic> {
 }
 
 fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
-    let names = ["name", "kind", "sourceRoot", "entry", "dependencies", "libraries",
+    let names = ["name", "kind", "modules", "entry", "dependencies", "libraries",
         "knownPackages", "ffi", "allowRestricted", "nativeC", "nativeLLVM", "nativeRoot"];
     let members = data.iter();
     loop {
@@ -216,193 +525,4 @@ fn check_fields(data: Object&, file: str) -> Result<(), Diagnostic> {
         }
     }
     Result<(), Diagnostic>.Ok(())
-}
-
-impl UnitInput {
-    static pub fn load(path: Path) -> Result<Self, Diagnostic> {
-        let file = path.as_str();
-        let content = match read_to_string(path) {
-            Ok(value) => value,
-            Err(problem) => {
-                if problem.kind() != IoErrorKind.InvalidData && problem.kind() != IoErrorKind.NotFound {
-                    @panic(f"read unit descriptor {file}: {problem.msg()}");
-                }
-                defer problem.drop();
-                return Result<Self, Diagnostic>.Err(invalid(file, problem.msg()));
-            },
-        };
-        defer content.drop();
-        let document = match parse(content.as_str()) {
-            Ok(value) => value,
-            Err(problem) => {
-                return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not valid JSON"));
-            },
-        };
-        let transferred = false;
-        defer { if !transferred { document.drop(); } };
-        let data = match &document {
-            Object(value) => value,
-            _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not an object")),
-        };
-        check_fields(data, file)?;
-
-        let name = required_string(data, "name", file)?;
-        let kind = required_string(data, "kind", file)?;
-        if kind.as_str() != "lib" && kind.as_str() != "bin" && kind.as_str() != "hybrid" {
-            name.drop();
-            kind.drop();
-            return Result<Self, Diagnostic>.Err(invalid(file, "unit kind must be lib, bin, or hybrid"));
-        }
-        let base = description_base(path);
-
-        let raw_root = required_string(data, "sourceRoot", file)?;
-        defer raw_root.drop();
-        let joined_root = resolve(base, raw_root.as_str());
-        defer joined_root.drop();
-        let source_root = match joined_root.canonicalize() {
-            Ok(value) => value,
-            Err(problem) => @panic(f"canonicalize unit sourceRoot {joined_root.as_str()}: {problem.msg()}"),
-        };
-        if let Err(problem) = require_directory(source_root.as_str(), "unit sourceRoot") {
-            name.drop();
-            kind.drop();
-            source_root.drop();
-            return Result<Self, Diagnostic>.Err(problem);
-        }
-
-        let entry = match data.get("entry") {
-            None => Option<PathBuf>.None,
-            Some(value) => match value {
-                Null => Option<PathBuf>.None,
-                String(text) => {
-                    if text.as_slice().len() == 0 {
-                        name.drop();
-                        kind.drop();
-                        source_root.drop();
-                        return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must not be empty"));
-                    }
-                    let joined = resolve(base, text.as_str());
-                    defer joined.drop();
-                    let resolved = match joined.canonicalize() {
-                        Ok(value) => value,
-                        Err(problem) => @panic(f"canonicalize unit entry {joined.as_str()}: {problem.msg()}"),
-                    };
-                    if !within(resolved.as_str(), source_root.as_str()) {
-                        resolved.drop();
-                        name.drop();
-                        kind.drop();
-                        source_root.drop();
-                        return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must be under sourceRoot"));
-                    }
-                    if let Err(problem) = require_file(resolved.as_str(), "unit entry") {
-                        resolved.drop();
-                        name.drop();
-                        kind.drop();
-                        source_root.drop();
-                        return Result<Self, Diagnostic>.Err(problem);
-                    }
-                    Option<PathBuf>.Some(resolved)
-                },
-                _ => {
-                    name.drop();
-                    kind.drop();
-                    source_root.drop();
-                    return Result<Self, Diagnostic>.Err(invalid(file, "unit entry must be a string"));
-                },
-            },
-        };
-        if kind.as_str() != "lib" && entry.is_none() {
-            name.drop();
-            kind.drop();
-            source_root.drop();
-            return Result<Self, Diagnostic>.Err(invalid(file, "unit program target requires an entry"));
-        }
-        if kind.as_str() == "lib" && entry.is_some() {
-            name.drop();
-            kind.drop();
-            source_root.drop();
-            if let Some(value) = &entry { value.drop(); }
-            return Result<Self, Diagnostic>.Err(invalid(file, "library unit must omit entry"));
-        }
-
-        let dependencies = match string_array(data, "dependencies", file) {
-            Ok(value) => value,
-            Err(problem) => {
-                name.drop();
-                kind.drop();
-                source_root.drop();
-                if let Some(value) = &entry { value.drop(); }
-                return Result<Self, Diagnostic>.Err(problem);
-            },
-        };
-        let failed = false;
-        defer {
-            if !failed {
-                name.drop();
-                kind.drop();
-                source_root.drop();
-                if let Some(value) = &entry { value.drop(); }
-                drop_strings(&dependencies);
-            }
-        };
-        unique_names(&dependencies, file, "dependency")?;
-
-        let libraries = path_array(data, "libraries", file, base)?;
-        defer {
-            if !failed {
-                for value in libraries { value.drop(); }
-                libraries.drop();
-            }
-        };
-        unique_paths(&libraries, file)?;
-
-        let known_packages = string_array(data, "knownPackages", file)?;
-        defer { if !failed { drop_strings(&known_packages); } };
-
-        let allows_ffi = optional_bool(data, "ffi", file)?;
-        let allows_restricted = optional_bool(data, "allowRestricted", file)?;
-
-        let native_root = match data.get("nativeRoot") {
-            None => Option<PathBuf>.None,
-            Some(value) => match value {
-                Null => Option<PathBuf>.None,
-                String(text) => {
-                    if text.as_slice().len() == 0 {
-                        return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must not be empty"));
-                    }
-                    let joined = resolve(base, text.as_str());
-                    defer joined.drop();
-                    let resolved = match joined.canonicalize() {
-                        Ok(value) => value,
-                        Err(problem) => @panic(f"canonicalize unit nativeRoot {joined.as_str()}: {problem.msg()}"),
-                    };
-                    if let Err(problem) = require_directory(resolved.as_str(), "unit nativeRoot") {
-                        resolved.drop();
-                        return Result<Self, Diagnostic>.Err(problem);
-                    }
-                    Option<PathBuf>.Some(resolved)
-                },
-                _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must be a string")),
-            },
-        };
-        defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
-
-        let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
-        if has_native && native_root.is_none() {
-            return Result<Self, Diagnostic>.Err(invalid(file, "unit native inputs require nativeRoot"));
-        }
-        let root = match &native_root {
-            Some(value) => value.as_path(),
-            None => Path.new("."),
-        };
-        let native_c = load_native_c(data, root, allows_ffi)?;
-        defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
-        let native_llvm = load_native_llvm(data, root, allows_ffi)?;
-        defer { if !failed { if let Some(value) = &native_llvm { value.drop(); } } };
-
-        failed = true;
-        transferred = true;
-        Result<Self, Diagnostic>.Ok(Self(name, kind, source_root, entry, dependencies, libraries,
-            known_packages, allows_ffi, allows_restricted, native_c, native_llvm))
-    }
 }

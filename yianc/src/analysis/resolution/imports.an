@@ -5,7 +5,6 @@ from yianc.frontend.ast.node import Identifier;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.path import Path;
 
 // Package visibility and entry restrictions apply before a module can export names.
 fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, span: Span) -> Result<UnitId, AnalysisError> {
@@ -35,12 +34,10 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
         relative.push_str(paths[index].data.name.as_str());
         index += 1u64;
     }
-    relative.push_str(".an");
 
-    let found = match ctx.find_module(spec, Path.new(relative.as_str())) {
-        Ok(value) => value,
-        Err(problem) => {
-            problem.drop();
+    let found = match ctx.find_module(spec, relative.as_str()) {
+        Some(value) => value,
+        None => {
             return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist"));
         },
     };
@@ -150,15 +147,12 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         }
 
         for entry in entries {
-            let relative = String.from(entry[0]);
-            defer relative.drop();
-            relative.push_str(".an");
             // Partial analysis inputs may omit the provider modules; language symbols then
             // resolve through ordinary imports and report their own diagnostics.
-            let found = match ctx.find_module(provider, Path.new(relative.as_str())) {
-                Ok((_, Some(value))) => value,
-                Ok((_, None)) => { continue; },
-                Err(problem) => { problem.drop(); continue; },
+            let found = match ctx.find_module(provider, entry[0]) {
+                Some((_, Some(value))) => value,
+                Some((_, None)) => { continue; },
+                None => { continue; },
             };
             // Explicit imports, including aliases, suppress the corresponding prelude import.
             let explicit = false;

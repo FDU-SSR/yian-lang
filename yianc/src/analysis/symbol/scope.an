@@ -5,6 +5,9 @@ from yianc.diagnostics.model import AnalysisError;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.fs import append;
+from std.core.path import Path;
+from yianc.common.text_pool import TextPool;
 from std.core.ops import Index;
 
 // The callable role is metadata on the function-body root, not a user-visible symbol.
@@ -74,6 +77,29 @@ impl SymbolSpace {
     pub fn symbol_count() -> u64 { self.symbols.len() }
 
     pub fn symbol_at(index: u64) -> Option<Symbol&> { self.symbols.get(index) }
+
+    // 查询
+    // Debug output: one line per symbol with its kind, unit and declared name.
+    pub fn dump(path: Path, names: TextPool&) {
+        let index = 0u64;
+        while index < self.symbol_count() {
+            let symbol = self.symbol_at(index).unwrap();
+            let kind = match symbol.kind {
+                Type => "type",
+                Function => "function",
+                Variable => "variable",
+                Parameter => "parameter",
+                Constant => "constant",
+                Alias => "alias",
+                Module => "module",
+            };
+            let public_text = if symbol.is_public { "1" } else { "0" };
+            let line = f"{index}\t{kind}\t{symbol.unit.id}\t{public_text}\t{names.text(symbol.name)}\n";
+            defer line.drop();
+            if let Err(problem) = append(path, line.as_slice()) { problem.drop(); }
+            index += 1u64;
+        }
+    }
 
     fn add_scope(scope: Scope) -> ScopeId {
         let id = ScopeId(self.scopes.len());

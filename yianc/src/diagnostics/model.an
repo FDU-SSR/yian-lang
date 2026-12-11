@@ -195,6 +195,10 @@ impl Diagnostic {
     static pub fn input(location: DiagnosticLocation, message: str) -> Self {
         Self(DiagnosticCode.Source, location, String.from(message))
     }
+
+    static pub fn command_line(message: str) -> Self {
+        Self(DiagnosticCode.CommandLine, DiagnosticLocation.Global, String.from(message))
+    }
 }
 
 impl Drop for Diagnostic {

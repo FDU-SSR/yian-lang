@@ -70,17 +70,16 @@ fn standard_unit(checker: ExprChecker&, relative: str) -> Result<UnitId, Analysi
                 Option<SourceSpan>.None, "the standard-library package is absent from the compilation inputs"));
         },
     };
-    match checker.ctx.find_module(package, Path.new(relative)) {
-        Ok((_, Some(value))) => Result<UnitId, AnalysisError>.Ok(value),
-        Ok((_, None)) => {
+    match checker.ctx.find_module(package, relative) {
+        Some((_, Some(value))) => Result<UnitId, AnalysisError>.Ok(value),
+        Some((_, None)) => {
             let message = String.from("standard library module '");
             defer message.drop();
             message.push_str(relative);
             message.push_str("' is absent from the compilation inputs");
             Result<UnitId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Internal, Option<SourceSpan>.None, message.as_str()))
         },
-        Err(problem) => {
-            problem.drop();
+        None => {
             let message = String.from("standard library module '");
             defer message.drop();
             message.push_str(relative);
@@ -116,10 +115,10 @@ fn nominal_definition(checker: ExprChecker&, symbol: SymbolId, what: str) -> Res
 }
 
 fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
-    let fmt_unit = standard_unit(checker, "core/fmt.an")?;
-    let string_unit = standard_unit(checker, "core/string.an")?;
-    let io_unit = standard_unit(checker, "core/io.an")?;
-    let result_unit = standard_unit(checker, "core/result.an")?;
+    let fmt_unit = standard_unit(checker, "core/fmt")?;
+    let string_unit = standard_unit(checker, "core/string")?;
+    let io_unit = standard_unit(checker, "core/io")?;
+    let result_unit = standard_unit(checker, "core/result")?;
     let formatter_symbol = unit_symbol(checker, fmt_unit, "Formatter")?;
     let format_symbol = unit_symbol(checker, fmt_unit, "Format")?;
     let format_spec_symbol = unit_symbol(checker, fmt_unit, "FormatSpec")?;
@@ -135,10 +134,10 @@ fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
     let string_writer = unit_symbol(checker, fmt_unit, "string_writer")?;
     let stdout_printer = unit_symbol(checker, io_unit, "stdout_printer")?;
     let stderr_printer = unit_symbol(checker, io_unit, "stderr_printer")?;
-    let vec_symbol = unit_symbol(checker, standard_unit(checker, "core/vec.an")?, "Vec")?;
-    let option_symbol = unit_symbol(checker, standard_unit(checker, "core/option.an")?, "Option")?;
-    let map_unit = standard_unit(checker, "collections/hash_map.an")?;
-    let set_unit = standard_unit(checker, "collections/hash_set.an")?;
+    let vec_symbol = unit_symbol(checker, standard_unit(checker, "core/vec")?, "Vec")?;
+    let option_symbol = unit_symbol(checker, standard_unit(checker, "core/option")?, "Option")?;
+    let map_unit = standard_unit(checker, "collections/hash_map")?;
+    let set_unit = standard_unit(checker, "collections/hash_set")?;
     let map_symbol = unit_symbol(checker, map_unit, "HashMap")?;
     let set_symbol = unit_symbol(checker, set_unit, "HashSet")?;
     let formatter_type = symbol_type(checker, formatter_symbol);

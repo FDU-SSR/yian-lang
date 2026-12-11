@@ -34,13 +34,32 @@ pub fn package_name(metadata: Object&, path: str) -> Result<String, Diagnostic> 
 }
 
 // The artifact kind separates metadata-only check products from linkable libraries.
-pub fn artifact_kind(metadata: Object&, path: str) -> Result<String, Diagnostic> {
-    let kind = string_member(metadata, "kind", path)?;
-    if kind.as_str() != "interface" && kind.as_str() != "library" {
-        kind.drop();
-        return Result<String, Diagnostic>.Err(invalid(path, "library kind is invalid"));
+pub enum ArtifactKind {
+    Interface,
+    Library,
+}
+
+impl ArtifactKind {
+    static pub fn parse(value: str, path: str) -> Result<Self, Diagnostic> {
+        match value {
+            "interface" => Result<Self, Diagnostic>.Ok(ArtifactKind.Interface),
+            "library" => Result<Self, Diagnostic>.Ok(ArtifactKind.Library),
+            _ => Result<Self, Diagnostic>.Err(invalid(path, "library kind is invalid")),
+        }
     }
-    Result<String, Diagnostic>.Ok(kind)
+
+    pub fn name() -> str {
+        match self {
+            Interface => "interface",
+            Library => "library",
+        }
+    }
+}
+
+pub fn artifact_kind(metadata: Object&, path: str) -> Result<ArtifactKind, Diagnostic> {
+    let kind = string_member(metadata, "kind", path)?;
+    defer kind.drop();
+    ArtifactKind.parse(kind.as_str(), path)
 }
 
 pub fn artifact_entry(metadata: Object&, path: str) -> Result<Option<String>, Diagnostic> {

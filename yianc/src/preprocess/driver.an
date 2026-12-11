@@ -1,17 +1,14 @@
 from yianc.host import NativeTarget;
 from yianc.common.text_pool import TextPool;
 from yianc.config import Config, OutputKind;
-from yianc.diagnostics.model import Diagnostic, DiagnosticCode, DiagnosticLocation;
-from yianc.frontend.source import SourceTable, collect_sources as collect_source_paths;
+from yianc.diagnostics.model import Diagnostic;
+from yianc.frontend.source import SourceTable;
 from yianc.package.libraries import Libraries;
-from yianc.package.model import PackageMap;
+from yianc.package.model import PackageKind;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.unit import UnitInput;
-from yianc.preprocess.common import release_paths;
-from yianc.preprocess.unit import collect_unit_sources, validate_closure, build_unit_packages;
-from std.core.io import IoErrorKind;
-from std.core.path import Path, PathBuf;
-from std.core.iter import Iterator, IntoIterator;
+from yianc.preprocess.resource import ResourceResolver;
+from yianc.preprocess.unit import build_packages, collect_sources, validate_closure;
 
 pub struct Preprocessor {
     config: Config&,
@@ -20,159 +17,53 @@ pub struct Preprocessor {
 }
 
 impl Preprocessor {
+    // All state is borrowed; the caller keeps ownership of config, names and target.
     static pub fn new(config: Config&, names: TextPool&, target: NativeTarget&) -> Self {
         Self(config, names, target)
     }
 
+    // 构造：按输入形态构造唯一的 unit 记录
+    fn load_unit(resolver: ResourceResolver&) -> Result<UnitInput, Diagnostic> {
+        match &self.config.input.unit {
+            Some(path) => UnitInput.from_descriptor(path.as_path()),
+            None => UnitInput.from_sources(&self.config.input.paths, resolver.root_name()),
+        }
+    }
+
+    // 查询
     // Input preparation is one ordered pass; input errors are returned to the caller.
     pub fn run() -> Result<(SourceInfo, SourceTable), Diagnostic> {
-        match &self.config.input.unit {
-            Some(path) => self.run_unit(path),
-            None => self.run_standalone(),
-        }
-    }
-
-    fn run_standalone() -> Result<(SourceInfo, SourceTable), Diagnostic> {
-        let packages = self.load_standalone_packages()?;
-        rollback packages.drop();
-        let sources = self.collect_standalone_sources(&packages)?;
-        commit;
-        Result<(SourceInfo, SourceTable), Diagnostic>.Ok((SourceInfo.new(packages), sources))
-    }
-
-    fn load_standalone_packages() -> Result<PackageMap, Diagnostic> {
-        let config = self.config;
-        let path = config.input.paths[0].as_str();
-        let is_file = match Path.new(path).is_file() {
-            Ok(value) => value,
-            Err(problem) => {
-                if problem.kind() != IoErrorKind.NotFound { @panic(f"inspect source file {path}: {problem.msg()}"); }
-                defer problem.drop();
-                return Result<PackageMap, Diagnostic>.Err(
-                    Diagnostic.input(DiagnosticLocation.File(String.from(path)), problem.msg()));
-            },
-        };
-        if !is_file || !path.ends_with(".an") {
-            return Result<PackageMap, Diagnostic>.Err(Diagnostic.input(
-                DiagnosticLocation.File(String.from(path)), "standalone input must be an .an file"));
-        }
-        let entry = match Path.new(path).canonicalize() {
-            Ok(value) => value,
-            Err(problem) => @panic(f"canonicalize source file {path}: {problem.msg()}"),
-        };
-        let root = match config.root.canonicalize() {
-            Ok(value) => value,
-            Err(problem) => @panic(f"canonicalize compiler root {config.root.as_str()}: {problem.msg()}"),
-        };
-        defer root.drop();
-        let is_dir = match root.is_dir() {
-            Ok(value) => value,
-            Err(problem) => @panic(f"inspect compiler root {root.as_str()}: {problem.msg()}"),
-        };
-        if !is_dir {
-            entry.drop();
-            return Result<PackageMap, Diagnostic>.Err(Diagnostic.input(
-                DiagnosticLocation.File(String.from(root.as_str())),
-                "compiler resource root is not a directory"));
-        }
-        match PackageMap.standalone(entry, root.as_path()) {
-            Ok(value) => Result<PackageMap, Diagnostic>.Ok(value),
-            Err(problem) => {
-                if problem.code == DiagnosticCode.Internal {
-                    let path = match &problem.location {
-                        File(value) => value.as_str(),
-                        _ => @panic("resource I/O error has no file location"),
-                    };
-                    @panic(f"load compiler resource {path}: {problem.message.as_str()}");
-                }
-                entry.drop();
-                Result<PackageMap, Diagnostic>.Err(problem)
-            },
-        }
-    }
-
-    fn collect_standalone_sources(packages: PackageMap&) -> Result<SourceTable, Diagnostic> {
-        let config = self.config;
-        let names = self.names;
-        let paths = Vec<PathBuf>.new();
-        rollback {
-            release_paths(&paths);
-        };
-        let entry = match packages.standalone_entry() {
-            Some(value) => value,
-            None => @panic("standalone package map has no entry"),
-        };
-        paths.push(PathBuf.from(entry));
-        let index = 1u64;
-        while index < packages.len() {
-            let package = match packages.at(index) {
-                Some(value) => value,
-                None => @panic("standalone package is missing"),
-            };
-            let roots = [package.source_root];
-            match collect_source_paths(roots.as_slice()) {
-                Ok(collected) => {
-                    for path in collected { paths.push(path); }
-                    collected.drop();
-                },
-                Err(error) => {
-                    if error.error.kind() == IoErrorKind.InvalidInput && error.error.raw_os_error().is_none() {
-                        defer error.drop();
-                        return Result<SourceTable, Diagnostic>.Err(Diagnostic.input(
-                            DiagnosticLocation.File(String.from(error.path.as_str())), error.error.msg()));
-                    }
-                    @panic(f"collect source files {error.path.as_str()}: {error.error.msg()}");
-                },
-            }
-            index += 1u64;
-        }
-        let read_result = SourceTable.from_paths(paths.as_slice(), names);
-        commit;
-        match read_result {
-            Ok(value) => {
-                release_paths(&paths);
-                Result<SourceTable, Diagnostic>.Ok(value)
-            },
-            Err(error) => {
-                if error.error.kind() != IoErrorKind.InvalidData {
-                    @panic(f"read source file {error.path.as_str()}: {error.error.msg()}");
-                }
-                let result = Diagnostic.input(DiagnosticLocation.File(String.from(error.path.as_str())),
-                    error.error.msg());
-                error.drop();
-                release_paths(&paths);
-                return Result<SourceTable, Diagnostic>.Err(result);
-            },
-        }
-    }
-}
-
-fn command_line(message: str) -> Diagnostic {
-    Diagnostic(DiagnosticCode.CommandLine, DiagnosticLocation.Global, String.from(message))
-}
-
-impl Preprocessor {
-    fn run_unit(descriptor: Path) -> Result<(SourceInfo, SourceTable), Diagnostic> {
-        let unit = UnitInput.load(descriptor)?;
-        let target = self.config.output.kind;
-        let kind = unit.kind.as_str();
-        if target == OutputKind.Lib && kind != "lib" && kind != "hybrid" {
-            return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
-                "-t lib requires a lib or hybrid unit"));
-        }
-        if (target == OutputKind.Obj || target == OutputKind.Ll || target == OutputKind.Bc) && kind == "lib" {
-            return Result<(SourceInfo, SourceTable), Diagnostic>.Err(command_line(
-                "-t obj, ll, and bc require a bin or hybrid unit"));
-        }
+        let resolver = ResourceResolver.load(self.config.root.as_path())?;
+        defer resolver.drop();
+        let unit = self.load_unit(&resolver)?;
+        defer unit.drop();
+        self.check_output_kind(&unit)?;
         let libraries = Libraries.load(self.target, self.config, unit.libraries)?;
         rollback libraries.drop();
-        validate_closure(&unit.dependencies, &libraries, descriptor)?;
-        let packages = build_unit_packages(&unit, &libraries)?;
+        match &self.config.input.unit {
+            Some(path) => validate_closure(&unit.dependencies, &libraries, path.as_path())?,
+            None => {},
+        }
+        let packages = build_packages(&unit, &libraries, &resolver)?;
         rollback packages.drop();
-        let sources = collect_unit_sources(self.config, self.names, &unit)?;
+        let sources = collect_sources(&packages, self.names)?;
         rollback sources.drop();
-        let info = SourceInfo.with_libraries(packages, libraries)?;
+        let info = SourceInfo.new(packages, libraries)?;
         commit;
         Result<(SourceInfo, SourceTable), Diagnostic>.Ok((info, sources))
+    }
+
+    fn check_output_kind(unit: UnitInput&) -> Result<(), Diagnostic> {
+        let target = self.config.output.kind;
+        if target == OutputKind.Lib && unit.kind != PackageKind.Lib && unit.kind != PackageKind.Hybrid {
+            return Result<(), Diagnostic>.Err(Diagnostic.command_line(
+                "-t lib requires a lib or hybrid unit"));
+        }
+        if (target == OutputKind.Obj || target == OutputKind.Ll || target == OutputKind.Bc) &&
+            unit.kind == PackageKind.Lib {
+            return Result<(), Diagnostic>.Err(Diagnostic.command_line(
+                "-t obj, ll, and bc require a bin or hybrid unit"));
+        }
+        Result<(), Diagnostic>.Ok(())
     }
 }

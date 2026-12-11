@@ -1,6 +1,6 @@
-from yianc.common.ids import HirId, PatternId;
+from yianc.common.ids import HirId, NameId, PatternId;
 from yianc.common.traversal import WalkControl;
-from yianc.analysis.hir.node import HirNode;
+from yianc.analysis.hir.node import Block, DynBuffer, HirNode, If, Match, PatternLet;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.store import HirStore;
 from yianc.diagnostics.model import AnalysisError;
@@ -39,205 +39,129 @@ pub fn walk_expr(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<()
     visitor.leave_expr(id, node)
 }
 
+// Per-variant helpers keep each recursive stack frame small; a single match over all
+// variants made the traversal frame tens of kilobytes per level.
+fn walk_child(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_expr(store, id, visitor)
+}
+
+fn walk_optional(store: HirStore&, value: Option<HirId>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    match value {
+        Some(id) => walk_expr(store, *id, visitor),
+        None => Result<(), AnalysisError>.Ok(()),
+    }
+}
+
+fn walk_ids(store: HirStore&, ids: Vec<HirId>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    for id in *ids {
+        walk_expr(store, *id, visitor)?;
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn walk_pairs(store: HirStore&, values: Vec<(NameId, HirId)>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    for entry in *values {
+        walk_expr(store, entry[1], visitor)?;
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn walk_optional_pairs(store: HirStore&, values: Option<Vec<(NameId, HirId)>>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    match values {
+        Some(entries) => walk_pairs(store, entries, visitor),
+        None => Result<(), AnalysisError>.Ok(()),
+    }
+}
+
+fn walk_block(store: HirStore&, value: Block&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_ids(store, &value.stmts, visitor)
+}
+
+fn walk_if(store: HirStore&, value: If&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_expr(store, value.cond, visitor)?;
+    walk_expr(store, value.then_branch, visitor)?;
+    walk_optional(store, &value.else_branch, visitor)
+}
+
+fn walk_pattern_let(store: HirStore&, value: PatternLet&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_expr(store, value.value, visitor)?;
+    walk_pattern(store, value.pattern, visitor)?;
+    walk_optional(store, &value.else_branch, visitor)
+}
+
+fn walk_match(store: HirStore&, value: Match&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_expr(store, value.value, visitor)?;
+    for arm in value.arms {
+        walk_pattern(store, arm.pattern, visitor)?;
+        walk_optional(store, &arm.guard, visitor)?;
+        walk_expr(store, arm.body, visitor)?;
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn walk_receiver_args(store: HirStore&, receiver: HirId, args: Vec<HirId>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_expr(store, receiver, visitor)?;
+    walk_ids(store, args, visitor)
+}
+
+fn walk_dyn_buffer(store: HirStore&, value: DynBuffer&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+    walk_expr(store, value.length, visitor)?;
+    walk_optional(store, &value.element, visitor)
+}
+
 pub fn walk_expr_children(store: HirStore&, node: HirNode&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     match &node.kind {
-        Block(value) => {
-            for id in value.stmts {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        Return(value) => {
-            match value {
-                Some(id) => {
-                    walk_expr(store, *id, visitor)?;
-                },
-                None => {}
-            };
-        },
-        If(value) => {
-            walk_expr(store, value.cond, visitor)?;
-            walk_expr(store, value.then_branch, visitor)?;
-
-            match &value.else_branch {
-                Some(id) => {
-                    walk_expr(store, *id, visitor)?;
-                },
-                None => {}
-            };
-        },
-        Loop(value) => {
-            walk_expr(store, *value, visitor)?;
-        },
-        Break(value) => {
-            match value {
-                Some(id) => {
-                    walk_expr(store, *id, visitor)?;
-                },
-                None => {}
-            };
-        },
-        Continue => {},
-        Defer(value) => {
-            walk_expr(store, *value, visitor)?;
-        },
-        Delete(value) => {
-            walk_expr(store, *value, visitor)?;
-        },
-        Semi(value) => {
-            walk_expr(store, *value, visitor)?;
-        },
-        Let(value) => {
-            match &value.init {
-                Some(id) => {
-                    walk_expr(store, *id, visitor)?;
-                },
-                None => {}
-            };
-        },
-        PatternLet(value) => {
-            walk_expr(store, value.value, visitor)?;
-            walk_pattern(store, value.pattern, visitor)?;
-
-            match &value.else_branch {
-                Some(id) => {
-                    walk_expr(store, *id, visitor)?;
-                },
-                None => {}
-            };
-        },
-        Match(value) => {
-            walk_expr(store, value.value, visitor)?;
-
-            for arm in value.arms {
-                walk_pattern(store, arm.pattern, visitor)?;
-
-                match &arm.guard {
-                    Some(id) => {
-                        walk_expr(store, *id, visitor)?;
-                    },
-                    None => {}
-                };
-
-                walk_expr(store, arm.body, visitor)?;
-            }
-        },
+        Block(value) => walk_block(store, value, visitor),
+        Return(value) => walk_optional(store, value, visitor),
+        If(value) => walk_if(store, value, visitor),
+        Loop(body) => walk_child(store, *body, visitor),
+        Break(value) => walk_optional(store, value, visitor),
+        Continue => Result<(), AnalysisError>.Ok(()),
+        Defer(action) => walk_child(store, *action, visitor),
+        Delete(target) => walk_child(store, *target, visitor),
+        Semi(expr) => walk_child(store, *expr, visitor),
+        Let(value) => walk_optional(store, &value.init, visitor),
+        PatternLet(value) => walk_pattern_let(store, value, visitor),
+        Match(value) => walk_match(store, value, visitor),
         Binary(value) => {
             walk_expr(store, value.left, visitor)?;
-            walk_expr(store, value.right, visitor)?;
+            walk_expr(store, value.right, visitor)
         },
-        Unary(value) => {
-            walk_expr(store, value.operand, visitor)?;
-        },
-        Call(value) => {
-            for id in value.args {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        StructConstruct(value) => {
-            for entry in value.field_values {
-                walk_expr(store, entry[1], visitor)?;
-            }
-        },
-        Invoke(value) => {
-            walk_expr(store, value.callable, visitor)?;
-
-            for id in value.args {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        Cast(value) => {
-            walk_expr(store, value.value, visitor)?;
-        },
-        BitCast(value) => {
-            walk_expr(store, value.value, visitor)?;
-        },
-        TraitObjectCoerce(value) => {
-            walk_expr(store, value.value, visitor)?;
-        },
-        MethodCall(value) => {
-            walk_expr(store, value.receiver, visitor)?;
-
-            for id in value.args {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        TraitObjectMethodCall(value) => {
-            walk_expr(store, value.receiver, visitor)?;
-
-            for id in value.args {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        VariantConstruct(value) => {
-            match &value.args {
-                Some(entries) => {
-                    for entry in *entries {
-                        walk_expr(store, entry[1], visitor)?;
-                    }
-                },
-                None => {}
-            };
-        },
-        FieldAccess(value) => {
-            walk_expr(store, value.receiver, visitor)?;
-        },
-        TupleAccess(value) => {
-            walk_expr(store, value.receiver, visitor)?;
-        },
+        Unary(value) => walk_child(store, value.operand, visitor),
+        Call(value) => walk_ids(store, &value.args, visitor),
+        StructConstruct(value) => walk_pairs(store, &value.field_values, visitor),
+        Invoke(value) => walk_receiver_args(store, value.callable, &value.args, visitor),
+        Cast(value) => walk_child(store, value.value, visitor),
+        BitCast(value) => walk_child(store, value.value, visitor),
+        TraitObjectCoerce(value) => walk_child(store, value.value, visitor),
+        MethodCall(value) => walk_receiver_args(store, value.receiver, &value.args, visitor),
+        TraitObjectMethodCall(value) => walk_receiver_args(store, value.receiver, &value.args, visitor),
+        VariantConstruct(value) => walk_optional_pairs(store, &value.args, visitor),
+        FieldAccess(value) => walk_child(store, value.receiver, visitor),
+        TupleAccess(value) => walk_child(store, value.receiver, visitor),
         ArrayAccess(value) => {
             walk_expr(store, value.array, visitor)?;
-            walk_expr(store, value.index, visitor)?;
+            walk_expr(store, value.index, visitor)
         },
         SliceAccess(value) => {
             walk_expr(store, value.slice, visitor)?;
-            walk_expr(store, value.index, visitor)?;
+            walk_expr(store, value.index, visitor)
         },
-        DynValue(value) => {
-            walk_expr(store, *value, visitor)?;
-        },
-        DynBuffer(value) => {
-            walk_expr(store, value.length, visitor)?;
-
-            match &value.element {
-                Some(id) => {
-                    walk_expr(store, *id, visitor)?;
-                },
-                None => {}
-            };
-        },
-        Builtin(value) => {
-            for id in value.args {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        Tuple(value) => {
-            for id in value.field_values {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        Array(value) => {
-            for id in value.elements {
-                walk_expr(store, *id, visitor)?;
-            }
-        },
-        ArrayRepeat(value) => {
-            walk_expr(store, value.element, visitor)?;
-        },
-        Var(value) => {},
-        IntLiteral(value) => {},
-        FloatLiteral(value) => {},
-        CharLiteral(value) => {},
-        StrLiteral(value) => {},
-        BoolLiteral(value) => {},
-        Ty => {},
-        Closure(value) => {
-            for entry in value.captures {
-                walk_expr(store, entry[1], visitor)?;
-            }
-        },
+        DynValue(value) => walk_child(store, *value, visitor),
+        DynBuffer(value) => walk_dyn_buffer(store, value, visitor),
+        Builtin(value) => walk_ids(store, &value.args, visitor),
+        Tuple(value) => walk_ids(store, &value.field_values, visitor),
+        Array(value) => walk_ids(store, &value.elements, visitor),
+        ArrayRepeat(value) => walk_child(store, value.element, visitor),
+        Var(_) => Result<(), AnalysisError>.Ok(()),
+        IntLiteral(_) => Result<(), AnalysisError>.Ok(()),
+        FloatLiteral(_) => Result<(), AnalysisError>.Ok(()),
+        CharLiteral(_) => Result<(), AnalysisError>.Ok(()),
+        StrLiteral(_) => Result<(), AnalysisError>.Ok(()),
+        BoolLiteral(_) => Result<(), AnalysisError>.Ok(()),
+        Ty => Result<(), AnalysisError>.Ok(()),
+        Closure(value) => walk_pairs(store, &value.captures, visitor),
     }
-
-    Result<(), AnalysisError>.Ok(())
 }
 
 pub fn walk_pattern(store: HirStore&, id: PatternId, visitor: HirVisitor&) -> Result<(), AnalysisError> {

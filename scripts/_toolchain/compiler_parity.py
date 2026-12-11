@@ -112,7 +112,7 @@ def __cases() -> list[Case]:
         Case("no-input", "cli", (), ("--check",)),
         Case("invalid-option", "cli", (), ("--unknown-option",)),
         Case("invalid-optimization", "cli", (), ("-O4",)),
-        Case("invalid-unit", "cli", ("tests/basic/array/access.an",), ("--check", "--unit", "unit.json"), expected_error="unknown unit field", preexisting=(("unit.json", '{"bad": 1}'),)),
+        Case("invalid-unit", "cli", (), ("--check", "--unit", "unit.json"), expected_error="unknown unit field", preexisting=(("unit.json", '{"bad": 1}'),)),
         Case("blocked-output-directory", "native", ("tests/basic/array/access.an",), ("--output-dir", "result", "-o", "app"), preexisting=(("result", "preserved output"),)),
         Case("invalid-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "bad/name")),
         Case("empty-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "")),
@@ -234,15 +234,21 @@ def __run_format(
 
 def __write_unit(path: Path, source_root: Path, kind: str, entry: Path | None) -> dict[str, Json]:
     """Write a minimal single-package descriptor and return its record."""
+    modules: list[Json] = []
+    for source in sorted(source_root.rglob("*.an")):
+        modules.append({
+            "name": source.relative_to(source_root).as_posix()[: -len(".an")],
+            "path": str(source),
+        })
     record: dict[str, Json] = {
         "name": "probe",
         "kind": kind,
-        "sourceRoot": str(source_root),
+        "modules": modules,
         "dependencies": [],
         "libraries": [],
     }
     if entry is not None:
-        record["entry"] = str(entry)
+        record["entry"] = entry.relative_to(source_root).as_posix()[: -len(".an")]
     path.write_text(json.dumps(record), encoding="utf-8")
     return record
 
@@ -368,8 +374,9 @@ def __run(
     if raw:
         arguments.append("--raw-pointers")
 
-    command = [*native, *arguments, *(["--"] if case.separator else []), *sources]
-    if case.interleave:
+    positional = [] if unit is not None else sources
+    command = [*native, *arguments, *(["--"] if case.separator else []), *positional]
+    if case.interleave and unit is None:
         command = [*native, sources[0], *arguments, *sources[1:]]
     environment = os.environ.copy()
     for name in ("YIAN_ROOT", "YIAN_LOG_FILE", "YIANC"):
@@ -543,15 +550,21 @@ def __run_format(
 
 def __write_unit(path: Path, source_root: Path, kind: str, entry: Path | None) -> dict[str, Json]:
     """Write a minimal single-package descriptor and return its record."""
+    modules: list[Json] = []
+    for source in sorted(source_root.rglob("*.an")):
+        modules.append({
+            "name": source.relative_to(source_root).as_posix()[: -len(".an")],
+            "path": str(source),
+        })
     record: dict[str, Json] = {
         "name": "probe",
         "kind": kind,
-        "sourceRoot": str(source_root),
+        "modules": modules,
         "dependencies": [],
         "libraries": [],
     }
     if entry is not None:
-        record["entry"] = str(entry)
+        record["entry"] = entry.relative_to(source_root).as_posix()[: -len(".an")]
     path.write_text(json.dumps(record), encoding="utf-8")
     return record
 
@@ -658,8 +671,9 @@ def __run(
     if raw:
         arguments.append("--raw-pointers")
 
-    command = [*native, *arguments, *(["--"] if case.separator else []), *sources]
-    if case.interleave:
+    positional = [] if unit is not None else sources
+    command = [*native, *arguments, *(["--"] if case.separator else []), *positional]
+    if case.interleave and unit is None:
         command = [*native, sources[0], *arguments, *sources[1:]]
     environment = os.environ.copy()
     for name in ("YIAN_ROOT", "YIAN_LOG_FILE", "YIANC"):

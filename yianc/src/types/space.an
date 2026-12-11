@@ -11,6 +11,11 @@ from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.hash import Hash;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.fs import append;
+from std.core.path import Path;
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.unit import UnitTable;
+from yianc.package.source_info import SourceInfo;
 from std.core.ops import Index, PartialEq;
 
 // The unit type is the empty tuple; it is also the type of statement-like expressions and of omitted return types.
@@ -337,6 +342,32 @@ impl TypeSpace {
 
     pub fn definition(id: DefId) -> Option<TypeDefinition&> {
         self.definitions.get(id.index)
+    }
+
+    // 查询
+    // Debug output: one line per definition with its source module and declaration row.
+    pub fn dump(path: Path, units: UnitTable&, info: SourceInfo&, names: TextPool&) {
+        let index = 0u64;
+        while index < self.definitions.len() {
+            let record = self.definitions.get(index).unwrap();
+            let header = record.header();
+            let file = units.file(header.unit).path().as_str();
+            let module = match info.name_of(file) {
+                Some(value) => value,
+                None => file,
+            };
+            let kind = match header.kind {
+                Struct => "struct",
+                Enum => "enum",
+                Trait => "trait",
+                Function => "function",
+                Method => "method",
+            };
+            let line = f"{index}\t{kind}\t{module}\t{header.span.span.start.row}\t{names.text(header.name)}\n";
+            defer line.drop();
+            if let Err(problem) = append(path, line.as_slice()) { problem.drop(); }
+            index += 1u64;
+        }
     }
 
     // The body is consumed here; invalid IDs do not leak its owned buffers.

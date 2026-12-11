@@ -1,14 +1,13 @@
 from yianc.common.ids import LibId;
 from yianc.common.text_pool import TextPool;
-from yianc.config import Config;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.source import SourceTable;
 from yianc.package.libraries import Libraries;
 from yianc.package.library import Library;
 from yianc.package.metadata import drop_modules;
-from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
-from yianc.package.provenance import within;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageKind, PackageMap, PackageSpec;
 from yianc.package.unit import UnitInput;
+from yianc.preprocess.resource import ResourceResolver;
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator, IntoIterator, IteratorExt;
@@ -38,7 +37,7 @@ fn visit_library(id: LibId, libraries: Libraries&, adjacency: Vec<Vec<LibId>>&, 
         }
         states[id.index] = VISITED;
         Result<(), Diagnostic>.Ok(())
-    }
+}
 
 // Direct dependencies are the only importable names; every artifact must be reachable from them.
 pub fn validate_closure(roots: Vec<String>&, libraries: Libraries&, descriptor: Path) -> Result<(), Diagnostic> {
@@ -120,15 +119,6 @@ pub fn validate_closure(roots: Vec<String>&, libraries: Libraries&, descriptor: 
     Result<(), Diagnostic>.Ok(())
 }
 
-// Artifact diagnostics use the package name and original relative source path.
-fn virtual_source_root(name: str) -> PathBuf {
-    let text = String.from(name);
-    text.push_str("/src");
-    let result = PathBuf.from(text.as_str());
-    text.drop();
-    result
-}
-
 fn copy_strings(values: Vec<String>&) -> Vec<String> {
     let result = Vec<String>.new();
     for value in *values { result.push(String.from(value.as_str())); }
@@ -143,129 +133,157 @@ fn dependency_names(entry: Library&) -> Vec<String> {
     result
 }
 
-// A published entry is stored beside its module source; a recorded entry must name a module.
-fn restored_entry(entry: Library&, source_root: Path) -> Result<Option<PathBuf>, Diagnostic> {
-    let declared = entry.entry()?;
-    defer { if let Some(value) = &declared { value.drop(); } };
-    let source = match &declared {
-        Some(value) => value.as_str(),
-        None => return Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.None),
-    };
-    let listed = entry.modules()?;
-    defer drop_modules(&listed);
-    let found = false;
-    for module in listed {
-        if module.source.as_str() == source { found = true; }
+fn artifact_module_name(source: str) -> Option<str> {
+    if !source.starts_with("src/") || !source.ends_with(".an") || source.as_slice().len() <= 7u64 {
+        return Option<str>.None;
     }
-    if !found {
-        return Result<Option<PathBuf>, Diagnostic>.Err(at_input(entry.path(),
-            "library entry does not match a published module"));
-    }
-    if source.as_slice().len() <= 4u64 {
-        return Result<Option<PathBuf>, Diagnostic>.Err(at_input(entry.path(),
-            "library entry path is invalid"));
-    }
-    let relative = str.from_slice_unchecked(source.as_slice()[4u64..source.as_slice().len()]);
-    Result<Option<PathBuf>, Diagnostic>.Ok(Option<PathBuf>.Some(source_root.join(relative)))
+    let end = source.as_slice().len() - 3;
+    let relative = str.from_slice_unchecked(source.as_slice()[4..end]);
+    Option<str>.Some(relative)
 }
 
-pub fn build_unit_packages(unit: UnitInput&, libraries: Libraries&) -> Result<PackageMap, Diagnostic> {
-    let packages = PackageMap.new();
-    packages.root = String.from(unit.name.as_str());
-    let dependencies = copy_strings(&unit.dependencies);
-    let entry = match &unit.entry {
-        Some(path) => Option<PathBuf>.Some(PathBuf.from(path.as_str())),
-        None => Option<PathBuf>.None,
-    };
-    let native_c = unit.native_c;
-    unit.native_c = Option<NativeC>.None;
-    let native_llvm = unit.native_llvm;
-    unit.native_llvm = Option<NativeLLVM>.None;
-    packages.packages.push(PackageSpec(String.from(unit.name.as_str()),
-        PathBuf.from(unit.source_root.as_str()), String.from(unit.kind.as_str()), entry,
-        dependencies, unit.allows_ffi, unit.allows_restricted, native_llvm, native_c));
+fn artifact_location(package: str, source: str) -> String {
+    let text = String.from(package);
+    text.push('/');
+    text.push_str(source);
+    text
+}
 
+// A published entry names one of the package's own modules.
+fn artifact_entry(entry: Library&) -> Result<Option<String>, Diagnostic> {
+    let declared = entry.entry()?;
+    defer { if let Some(value) = &declared { value.drop(); } };
+    match &declared {
+        Some(source) => match artifact_module_name(source.as_str()) {
+            Some(name) => Result<Option<String>, Diagnostic>.Ok(Option<String>.Some(String.from(name))),
+            None => Result<Option<String>, Diagnostic>.Err(at_input(entry.path(), "library entry path is invalid")),
+        },
+        None => Result<Option<String>, Diagnostic>.Ok(Option<String>.None),
+    }
+}
+
+fn add_library(packages: PackageMap&, library: Library&) -> Result<(), Diagnostic> {
+    let name = library.name();
+    let modules = match library.modules() {
+        Ok(value) => value,
+        Err(problem) => return Result<(), Diagnostic>.Err(problem),
+    };
+    defer drop_modules(&modules);
+    let entry = artifact_entry(library)?;
+    let failed = false;
+    defer { if !failed { if let Some(value) = &entry { value.drop(); } } };
+    packages.add_package(PackageSpec(String.from(name), PackageKind.Lib, entry,
+        dependency_names(library), library.allows_ffi(), library.restricted(),
+        Option<NativeLLVM>.None, Option<NativeC>.None));
+    for module in modules {
+        let module_name = match artifact_module_name(module.source.as_str()) {
+            Some(value) => String.from(value),
+            None => @panic(f"library module source {module.source.as_str()} is invalid"),
+        };
+        defer module_name.drop();
+        packages.declare_module(name, module_name.as_str(),
+            ModuleLocation.Artifact(artifact_location(name, module.source.as_str())));
+    }
+    match &packages.find(name).unwrap().entry {
+        Some(declared) => if packages.module(name, declared.as_str()).is_none() {
+            return Result<(), Diagnostic>.Err(at_input(library.path(),
+                "library entry does not match a published module"));
+        },
+        None => {},
+    }
+    failed = true;
+    Result<(), Diagnostic>.Ok(())
+}
+
+// All input forms meet here: the root package, its dependencies as artifacts, project
+// packages without artifacts, and the resource packages resolved from the compiler root.
+pub fn build_packages(unit: UnitInput&, libraries: Libraries&, resolver: ResourceResolver&)
+-> Result<PackageMap, Diagnostic> {
+    let packages = PackageMap.new(unit.name.as_str());
+    rollback packages.drop();
+    let (native_c, native_llvm) = unit.take_native();
+    let entry = match &unit.entry {
+        Some(value) => Option<String>.Some(String.from(value.as_str())),
+        None => Option<String>.None,
+    };
+    packages.add_package(PackageSpec(String.from(unit.name.as_str()), unit.kind, entry,
+        copy_strings(&unit.dependencies), unit.allows_ffi, unit.allows_restricted,
+        native_llvm, native_c));
+    let declared = unit.modules();
+    let module_index = 0u64;
+    while module_index < declared.len() {
+        let module = declared[module_index];
+        module_index += 1u64;
+        packages.declare_module(unit.name.as_str(), module.name.as_str(),
+            ModuleLocation.Local(PathBuf.from(module.path.as_str())));
+    }
     for library in libraries.iter() {
-        let name = library.name();
-        let source_root = virtual_source_root(name);
-        let restored = restored_entry(library, source_root.as_path())?;
-        let dependencies = dependency_names(library);
-        packages.packages.push(PackageSpec(String.from(name), source_root, String.from("lib"),
-            restored, dependencies, library.allows_ffi(), library.restricted(),
-            Option<NativeLLVM>.None, Option<NativeC>.None));
+        add_library(&packages, library)?;
     }
 
     // Known names are project packages without an artifact in this unit. They resolve as
     // declared-but-not-importable so an import reports a visibility error, not an unknown package.
     for known in unit.known_packages {
         if packages.find(known.as_str()).is_some() { continue; }
-        let source_root = virtual_source_root(known.as_str());
-        packages.packages.push(PackageSpec(String.from(known.as_str()), source_root,
-            String.from("lib"), Option<PathBuf>.None, Vec<String>.new(), false, false,
+        packages.add_package(PackageSpec(String.from(known.as_str()), PackageKind.Lib,
+            Option<String>.None, Vec<String>.new(), false, false,
             Option<NativeLLVM>.None, Option<NativeC>.None));
     }
 
+    let resolved = resolver.packages();
+    let resource_index = 0u64;
+    while resource_index < resolved.len() {
+        let resource = resolved[resource_index];
+        resource_index += 1u64;
+        // A dependency already provided as an artifact keeps its recorded interface.
+        if packages.find(resource.name.as_str()).is_some() { continue; }
+        let modules = match resolver.modules(resource.name.as_str()) {
+            Some(value) => value,
+            None => @panic(f"resource package '{resource.name.as_str()}' has no scanned modules"),
+        };
+        packages.add_package(PackageSpec(String.from(resource.name.as_str()), resource.kind,
+            Option<String>.None, copy_strings(&resource.dependencies),
+            resource.allows_ffi, resource.allows_restricted,
+            Option<NativeLLVM>.None, Option<NativeC>.None));
+        let module_index = 0u64;
+        while module_index < modules.len() {
+            let module = modules[module_index];
+            module_index += 1u64;
+            packages.declare_module(resource.name.as_str(), module.name.as_str(),
+                ModuleLocation.Local(PathBuf.from(module.path.as_str())));
+        }
+    }
+    match &packages.find(unit.name.as_str()).unwrap().entry {
+        Some(declared) => if packages.module(unit.name.as_str(), declared.as_str()).is_none() {
+            @panic("root package entry is not a declared module");
+        },
+        None => if unit.kind != PackageKind.Lib {
+            @panic("program root package has no entry module");
+        },
+    }
+    commit;
     Result<PackageMap, Diagnostic>.Ok(packages)
 }
 
-fn package_less(left: PathBuf&, right: PathBuf&) -> bool {
-    left.as_str() < right.as_str()
-}
-
-pub fn collect_unit_sources(config: Config&, names: TextPool&, unit: UnitInput&) -> Result<SourceTable, Diagnostic> {
+// Only local modules are read; artifact modules stay in the graph and their interfaces come
+// from the library they were loaded from.
+pub fn collect_sources(packages: PackageMap&, names: TextPool&) -> Result<SourceTable, Diagnostic> {
     let paths = Vec<PathBuf>.new();
-    rollback {
+    defer {
         for path in paths { path.drop(); }
         paths.drop();
     };
-    for input in config.input.paths {
-        let path = match Path.new(input.as_str()).canonicalize() {
-            Ok(value) => value,
-            Err(problem) => @panic(f"canonicalize source file {input.as_str()}: {problem.msg()}"),
-        };
-        rollback path.drop();
-        if !path.as_str().ends_with(".an") {
-            return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(),
-                "unit sources must be .an files"));
+    let declared = packages.modules();
+    let index = 0u64;
+    while index < declared.len() {
+        let module = declared[index];
+        index += 1u64;
+        match module.location() {
+            Local(path) => paths.push(PathBuf.from(path.as_str())),
+            Artifact(_) => {},
         }
-        let is_file = match path.is_file() {
-            Ok(value) => value,
-            Err(problem) => @panic(f"inspect source file {path.as_str()}: {problem.msg()}"),
-        };
-        if !is_file {
-            return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(),
-                "unit source must be a regular file"));
-        }
-        if !within(path.as_str(), unit.source_root.as_str()) {
-            return Result<SourceTable, Diagnostic>.Err(at_input(path.as_str(),
-                "unit source is outside the unit source root"));
-        }
-        let duplicate = false;
-        for existing in paths {
-            if existing.as_str() == path.as_str() { duplicate = true; }
-        }
-        if !duplicate { paths.push(PathBuf.from(path.as_str())); }
     }
-    paths.sort_unstable_by(package_less);
-
-    match &unit.entry {
-        Some(entry) => {
-            let found = false;
-            for path in paths {
-                if path.as_str() == entry.as_str() { found = true; }
-            }
-            if !found {
-                return Result<SourceTable, Diagnostic>.Err(at_input(entry.as_str(),
-                    "the unit entry was not passed to the compiler"));
-            }
-        },
-        None => {},
-    }
-
-    commit;
     let result = SourceTable.from_paths(paths.as_slice(), names);
-    for path in paths { path.drop(); }
-    paths.drop();
     match result {
         Ok(value) => Result<SourceTable, Diagnostic>.Ok(value),
         Err(problem) => {

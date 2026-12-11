@@ -4,6 +4,7 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.host import NativeTarget;
 from yianc.package.compat import Compatibility;
 from yianc.package.library import Library;
+from yianc.package.metadata import ArtifactKind;
 from std.collections.hash_map import HashMap;
 from std.core.iter import IntoIterator;
 from std.core.path import PathBuf;
@@ -34,7 +35,6 @@ impl Libraries {
                 }
 
                 let kind = library.kind()?;
-                defer kind.drop();
                 let compat = library.compatibility()?;
                 defer compat.drop();
                 if let Some(item) = compat.difference(&current) {
@@ -43,7 +43,7 @@ impl Libraries {
                     defer message.drop();
                     return Result<Self, Diagnostic>.Err(at_library(&library, &message));
                 }
-                if !config.check && kind.as_str() != "library" {
+                if !config.check && kind != ArtifactKind.Library {
                     let message = String.from(f"library '{library.name()}' has no linkable YIAN object");
                     defer message.drop();
                     return Result<Self, Diagnostic>.Err(at_library(&library, &message));

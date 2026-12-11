@@ -682,16 +682,20 @@ def __restricted_std_artifact(toolchain: "Toolchain", raw: bool, linkable: bool,
     stem = f"std-{mode}-O{optimization}"
     descriptor = directory / f"{stem}.json"
     std_root = ROOT_DIR / "lib" / "src"
+    sources = [str(path) for path in sorted(std_root.rglob("*.an"))]
+    modules = [
+        {"name": path.relative_to(std_root).as_posix()[:-3], "path": str(path)}
+        for path in sorted(std_root.rglob("*.an"))
+    ]
     descriptor.write_text(json.dumps({
         "name": "std",
         "kind": "lib",
-        "sourceRoot": str(std_root),
+        "modules": modules,
         "dependencies": [],
         "libraries": [],
         "ffi": True,
         "allowRestricted": True,
     }), encoding="utf-8")
-    sources = [str(path) for path in sorted(std_root.rglob("*.an"))]
     command = [
         *toolchain.compiler,
         "--compiler-root", str(ROOT_DIR),
@@ -706,7 +710,7 @@ def __restricted_std_artifact(toolchain: "Toolchain", raw: bool, linkable: bool,
     else:
         output = directory / f"{stem}.yli"
         command.extend(["--check", "-t", "lib"])
-    command.extend(["--output-dir", str(output.parent), "-o", output.name, *sources])
+    command.extend(["--output-dir", str(output.parent), "-o", output.name])
     proc = subprocess.run(
         command,
         cwd=ROOT_DIR,
@@ -778,11 +782,12 @@ def run_test(
             artifact = __restricted_std_artifact(toolchain, raw, needs_link, optimization)
             directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="yian-test-package-")))
             descriptor = directory / "fixture.json"
+            fixture_module = entry.name[: -len(".an")]
             descriptor.write_text(json.dumps({
                 "name": "fixture",
                 "kind": "bin",
-                "sourceRoot": str(entry.parent),
-                "entry": str(entry),
+                "modules": [{"name": fixture_module, "path": str(entry)}],
+                "entry": fixture_module,
                 "dependencies": ["std"],
                 "libraries": [str(artifact)],
                 "allowRestricted": True,
@@ -804,7 +809,7 @@ def run_test(
                 if dump:
                     object_path = exe_path.with_name(f"{exe_path.name}.o")
                 compiled = subprocess.run(
-                    [*base, "-t", "obj", "--output-dir", str(object_path.parent), "-o", object_path.name, str(entry)],
+                    [*base, "-t", "obj", "--output-dir", str(object_path.parent), "-o", object_path.name],
                     cwd=ROOT_DIR, capture_output=True, encoding="utf-8",
                     errors="replace", check=False, env=toolchain.environment,
                 )

@@ -28,6 +28,9 @@ from yianc.diagnostics.model import AnalysisError, AnalysisStage, DiagnosticRepo
 from yianc.frontend.unit import UnitTable;
 from yianc.types.space import TypeSpace;
 from yianc.types.layout import TypeSizeProvider;
+from std.core.fs import append;
+from std.core.path import Path;
+from std.core.process import env_var;
 from std.core.iter import Iterator, IntoIterator;
 
 // The caller keeps the shared tables, size provider and compilation session alive during
@@ -108,7 +111,6 @@ impl MiddleEndDriver {
         at_stage(normalize_address_storage(&context, &procedures), AnalysisStage.TypeCheck)?;
         at_stage(finalize_hir_types(&context, &procedures), AnalysisStage.TypeCheck)?;
         at_stage(check_coverage(&context, &procedures), AnalysisStage.Coverage)?;
-
         for procedure in procedures {
             at_stage(check_assignment(&context, procedure), AnalysisStage.Assignment)?;
         }
@@ -120,6 +122,12 @@ impl MiddleEndDriver {
                 @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
             }
             hir_dump(&table, directory);
+            let types_path = directory.join("types.tsv");
+            defer types_path.drop();
+            self.types.dump(types_path.as_path(), self.units, self.compilation.source_info, self.compilation.names);
+            let symbols_path = directory.join("symbols.tsv");
+            defer symbols_path.drop();
+            self.symbols.dump(symbols_path.as_path(), self.compilation.names);
         }
         Result<ProcTable, AnalysisError>.Ok(table)
     }
