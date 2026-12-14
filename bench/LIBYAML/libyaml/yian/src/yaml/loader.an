@@ -17,7 +17,7 @@ const TAG_STR: str = "tag:yaml.org,2002:str";
 const TAG_SEQ: str = "tag:yaml.org,2002:seq";
 const TAG_MAP: str = "tag:yaml.org,2002:map";
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum NodeKind {
     Scalar,
     Sequence,

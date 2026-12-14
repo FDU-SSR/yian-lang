@@ -74,11 +74,19 @@ class TypeResolver:
         if arguments is None:
             return symbol.type_id
         ty = self.__ctx[symbol.type_id]
-        if not isinstance(ty, Type.CustomType) or len(arguments) != len(ty.custom_def.generics):
+        if not isinstance(ty, Type.CustomType):
+            raise AnalysisError("Generic argument count mismatch", use_span)
+        if isinstance(ty, (Type.StructType, Type.EnumType, Type.TraitType)):
+            return self.__ctx.complete_instance(symbol.type_id, arguments, None, use_span)
+        if len(arguments) != len(ty.custom_def.generics):
             raise AnalysisError("Generic argument count mismatch", use_span)
         normalized = [self.__normalize_generic_argument(generic, argument, use_span)
                       for generic, argument in zip(ty.custom_def.generics, arguments, strict=True)]
         return self.__ctx.alloc_instance(symbol.type_id, normalized)
+
+    def resolve_generic_argument(self, argument: ASTType | ConstExpr, symbol_ctx: SymbolCtx) -> int:
+        """Resolve one generic argument, whether it denotes a type or a constant."""
+        return self.__resolve_generic_arg(argument, symbol_ctx)
 
     def __normalize_generic_argument(self, generic: int, argument: int, span: SrcSpan) -> int:
         parameter = self.__ctx[generic]
@@ -208,12 +216,14 @@ class TypeResolver:
             )
         trait_type_id = type_id
         trait_ty = self.__ctx[trait_type_id]
-        if isinstance(trait_ty, Type.TraitType) and trait_ty.custom_def.generics \
-                and trait_ty.generic_args == tuple(trait_ty.custom_def.generics):
-            raise AnalysisError(
-                f"trait object type '{self.__ctx.get_name(trait_type_id)}' requires all generic arguments",
-                ast_type.span,
-            )
+        if isinstance(trait_ty, Type.TraitType) and trait_ty.custom_def.generics:
+            formals = set(trait_ty.custom_def.generics)
+            if any(argument in formals or isinstance(self.__ctx[argument], Type.SelfType)
+                   for argument in trait_ty.generic_args):
+                raise AnalysisError(
+                    f"trait object type '{self.__ctx.get_name(trait_type_id)}' requires all generic arguments",
+                    ast_type.span,
+                )
 
     def __resolve_const_expr(self, const_expr: ConstExpr, symbol_ctx: SymbolCtx) -> int:
         match const_expr:

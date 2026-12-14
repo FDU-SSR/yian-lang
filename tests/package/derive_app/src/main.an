@@ -1,4 +1,4 @@
-from derive_lib.lib import CleanLog, ConstData, ConstWidth, LibraryData, Make, MyClone, MyDrop, MyHash, MyName, MyOrdinal, MyPartialEq, Read, TestHasher, Tracked;
+from derive_lib.lib import CleanLog, ConstData, ConstWidth, LibraryData, Make, MyClone, MyDrop, MyHash, MyName, MyOrdinal, MyPartialEq, Read, TestHasher, Tracked, shared_holder;
 from std.core.hash import Hash, Murmur3Hasher;
 
 // The recipe for Make must not bind to this declaration.
@@ -12,7 +12,7 @@ fn helper() -> u64 { 99 }
 derive(Make)
 pub struct Thing { pub flag: u64 }
 
-derive(MyClone, MyPartialEq<Self>, MyHash<TestHasher>, MyHash<Murmur3Hasher>)
+derive(MyClone, MyPartialEq, MyHash<TestHasher>, MyHash<Murmur3Hasher>)
 pub struct Pair<T> { pub first: T, pub second: u64 }
 
 derive(MyClone, MyPartialEq<Self>, MyHash<TestHasher>, MyName)
@@ -53,6 +53,9 @@ fn main() {
     assert thing.make() == 42: "definition-site binding";
     let named = Named(alpha=0, beta=0);
     assert named.field_name() == "alpha": "field name string";
+
+    // The library default must name the library type even though this module shadows it.
+    assert shared_holder().item.value == 1: "library default type under shadowing";
 
     let pair: Pair<u64> = Pair(first=u64(7), second=u64(9));
     let copy = pair.my_clone();

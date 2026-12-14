@@ -5,7 +5,7 @@ from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
 
 // Keys own their sequence buffers independently of stored type records.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum TypeKey {
     Never,
     Error,

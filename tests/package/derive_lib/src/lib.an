@@ -16,7 +16,7 @@ pub trait MyClone {
     }
 }
 
-pub trait MyPartialEq<Rhs> {
+pub trait MyPartialEq<Rhs = Self> {
     fn my_eq(rhs: Rhs&) -> bool;
     fn my_ne(rhs: Rhs&) -> bool { !self.my_eq(rhs) }
 
@@ -33,7 +33,7 @@ pub trait MyPartialEq<Rhs> {
                     true
                 },
                 _ => false,
-            }, )*
+            },)*
         }
     }
 }
@@ -164,6 +164,12 @@ impl MyDrop for String {
 
 // Definition-site binding: the recipe below must keep referring to this type.
 pub struct Shared { pub value: u64 }
+
+// A default type resolves in this package, so an importer that shadows `Shared`
+// still receives the library type.
+pub struct SharedHolder<T = Shared> { pub item: T }
+
+pub fn shared_holder() -> SharedHolder { SharedHolder(item=Shared(value=1)) }
 
 pub fn helper() -> u64 { 1 }
 

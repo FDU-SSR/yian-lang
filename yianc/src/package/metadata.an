@@ -35,7 +35,7 @@ pub fn package_name(metadata: Object&, path: str) -> Result<String, Diagnostic> 
 }
 
 // The artifact kind separates metadata-only check products from linkable libraries.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ArtifactKind {
     Interface,
     Library,

@@ -1327,7 +1327,17 @@ impl ModuleDecoder {
         let span = reader.span()?;
         let name_index = reader.word64()?;
         let name = self.decode_identifier(name_index)?;
-        let node = self.arena.alloc_type_generic_param(TypeGenericParamData(name=name), span);
+        let flag = reader.byte()?;
+        let default_type = if flag == 0 {
+            Option<TypeSyntax&>.None
+        } elif flag == 1 {
+            let child = reader.word64()?;
+            let value = self.decode_type_syntax(child)?;
+            Option<TypeSyntax&>.Some(val=value)
+        } else {
+            return Result<TypeGenericParam&, Diagnostic>.Err(invalid("invalid optional reference tag"));
+        };
+        let node = self.arena.alloc_type_generic_param(TypeGenericParamData(name=name, default_type=default_type), span);
         self.finish_node(index, DecodedNode.DTypeGenericParam(node=node));
         return Result<TypeGenericParam&, Diagnostic>.Ok(node);
     }

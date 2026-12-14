@@ -1,0 +1,7 @@
+trait NeedsSelf<R = Self> {
+    fn read() -> R;
+}
+
+fn main() {
+    let value: NeedsSelf&;
+}

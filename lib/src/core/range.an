@@ -3,7 +3,7 @@ from std.core.ops import PartialEq;
 from std.core.option import Option;
 from std.core.iter import Iterator, IntoIterator;
 
-derive(Clone, PartialEq<Self>)
+derive(Clone, PartialEq)
 pub struct Range<T> {
     pub start: T,
     pub end: T,

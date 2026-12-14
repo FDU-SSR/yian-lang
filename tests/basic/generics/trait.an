@@ -41,6 +41,88 @@ impl<T> Summable<Value<T>> for Value<T> {
     }
 }
 
+trait Compare<Rhs = Self> {
+    fn same(rhs: Rhs&) -> bool;
+}
+
+struct Point {
+    pub x: i32,
+}
+
+impl Compare for Point {
+    fn same(rhs: Point&) -> bool {
+        return self.x == rhs.x;
+    }
+}
+
+impl Compare<i32> for Point {
+    fn same(rhs: i32&) -> bool {
+        return self.x == *rhs;
+    }
+}
+
+struct Container<T> {
+    pub value: T,
+}
+
+impl<T> Container<T> if T: Compare {
+    fn same_container(other: Container<T>&) -> bool {
+        return self.value.same(&other.value);
+    }
+}
+
+trait Factory<R = Self> {
+    static fn make(value: i32) -> R;
+}
+
+struct Widget {
+    pub n: i32,
+}
+
+impl Factory for Widget {
+    static fn make(value: i32) -> Widget {
+        return Widget(n=value);
+    }
+}
+
+trait View<R = i32> {
+    fn get() -> R;
+}
+
+struct IntView {
+    pub n: i32,
+}
+
+impl View for IntView {
+    fn get() -> i32 {
+        return self.n;
+    }
+}
+
+fn case_default_generic_trait() {
+    let a = Point(x=3);
+    let b = Point(x=3);
+    let c = Point(x=4);
+    assert a.same(&b): "Expected default Self comparison";
+    assert !a.same(&c): "Expected unequal points";
+    let target: i32 = 3;
+    assert a.same(&target): "Expected explicit i32 comparison";
+
+    // The container implementation exercises a condition whose trait uses its Self default.
+    let first = Container(value=a);
+    let second = Container(value=b);
+    assert first.same_container(&second): "Expected conditioned container comparison";
+
+    // A qualified static call supplies the Self target explicitly.
+    let widget = Factory.make<Widget>(7);
+    assert widget.n == 7: "Expected qualified static target";
+
+    // A default that does not mention Self completes a trait object without a target.
+    let int_view = IntView(n=5);
+    let view: View& = &int_view;
+    assert view.get() == 5: "Expected defaulted trait object dispatch";
+}
+
 fn main() {
     let a: i32 = 10;
     let b: i32 = 20;
@@ -62,4 +144,5 @@ fn main() {
     assert Value<i32>.zero().data == 0: "Expected zero 0";
     assert v.zero_sum().data == 15: "Expected zero_sum 15";
 
+    case_default_generic_trait();
 }

@@ -207,9 +207,14 @@ class Parser:
                     name=name,
                     value_type=value_type,
                 )
-            # type generic: <T>
+            # type generic: <T> or <T = Default>
             name = self.__stream.consume_identifier()
-            return AST.TypeGenericParam(span=name.span, name=name)
+            default_type = None
+            token = self.__stream.peek()
+            if isinstance(token, Punctuator) and token.kind == PunctuatorKind.Equal:
+                self.__stream.consume_punctuator(PunctuatorKind.Equal)
+                default_type = self.__type_parser.parse_type()
+            return AST.TypeGenericParam(span=name.span, name=name, default_type=default_type)
 
         params = self.__stream.consume_separated(
             parse_param,

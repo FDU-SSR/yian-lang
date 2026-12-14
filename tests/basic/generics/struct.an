@@ -39,7 +39,81 @@ fn case_generic_constructor_inference() {
     assert pair3.first == 1 && pair3.second == 2: "Expected Pair(1, 2)";
 }
 
+struct DefaultPair<T, U = T> {
+    pub first: T,
+    pub second: U,
+}
+
+enum DefaultMaybe<T = i32> {
+    Empty,
+    Some { value: T },
+}
+
+typedef DefaultDuo<T = u64> = DefaultPair<T>;
+
+struct DefaultChain<T, U = T, V = U> {
+    pub a: T,
+    pub b: U,
+    pub c: V,
+}
+
+struct DefaultArray<const N: u64, T = u8[N]> {
+    pub items: T,
+}
+
+fn case_default_type_parameters() {
+    // A defaulted parameter still infers from the constructor field when the name is bare.
+    let inferred = DefaultPair(1i32, true);
+    assert inferred.first == 1: "Expected inferred first 1";
+    assert inferred.second: "Expected inferred second true";
+
+    // Explicit arguments override defaults, and the remaining parameter takes the default.
+    let explicit = DefaultPair<i32, bool>(1i32, false);
+    assert !explicit.second: "Expected explicit second false";
+
+    // A payload-free variant selects the enum default; a payload infers its own type.
+    let empty: DefaultMaybe = DefaultMaybe.Empty;
+    match empty {
+        Empty => {},
+        Some(_) => @panic("Expected the default enum variant"),
+    }
+
+    let payload = DefaultMaybe.Some(true);
+    match payload {
+        Empty => @panic("Expected a payload variant"),
+        Some(value) => assert value: "Expected a bool payload",
+    }
+
+    // A later default substitutes an earlier default value.
+    let chain: DefaultChain<i32> = DefaultChain(1i32, 2i32, 3i32);
+    assert chain.b == 2 && chain.c == 3: "Expected chained defaults";
+
+    // A typedef default applies before the alias target is expanded.
+    let duo: DefaultDuo = DefaultPair<u64>(1u64, 2u64);
+    assert duo.first == 1 && duo.second == 2: "Expected typedef default u64";
+
+    // A constant parameter may size the array type used by a later default.
+    let sized: DefaultArray<4> = DefaultArray<4>(items=[0u8, 1, 2, 3]);
+    assert sized.items[3] == 3: "Expected array length from the constant parameter";
+}
+
+// A default may name a type declared later in the same module.
+struct ForwardHolder<T = ForwardLater> {
+    pub value: T,
+}
+
+struct ForwardLater {
+    pub n: i32,
+}
+
+fn case_forward_default_declaration() {
+    let holder: ForwardHolder = ForwardHolder(value=ForwardLater(n=4));
+    assert holder.value.n == 4: "Expected the later declaration as the default";
+}
+
 fn main() {
     case_explicit_nested_generic_struct();
     case_generic_constructor_inference();
+    case_default_type_parameters();
+    case_forward_default_declaration();
 }

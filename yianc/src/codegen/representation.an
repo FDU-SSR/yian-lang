@@ -7,7 +7,7 @@ from yianc.diagnostics.model import AnalysisError;
 
 // A representation fixes the native shape of one semantic type for the active pointer mode.
 // Classification is read-only and independent of CFG storage so early size queries can share it.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum PointerRepresentation {
     NonPointer,
     ZeroSized,

@@ -3,7 +3,7 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from std.collections.hash_map import HashMap;
 from std.core.path import PathBuf;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum PackageKind {
     Bin,
     Lib,

@@ -3,7 +3,7 @@ from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, AnalysisSt
 from yianc.common.location import SourceSpan;
 from std.core.convert import From;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum CodegenErrorKind {
     User,
     Target,

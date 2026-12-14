@@ -108,6 +108,28 @@ fn reject_derives(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<bool> {
     Option<bool>.None
 }
 
+// Only struct, enum, trait and typedef declarations accept default type parameters.
+fn reject_generic_defaults(parser: Parser&, generics: Vec<GenericParam>&) -> Option<bool> {
+    let index: u64 = 0;
+    while index < generics.len() {
+        match &generics[index] {
+            Type(value) => {
+                match &(value.data.default_type) {
+                    Some(_) => {
+                        parser.error("Default type parameters are only allowed on struct, enum, trait and typedef declarations", value.span);
+                        return Option<bool>.None;
+                    },
+                    None => {},
+                }
+            },
+            Constant(_) => {},
+        }
+        index += 1;
+    }
+
+    Option<bool>.Some(val=true)
+}
+
 // Expand both import forms into per-target declarations; targets of one from import share an end position.
 fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
     let span = parser.peek().span;
@@ -477,6 +499,7 @@ fn method_decl(parser: Parser&) -> Option<MethodDecl&> {
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
     defer generics.drop();
+    reject_generic_defaults(parser, &generics)?;
     let params = parse_parameters(parser)?;
     defer params.drop();
     let ret = parse_return_type(parser);
@@ -618,6 +641,7 @@ fn impl_item(parser: Parser&) -> Option<Item&> {
     let span = parser.take_keyword(KeywordKind.Impl);
     let generics = parse_generics(parser)?;
     defer generics.drop();
+    reject_generic_defaults(parser, &generics)?;
     let target = parse_type(parser)?;
     let trait = Option<TypeSyntax&>.None;
     if parser.at_keyword(KeywordKind.For) {
@@ -653,6 +677,7 @@ fn function_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
     defer generics.drop();
+    reject_generic_defaults(parser, &generics)?;
     let params = parse_parameters(parser)?;
     defer params.drop();
     let ret = parse_return_type(parser);

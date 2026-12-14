@@ -14,7 +14,7 @@ extern "C" {
 }
 
 // Durations are non-negative totals of nanoseconds.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub struct Duration { nanoseconds: u64 }
 
 impl Duration {
@@ -58,7 +58,7 @@ impl PartialOrd<Duration> for Duration {
 }
 
 // Instants are opaque readings of one monotonic clock domain.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub struct Instant { nanoseconds: i64 }
 
 impl Instant {
@@ -102,7 +102,7 @@ pub ffi fn monotonic_nanos() -> Result<u64, IoError> {
 }
 
 // Wall-clock time as Unix seconds plus normalized subsecond nanoseconds.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub struct SystemTime { seconds: i64, nanoseconds: u32 }
 
 impl SystemTime {

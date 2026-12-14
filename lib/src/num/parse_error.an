@@ -1,5 +1,5 @@
 from std.core.ops import PartialEq;
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ParseNumberError {
     Empty,
     MissingDigits,

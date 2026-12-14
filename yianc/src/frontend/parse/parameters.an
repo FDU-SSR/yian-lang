@@ -79,6 +79,7 @@ pub fn parse_generics(parser: Parser&) -> Option<Vec<GenericParam>> {
     if parser.at_punct(PunctuatorKind.LAngle) {
         parser.advance();
 
+        let defaulted = false;
         while !parser.at_punct(PunctuatorKind.RAngle) {
             let start = parser.peek().span;
             if parser.at_keyword(KeywordKind.Const) {
@@ -88,12 +89,30 @@ pub fn parse_generics(parser: Parser&) -> Option<Vec<GenericParam>> {
                 parser.ready()?;
 
                 let ty = parse_type(parser)?;
+                if parser.at_punct(PunctuatorKind.Equal) {
+                    parser.error("A constant type parameter cannot have a default", name.span);
+                    return Option<Vec<GenericParam>>.None;
+                }
+                if defaulted {
+                    parser.error("A constant type parameter cannot follow a defaulted type parameter", name.span);
+                    return Option<Vec<GenericParam>>.None;
+                }
                 values.push(GenericParam.Constant(value=parser.arena.alloc_const_generic_param(
                     ConstGenericParamData(name=name, const_type=ty), start + ty.span)));
             } else {
                 let name = parser.identifier()?;
+                let default_type = Option<TypeSyntax&>.None;
+                if parser.at_punct(PunctuatorKind.Equal) {
+                    parser.advance();
+                    parser.ready()?;
+                    default_type = Option<TypeSyntax&>.Some(val=parse_type(parser)?);
+                    defaulted = true;
+                } elif defaulted {
+                    parser.error("Type parameters after a defaulted parameter must also have a default", name.span);
+                    return Option<Vec<GenericParam>>.None;
+                }
                 values.push(GenericParam.Type(value=parser.arena.alloc_type_generic_param(
-                    TypeGenericParamData(name=name), name.span)));
+                    TypeGenericParamData(name=name, default_type=default_type), name.span)));
             }
 
             if !parser.at_punct(PunctuatorKind.Comma) {

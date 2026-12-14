@@ -23,7 +23,7 @@ const FACT_LIMIT: u64 = 4096u64;
 const PRODUCER_CHECK: u64 = 0xFFFFFFFFFFFFFFFFu64;
 
 // A canonical symbolic word is a frame word shared by one logical scope or one SSA value.
-derive(PartialEq<Self>)
+derive(PartialEq)
 enum WordKey {
     Frame { scope: ScopeId },
     Value { value: ValueId },

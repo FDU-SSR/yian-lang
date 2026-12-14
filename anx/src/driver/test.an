@@ -10,7 +10,7 @@ from anx.driver.options import CompileOptions;
 from anx.manifest.model import PackageKind;
 from anx.project.model import Project;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum PointerMode { Both, Fat, Raw }
 
 struct ProjectTest {

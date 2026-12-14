@@ -51,24 +51,24 @@ pub struct IrBlock {
     owner: cptr<LLVMOpaqueModule>,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum IntCompare {
     Eq, Ne, Ugt, Uge, Ult, Ule, Sgt, Sge, Slt, Sle,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum RealCompare {
     Oeq, Ogt, Oge, Olt, Ole, One, Ord, Uno, Une,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum BinaryOp {
     Add, Sub, Mul, Udiv, Sdiv, Urem, Srem,
     Fadd, Fsub, Fmul, Fdiv, Frem,
     Shl, Lshr, Ashr, And, Or, Xor,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum CastOp {
     Trunc, Zext, Sext, Fptrunc, Fpext, Fptoui, Fptosi,
     Uitofp, Sitofp, Ptrtoint, Inttoptr, Bitcast,

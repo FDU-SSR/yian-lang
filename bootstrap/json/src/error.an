@@ -1,7 +1,7 @@
 from std.core.ops import PartialEq;
 from std.core.io import IoError;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ParseErrorKind {
     UnexpectedEnd, UnexpectedToken, InvalidEscape, InvalidUnicode,
     InvalidNumber, NumberOutOfRange, DepthLimit, TrailingInput,
@@ -13,7 +13,7 @@ pub struct ParseError {
     pub column: u64,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum WriteError { InvalidState, Incomplete, NonFiniteNumber, DepthLimit, InvalidUnicode }
 
 pub enum WriteFileError {

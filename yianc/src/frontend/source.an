@@ -9,7 +9,7 @@ from std.core.ops import Add, AddAssign, Index, PartialEq, PartialOrd, min, max;
 from std.core.iter import Iterator, IntoIterator;
 from json.write import JsonWriter, SerializeObject;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub struct Position {
     pub row: u64,
     pub column: u64,
@@ -28,7 +28,7 @@ impl PartialOrd<Position> for Position {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub struct Span {
     pub start: Position,
     pub end: Position,

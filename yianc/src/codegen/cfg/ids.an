@@ -2,35 +2,35 @@ from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
 
 // IDs belong to one CFG owner. Block, value, and local IDs are scoped to a function.
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct FunctionId {
     pub index: u64,
 }
 
 
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct BlockId {
     pub index: u64,
 }
 
 
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct ValueId {
     pub index: u64,
 }
 
 
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct ScopeId {
     pub index: u64,
 }
 
 
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct LocalId {
     pub index: u64,
 }

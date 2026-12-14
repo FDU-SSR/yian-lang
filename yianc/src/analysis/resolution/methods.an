@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.derive import resolve_derives;
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.analysis.resolution.types import resolve_type;
+from yianc.analysis.resolution.types import resolve_type, resolve_trait_use;
 from yianc.analysis.resolution.declarations import collect_generics, has_attr;
 from yianc.analysis.resolution.definitions import parameters, annotations;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
@@ -222,7 +222,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
             let receiver = resolve_type(ctx, unit, scope, *target)?;
             bind_self(ctx, unit, scope, receiver)?;
             let trait_id = match trait_type {
-                Some(value) => Option<TypeId>.Some(resolve_type(ctx, unit, scope, *value)?),
+                Some(value) => Option<TypeId>.Some(resolve_trait_use(ctx, unit, scope, *value, receiver)?),
                 None => Option<TypeId>.None,
             };
 
@@ -232,6 +232,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                     Some(value) => value,
                     None => return Result<(), AnalysisError>.Err(ctx.error(unit, condition.span, DiagnosticCode.Undefined, "unknown impl condition parameter")),
                 };
+                let condition_type = ctx.symbols.get(symbol).unwrap().type_id;
                 let traits = Vec<TypeId>.new();
                 let moved = false;
                 defer {
@@ -241,11 +242,11 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 };
 
                 for syntax in condition.data.traits {
-                    traits.push(resolve_type(ctx, unit, scope, *syntax)?);
+                    traits.push(resolve_trait_use(ctx, unit, scope, *syntax, condition_type)?);
                 }
 
                 moved = true;
-                obligations.push(ImplCondition(ctx.symbols.get(symbol).unwrap().type_id, traits));
+                obligations.push(ImplCondition(condition_type, traits));
             }
 
             resolve_methods(ctx, unit, scope, receiver, &generic_ids, items, trait_id.is_some(), &methods)?;

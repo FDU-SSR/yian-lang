@@ -7,9 +7,9 @@ from std.core.drop import Drop;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import PathBuf;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ValueType { Text, Bool, I64, U64, F64 }
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum Action { Store, StoreTrue, StoreFalse, Append, Count }
 pub enum Nargs { One, Optional, Exact { count: u64 }, ZeroOrMore, OneOrMore }
 impl Nargs {
@@ -60,7 +60,7 @@ impl Drop for ArgValue {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum CliErrorKind { Declaration, UnknownOption, MissingValue, InvalidValue, WrongCount, Required, Conflict }
 pub struct CliError { kind: CliErrorKind, argument: String, message: String, index: Option<u64> }
 impl CliError {
@@ -81,7 +81,7 @@ impl CliError {
     }
 }
 impl Drop for CliError { fn drop() { self.argument.drop(); self.message.drop(); } }
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum QueryError { UnknownName, WrongType, WrongShape }
 
 pub struct MatchEntry { pub name: String, pub value: Option<ArgValue>, pub supplied: bool }

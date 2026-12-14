@@ -58,7 +58,7 @@ impl Drop for FunctionFatPlan {
     fn drop() { self.scopes.drop(); }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum SafetyStage {
     Neutral,
     Prepared,
@@ -184,7 +184,7 @@ impl Operation {
 }
 
 // Guard sites name fixed points in one LLVM template. The CFG fixes kind, site, and order.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum GuardSite {
     Before,
     AfterAllocation,
@@ -192,7 +192,7 @@ pub enum GuardSite {
     AfterArgumentLoad,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum GuardKind {
     ByteExtent,
     AllocationSize,
@@ -239,7 +239,7 @@ pub struct Instruction {
 }
 
 // Checks borrow value identities. They carry no LLVM handles or mutable liveness facts.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum AccessKind {
     Pointer,
     Reference,

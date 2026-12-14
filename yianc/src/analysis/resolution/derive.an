@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration;
 from yianc.analysis.resolution.imports import resolve_import;
 from yianc.analysis.resolution.methods import resolve_methods;
-from yianc.analysis.resolution.types import resolve_argument;
+from yianc.analysis.resolution.types import resolve_argument, fill_defaults;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
 from yianc.analysis.passes.restricted import check_program;
@@ -79,7 +79,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     };
     let id = *origin.definition.unwrap();
     let definition = ctx.types.definition(id).unwrap();
-    if definition.generic_count() != spec.arguments.len() {
+    if spec.arguments.len() > definition.generic_count() {
         return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive arguments do not match the trait parameters"));
     }
 
@@ -88,11 +88,39 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     bind_type(ctx, unit, site, ctx.names.intern("Self"), receiver)?;
     let imports = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[origin.unit.id]))?;
     let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(imports))?;
+    let explicit = Vec<TypeId>.new();
+    defer explicit.drop();
+    for index in 0u64..spec.arguments.len() {
+        explicit.push(resolve_argument(ctx, unit, site, spec.arguments[index])?);
+    }
+
+    // The derived instance uses the receiver as the trait's Self and fills remaining parameters.
+    let substitutions = HashMap<TypeId, TypeId>.new();
+    defer substitutions.drop();
     let arguments = Vec<TypeId>.new();
     defer arguments.drop();
-    for index in 0u64..spec.arguments.len() {
-        arguments.push(resolve_argument(ctx, unit, site, spec.arguments[index])?);
+    let formals = Vec<TypeId>.new();
+    defer formals.drop();
+    let index = 0u64;
+    while index < definition.generic_count() {
+        let generic = *definition.generic(index).unwrap();
+        formals.push(generic);
+        if index < explicit.len() {
+            substitutions.insert(generic, explicit[index]);
+        }
+        index += 1;
     }
+    let open = ctx.symbols.get(symbol).unwrap().type_id;
+    substitutions.insert(ctx.types.self_type(open), receiver);
+    fill_defaults(ctx, &formals, &substitutions, ctx.span(unit, span))?;
+
+    for generic in *formals {
+        match substitutions.get(generic) {
+            Some(value) => arguments.push(*value),
+            None => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive arguments do not match the trait parameters")),
+        }
+    }
+
     let trait_id = ctx.types.instance(id, &arguments)?;
     let normalized = match ctx.types.require(trait_id)? {
         Nominal(_, values) => values,

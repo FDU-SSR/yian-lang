@@ -265,7 +265,7 @@ struct UnionFindNode {
 
 // -- Node classification (upstream HavlakLoopFinder.BasicBlockClass) --
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 enum BBClass {
     Top,
     NonHeader,

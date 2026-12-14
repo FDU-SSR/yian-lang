@@ -15,7 +15,7 @@ const ALIGNMENT_LEFT: u64 = 1;
 const ALIGNMENT_RIGHT: u64 = 2;
 
 // Default alignment keeps each representation's own direction: text left, numbers right.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum Alignment {
     Default,
     Left,
@@ -23,14 +23,14 @@ pub enum Alignment {
 }
 
 // Both parameter kinds share range validation; the kind names the diagnostic.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ParameterKind {
     Width,
     Precision,
 }
 
 // Padding separate text width from numeric sign handling and non-finite values.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum PaddingKind {
     Text,
     Number,

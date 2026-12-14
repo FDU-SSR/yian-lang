@@ -32,7 +32,7 @@ pub enum FormatDestination {
 }
 
 // Write failures either become the expression's Result value or panic for entries without one.
-derive(PartialEq<Self>)
+derive(PartialEq)
 enum FormatFailure {
     Propagate,
     Panic,

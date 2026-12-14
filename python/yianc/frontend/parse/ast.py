@@ -36,9 +36,10 @@ class Identifier(ExpressionSyntax):
 
 @dataclass
 class TypeGenericParam:
-    """Type generic parameter, such as <T>."""
+    """Type generic parameter, such as <T> or <T = i32>."""
     span: SrcSpan
     name: Identifier
+    default_type: ASTType | None = None
 
     def __repr__(self) -> str:
         return self.name.name

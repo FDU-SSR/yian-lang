@@ -19,6 +19,8 @@ def instantiate(ctx: TypeCtx, type_id: int, substs: dict[int, int]) -> int:
     match ty:
         case Type.GenericType() | Type.ConstGenericType():
             return substs.get(type_id, type_id)
+        case Type.SelfType():
+            return substs.get(type_id, type_id)
         case Type.LiteralValueType():
             return type_id
         case Type.StructType(generic_args=generic_args) | Type.EnumType(generic_args=generic_args) \

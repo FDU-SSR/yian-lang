@@ -23,7 +23,7 @@ extern "C" {
     fn yian_io_sync(fd: i32) -> i32;
     fn yian_io_fmetadata(fd: i32, fields: cptr<u64>) -> i32;
 }
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum IoErrorKind {
     NotFound, PermissionDenied, AlreadyExists, InvalidInput, InvalidData,
     UnexpectedEof, WriteZero, Interrupted, NotADirectory, IsADirectory,
@@ -158,7 +158,7 @@ pub trait Write {
 }
 pub enum SeekFrom { Start { offset: u64 }, Current { offset: i64 }, End { offset: i64 } }
 pub trait Seek { fn seek(position: SeekFrom) -> Result<u64, IoError>; }
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum OpenMode { Read, Write, Append, ReadWrite }
 pub struct OpenOptions { bits: u32 }
 impl OpenOptions {

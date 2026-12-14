@@ -14,7 +14,7 @@ from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index, PartialEq;
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct ThunkKey {
     pub implementation: TypeId,
     pub object: TypeId,

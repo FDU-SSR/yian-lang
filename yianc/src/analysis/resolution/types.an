@@ -1,5 +1,5 @@
-from yianc.analysis.resolution.context import ResolutionContext, DeclarationState;
-from yianc.analysis.symbol.model import SymbolKind;
+from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState;
+from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.types.model import TypeData, NominalKind;
 from yianc.types.substitution import substitute;
 from yianc.types.const_expression import const_unary, const_binary;
@@ -10,16 +10,16 @@ from yianc.common.integer import magnitude;
 from yianc.analysis.constant.definitions import evaluate_constant;
 from yianc.analysis.constant.evaluate import ConstantEvaluator;
 from yianc.types.layout import TypeSizeProvider;
-from yianc.common.ids import UnitId, ScopeId, TypeId, SymbolId;
+from yianc.common.ids import UnitId, ScopeId, TypeId, SymbolId, DefId;
 from yianc.common.location import SourceSpan;
-from yianc.frontend.ast.node import TypeSyntax, ConstExpr, GenericArgument;
+from yianc.frontend.ast.node import Identifier, TypeSyntax, ConstExpr, GenericArgument, GenericParam;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from yianc.analysis.ty.relations import compatible;
 from std.core.iter import Iterator, IntoIterator;
 from std.collections.hash_map import HashMap;
 from yianc.frontend.source import Span;
 from std.core.convert import From;
-from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID, C_CHAR_TYPE_ID, C_INT_TYPE_ID, C_SIZE_TYPE_ID, C_UINT_TYPE_ID, ERROR_TYPE_ID, F16_TYPE_ID, F32_TYPE_ID, F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I8_TYPE_ID, I16_TYPE_ID, I32_TYPE_ID, I64_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, U8_TYPE_ID, U16_TYPE_ID, U32_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
+from yianc.types.space import TypeSpace, BOOL_TYPE_ID, CHAR_TYPE_ID, C_CHAR_TYPE_ID, C_INT_TYPE_ID, C_SIZE_TYPE_ID, C_UINT_TYPE_ID, ERROR_TYPE_ID, F16_TYPE_ID, F32_TYPE_ID, F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I8_TYPE_ID, I16_TYPE_ID, I32_TYPE_ID, I64_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, U8_TYPE_ID, U16_TYPE_ID, U32_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
 
 pub fn scalar_name(ctx: ResolutionContext&, name: str) -> Option<TypeId> {
     match name {
@@ -41,6 +41,264 @@ pub fn scalar_name(ctx: ResolutionContext&, name: str) -> Option<TypeId> {
     }
 }
 
+// A trait default may name Self; the binding lives in the trait's own scope and never
+// reaches a call site, where the default template is substituted with the receiver.
+fn ensure_self(ctx: ResolutionContext&, declaration: Declaration&) -> Result<(), AnalysisError> {
+    match &declaration.item.data {
+        TraitDef(_, _, _, _) => {},
+        _ => return Result<(), AnalysisError>.Ok(()),
+    }
+    let name = ctx.names.intern("Self");
+    if ctx.symbols.lookup(declaration.scope, name).is_some() {
+        return Result<(), AnalysisError>.Ok(());
+    }
+    let trait_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
+    let receiver = ctx.types.self_type(trait_id);
+    let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, receiver, declaration.unit,
+        Option<SourceSpan>.None, false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+    ctx.symbols.bind(declaration.scope, name, symbol, false)?;
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn parameter_type_id(ctx: ResolutionContext&, declaration: Declaration&, name: Identifier&) -> Result<TypeId, AnalysisError> {
+    let interned = ctx.names.intern(name.data.name.as_str());
+    match ctx.symbols.lookup(declaration.scope, interned) {
+        Some(symbol) => Result<TypeId, AnalysisError>.Ok(ctx.symbols.get(symbol).unwrap().type_id),
+        None => @panic("generic parameter has no symbol"),
+    }
+}
+
+fn list_mentions(store: TypeSpace&, values: Vec<TypeId>&, targets: Vec<TypeId>&) -> bool {
+    for value in *values {
+        if mentions(store, *value, targets) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn mentions(store: TypeSpace&, type_id: TypeId, targets: Vec<TypeId>&) -> bool {
+    for target in *targets {
+        if *target == type_id {
+            return true;
+        }
+    }
+
+    match *store.get(type_id).unwrap() {
+        Pointer(inner) => mentions(store, *inner, targets),
+        CPointer(inner) => mentions(store, *inner, targets),
+        Reference(inner) => mentions(store, *inner, targets),
+        Slice(inner) => mentions(store, *inner, targets),
+        TraitObject(inner) => mentions(store, *inner, targets),
+        Array(element, count) => mentions(store, *element, targets) || mentions(store, *count, targets),
+        Nominal(_, arguments) => list_mentions(store, arguments, targets),
+        Tuple(elements) => list_mentions(store, elements, targets),
+        FunctionPointer(parameters, result) => list_mentions(store, parameters, targets) || mentions(store, *result, targets),
+        ConstUnary(_, operand) => mentions(store, *operand, targets),
+        ConstBinary(_, left, right) => mentions(store, *left, targets) || mentions(store, *right, targets),
+        _ => false,
+    }
+}
+
+// A default may use earlier parameters; the parameter itself and later ones are only
+// available to call sites that supply them explicitly.
+fn check_default_parameters(ctx: ResolutionContext&, declaration: Declaration&, generics: Vec<GenericParam>&,
+    current: u64, template: TypeId) -> Result<(), AnalysisError> {
+    let targets = Vec<TypeId>.new();
+    defer targets.drop();
+    let index = current;
+    while index < generics.len() {
+        let name = match &generics[index] {
+            Type(value) => value.data.name,
+            Constant(value) => value.data.name,
+        };
+        targets.push(parameter_type_id(ctx, declaration, name)?);
+        index += 1;
+    }
+
+    if !mentions(ctx.types, template, &targets) {
+        return Result<(), AnalysisError>.Ok(());
+    }
+
+    let syntax = match &generics[current] {
+        Type(value) => value.data.default_type,
+        Constant(_) => @panic("a constant parameter has no default"),
+    };
+    let span = match &syntax {
+        Some(value) => (*value).span,
+        None => @panic("a checked default has no syntax"),
+    };
+    let message = String.from("default type of generic parameter '");
+    defer message.drop();
+    match &generics[current] {
+        Type(value) => message.push_str(value.data.name.data.name.as_str()),
+        Constant(_) => @panic("a constant parameter has no default"),
+    }
+    message.push_str("' refers to itself or a later parameter");
+    Result<(), AnalysisError>.Err(ctx.error(declaration.unit, span, DiagnosticCode.GenericArguments, message.as_str()))
+}
+
+fn resolve_parameter_default(ctx: ResolutionContext&, declaration: Declaration&, generics: Vec<GenericParam>&,
+    parameter: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
+    let index = 0u64;
+    while index < generics.len() {
+        let found = match &generics[index] {
+            Type(value) => *value,
+            Constant(_) => {
+                index += 1;
+                continue;
+            },
+        };
+        let syntax = match &found.data.default_type {
+            Some(value) => *value,
+            None => {
+                index += 1;
+                continue;
+            },
+        };
+        let generic = parameter_type_id(ctx, declaration, found.data.name)?;
+        if generic != parameter {
+            index += 1;
+            continue;
+        }
+
+        ensure_self(ctx, declaration)?;
+        ctx.generic_defaults.insert(generic, Option<TypeId>.None);
+        let template = match resolve_type(ctx, declaration.unit, declaration.scope, syntax) {
+            Ok(value) => value,
+            Err(problem) => {
+                ctx.generic_defaults.remove(&generic);
+                return Result<Option<TypeId>, AnalysisError>.Err(problem);
+            },
+        };
+        if let Err(problem) = check_default_parameters(ctx, declaration, generics, index, template) {
+            ctx.generic_defaults.remove(&generic);
+            return Result<Option<TypeId>, AnalysisError>.Err(problem);
+        }
+        ctx.generic_defaults.insert(generic, Option<TypeId>.Some(template));
+        return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(template));
+    }
+
+    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+}
+
+fn default_of(ctx: ResolutionContext&, parameter: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
+    match ctx.generic_defaults.get(&parameter) {
+        Some(Some(value)) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value)),
+        Some(None) => return Result<Option<TypeId>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments,
+            Option<SourceSpan>.Some(span), "circular generic parameter default")),
+        None => {},
+    }
+
+    let index = 0u64;
+    while index < ctx.len() {
+        let declaration = ctx.declaration(index);
+        let found = match &declaration.item.data {
+            StructDef(_, _, _, generics, _) => resolve_parameter_default(ctx, declaration, generics, parameter, span)?,
+            EnumDef(_, _, _, generics, _) => resolve_parameter_default(ctx, declaration, generics, parameter, span)?,
+            TraitDef(_, _, generics, _) => resolve_parameter_default(ctx, declaration, generics, parameter, span)?,
+            Alias(_, _, generics, _) => resolve_parameter_default(ctx, declaration, generics, parameter, span)?,
+            _ => Option<TypeId>.None,
+        };
+        match &found {
+            Some(value) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value)),
+            None => {},
+        }
+        index += 1;
+    }
+
+    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+}
+
+pub fn fill_defaults(ctx: ResolutionContext&, parameters: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan) -> Result<(), AnalysisError> {
+    for parameter in *parameters {
+        if substitutions.contains(&parameter) {
+            continue;
+        }
+        let template = match default_of(ctx, *parameter, span)? {
+            Some(value) => value,
+            None => continue,
+        };
+        substitutions.insert(*parameter, substitute(ctx.types, template, substitutions)?);
+    }
+
+    Result<(), AnalysisError>.Ok(())
+}
+
+struct GenericBinding {
+    arguments: Vec<TypeId>,
+    complete: bool,
+}
+impl Drop for GenericBinding {
+    fn drop() { self.arguments.drop(); }
+}
+
+// Bind explicit leading arguments, map a trait use's open Self to the receiver, and
+// produce one argument per declared parameter; unbound positions keep their parameter.
+fn bind_arguments(ctx: ResolutionContext&, definition: DefId, explicit: Vec<TypeId>&,
+    receiver: Option<TypeId>, span: SourceSpan) -> Result<GenericBinding, AnalysisError> {
+    let header = *ctx.types.definition(definition).unwrap();
+    let count = header.generic_count();
+    let arguments = Vec<TypeId>.new();
+    let accepted = false;
+    defer {
+        if !accepted {
+            arguments.drop();
+        }
+    };
+
+    if explicit.len() > count {
+        let subject = String.from("Type '");
+        defer subject.drop();
+        subject.push_str(ctx.names.text(header.header().name));
+        subject.push_str("'");
+        return Result<GenericBinding, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(span),
+            subject.as_str(), count, explicit.len(), true));
+    }
+
+    let formals = Vec<TypeId>.new();
+    defer formals.drop();
+    let substitutions = HashMap<TypeId, TypeId>.new();
+    defer substitutions.drop();
+    let index = 0u64;
+    while index < count {
+        formals.push(*header.generic(index).unwrap());
+        index += 1;
+    }
+
+    index = 0;
+    while index < explicit.len() {
+        substitutions.insert(formals[index], explicit[index]);
+        index += 1;
+    }
+
+    match &receiver {
+        Some(value) => {
+            let open = ctx.types.instance(definition, &formals)?;
+            substitutions.insert(ctx.types.self_type(open), *value);
+        },
+        None => {},
+    }
+    fill_defaults(ctx, &formals, &substitutions, span)?;
+
+    let complete = true;
+    index = 0;
+    while index < count {
+        match substitutions.get(&formals[index]) {
+            Some(value) => arguments.push(*value),
+            None => {
+                arguments.push(formals[index]);
+                complete = false;
+            },
+        }
+        index += 1;
+    }
+
+    accepted = true;
+    Result<GenericBinding, AnalysisError>.Ok(GenericBinding(arguments=arguments, complete=complete))
+}
+
 pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, symbol: SymbolId, arguments: Vec<GenericArgument>&, span: Span) -> Result<TypeId, AnalysisError> {
     let base = resolve_alias(ctx, symbol)?;
     let ids = Vec<TypeId>.new();
@@ -57,10 +315,70 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
         let declaration = *ctx.for_symbol(symbol).unwrap();
         let substitutions = HashMap<TypeId, TypeId>.new();
         defer substitutions.drop();
+        let parameters = Vec<TypeId>.new();
+        defer parameters.drop();
 
         match &declaration.item.data {
-            Alias(_, name, parameters, _) => {
-                if parameters.len() != ids.len() {
+            Alias(_, name, generics, _) => {
+                if ids.len() > generics.len() {
+                    let subject = String.from("Alias '");
+                    defer subject.drop();
+                    subject.push_str(name.data.name.as_str());
+                    subject.push_str("'");
+                    return Result<TypeId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(ctx.span(unit, span)),
+                        subject.as_str(), generics.len(), ids.len(), true));
+                }
+
+                let index = 0u64;
+
+                for parameter in *generics {
+                    let generic = parameter_type_id(ctx, declaration, match parameter {
+                        Type(value) => value.data.name, Constant(value) => value.data.name
+                    })?;
+                    parameters.push(generic);
+
+                    if index < ids.len() {
+                        let argument = ids[index];
+
+                        match ctx.types.require(generic)? {
+                            ConstGeneric(_, expected) => {
+                                let expected = substitute(ctx.types, *expected, &substitutions)?;
+                                let actual = match ctx.types.require(argument)? {
+                                    LiteralValue(_, _, value_type) => *value_type,
+                                    ConstGeneric(_, value_type) => *value_type,
+                                    _ => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "alias constant parameter requires a constant argument")),
+                                };
+
+                                if actual != expected {
+                                    return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias constant argument has an incompatible type"));
+                                }
+                            },
+                            _ => match ctx.types.require(argument)? {
+                                LiteralValue(_, _, _) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias type parameter requires a type argument")),
+                                ConstGeneric(_, _) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias type parameter requires a type argument")),
+                                _ => {},
+                            },
+                        }
+
+                        substitutions.insert(generic, argument);
+                    }
+                    index += 1;
+                }
+            },
+            _ => @panic("invalid generic alias"),
+        }
+
+        fill_defaults(ctx, &parameters, &substitutions, ctx.span(unit, span))?;
+
+        // A written prefix must be completable; a bare alias name may stay open.
+        if ids.len() != 0 {
+            for parameter in *parameters {
+                if !substitutions.contains(&parameter) {
+                    let declaration = *ctx.for_symbol(symbol).unwrap();
+                    let name = match &declaration.item.data {
+                        Alias(_, name, _, _) => name,
+                        _ => @panic("invalid generic alias"),
+                    };
                     let subject = String.from("Alias '");
                     defer subject.drop();
                     subject.push_str(name.data.name.as_str());
@@ -68,52 +386,121 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
                     return Result<TypeId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(ctx.span(unit, span)),
                         subject.as_str(), parameters.len(), ids.len(), true));
                 }
-
-                let index = 0u64;
-
-                for parameter in *parameters {
-                    let name = match parameter {
-                        Type(value) => value.data.name, Constant(value) => value.data.name
-                    };
-                    let interned = ctx.names.intern(name.data.name.as_str());
-                    let generic_symbol = *ctx.symbols.lookup(declaration.scope, interned).unwrap();
-                    let generic = ctx.symbols.get(generic_symbol).unwrap().type_id;
-                    let argument = ids[index];
-
-                    match ctx.types.require(generic)? {
-                        ConstGeneric(_, expected) => {
-                            let expected = substitute(ctx.types, *expected, &substitutions)?;
-                            let actual = match ctx.types.require(argument)? {
-                                LiteralValue(_, _, value_type) => *value_type,
-                                ConstGeneric(_, value_type) => *value_type,
-                                _ => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "alias constant parameter requires a constant argument")),
-                            };
-
-                            if actual != expected {
-                                return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias constant argument has an incompatible type"));
-                            }
-                        },
-                        _ => match ctx.types.require(argument)? {
-                            LiteralValue(_, _, _) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias type parameter requires a type argument")),
-                            ConstGeneric(_, _) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias type parameter requires a type argument")),
-                            _ => {},
-                        },
-                    }
-
-                    substitutions.insert(generic, argument);
-                    index += 1;
-                }
-            },
-            _ => @panic("invalid generic alias"),
+            }
         }
 
         return substitute(ctx.types, base, &substitutions);
     }
 
     match ctx.types.require(base)? {
-        Nominal(definition, _) => ctx.types.instance(*definition, &ids),
+        Nominal(definition, _) => {
+            let kind = ctx.types.definition(*definition).unwrap().header().kind;
+
+            if kind == NominalKind.Struct || kind == NominalKind.Enum || kind == NominalKind.Trait {
+                let binding = bind_arguments(ctx, *definition, &ids, Option<TypeId>.None, ctx.span(unit, span))?;
+                defer binding.drop();
+
+                if ids.len() != 0 && !binding.complete {
+                    let header = *ctx.types.definition(*definition).unwrap();
+                    let subject = String.from("Type '");
+                    defer subject.drop();
+                    subject.push_str(ctx.names.text(header.header().name));
+                    subject.push_str("'");
+                    return Result<TypeId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(ctx.span(unit, span)),
+                        subject.as_str(), header.generic_count(), ids.len(), true));
+                }
+
+                return ctx.types.instance(*definition, &binding.arguments);
+            }
+
+            ctx.types.instance(*definition, &ids)
+        },
         _ => Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.GenericArguments, "type does not accept generic arguments")),
     }
+}
+
+// Impl headers and conditions name a trait that may omit parameters defaulted to Self.
+pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: TypeSyntax&, receiver: TypeId) -> Result<TypeId, AnalysisError> {
+    match &syntax.data {
+        NamedType(name) => {
+            let interned = ctx.names.intern(name.data.name.as_str());
+            let symbol = match ctx.lookup(unit, scope, interned, syntax.span)? {
+                Some(value) => value,
+                None => return resolve_type(ctx, unit, scope, syntax),
+            };
+            let record = *ctx.symbols.get(symbol).unwrap();
+            if record.kind != SymbolKind.Type {
+                return resolve_type(ctx, unit, scope, syntax);
+            }
+            let definition = match ctx.types.require(record.type_id)? {
+                Nominal(value, _) => *value,
+                _ => return resolve_type(ctx, unit, scope, syntax),
+            };
+            if ctx.types.definition(definition).unwrap().header().kind != NominalKind.Trait {
+                return resolve_type(ctx, unit, scope, syntax);
+            }
+
+            let empty = Vec<GenericArgument>.new();
+            defer empty.drop();
+            return resolve_trait_arguments(ctx, unit, scope, definition, &empty, receiver, syntax.span);
+        },
+        InstanceType(base, arguments) => {
+            match &base.data {
+                NamedType(name) => {
+                    let interned = ctx.names.intern(name.data.name.as_str());
+                    let symbol = match ctx.lookup(unit, scope, interned, syntax.span)? {
+                        Some(value) => value,
+                        None => return resolve_type(ctx, unit, scope, syntax),
+                    };
+                    let record = *ctx.symbols.get(symbol).unwrap();
+                    if record.kind != SymbolKind.Type {
+                        return resolve_type(ctx, unit, scope, syntax);
+                    }
+                    let definition = match ctx.types.require(record.type_id)? {
+                        Nominal(value, _) => *value,
+                        _ => return resolve_type(ctx, unit, scope, syntax),
+                    };
+                    if ctx.types.definition(definition).unwrap().header().kind != NominalKind.Trait {
+                        return resolve_type(ctx, unit, scope, syntax);
+                    }
+
+                    return resolve_trait_arguments(ctx, unit, scope, definition, arguments, receiver, syntax.span);
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+
+    resolve_type(ctx, unit, scope, syntax)
+}
+
+fn resolve_trait_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, definition: DefId,
+    arguments: Vec<GenericArgument>&, receiver: TypeId, span: Span) -> Result<TypeId, AnalysisError> {
+    let ids = Vec<TypeId>.new();
+    defer ids.drop();
+
+    for argument in *arguments {
+        ids.push(match argument {
+                Type(value) => resolve_argument(ctx, unit, scope, *value)?,
+                Constant(value) => resolve_const(ctx, unit, scope, *value)?,
+            });
+    }
+
+    let binding = bind_arguments(ctx, definition, &ids, Option<TypeId>.Some(receiver), ctx.span(unit, span))?;
+    defer binding.drop();
+
+    if !binding.complete {
+        let header = *ctx.types.definition(definition).unwrap();
+        let subject = String.from("Trait '");
+        defer subject.drop();
+        subject.push_str(ctx.names.text(header.header().name));
+        subject.push_str("'");
+        return Result<TypeId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(ctx.span(unit, span)),
+            subject.as_str(), header.generic_count(), ids.len(), true));
+    }
+
+    ctx.types.instance(definition, &binding.arguments)
 }
 
 pub fn resolve_alias(ctx: ResolutionContext&, symbol: SymbolId) -> Result<TypeId, AnalysisError> {
@@ -312,6 +699,33 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                     Option<SourceSpan>.Some(ctx.span(unit, syntax.span)), "", text, " is not a type"));
             }
 
+            match record.kind {
+                Alias => {
+                    let empty = Vec<GenericArgument>.new();
+                    defer empty.drop();
+                    return apply_arguments(ctx, unit, scope, symbol, &empty, syntax.span);
+                },
+                _ => {},
+            }
+
+            // A local binding such as Self carries an already-applied instance; only a
+            // declaration name denotes the open type whose defaults are filled here.
+            if record.alias.is_some() {
+                match ctx.types.require(record.type_id)? {
+                    Nominal(definition, _) => {
+                        let header = *ctx.types.definition(*definition).unwrap();
+                        let kind = header.header().kind;
+
+                        if (kind == NominalKind.Struct || kind == NominalKind.Enum || kind == NominalKind.Trait) && header.generic_count() != 0 {
+                            let empty = Vec<GenericArgument>.new();
+                            defer empty.drop();
+                            return apply_arguments(ctx, unit, scope, symbol, &empty, syntax.span);
+                        }
+                    },
+                    _ => {},
+                }
+            }
+
             resolve_alias(ctx, symbol)
         },
         PointerType(pointee) => {
@@ -332,7 +746,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
             match ctx.types.require(inner)? {
                 Nominal(id, arguments) => {
                     if ctx.types.definition(*id).unwrap().header().kind == NominalKind.Trait {
-                        if missing_trait_arguments(ctx, scope, *pointee)? {
+                        if unresolved_trait_arguments(ctx, *id, arguments)? {
                             let name = type_text(ctx, inner);
                             defer name.drop();
                             return Result<TypeId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
@@ -424,43 +838,33 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
     }
 }
 
-// Explicit application remains explicit even when its arguments are declaration parameters.
-// Aliases follow their own scope; concrete local type bindings carry no declaration identity.
-fn missing_trait_arguments(ctx: ResolutionContext&, scope: ScopeId, syntax: TypeSyntax&) -> Result<bool, AnalysisError> {
-    match &syntax.data {
-        InstanceType(_, _) => Result<bool, AnalysisError>.Ok(false),
-        NamedType(name) => {
-            let interned = ctx.names.intern(name.data.name.as_str());
-            let symbol = match ctx.symbols.lookup(scope, interned) {
-                Some(value) => value,
-                None => @panic("resolved trait name is absent from its scope"),
-            };
-            let record = *ctx.symbols.get(symbol).unwrap();
+// A trait object needs arguments that are concrete from the trait's own perspective;
+// a parameter or the open Self left by a default keeps the type incomplete.
+fn unresolved_trait_arguments(ctx: ResolutionContext&, definition: DefId, arguments: Vec<TypeId>&) -> Result<bool, AnalysisError> {
+    let header = *ctx.types.definition(definition).unwrap();
+    let formals = Vec<TypeId>.new();
+    defer formals.drop();
+    let targets = Vec<TypeId>.new();
+    defer targets.drop();
+    let index = 0u64;
 
-            if record.kind == SymbolKind.Alias {
-                let declaration = *ctx.for_symbol(symbol).unwrap();
-                return match &declaration.item.data {
-                    Alias(_, _, parameters, target) => {
-                        if parameters.len() != 0 {
-                            Result<bool, AnalysisError>.Ok(true)
-                        } else {
-                            missing_trait_arguments(ctx, declaration.scope, *target)
-                        }
-                    },
-                    _ => @panic("alias has invalid declaration syntax"),
-                };
-            }
-
-            match record.alias {
-                Some(id) => {
-                    let definition = *ctx.types.definition(id).unwrap();
-                    Result<bool, AnalysisError>.Ok(definition.header().kind == NominalKind.Trait && definition.generic_count() != 0)
-                },
-                None => Result<bool, AnalysisError>.Ok(false),
-            }
-        },
-        _ => Result<bool, AnalysisError>.Ok(false),
+    while index < header.generic_count() {
+        let formal = *header.generic(index).unwrap();
+        formals.push(formal);
+        targets.push(formal);
+        index += 1;
     }
+
+    let open = ctx.types.instance(definition, &formals)?;
+    targets.push(ctx.types.self_type(open));
+
+    for argument in *arguments {
+        if mentions(ctx.types, *argument, &targets) {
+            return Result<bool, AnalysisError>.Ok(true);
+        }
+    }
+
+    Result<bool, AnalysisError>.Ok(false)
 }
 
 fn named_constant(ctx: ResolutionContext&, unit: UnitId, symbol: SymbolId, span: Span) -> Result<TypeId, AnalysisError> {

@@ -482,6 +482,12 @@ pub fn try_walk_type_generic_param<E>(node: TypeGenericParam&, visitor: TryAstVi
     }
 
     try_walk_identifier(node.data.name, visitor)?;
+    match &(node.data.default_type) {
+        Some(value) => {
+            try_walk_type_syntax(*value, visitor)?;
+        },
+        None => {},
+    };
     visitor.leave_type_generic_param(node)?;
     Result<(), E>.Ok(())
 }

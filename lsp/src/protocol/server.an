@@ -20,10 +20,10 @@ from trace.tracer import Tracer;
 
 const STARTUP_TIMEOUT_SECONDS: u64 = 10;
 const MAX_WAIT_MILLISECONDS: u64 = 100;
-derive(PartialEq<Self>)
+derive(PartialEq)
 enum PendingKind { Initialize, Synchronize, ClientRequest }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 enum DecorationKind { SemanticTokens, InlayHints }
 
 impl DecorationKind {

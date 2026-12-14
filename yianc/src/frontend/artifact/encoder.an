@@ -453,6 +453,7 @@ impl ModuleEncoder {
     fn write_type_generic_param(node: TypeGenericParam&, writer: ByteWriter&) {
         writer.node_header(NODE_TYPE_GENERIC_PARAM, 0, node.span);
         write_ref(node.data.name, &self.identifier, &self.order, NodeKind.Identifier, &writer);
+        write_optional_ref(&node.data.default_type, &self.type_syntax, &self.order, NodeKind.TypeSyntax, &writer);
     }
 
     fn write_const_generic_param(node: ConstGenericParam&, writer: ByteWriter&) {

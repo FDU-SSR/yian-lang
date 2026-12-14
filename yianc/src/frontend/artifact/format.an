@@ -26,7 +26,7 @@ pub const MAGIC_0: u8 = b'Y';
 pub const MAGIC_1: u8 = b'A';
 pub const MAGIC_2: u8 = b'S';
 pub const MAGIC_3: u8 = b'T';
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 pub const HEADER_BYTES: u64 = 24;
 pub const RECORD_LENGTH_BYTES: u64 = 8;
 pub const RECORD_TAGS_BYTES: u64 = 2;
@@ -217,7 +217,7 @@ pub const TYPE_SOURCE_CALLABLE_RETURN: u8 = 3;
 
 // Float suffix tags.
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum NodeKind {
     Identifier,
     IntLiteral,

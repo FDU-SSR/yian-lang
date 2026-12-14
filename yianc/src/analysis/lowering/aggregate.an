@@ -1,4 +1,5 @@
 from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.resolution.types import fill_defaults;
 from yianc.analysis.ty.aggregate import payload_fields;
 from yianc.analysis.ty.relations import default_type, has_literal;
 from yianc.analysis.ty.coercion import coercion_argument_type;
@@ -122,12 +123,20 @@ impl ExprChecker {
         let arguments = Vec<TypeId>.new();
         defer arguments.drop();
         let header = *self.ctx.types.definition(definition).unwrap();
+        let parameters = Vec<TypeId>.new();
+        defer parameters.drop();
         index = 0;
 
         while index < header.generic_count() {
-            let generic = *header.generic(index).unwrap();
+            parameters.push(*header.generic(index).unwrap());
+            index += 1;
+        }
 
-            match substitutions.get(&generic) {
+        fill_defaults(self.ctx, &parameters, &substitutions, self.ctx.span(self.unit, span))?;
+        index = 0;
+
+        while index < parameters.len() {
+            match substitutions.get(&parameters[index]) {
                 Some(value) => arguments.push(*value),
                 None => return Result<HirId, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
             }
@@ -255,12 +264,20 @@ impl ExprChecker {
             let arguments = Vec<TypeId>.new();
             defer arguments.drop();
             let header = *self.ctx.types.definition(definition).unwrap();
+            let parameters = Vec<TypeId>.new();
+            defer parameters.drop();
             index = 0;
 
             while index < header.generic_count() {
-                let generic = *header.generic(index).unwrap();
+                parameters.push(*header.generic(index).unwrap());
+                index += 1;
+            }
 
-                match substitutions.get(&generic) {
+            fill_defaults(self.ctx, &parameters, &substitutions, self.ctx.span(self.unit, span))?;
+            index = 0;
+
+            while index < parameters.len() {
+                match substitutions.get(&parameters[index]) {
                     Some(value) => arguments.push(*value),
                     None => return Result<Option<HirId>, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
                 }

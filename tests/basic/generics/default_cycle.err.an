@@ -1,0 +1,9 @@
+struct Outer<T = Inner> {
+    item: T,
+}
+
+struct Inner<T = Outer> {
+    item: T,
+}
+
+fn main() {}

@@ -20,8 +20,14 @@ enum Nested {
     Inner { packet: Packet, extra: i32 },
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 enum Marker {
+    Only,
+}
+
+// The explicit form remains a supported way to name the comparison type.
+derive(PartialEq<Self>)
+enum ExplicitMarker {
     Only,
 }
 
@@ -204,6 +210,8 @@ fn case_nested_layout_drop() {
     match marker {
         Marker.Only => {},
     }
+    assert marker == Marker.Only: "defaulted enum equality";
+    assert ExplicitMarker.Only == ExplicitMarker.Only: "explicit enum equality";
 
     let value: i32 = 4;
     let pointer: i32* = &value;

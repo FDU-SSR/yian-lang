@@ -2,27 +2,27 @@
 // Arithmetic operators
 // =============================================================================
 
-pub trait Add<Rhs, Output> {
+pub trait Add<Rhs = Self, Output = Self> {
     fn add(rhs: Rhs) -> Output;
 }
 
-pub trait Sub<Rhs, Output> {
+pub trait Sub<Rhs = Self, Output = Self> {
     fn sub(rhs: Rhs) -> Output;
 }
 
-pub trait Mul<Rhs, Output> {
+pub trait Mul<Rhs = Self, Output = Self> {
     fn mul(rhs: Rhs) -> Output;
 }
 
-pub trait Div<Rhs, Output> {
+pub trait Div<Rhs = Self, Output = Self> {
     fn div(rhs: Rhs) -> Output;
 }
 
-pub trait Rem<Rhs, Output> {
+pub trait Rem<Rhs = Self, Output = Self> {
     fn rem(rhs: Rhs) -> Output;
 }
 
-pub trait Neg<Output> {
+pub trait Neg<Output = Self> {
     fn neg() -> Output;
 }
 
@@ -30,23 +30,23 @@ pub trait Neg<Output> {
 // Arithmetic compound assignment
 // =============================================================================
 
-pub trait AddAssign<Rhs, Output> {
+pub trait AddAssign<Rhs = Self, Output = Self> {
     fn add_assign(rhs: Rhs) -> Output;
 }
 
-pub trait SubAssign<Rhs, Output> {
+pub trait SubAssign<Rhs = Self, Output = Self> {
     fn sub_assign(rhs: Rhs) -> Output;
 }
 
-pub trait MulAssign<Rhs, Output> {
+pub trait MulAssign<Rhs = Self, Output = Self> {
     fn mul_assign(rhs: Rhs) -> Output;
 }
 
-pub trait DivAssign<Rhs, Output> {
+pub trait DivAssign<Rhs = Self, Output = Self> {
     fn div_assign(rhs: Rhs) -> Output;
 }
 
-pub trait RemAssign<Rhs, Output> {
+pub trait RemAssign<Rhs = Self, Output = Self> {
     fn rem_assign(rhs: Rhs) -> Output;
 }
 
@@ -54,27 +54,27 @@ pub trait RemAssign<Rhs, Output> {
 // Bitwise operators
 // =============================================================================
 
-pub trait BitAnd<Rhs, Output> {
+pub trait BitAnd<Rhs = Self, Output = Self> {
     fn bit_and(rhs: Rhs) -> Output;
 }
 
-pub trait BitOr<Rhs, Output> {
+pub trait BitOr<Rhs = Self, Output = Self> {
     fn bit_or(rhs: Rhs) -> Output;
 }
 
-pub trait BitXor<Rhs, Output> {
+pub trait BitXor<Rhs = Self, Output = Self> {
     fn bit_xor(rhs: Rhs) -> Output;
 }
 
-pub trait BitNot<Output> {
+pub trait BitNot<Output = Self> {
     fn bit_not() -> Output;
 }
 
-pub trait Shl<Rhs, Output> {
+pub trait Shl<Rhs, Output = Self> {
     fn shl(rhs: Rhs) -> Output;
 }
 
-pub trait Shr<Rhs, Output> {
+pub trait Shr<Rhs, Output = Self> {
     fn shr(rhs: Rhs) -> Output;
 }
 
@@ -82,23 +82,23 @@ pub trait Shr<Rhs, Output> {
 // Bitwise compound assignment
 // =============================================================================
 
-pub trait BitAndAssign<Rhs, Output> {
+pub trait BitAndAssign<Rhs = Self, Output = Self> {
     fn bitand_assign(rhs: Rhs) -> Output;
 }
 
-pub trait BitOrAssign<Rhs, Output> {
+pub trait BitOrAssign<Rhs = Self, Output = Self> {
     fn bitor_assign(rhs: Rhs) -> Output;
 }
 
-pub trait BitXorAssign<Rhs, Output> {
+pub trait BitXorAssign<Rhs = Self, Output = Self> {
     fn bitxor_assign(rhs: Rhs) -> Output;
 }
 
-pub trait ShlAssign<Rhs, Output> {
+pub trait ShlAssign<Rhs, Output = Self> {
     fn shl_assign(rhs: Rhs) -> Output;
 }
 
-pub trait ShrAssign<Rhs, Output> {
+pub trait ShrAssign<Rhs, Output = Self> {
     fn shr_assign(rhs: Rhs) -> Output;
 }
 
@@ -106,7 +106,7 @@ pub trait ShrAssign<Rhs, Output> {
 // Comparison
 // =============================================================================
 
-pub trait PartialEq<Rhs> {
+pub trait PartialEq<Rhs = Self> {
     fn eq(rhs: Rhs&) -> bool;
     fn ne(rhs: Rhs&) -> bool {
         !self.eq(rhs)
@@ -125,7 +125,7 @@ pub trait PartialEq<Rhs> {
                     true
                 },
                 _ => false,
-            }, )*
+            },)*
         }
     }
 }
@@ -146,7 +146,7 @@ impl PartialEq<Ordering> for Ordering {
     }
 }
 
-pub trait PartialOrd<Rhs> {
+pub trait PartialOrd<Rhs = Self> {
     fn partial_cmp(rhs: Rhs&) -> Ordering;
 
     fn lt(rhs: Rhs&) -> bool {

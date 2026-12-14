@@ -323,6 +323,14 @@ impl AstFormatter {
         self.write_node("TypeGenericParam", node.span, false, |node = node| (formatter: AstFormatter&) {
             formatter.field("name");
             formatter.append_identifier(node.data.name);
+
+            formatter.field("default_type");
+            match &(node.data.default_type) {
+                Some(value) => {
+                    formatter.append_type_syntax(*value);
+                },
+                None => formatter.output.write_null(),
+            }
         });
     }
 

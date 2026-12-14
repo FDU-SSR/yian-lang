@@ -1,7 +1,9 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.resolution.types import resolve_type;
+from yianc.analysis.resolution.types import fill_defaults;
 from yianc.analysis.ty.callable import signature;
 from yianc.analysis.hir.node import HirKind, Unary;
+from yianc.types.model import NominalKind;
+from yianc.types.substitution import substitute;
 from yianc.common.ids import HirId, TypeId, NameId;
 from yianc.frontend.ast.node import Expr, TypeSyntax, Argument;
 from yianc.frontend.ast.operator import UnaryOperator;
@@ -9,6 +11,7 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
 from yianc.analysis.ty.method_lookup import lookup_method_with_generics, deref_method, DerefStep;
 from std.core.iter import Iterator, IntoIterator;
+from std.collections.hash_map import HashMap;
 from std.collections.hash_set import HashSet;
 from yianc.analysis.ty.display import type_text;
 from std.core.convert import From;
@@ -48,27 +51,84 @@ impl ExprChecker {
 
         if static_call {
             match self.ctx.types.require(receiver_type)? {
-                Nominal(id, _) => match self.ctx.types.complete_definition(*id)? {
-                    Trait(methods) => {
-                        if generics.len() == 0 {
-                            return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified static call requires an explicit Self type"));
-                        }
+                Nominal(id, _) => {
+                    let kind = self.ctx.types.definition(*id).unwrap().header().kind;
 
-                        required = Option<TypeId>.Some(receiver_type);
-                        let declared = match methods.get(&name) {
-                            Some(value) => *value,
-                            None => return Result<HirId, AnalysisError>.Err(self.error(span, "Unknown trait method")),
+                    if kind == NominalKind.Trait {
+                        match self.ctx.types.complete_definition(*id)? {
+                            Trait(methods) => {
+                                if generics.len() == 0 {
+                                    return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified static call requires an explicit Self type"));
+                                }
+
+                                let declared = match methods.get(&name) {
+                                    Some(value) => *value,
+                                    None => return Result<HirId, AnalysisError>.Err(self.error(span, "Unknown trait method")),
+                                };
+                                let declared_signature = signature(self.ctx, declared)?;
+                                defer declared_signature.drop();
+                                if !declared_signature.is_static {
+                                    return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified calls require a static method"));
+                                }
+
+                                let target = self.local_type(generics[0])?;
+                                let header = *self.ctx.types.definition(*id).unwrap();
+                                let formals = Vec<TypeId>.new();
+                                defer formals.drop();
+                                let substitutions = HashMap<TypeId, TypeId>.new();
+                                defer substitutions.drop();
+                                let index = 0u64;
+
+                                while index < header.generic_count() {
+                                    formals.push(*header.generic(index).unwrap());
+                                    index += 1;
+                                }
+
+                                // The prefix kept this trait's open Self; the explicit target replaces it.
+                                let open = self.ctx.types.instance(*id, &formals)?;
+                                substitutions.insert(self.ctx.types.self_type(open), target);
+                                required = Option<TypeId>.Some(substitute(self.ctx.types, receiver_type, &substitutions)?);
+                                receiver_type = target;
+                                generic_start = 1;
+                            },
+                            _ => {},
+                        }
+                    } elif kind == NominalKind.Struct || kind == NominalKind.Enum {
+                        let values = match self.ctx.types.require(receiver_type)? {
+                            Nominal(_, values) => values,
+                            _ => @panic("static receiver is not nominal"),
                         };
-                        let declared_signature = signature(self.ctx, declared)?;
-                        defer declared_signature.drop();
-                        if !declared_signature.is_static {
-                            return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified calls require a static method"));
+                        let header = *self.ctx.types.definition(*id).unwrap();
+                        let formals = Vec<TypeId>.new();
+                        defer formals.drop();
+                        let substitutions = HashMap<TypeId, TypeId>.new();
+                        defer substitutions.drop();
+                        let index = 0u64;
+
+                        while index < header.generic_count() {
+                            let generic = *header.generic(index).unwrap();
+                            formals.push(generic);
+                            if values[index] != generic {
+                                substitutions.insert(generic, values[index]);
+                            }
+                            index += 1;
                         }
 
-                        receiver_type = self.local_type(generics[0])?;
-                        generic_start = 1;
-                    },
-                    _ => {},
+                        fill_defaults(self.ctx, &formals, &substitutions, self.ctx.span(self.unit, span))?;
+                        let arguments = Vec<TypeId>.new();
+                        defer arguments.drop();
+                        index = 0;
+
+                        while index < formals.len() {
+                            match substitutions.get(&formals[index]) {
+                                Some(value) => arguments.push(*value),
+                                None => arguments.push(formals[index]),
+                            }
+                            index += 1;
+                        }
+
+                        receiver_type = self.ctx.types.instance(*id, &arguments)?;
+                    }
                 },
                 _ => {},
             }

@@ -1,0 +1,8 @@
+struct Need<T, U> {
+    first: T,
+    second: U,
+}
+
+fn main() {
+    let value: Need<i32>;
+}

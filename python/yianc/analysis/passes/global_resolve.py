@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from yianc.analysis.passes.desugar import Desugar
 from yianc.analysis.passes.restricted_ops import check_restricted_ops
 from yianc.frontend.derive import expand_methods
-from yianc.frontend.parse.ast_type import InstanceType, NamedType
+from yianc.frontend.parse.ast_type import ASTType, ConstExpr, InstanceType, NamedType
 from yianc.analysis.state import SemanticState
 from yianc.analysis.error import AnalysisError, EditorIncomplete
 from yianc.analysis.source_provenance import default_stdlib_root
@@ -271,6 +271,7 @@ class GlobalResolve:
                         ty = self.__ctx.type_ctx[symbol.type_id]
                         assert isinstance(ty, Type.TraitType)
                         self.__ctx.type_ctx.bind_template(symbol.type_id, generics)
+                        ty.custom_def.unit_id = unit.unit_id
 
                     case _:
                         # other items are ignored in this pass
@@ -618,6 +619,31 @@ class GlobalResolve:
                 case AST.ConstGenericParam(name=name):
                     unit.symbol_ctx.add_symbol(name.name, SymbolKind.ConstGeneric, ty_id, span=name.span)
 
+    def __resolve_trait_use(self, unit: UnitData, syntax: ASTType, receiver_type_id: int) -> int:
+        """Complete a trait named in an impl header or condition with its receiver as Self."""
+        base: ASTType | None = None
+        arguments: list[ASTType | ConstExpr] = []
+        match syntax:
+            case NamedType():
+                base = syntax
+            case InstanceType(base=NamedType() as named, generic_args=generic_args):
+                base = named
+                arguments = list(generic_args)
+            case _:
+                pass
+
+        if base is None:
+            return self.__ctx.resolve_type_in(syntax, unit.symbol_ctx)
+        symbol = unit.symbol_ctx.lookup_typed(base.name.name)
+        if symbol is None or symbol.kind != SymbolKind.Type:
+            return self.__ctx.resolve_type_in(syntax, unit.symbol_ctx)
+        ty = self.__ctx.type_ctx[symbol.type_id]
+        if not isinstance(ty, Type.TraitType):
+            return self.__ctx.resolve_type_in(syntax, unit.symbol_ctx)
+
+        explicit = [self.__ctx.resolve_generic_argument(arg, unit.symbol_ctx) for arg in arguments]
+        return self.__ctx.complete_instance(symbol.type_id, explicit, receiver_type_id, syntax.span)
+
     def __resolve_struct_def(self, unit: UnitData, struct_def: AST.StructDef) -> None:
         symbol = unit.symbol_ctx.lookup_typed(struct_def.name.name)
         assert symbol is not None
@@ -626,6 +652,7 @@ class GlobalResolve:
 
         # resolve generics and fields
         self.__enter_generic_scope(unit, struct_def.generics, ty.custom_def.generics)
+        self.__ctx.ensure_default_types(symbol.type_id)
 
         fields: list[Type.StructField] = []
         for index, field in enumerate(struct_def.fields):
@@ -661,6 +688,7 @@ class GlobalResolve:
 
         # resolve generics and variants
         self.__enter_generic_scope(unit, enum_def.generics, ty.custom_def.generics)
+        self.__ctx.ensure_default_types(symbol.type_id)
 
         variants: list[Type.EnumVariant] = []
         for index, variant in enumerate(enum_def.variants):
@@ -700,6 +728,7 @@ class GlobalResolve:
         self.__enter_generic_scope(unit, trait_def.generics, ty.custom_def.generics)
         self_type_id = self.__ctx.type_ctx.alloc_self_type(symbol.type_id)
         unit.symbol_ctx.add_symbol("Self", SymbolKind.Type, self_type_id)
+        self.__ctx.ensure_default_types(symbol.type_id)
 
         methods: dict[str, int] = {}
         for item in trait_def.items:
@@ -728,15 +757,22 @@ class GlobalResolve:
         site = replace(unit, symbol_ctx=unit.symbol_ctx.clone())
         self.__enter_generic_scope(site, item.generics, generics)
         site.symbol_ctx.add_symbol("Self", SymbolKind.Type, target.type_id)
-        base = NamedType(spec.span, spec.name)
-        trait_id = self.__ctx.resolve_type_in(
-            InstanceType(spec.span, base, list(spec.arguments)) if spec.arguments else base, site.symbol_ctx)
-        trait = self.__ctx.type_ctx[trait_id]
-        if not isinstance(trait, Type.TraitType):
+        symbol = site.symbol_ctx.lookup_typed(spec.name.name)
+        if symbol is None or symbol.kind != SymbolKind.Type:
             raise AnalysisError("derive annotation names a non-trait declaration", spec.span)
-        owner, declaration = self.__traits[id(trait.custom_def)]
-        if len(declaration.generics) != len(spec.arguments):
-            raise AnalysisError("derive arguments do not match the trait parameters", spec.span)
+        match self.__ctx.type_ctx[symbol.type_id]:
+            case Type.TraitType() as trait_ty:
+                if len(spec.arguments) > len(trait_ty.custom_def.generics):
+                    raise AnalysisError("derive arguments do not match the trait parameters", spec.span)
+            case _:
+                raise AnalysisError("derive annotation names a non-trait declaration", spec.span)
+        explicit = [self.__ctx.resolve_generic_argument(arg, site.symbol_ctx) for arg in spec.arguments]
+        trait_id = self.__ctx.complete_instance(symbol.type_id, explicit, target.type_id, spec.span)
+        match self.__ctx.type_ctx[trait_id]:
+            case Type.TraitType() as trait:
+                owner, declaration = self.__traits[id(trait.custom_def)]
+            case _:
+                raise AnalysisError("derive annotation names a non-trait declaration", spec.span)
         program, prefix = expand_methods(item, spec, declaration)
         impl = program.items[0]
         assert isinstance(impl, AST.Impl)
@@ -809,14 +845,14 @@ class GlobalResolve:
 
         trait_type_id = None
         if impl.trait is not None:
-            trait_type_id = self.__ctx.resolve_type_in(impl.trait, unit.symbol_ctx)
+            trait_type_id = self.__resolve_trait_use(unit, impl.trait, target_type_id)
 
         conditions: dict[int, list[int]] = {}
         for param_name, trait_types in impl.conditions:
             symbol = unit.symbol_ctx.lookup_typed(param_name.name)
             assert symbol is not None, f"condition parameter '{param_name.name}' not found"
             generic_id = symbol.type_id
-            conditions[generic_id] = [self.__ctx.resolve_type_in(tt, unit.symbol_ctx) for tt in trait_types]
+            conditions[generic_id] = [self.__resolve_trait_use(unit, tt, generic_id) for tt in trait_types]
 
         impl_obj = self.__ctx.type_ctx.register_impl(impl.span, generics, target_type_id, trait_type_id, conditions)
 

@@ -21,7 +21,7 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index, PartialEq;
 from std.core.path import Path, PathBuf;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum DeclKind {
     Module,
     Type,
@@ -79,7 +79,7 @@ impl DeclKind {
     }
 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 struct SpanKey {
     source: u64,
     start_row: u64,
@@ -90,7 +90,7 @@ struct SpanKey {
 
 
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 struct DeclKey {
     span: SpanKey,
     kind: u32,
@@ -98,7 +98,7 @@ struct DeclKey {
 
 
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 struct OccurrenceKey {
     span: SpanKey,
     target: u64,

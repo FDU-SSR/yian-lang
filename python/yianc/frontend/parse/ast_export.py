@@ -21,7 +21,10 @@ class AstTreeFormatter(TreeFormatter):
         parts: list[str] = []
         for gen in generics:
             if isinstance(gen, AST.TypeGenericParam):
-                parts.append(gen.name.name)
+                if gen.default_type is None:
+                    parts.append(gen.name.name)
+                else:
+                    parts.append(f"{gen.name.name} = {gen.default_type}")
             else:
                 parts.append(f"const {gen.name.name}: {gen.value_type}")
         return f"<{', '.join(parts)}>"

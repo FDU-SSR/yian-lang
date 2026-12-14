@@ -22,14 +22,22 @@ fn annotations(tokens: Vec<Token>&, count: u64) -> Vec<Flags> {
     let braces = Vec<u64>.new();
     defer braces.drop();
     let operand_end = false;
+    let parameter_depth = 0u64;
     for index in 0u64..count {
         let token = &tokens[index];
         let marker = token.is_punct(PunctuatorKind.Star) || token.is_punct(PunctuatorKind.Ampersand);
         let postfix = marker && operand_end && closes_type(tokens, index, count);
         operand_end = if marker { postfix } else { ends_operand(token) };
-        let tight = token.is_punct(PunctuatorKind.Equal) && index >= 2 && tokens[index - 1].is_identifier() &&
+        let tight = parameter_depth == 0 && token.is_punct(PunctuatorKind.Equal) && index >= 2 && tokens[index - 1].is_identifier() &&
         (tokens[index - 2].is_punct(PunctuatorKind.LParen) || tokens[index - 2].is_punct(PunctuatorKind.Comma));
         flags.push(Flags(false, postfix, tight, false, false, false));
+
+        if token.is_punct(PunctuatorKind.LAngle) && (parameter_depth != 0 || (index >= 2 && tokens[index - 1].is_identifier() &&
+            match tokens[index - 2].kind() { Keyword(kind) => match kind { Struct | Enum | Trait | Typedef | Fn | Impl => true, _ => false, }, _ => false, })) {
+            parameter_depth += 1;
+        } elif token.is_punct(PunctuatorKind.RAngle) && parameter_depth != 0 {
+            parameter_depth -= 1;
+        }
 
         if token.is_punct(PunctuatorKind.LBrace) { braces.push(index); } elif token.is_punct(PunctuatorKind.RBrace) && !braces.is_empty() {
             let opening = *braces.pop().unwrap();

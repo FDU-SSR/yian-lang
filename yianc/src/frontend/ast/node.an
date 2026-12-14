@@ -50,7 +50,7 @@ pub typedef Pattern = Node<PatternData>;
 pub typedef Item = Node<ItemData>;
 
 // Literal category tags contain neither values nor source spans.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum LiteralKind { Integer, Float, Character, StringLiteral, Boolean }
 
 // Literal expressions and patterns share these literal node references.
@@ -99,7 +99,7 @@ pub enum TraitMember {
     Derivation { value: DerivationData },
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum DeriveShape { Struct, Enum }
 
 // A derivation recipe keeps its signature and body as source text; instantiation re-lexes it.
@@ -207,7 +207,7 @@ impl Drop for AttrData {
     fn drop() {}
 }
 
-pub struct TypeGenericParamData { pub name: Identifier& }
+pub struct TypeGenericParamData { pub name: Identifier&, pub default_type: Option<TypeSyntax&> }
 impl Drop for TypeGenericParamData {
     fn drop() {}
 }
@@ -269,7 +269,7 @@ pub enum TypeSource {
 }
 
 // A format specification is present only for an explicit colon; counts are literal or dynamic expressions.
-derive(PartialEq<Self>)
+derive(PartialEq)
 derive(Ordinal)
 pub enum FormatAlignment {
     Default,

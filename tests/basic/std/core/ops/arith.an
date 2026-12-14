@@ -110,7 +110,62 @@ fn case_bitwise_overloads() {
     assert (a >> b).value == 0: "Expected 0"; // 0b0000
 }
 
+// Defaulted Rhs and Output let same-type operators omit both arguments.
+struct DefaultNumber {
+    pub n: i64,
+}
+
+impl Add for DefaultNumber {
+    fn add(rhs: Self) -> Self {
+        return Self(self.n + rhs.n);
+    }
+}
+
+impl Sub for DefaultNumber {
+    fn sub(rhs: Self) -> Self {
+        return Self(self.n - rhs.n);
+    }
+}
+
+impl Neg for DefaultNumber {
+    fn neg() -> Self {
+        return Self(-self.n);
+    }
+}
+
+// Only the shift count remains explicit; Output still defaults to Self.
+impl Shl<u32> for DefaultNumber {
+    fn shl(rhs: u32) -> Self {
+        return Self(self.n << rhs);
+    }
+}
+
+// A heterogeneous operand keeps an explicit Rhs and defaults the Output.
+struct WiderNumber {
+    pub n: i64,
+}
+
+impl Add<i32, i64> for WiderNumber {
+    fn add(rhs: i32) -> i64 {
+        return self.n + i64(rhs);
+    }
+}
+
+fn case_default_operator_arguments() {
+    let a = DefaultNumber(n=9);
+    let b = DefaultNumber(n=4);
+    assert (a + b).n == 13: "Expected defaulted add 13";
+    assert (a - b).n == 5: "Expected defaulted sub 5";
+    assert (-a).n == -9: "Expected defaulted neg -9";
+    assert (b << 2u32).n == 16: "Expected shift with defaulted output";
+
+    let wide = WiderNumber(n=10);
+    let total: i64 = wide + 5i32;
+    assert total == 15: "Expected heterogeneous operand with defaulted output";
+}
+
 fn main() {
     case_arithmetic_overloads();
     case_bitwise_overloads();
+    case_default_operator_arguments();
 }

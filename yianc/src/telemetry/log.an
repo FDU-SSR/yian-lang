@@ -3,7 +3,7 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import PartialEq, Index;
 from std.core.path import Path;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum LogLevel { Off, Error, Warn, Info, Debug, Trace }
 
 impl LogLevel {

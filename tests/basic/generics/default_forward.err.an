@@ -1,0 +1,6 @@
+struct Skip<T = Later, Later = i32> {
+    first: T,
+    second: Later,
+}
+
+fn main() {}

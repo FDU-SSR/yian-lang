@@ -298,7 +298,7 @@ impl Drop for Command {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum StdioMode { Null, Inherit, Piped }
 
 pub struct SpawnOptions {

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from yianc.analysis.error import AnalysisError
@@ -27,6 +27,7 @@ _AMBIGUOUS_METHOD = _AmbiguousMethod()
 class TypeCtx(IntrinsicIds):
     def __init__(self, raw_pointers: bool = False):
         self.__raw_pointers = raw_pointers
+        self.__default_provider: Callable[[int], tuple[int | None, ...]] | None = None
 
         self.__space = TypeSpace(self)
         self.__formatter = TypeFormatter(self)
@@ -316,6 +317,38 @@ class TypeCtx(IntrinsicIds):
 
     def instantiate(self, type_id: int, substs: dict[int, int]) -> int:
         return type_ops.instantiate(self, type_id, substs)
+
+    def set_default_provider(self, provider: Callable[[int], tuple[int | None, ...]]) -> None:
+        self.__default_provider = provider
+
+    def complete_instance(self, type_id: int, explicit: Sequence[int], receiver: int | None, span: SrcSpan) -> int:
+        """Apply explicit arguments in order and fill the remaining parameters from defaults."""
+        ty = self[type_id]
+        assert isinstance(ty, (Type.StructType, Type.EnumType, Type.TraitType))
+        generics = ty.custom_def.generics
+        if self.__default_provider is not None:
+            defaults = self.__default_provider(type_id)
+        else:
+            defaults = ty.custom_def.default_types
+        if len(explicit) > len(generics):
+            raise AnalysisError("Generic argument count mismatch", span)
+
+        substs = dict(zip(generics, explicit))
+        if receiver is not None and isinstance(ty, Type.TraitType):
+            substs[self.alloc_self_type(type_id)] = receiver
+
+        arguments: list[int] = []
+        for index, generic in enumerate(generics):
+            default = defaults[index] if index < len(defaults) else None
+            if generic in substs:
+                arguments.append(substs[generic])
+                continue
+            if default is None:
+                raise AnalysisError("Generic argument count mismatch", span)
+            argument = self.instantiate(default, substs)
+            substs[generic] = argument
+            arguments.append(argument)
+        return self.alloc_instance(type_id, arguments)
 
     def get_name(self, type_id: int) -> str:
         return self.__formatter.get_name(type_id)

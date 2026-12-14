@@ -1,32 +1,32 @@
 from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct UnitId { pub id: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct LibId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct NameId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct TypeId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct SymbolId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct DefId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct ScopeId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct ImplId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct HirId { pub index: u64 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct PatternId { pub index: u64 }

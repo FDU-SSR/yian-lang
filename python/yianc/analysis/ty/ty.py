@@ -187,6 +187,8 @@ class StructDef:
     name: str
     span: SrcSpan
     generics: tuple[int, ...] = ()
+    default_types: tuple[int | None, ...] = ()
+    defaults_ready: bool = False
     fields: list[StructField] = field(default_factory=list[StructField])
     unit_id: int = -1
 
@@ -242,6 +244,8 @@ class EnumDef:
     name: str
     span: SrcSpan
     generics: tuple[int, ...] = ()
+    default_types: tuple[int | None, ...] = ()
+    defaults_ready: bool = False
     variants: list[EnumVariant] = field(default_factory=list[EnumVariant])
     unit_id: int = -1
 
@@ -383,7 +387,10 @@ class TraitDef:
     name: str
     span: SrcSpan
     generics: tuple[int, ...] = ()
+    default_types: tuple[int | None, ...] = ()
+    defaults_ready: bool = False
     methods: dict[str, int] = field(default_factory=dict[str, int])  # method name -> method type id
+    unit_id: int = -1
 
 
 @dataclass

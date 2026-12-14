@@ -79,7 +79,7 @@ struct Place {
     parent: Option<u64>, type_id: TypeId
 }
 
-derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+derive(PartialEq, Hash<Murmur3Hasher>)
 struct FieldKey {
     parent: u64, index: u64
 }

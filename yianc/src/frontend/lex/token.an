@@ -3,7 +3,7 @@ from std.core.ops import PartialEq;
 from yianc.common.text_pool import CText;
 from yianc.frontend.source import Span;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum KeywordKind {
     Import,
     From,
@@ -200,7 +200,7 @@ impl KeywordKind {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum PunctuatorKind {
     LParen,
     RParen,
@@ -422,7 +422,7 @@ impl PunctuatorKind {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 derive(Ordinal)
 pub enum IntSuffix {
     Unsuffixed,
@@ -473,7 +473,7 @@ impl IntSuffix {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 derive(Ordinal)
 pub enum FloatSuffix {
     Unsuffixed,

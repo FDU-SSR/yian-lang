@@ -1,5 +1,5 @@
 from std.core.ops import PartialEq;
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ConstEvalError {
     Overflow,
     DivisionByZero,
@@ -23,7 +23,7 @@ impl ConstEvalError {
 }
 
 // Only supported widths can reach bit arithmetic and shift expressions.
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum IntegerWidth {
     W8,
     W16,

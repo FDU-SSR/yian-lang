@@ -41,7 +41,7 @@ impl Drop for CliError {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum OutputKind {
     Exe, Ll, Bc,
     Lib, Obj,
@@ -53,7 +53,7 @@ impl OutputKind {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum OptLevel {
     O0, O1, O2, O3,
 }

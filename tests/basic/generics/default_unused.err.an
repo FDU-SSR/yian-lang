@@ -1,0 +1,5 @@
+struct Unused<T = Missing> {
+    item: T,
+}
+
+fn main() {}

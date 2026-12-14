@@ -3,7 +3,7 @@ from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
 from std.core.fmt import ToString;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum DiagnosticCode {
     UnterminatedComment,
     FString,
@@ -113,7 +113,7 @@ impl DiagnosticCode {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum Severity {
     Error,
     Warning,
@@ -134,7 +134,7 @@ pub trait DiagnosticReporter {
     fn report(diagnostic: UserDiagnostic&);
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum AnalysisStage {
     Lex, Parse, Desugar, Prelude, Classify, Restricted, Resolve, Finalize, TypeCheck, Coverage, Assignment, Codegen,
 }
@@ -149,7 +149,7 @@ impl AnalysisStage {
     }
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum AnalysisErrorKind {
     User,
     NotConstant,

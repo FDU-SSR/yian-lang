@@ -23,7 +23,7 @@ pub enum Message {
     ErrorResponse { id: RequestId, error: RpcError },
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum ProtocolErrorKind {
     InvalidJson,
     InvalidRequest,

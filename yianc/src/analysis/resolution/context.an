@@ -26,7 +26,7 @@ from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum DeclarationState {
     Declared,
     Resolving,
@@ -67,6 +67,7 @@ pub struct ResolutionContext {
     pub constants: HashMap<SymbolId, HirId>,
     pub closure_captures: HashMap<DefId, Vec<SymbolId>>,
     pub evaluator: ConstantEvaluator,
+    pub generic_defaults: HashMap<TypeId, Option<TypeId>>,
     pub alias_stack: Vec<SymbolId>,
     pub constant_stack: Vec<SymbolId>,
     reporter: Option<DiagnosticReporter&>,
@@ -127,7 +128,7 @@ impl ResolutionContext {
             Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
                 permissions, definitions, worklist, impls, raw_pointers, false, scopes,
                 Arena<Declaration>.new(), Vec<AstTree>.new(), HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
-                HashMap<DefId, Vec<SymbolId>>.new(), evaluator, Vec<SymbolId>.new(),
+                HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, Option<TypeId>>.new(), Vec<SymbolId>.new(),
                 Vec<SymbolId>.new(), reporter))
         }
 
@@ -243,6 +244,7 @@ impl Drop for ResolutionContext {
         }
 
         self.closure_captures.drop();
+        self.generic_defaults.drop();
         self.scopes.drop();
     }
 }

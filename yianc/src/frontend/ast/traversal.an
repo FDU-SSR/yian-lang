@@ -566,6 +566,12 @@ pub fn rewrite_match_arm_children(node: MatchArm&, rewriter: AstRewriter&) {
 
 pub fn rewrite_type_generic_param_children(node: TypeGenericParam&, rewriter: AstRewriter&) {
     node.data.name = rewriter.rewrite_identifier(node.data.name);
+    match &(node.data.default_type) {
+        Some(value) => {
+            *value = rewriter.rewrite_type_syntax(*value);
+        },
+        None => {},
+    };
 }
 
 pub fn rewrite_const_generic_param_children(node: ConstGenericParam&, rewriter: AstRewriter&) {

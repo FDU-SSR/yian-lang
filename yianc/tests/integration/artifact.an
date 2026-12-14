@@ -66,7 +66,7 @@ fn main() {
 
     let names = TextPool.new();
     defer names.drop();
-    let source = "trait Marker { fn code() -> u64; derive enum fn code() -> u64 { match self { $($variant() => $index),* } } } derive(Marker) enum Choice { tag(7) One, Two } struct Pair<T> { pub left: T, right: T } struct Flagged { pub flag: bool, data: u8[-1 + 2] } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; let negative = -1i32; let ratio = 1.5f64; let text = f\"{ratio:>4}\"; let size = @sizeof(u64); if let Some(v) = load(x)? { return v; } return x + y; }";
+    let source = "trait Marker { fn code() -> u64; derive enum fn code() -> u64 { match self { $($variant() => $index),* } } } derive(Marker) enum Choice { tag(7) One, Two } struct Pair<T, U = T> { pub left: T, right: U } struct Flagged { pub flag: bool, data: u8[-1 + 2] } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; let negative = -1i32; let ratio = 1.5f64; let text = f\"{ratio:>4}\"; let size = @sizeof(u64); if let Some(v) = load(x)? { return v; } return x + y; }";
     let tokens = *Lexer.new(source, &names).run().unwrap();
     let tree = *parse_source(tokens, &names, source).unwrap();
     defer tree.drop();
@@ -101,6 +101,8 @@ fn main() {
     bytes[4u64] = 4u8;
     check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
     bytes[4u64] = 5u8;
+    check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
+    bytes[4u64] = 6u8;
 
     let tag_offset = attribute_payload(bytes.as_slice());
     let tag = bytes[tag_offset];

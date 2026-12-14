@@ -1,5 +1,5 @@
 from std.core.ops import PartialEq;
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum InitializationStep {
     NativeTarget,
     HostTriple,
@@ -11,7 +11,7 @@ pub enum InitializationStep {
     Builder,
 }
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum LlvmTextKind {
     TargetTriple,
     DataLayout,

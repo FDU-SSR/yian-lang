@@ -1,6 +1,6 @@
 from std.core.ops import PartialEq, Index;
 
-derive(PartialEq<Self>)
+derive(PartialEq)
 pub enum UriErrorKind { NotFileUri, RelativePath, InvalidEscape, InvalidUtf8, UnsupportedAuthority }
 pub struct UriError { pub kind: UriErrorKind }
 

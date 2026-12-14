@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from yianc.analysis.const_eval import ConstantExpressionEvaluator, ConstantValue
 from yianc.analysis.error import AnalysisError, ComptimeConditionError
@@ -15,7 +15,7 @@ from yianc.analysis.symbol.context import SymbolCtx
 from yianc.analysis.ty.context import TypeCtx
 from yianc.analysis.unit.procedures import ProcedureRegistry
 from yianc.analysis.unit.unit_data import UnitData
-from yianc.analysis.symbol.symbol import AliasSymbol, Symbol
+from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolKind
 from yianc.analysis.ty import ty as Type
 from yianc.analysis.unit import hir as HIR
 from yianc.frontend.parse.ast_type import ASTType, ConstExpr
@@ -49,9 +49,66 @@ class SemanticState:
         self.editor_syntax_regions: tuple[SrcSpan, ...] = ()
         self.aliases = AliasRegistry(type_ctx, self.resolve_type_in)
         self.__type_resolver = TypeResolver(type_ctx, self.names, self.constant_value, self.aliases)
+        self.__default_stack: set[int] = set()
+        type_ctx.set_default_provider(self.ensure_default_types)
 
     def resolve_type_in(self, ast_type: ASTType, symbol_ctx: SymbolCtx) -> int:
         return self.__type_resolver.resolve(ast_type, symbol_ctx)
+
+    def resolve_generic_argument(self, argument: ASTType | ConstExpr, symbol_ctx: SymbolCtx) -> int:
+        return self.__type_resolver.resolve_generic_argument(argument, symbol_ctx)
+
+    def ensure_default_types(self, type_id: int) -> tuple[int | None, ...]:
+        """Resolve a declaration's default types once, in its own generic scope."""
+        ty = self.type_ctx[type_id]
+        if not isinstance(ty, (Type.StructType, Type.EnumType, Type.TraitType)):
+            return ()
+        custom_def = ty.custom_def
+        if custom_def.defaults_ready:
+            return custom_def.default_types
+        key = id(custom_def)
+        if key in self.__default_stack:
+            raise AnalysisError("circular generic parameter default", custom_def.span)
+
+        unit = self.unit_datas.get(custom_def.unit_id)
+        if unit is None:
+            custom_def.defaults_ready = True
+            return custom_def.default_types
+        item: AST.StructDef | AST.EnumDef | AST.TraitDef | None = None
+        for candidate in unit.items():
+            if isinstance(candidate, (AST.StructDef, AST.EnumDef, AST.TraitDef)) \
+                    and candidate.name.name == custom_def.name:
+                item = candidate
+                break
+        if item is None:
+            custom_def.defaults_ready = True
+            return custom_def.default_types
+
+        self.__default_stack.add(key)
+        scope = unit.symbol_ctx.clone()
+        scope.enter_scope()
+        try:
+            for param, generic in zip(item.generics, custom_def.generics, strict=True):
+                kind = SymbolKind.ConstGeneric if isinstance(param, AST.ConstGenericParam) else SymbolKind.Type
+                scope.add_symbol(param.name.name, kind, generic, span=param.name.span)
+            if isinstance(ty, Type.TraitType):
+                scope.add_symbol("Self", SymbolKind.Type, self.type_ctx.alloc_self_type(type_id))
+            defaults: list[int | None] = []
+            for param in item.generics:
+                if isinstance(param, AST.TypeGenericParam) and param.default_type is not None:
+                    defaults.append(self.resolve_type_in(param.default_type, scope))
+                else:
+                    defaults.append(None)
+        finally:
+            scope.exit_scope()
+            self.__default_stack.discard(key)
+        custom_def.default_types = tuple(defaults)
+        custom_def.defaults_ready = True
+        return custom_def.default_types
+
+    def complete_instance(self, type_id: int, explicit: Sequence[int], receiver: int | None,
+                          span: SrcSpan) -> int:
+        return self.type_ctx.complete_instance(type_id, explicit, receiver, span)
 
     def signature_available(self, start: SrcSpan, end: SrcSpan) -> bool:
         """Recovered parameter syntax cannot define a trustworthy callable signature."""
