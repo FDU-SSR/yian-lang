@@ -169,28 +169,30 @@ fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
         stderr_printer, vec_definition, option_definition, result_definition, map_definition, set_definition))
 }
 
-fn hidden_name(span: Span, role: str) -> String {
-    let name = String.from("%fmt_");
-    let row = span.start.row.to_string();
-    defer row.drop();
-    let column = span.start.column.to_string();
-    defer column.drop();
-    name.push_str(row.as_str());
-    name.push_str("_");
-    name.push_str(column.as_str());
-    name.push_str("_");
+// Synthesized bindings take a fixed unspellable name; every construct that declares one opens its
+// own scope, so one role never binds twice in the same scope.
+fn hidden_name(role: str) -> String {
+    let name = String.from("%");
     name.push_str(role);
     name
 }
 
 // Declarations bind a hidden local and return the statement that initializes it.
 fn declare(checker: ExprChecker&, span: Span, role: str, init: HirId) -> Result<(HirId, SymbolId), AnalysisError> {
-    let name = hidden_name(span, role);
+    let name = hidden_name(role);
     defer name.drop();
     let type_id = checker.type_of(init);
     let symbol = checker.bind(name.as_str(), type_id, span, SymbolKind.Variable, false)?;
     let statement = checker.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Let(HirLet(Option<HirId>.Some(init), Option<SymbolId>.Some(symbol))));
     Result<(HirId, SymbolId), AnalysisError>.Ok((statement, symbol))
+}
+
+// A construct that declares hidden bindings owns a scope, so its fixed names never reach a
+// neighboring construct of the same kind.
+fn enter_hidden_scope(checker: ExprChecker&) -> Result<ScopeId, AnalysisError> {
+    let outer = checker.scope;
+    checker.scope = checker.ctx.symbols.create_scope(Option<ScopeId>.Some(outer))?;
+    Result<ScopeId, AnalysisError>.Ok(outer)
 }
 
 fn variable(checker: ExprChecker&, span: Span, symbol: SymbolId, place: bool) -> HirId {
@@ -563,6 +565,8 @@ fn field_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, recei
 
     // The block takes ownership of the statement list; a deferred drop here would free shared storage.
     let statements = Vec<HirId>.new();
+    let outer = enter_hidden_scope(checker)?;
+    defer checker.scope = outer;
     let (value_declaration, value_symbol) = declare(checker, span, "spec_value", value)?;
     statements.push(value_declaration);
     let created = create_spec_call(checker, span, library, spec)?;
@@ -685,7 +689,7 @@ fn match_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, write
     next: HirId, result_type: TypeId, failure: FormatFailure) -> Result<HirId, AnalysisError> {
     let ok = ok_pattern(checker, span, library.result_instance)?;
     let ok_body = checker.coerce(next, result_type)?;
-    let name = hidden_name(span, "error");
+    let name = hidden_name("error");
     defer name.drop();
     let previous = checker.scope;
     let scope = checker.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
@@ -761,6 +765,8 @@ fn single_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, writ
 
 fn owned_string(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
     let statements = Vec<HirId>.new();
+    let outer = enter_hidden_scope(checker)?;
+    defer checker.scope = outer;
     let owned = string_new(checker, span, library.string_type)?;
     let (declaration, value) = declare(checker, span, "value", owned)?;
     statements.push(declaration);
@@ -800,6 +806,8 @@ fn append_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, tar
     }
 
     let statements = Vec<HirId>.new();
+    let outer = enter_hidden_scope(checker)?;
+    defer checker.scope = outer;
     let (declaration, symbol) = declare(checker, span, "append_target", value)?;
     statements.push(declaration);
     let borrowed = checker.coerce(variable(checker, span, symbol, false), checker.ctx.types.reference(library.string_type))?;
@@ -821,6 +829,8 @@ fn writer_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, tar
     let target_type = checker.type_of(value);
     let inner = borrowed_inner(checker, target_type)?;
     let statements = Vec<HirId>.new();
+    let outer = enter_hidden_scope(checker)?;
+    defer checker.scope = outer;
     let (declaration, symbol) = declare(checker, span, "write_target", value)?;
     statements.push(declaration);
     let receiver: HirId = HirId(0);
@@ -848,6 +858,8 @@ fn writer_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, tar
 
 fn printer(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: Vec<FormatPart>&, standard_output: bool, newline: bool) -> Result<HirId, AnalysisError> {
     let statements = Vec<HirId>.new();
+    let outer = enter_hidden_scope(checker)?;
+    defer checker.scope = outer;
     let factory = if standard_output { library.stdout_printer } else { library.stderr_printer };
     let target = call_function0(checker, span, factory)?;
     let (target_declaration, target_symbol) = declare(checker, span, "print_target", target)?;
@@ -934,6 +946,8 @@ pub fn lower_format(checker: ExprChecker&, span: Span, destination: FormatDestin
 // A panic message stays owned by its local; the terminating call consumes a borrowed text view.
 fn panic_template(checker: ExprChecker&, span: Span, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
     let library = load_library(checker)?;
+    let outer = enter_hidden_scope(checker)?;
+    defer checker.scope = outer;
     let message = owned_string(checker, span, &library, parts)?;
     let statements = Vec<HirId>.new();
     let (declaration, symbol) = declare(checker, span, "panic_message", message)?;
