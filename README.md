@@ -1,6 +1,6 @@
 # YIAN
 
-YIAN is a statically typed programming language. Its compiler, formatter and package manager are written in YIAN and live in the root `yianc/`, `fmt/` and `anx/` packages. Their shared JSON, TOML, LLVM, FFI and protocol libraries live under `bootstrap/`.
+YIAN is a statically typed programming language. Its compiler, formatter and package manager are written in YIAN and live in the root `yianc/`, `fmt/` and `anx/` packages. Their shared JSON, TOML, LLVM, FFI, codec and protocol libraries live under `bootstrap/`.
 
 ## Requirements
 

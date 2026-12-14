@@ -41,4 +41,4 @@ pub struct Point { x: u32, y: u32, label: String }
 
 ## 测试
 
-`anx test codec` 运行 `codec/tests`，覆盖往返、精确字节、截断、尾随、非法 UTF-8、变长整数溢出和清理顺序；fat 与 raw 两种指针模式各跑一次。
+`anx test bootstrap/codec` 运行 `bootstrap/codec/tests`，覆盖往返、精确字节、截断、尾随、非法 UTF-8、变长整数溢出和清理顺序；fat 与 raw 两种指针模式各跑一次。
