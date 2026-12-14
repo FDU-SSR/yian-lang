@@ -1,0 +1,14 @@
+from codec.codec import Decode, Encode;
+
+derive(Encode, Decode)
+pub struct Record {
+    pub id: u32,
+    pub title: String,
+    pub weights: Vec<u32>,
+}
+
+derive(Encode, Decode)
+pub enum Event {
+    tag(1) Started,
+    tag(9) Updated { record: Record },
+}

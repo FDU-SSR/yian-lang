@@ -1,0 +1,271 @@
+from std.core.ops import Index;
+
+// A byte buffer that appends encodings in order.
+pub struct Encoder { bytes: Vec<u8> }
+
+// A cursor over borrowed input bytes; `at` counts from zero.
+pub struct Decoder { data: u8[], at: u64 }
+
+pub enum DecodeError {
+    Truncated { at: u64 },
+    InvalidUtf8 { at: u64 },
+    InvalidVarint { at: u64 },
+    InvalidTag { tag: u64 },
+    TrailingBytes { at: u64 },
+}
+
+impl Encoder {
+    static pub fn new() -> Self { Self(bytes=Vec<u8>.new()) }
+
+    pub fn write_byte(value: u8) { self.bytes.push(value); }
+
+    pub fn write_u32(value: u32) {
+        self.bytes.push(u8(value & 255));
+        self.bytes.push(u8((value >> 8) & 255));
+        self.bytes.push(u8((value >> 16) & 255));
+        self.bytes.push(u8((value >> 24) & 255));
+    }
+
+    // Unsigned LEB128: seven low bits per byte, continuation flag in the high bit.
+    pub fn write_varint(value: u64) {
+        let rest = value;
+        loop {
+            let low = u8(rest & 127);
+            let remaining = rest >> 7;
+            if remaining == 0 {
+                self.bytes.push(low);
+                return;
+            }
+            self.bytes.push(u8(u64(low) | 128));
+            rest = remaining;
+        }
+    }
+
+    pub fn write_bytes(value: u8[]) { self.bytes.extend_from_slice(value); }
+
+    pub fn take() -> Vec<u8> { self.bytes.take() }
+}
+
+impl Decoder {
+    static pub fn new(data: u8[]) -> Self { Self(data=data, at=0) }
+
+    pub fn offset() -> u64 { self.at }
+
+    pub fn remaining() -> u64 {
+        if self.at >= self.data.len() { return 0; }
+        self.data.len() - self.at
+    }
+
+    pub fn read_byte() -> Result<u8, DecodeError> {
+        if self.at >= self.data.len() {
+            return Result<u8, DecodeError>.Err(DecodeError.Truncated(at=self.data.len()));
+        }
+        let value = self.data[self.at];
+        self.at += 1;
+        Result<u8, DecodeError>.Ok(value)
+    }
+
+    pub fn read_u32() -> Result<u32, DecodeError> {
+        let first = self.read_byte()?;
+        let second = self.read_byte()?;
+        let third = self.read_byte()?;
+        let fourth = self.read_byte()?;
+        Result<u32, DecodeError>.Ok(u32(first) | (u32(second) << 8) | (u32(third) << 16) | (u32(fourth) << 24))
+    }
+
+    pub fn read_varint() -> Result<u64, DecodeError> {
+        let value: u64 = 0;
+        let shift: u64 = 0;
+        loop {
+            let at = self.at;
+            let byte = self.read_byte()?;
+            if shift >= 64 { return Result<u64, DecodeError>.Err(DecodeError.InvalidVarint(at=at)); }
+            let part = u64(byte) & 127;
+            // The tenth byte may hold only the final bit and must not continue.
+            if shift == 63 && (part > 1 || (u64(byte) & 128) != 0) {
+                return Result<u64, DecodeError>.Err(DecodeError.InvalidVarint(at=at));
+            }
+            value = value | (part << shift);
+            if (u64(byte) & 128) == 0 { return Result<u64, DecodeError>.Ok(value); }
+            shift += 7;
+        }
+    }
+
+    // Borrow the next `length` bytes, reporting the first missing position when the input is short.
+    pub fn read_slice(length: u64) -> Result<u8[], DecodeError> {
+        if length > self.remaining() {
+            return Result<u8[], DecodeError>.Err(DecodeError.Truncated(at=self.data.len()));
+        }
+        let start = self.at;
+        self.at += length;
+        Result<u8[], DecodeError>.Ok(self.data[start..self.at])
+    }
+}
+
+pub trait Encode {
+    fn encode(out: Encoder&);
+
+    derive struct fn encode(out: Encoder&) {
+        $(self.$field.encode(out);)*
+    }
+
+    derive enum fn encode(out: Encoder&) {
+        match self {
+            $(
+                $variant($($fresh(value)),*) => {
+                    out.write_varint($tag);
+                    $((*$fresh(value)).encode(out);)*
+                },
+            )*
+        }
+    }
+}
+
+pub trait Decode {
+    static fn decode(input: Decoder&) -> Result<Self, DecodeError>;
+    fn dispose();
+
+    derive struct static fn decode(input: Decoder&) -> Result<Self, DecodeError> {
+        $(
+            let $fresh(value) = $type.decode(input)?;
+            rollback $fresh(value).dispose();
+        )*
+        let result = Self($($fresh(value)),*);
+        commit;
+        Result<Self, DecodeError>.Ok(result)
+    }
+
+    derive enum static fn decode(input: Decoder&) -> Result<Self, DecodeError> {
+        let tag = input.read_varint()?;
+        match tag {
+            $(
+                $tag => {
+                    $(
+                        let $fresh(value) = $type.decode(input)?;
+                        rollback $fresh(value).dispose();
+                    )*
+                    let result = Self.$variant($($fresh(value)),*);
+                    commit;
+                    Result<Self, DecodeError>.Ok(result)
+                },
+            )*
+            _ => Result<Self, DecodeError>.Err(DecodeError.InvalidTag(tag)),
+        }
+    }
+
+    derive struct fn dispose() {
+        $(self.$field.dispose();)*
+    }
+
+    derive enum fn dispose() {
+        match self {
+            $(
+                $variant($($fresh(value)),*) => {
+                    $((*$fresh(value)).dispose();)*
+                },
+            )*
+        }
+    }
+}
+
+impl Encode for u32 {
+    fn encode(out: Encoder&) { out.write_u32(*self); }
+}
+
+impl Decode for u32 {
+    static fn decode(input: Decoder&) -> Result<u32, DecodeError> { input.read_u32() }
+
+    fn dispose() {}
+}
+
+impl Encode for String {
+    fn encode(out: Encoder&) {
+        let bytes = self.as_slice();
+        out.write_varint(bytes.len());
+        out.write_bytes(bytes);
+    }
+}
+
+impl Decode for String {
+    static fn decode(input: Decoder&) -> Result<String, DecodeError> {
+        let length = input.read_varint()?;
+        if length > input.remaining() {
+            return Result<String, DecodeError>.Err(DecodeError.Truncated(at=input.offset() + input.remaining()));
+        }
+        let start = input.offset();
+        let bytes = input.read_slice(length)?;
+        match str.from_slice(bytes) {
+            Some(text) => Result<String, DecodeError>.Ok(String.from(text)),
+            None => Result<String, DecodeError>.Err(DecodeError.InvalidUtf8(at=start)),
+        }
+    }
+
+    fn dispose() { self.drop(); }
+}
+
+impl<T> Encode for Vec<T> if T: Encode {
+    fn encode(out: Encoder&) {
+        out.write_varint(self.len());
+        let index: u64 = 0;
+        while index < self.len() {
+            let object: Encode& = &self[index];
+            object.encode(out);
+            index += 1;
+        }
+    }
+}
+
+impl<T> Decode for Vec<T> if T: Decode {
+    static fn decode(input: Decoder&) -> Result<Vec<T>, DecodeError> {
+        let count = input.read_varint()?;
+        let values = Vec<T>.new();
+        rollback {
+            let index: u64 = 0;
+            while index < values.len() {
+                let object: Decode& = &values[index];
+                object.dispose();
+                index += 1;
+            }
+            values.drop();
+        };
+        let index: u64 = 0;
+        while index < count {
+            let value = T.decode(input)?;
+            values.push(value);
+            index += 1;
+        }
+        commit;
+        Result<Vec<T>, DecodeError>.Ok(values)
+    }
+
+    fn dispose() {
+        let index: u64 = 0;
+        while index < self.len() {
+            let object: Decode& = &self[index];
+            object.dispose();
+            index += 1;
+        }
+        self.drop();
+    }
+}
+
+pub fn to_bytes<T>(value: T&) -> Vec<u8> {
+    let out = Encoder.new();
+    let object: Encode& = value;
+    object.encode(&out);
+    out.take()
+}
+
+pub fn from_bytes<T>(bytes: u8[]) -> Result<T, DecodeError> {
+    let input = Decoder.new(bytes);
+    let value = match T.decode(&input) {
+        Ok(result) => result,
+        Err(problem) => return Result<T, DecodeError>.Err(problem),
+    };
+    if input.remaining() != 0 {
+        let object: Decode& = &value;
+        object.dispose();
+        return Result<T, DecodeError>.Err(DecodeError.TrailingBytes(at=input.offset()));
+    }
+    Result<T, DecodeError>.Ok(value)
+}

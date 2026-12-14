@@ -35,7 +35,7 @@ def format_text(text: str, *, path: Path | None = None) -> str | None:
     if tokens is None:
         return None
     try:
-        Parser(tokens).parse()
+        Parser(tokens, source=text).parse()
     except __FORMAT_ERRORS:
         return None
     return format_tokens(text, tokens)

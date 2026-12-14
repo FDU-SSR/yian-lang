@@ -1,0 +1,20 @@
+from std.core.option import Option;
+
+// Declaration-order conversion for payload-free enums. Explicit tags do not affect ordinals.
+pub trait Ordinal {
+    fn ordinal() -> u64;
+    static fn from_ordinal(value: u64) -> Option<Self>;
+
+    derive enum fn ordinal() -> u64 {
+        match self {
+            $($variant() => $index),*
+        }
+    }
+
+    derive enum static fn from_ordinal(value: u64) -> Option<Self> {
+        match value {
+            $($index => Option<Self>.Some(Self.$variant()),)*
+            _ => Option<Self>.None,
+        }
+    }
+}

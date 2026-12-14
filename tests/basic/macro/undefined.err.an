@@ -1,1 +1,0 @@
-macro bad($name:ident) { struct $missing {} }

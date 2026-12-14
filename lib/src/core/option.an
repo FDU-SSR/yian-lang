@@ -6,6 +6,7 @@ from std.core.fmt import Format, Formatter, FormatSpec;
 from std.core.result import Result;
 from std.core.io import IoError;
 
+derive(Clone)
 pub enum Option<T> {
     None,
     Some { val: T },
@@ -76,14 +77,6 @@ impl<T> Option<T> {
     }
 }
 
-impl<T> Clone for Option<T> {
-    fn clone() -> Self {
-        match self {
-            None => Option<T>.None,
-            Some(val) => Option<T>.Some((*val).clone()),
-        }
-    }
-}
 
 impl<T> Format for Option<T> if T: Format {
     fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {

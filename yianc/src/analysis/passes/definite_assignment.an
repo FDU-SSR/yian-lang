@@ -79,22 +79,12 @@ struct Place {
     parent: Option<u64>, type_id: TypeId
 }
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 struct FieldKey {
     parent: u64, index: u64
 }
 
-impl PartialEq<FieldKey> for FieldKey {
-    fn eq(other: FieldKey&) -> bool {
-        self.parent == other.parent && self.index == other.index
-    }
-}
 
-impl Hash<Murmur3Hasher> for FieldKey {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.parent.hash(hasher);
-        self.index.hash(hasher);
-    }
-}
 
 impl Drop for AssignmentChecker {
     fn drop() {

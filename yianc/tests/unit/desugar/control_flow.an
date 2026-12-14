@@ -8,8 +8,9 @@ from std.core.ops import Index;
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("fn f() { if let Some(x) = next() { x; } elif ready() { y; } else { z; } while let Some(y) = next() { y; } while ready() { step(); } }", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "fn f() { if let Some(x) = next() { x; } elif ready() { y; } else { z; } while let Some(y) = next() { y; } while ready() { step(); } }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     desugar(&tree, "control.an", &names).unwrap();
     let body = match &tree.root.data.items[0].data { FuncDef(_, _, _, _, _, body) => *body, _ => @panic("function") };
     match &body.data.stmts[0].data { Match(value, arms) => {

@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 // Consolidated basic type and diagnostics scenarios.
 
 
@@ -38,6 +39,7 @@ struct M_ptru8 { a: i32*, b: u8 }
 struct WV { p: Vec<u8> }
 struct WO { p: Option<i32> }
 struct S { a: i32, b: u8 }
+derive(PartialEq<Self>)
 enum E { A, B, C }
 
 fn case_full_type_grammar_sizeof() {

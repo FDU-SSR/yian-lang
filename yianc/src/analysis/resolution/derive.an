@@ -1,0 +1,166 @@
+from yianc.analysis.resolution.context import ResolutionContext, Declaration;
+from yianc.analysis.resolution.imports import resolve_import;
+from yianc.analysis.resolution.methods import resolve_methods;
+from yianc.analysis.resolution.types import resolve_argument;
+from yianc.analysis.symbol.model import Symbol, SymbolKind;
+from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
+from yianc.analysis.passes.restricted import check_program;
+from yianc.common.ids import UnitId, DefId, TypeId, NameId, SymbolId, ScopeId;
+from yianc.common.location import SourceSpan;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
+from yianc.frontend.ast.node import DeriveSpec;
+from yianc.frontend.derive import expand_methods, validate_tags, field_type_name;
+from yianc.frontend.desugar import desugar;
+from yianc.frontend.prepare import DeriveDiagnostic;
+from yianc.types.model import StructField;
+from std.collections.hash_map import HashMap;
+from std.core.iter import Iterator, IntoIterator;
+
+fn diagnostic(problem: DeriveDiagnostic) -> AnalysisError {
+    defer problem.drop();
+    AnalysisError.user(problem.code, Option<SourceSpan>.Some(problem.source), problem.message.as_str())
+}
+
+fn bind_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, name: NameId, value: TypeId) -> Result<(), AnalysisError> {
+    let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, value, unit, Option<SourceSpan>.None,
+        false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+    ctx.symbols.bind(scope, name, symbol, false)?;
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn bind_fields(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, variant: Option<u64>, fields: Vec<StructField>&)
+-> Result<(), AnalysisError> {
+    for index in 0u64..fields.len() {
+        let name = field_type_name(ctx.names, variant, index);
+        bind_type(ctx, unit, scope, ctx.names.intern(name.as_str()), fields[index].type_id)?;
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn bind_shape(ctx: ResolutionContext&, target: Declaration&, scope: ScopeId) -> Result<(), AnalysisError> {
+    let definition = ctx.types.definition(*target.definition.unwrap()).unwrap();
+    match definition.body()? {
+        Struct(data) => bind_fields(ctx, target.unit, scope, Option<u64>.None, &data.fields)?,
+        Enum(data) => {
+            for index in 0u64..data.variants.len() {
+                if let Some(payload) = data.variants[index].payload {
+                    let id = match ctx.types.require(payload)? {
+                        Nominal(id, _) => *id,
+                        _ => @panic("invalid enum payload"),
+                    };
+                    match ctx.types.definition(id).unwrap().body()? {
+                        Struct(record) => bind_fields(ctx, target.unit, scope, Option<u64>.Some(index), &record.fields)?,
+                        _ => @panic("invalid payload definition"),
+                    }
+                }
+            }
+        },
+        _ => @panic("invalid derivation target"),
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) -> Result<(), AnalysisError> {
+    let unit = target.unit;
+    let span = spec.name.span;
+    let name = ctx.names.intern(spec.name.data.name.as_str());
+    let symbol = match ctx.symbols.lookup(target.scope, name) {
+        Some(id) => id,
+        None => return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Undefined, Option<SourceSpan>.Some(ctx.span(unit, span)),
+            "trait of derive annotation is undefined: '", ctx.names.text(name), "'")),
+    };
+    let origin = match ctx.for_symbol(symbol) {
+        Some(value) => value,
+        None => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
+    };
+    let members = match &origin.item.data {
+        TraitDef(_, _, _, values) => values,
+        _ => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
+    };
+    let id = *origin.definition.unwrap();
+    let definition = ctx.types.definition(id).unwrap();
+    if definition.generic_count() != spec.arguments.len() {
+        return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive arguments do not match the trait parameters"));
+    }
+
+    let receiver = ctx.symbols.get(target.symbol).unwrap().type_id;
+    let site = ctx.symbols.create_scope(Option<ScopeId>.Some(target.scope))?;
+    bind_type(ctx, unit, site, ctx.names.intern("Self"), receiver)?;
+    let imports = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[origin.unit.id]))?;
+    let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(imports))?;
+    let arguments = Vec<TypeId>.new();
+    defer arguments.drop();
+    for index in 0u64..spec.arguments.len() {
+        arguments.push(resolve_argument(ctx, unit, site, spec.arguments[index])?);
+    }
+    let trait_id = ctx.types.instance(id, &arguments)?;
+    let normalized = match ctx.types.require(trait_id)? {
+        Nominal(_, values) => values,
+        _ => @panic("invalid derived trait"),
+    };
+    for index in 0u64..normalized.len() {
+        let parameter = match ctx.types.require(*definition.generic(index).unwrap())? {
+            Generic(value) => *value,
+            ConstGeneric(value, _) => *value,
+            _ => @panic("invalid trait parameter"),
+        };
+        bind_type(ctx, unit, scope, parameter, normalized[index])?;
+    }
+    bind_shape(ctx, target, scope)?;
+    let tree = match expand_methods(ctx.names, unit, target.item, spec, origin.unit, members) {
+        Ok(value) => value,
+        Err(problem) => return Result<(), AnalysisError>.Err(diagnostic(problem)),
+    };
+    let generated_impl = tree.root.data.items[0];
+    if let Err(problem) = desugar(&tree, ctx.units.file(unit).path().as_str(), ctx.names) {
+        defer problem.drop();
+        tree.drop();
+        return Result<(), AnalysisError>.Err(ctx.error(unit, problem.span(), DiagnosticCode.Syntax, problem.message()));
+    }
+    ctx.generated.push(tree);
+    check_program(unit, tree.root, ctx.permissions.get(unit.id).unwrap())?;
+    for item in tree.root.data.items {
+        resolve_import(ctx, unit, imports, *item)?;
+    }
+    let items = match &generated_impl.data {
+        Impl(_, _, _, methods, _) => methods,
+        _ => @panic("invalid generated methods"),
+    };
+    let generics = match ctx.types.require(receiver)? {
+        Nominal(_, args) => args.clone(),
+        _ => @panic("invalid derived receiver"),
+    };
+    rollback generics.drop();
+    let methods = HashMap<NameId, TypeId>.new();
+    rollback methods.drop();
+    resolve_methods(ctx, unit, scope, receiver, &generics, items, true, &methods)?;
+    for method in methods.values() {
+        match ctx.types.require(*method)? {
+            Nominal(definition, _) => ctx.recipe_scopes.insert(*definition, scope),
+            _ => @panic("invalid derived method"),
+        }
+    }
+    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<TypeId>.Some(trait_id), Vec<ImplCondition>.new(), methods));
+    commit;
+    Result<(), AnalysisError>.Ok(())
+}
+
+pub fn resolve_derives(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
+    for index in 0u64..ctx.len() {
+        let target = ctx.declaration(index);
+        let specs = match &target.item.data {
+            StructDef(_, values, _, _, _) => values,
+            EnumDef(_, values, _, _, _) => {
+                if let Err(problem) = validate_tags(target.unit, target.item) {
+                    return Result<(), AnalysisError>.Err(diagnostic(problem));
+                }
+                values
+            },
+            _ => { continue; },
+        };
+        for spec in *specs {
+            derive_one(ctx, target, spec)?;
+        }
+    }
+    Result<(), AnalysisError>.Ok(())
+}

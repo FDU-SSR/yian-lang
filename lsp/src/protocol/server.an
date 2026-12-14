@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.fs import read_to_string;
 from std.core.io import IoError, IoErrorKind, NonblockingGuard, Read, Stderr, Stdin, Stdout, Write;
 from std.core.path import Path;
@@ -19,8 +20,10 @@ from trace.tracer import Tracer;
 
 const STARTUP_TIMEOUT_SECONDS: u64 = 10;
 const MAX_WAIT_MILLISECONDS: u64 = 100;
+derive(PartialEq<Self>)
 enum PendingKind { Initialize, Synchronize, ClientRequest }
 
+derive(PartialEq<Self>)
 enum DecorationKind { SemanticTokens, InlayHints }
 
 impl DecorationKind {

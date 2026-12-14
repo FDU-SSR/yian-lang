@@ -1,5 +1,5 @@
 from yianc.frontend.ast.arena import AstTree;
-from yianc.frontend.ast.node import Item, ItemData, Program, ProgramData, Attr, AttrData, Identifier, GenericParam, Parameter, TypeSyntax, MethodDecl, MethodDeclData, MethodDef, MethodDefData, TraitMember, ExternFuncDecl, ExternFuncDeclData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, VarInfo, ImplCondition, ImplConditionData;
+from yianc.frontend.ast.node import Item, ItemData, Program, ProgramData, Attr, AttrData, Identifier, GenericParam, Parameter, TypeSyntax, MethodDecl, MethodDeclData, MethodDef, MethodDefData, TraitMember, ExternFuncDecl, ExternFuncDeclData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, VarInfo, ImplCondition, ImplConditionData, DeriveSpec, DeriveShape, DerivationData;
 from yianc.frontend.ast.atoms import AttrKind;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.expr import parse_block, parse_expr;
@@ -10,11 +10,68 @@ from yianc.frontend.source import Span, Position;
 from std.core.convert import From;
 from std.core.ops import Index;
 
-fn attributes(parser: Parser&) -> Option<Vec<Attr&>> {
+fn at_identifier(parser: Parser&, spelling: str) -> bool {
+    let token = parser.peek();
+    token.is_identifier() && token.value() == spelling
+}
+
+// `derive` and `tag` are contextual words: they matter only in their modifier and variant positions.
+fn at_derive(parser: Parser&) -> bool {
+    at_identifier(parser, "derive") && parser.peek_at(1u64).is_punct(PunctuatorKind.LParen)
+}
+
+fn at_tag(parser: Parser&) -> bool {
+    at_identifier(parser, "tag") && parser.peek_at(1u64).is_punct(PunctuatorKind.LParen)
+}
+
+// Parse one `derive(Trait, Trait<Type, ...>, ...)` modifier into separate specs.
+fn derive_specs(parser: Parser&, values: Vec<DeriveSpec>&) -> Option<bool> {
+    parser.advance();
+    parser.take_punct(PunctuatorKind.LParen);
+    parser.ready()?;
+
+    loop {
+        let name = parser.identifier()?;
+        let arguments = Vec<TypeSyntax&>.new();
+        defer arguments.drop();
+
+        if parser.at_punct(PunctuatorKind.LAngle) {
+            parser.advance();
+
+            while !parser.failed() && !parser.at_punct(PunctuatorKind.RAngle) {
+                arguments.push(parse_type(parser)?);
+                if !parser.at_punct(PunctuatorKind.Comma) {
+                    break;
+                }
+                parser.advance();
+            }
+
+            parser.take_punct(PunctuatorKind.RAngle);
+            parser.ready()?;
+        }
+        values.push(DeriveSpec(name=name, arguments=arguments.take()));
+        if !parser.at_punct(PunctuatorKind.Comma) {
+            break;
+        }
+        parser.advance();
+    }
+
+    parser.take_punct(PunctuatorKind.RParen);
+    parser.ready()?;
+
+    Option<bool>.Some(val=true)
+}
+
+fn attributes(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<Vec<Attr&>> {
     let values = Vec<Attr&>.new();
     defer values.drop();
 
     loop {
+        if at_derive(parser) {
+            derive_specs(parser, &derives)?;
+            continue;
+        }
+
         let span = parser.peek().span;
         let kind = if parser.at_keyword(KeywordKind.Pub) {
             parser.advance();
@@ -38,6 +95,17 @@ fn attributes(parser: Parser&) -> Option<Vec<Attr&>> {
     }
 
     Option<Vec<Attr&>>.Some(val=values.take())
+}
+
+// Modifiers other than struct and enum declarations do not accept derive.
+fn reject_derives(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<bool> {
+    if derives.len() == 0 {
+        return Option<bool>.Some(val=true);
+    }
+    parser.error("Unexpected 'derive' on a declaration other than struct or enum", derives[0u64].name.span);
+    for spec in derives { spec.drop(); }
+    derives.drop();
+    Option<bool>.None
 }
 
 // Expand both import forms into per-target declarations; targets of one from import share an end position.
@@ -111,18 +179,22 @@ fn program(parser: Parser&) -> Option<Program&> {
     defer items.drop();
 
     while !parser.at_end() {
-        let attrs = attributes(parser)?;
+        let derives = Vec<DeriveSpec>.new();
+        defer derives.drop();
+        let attrs = attributes(parser, &derives)?;
         defer attrs.drop();
         if parser.at_keyword(KeywordKind.Import) || parser.at_keyword(KeywordKind.From) {
             if attrs.len() != 0 {
                 parser.error("Attributes are not allowed on import statements", attrs[0u64].span);
+                reject_derives(parser, &derives)?;
                 return Option<Program&>.None;
             }
+            reject_derives(parser, &derives)?;
             imports(parser, &items)?;
             continue;
         }
 
-        items.push(declaration(parser, &attrs)?);
+        items.push(declaration(parser, &attrs, &derives)?);
     }
 
     let span = parser.peek().span;
@@ -143,36 +215,42 @@ fn program(parser: Parser&) -> Option<Program&> {
 pub fn parse_program(parser: Parser&) -> Result<AstTree, ParseError> { parser.finish(program(parser)) }
 
 // Individual declarations receive attributes; impl declarations do not accept them.
-fn declaration(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn declaration(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> Option<Item&> {
     if parser.at_keyword(KeywordKind.Typedef) {
+        reject_derives(parser, derives)?;
         return alias_item(parser, attrs);
     }
 
     if parser.at_keyword(KeywordKind.Opaque) {
+        reject_derives(parser, derives)?;
         return opaque_item(parser, attrs);
     }
 
     if parser.at_keyword(KeywordKind.Extern) {
+        reject_derives(parser, derives)?;
         return extern_item(parser, attrs);
     }
 
     if parser.at_keyword(KeywordKind.Struct) {
-        return struct_item(parser, attrs);
+        return struct_item(parser, attrs, derives);
     }
 
     if parser.at_keyword(KeywordKind.Enum) {
-        return enum_item(parser, attrs);
+        return enum_item(parser, attrs, derives);
     }
 
     if parser.at_keyword(KeywordKind.Trait) {
+        reject_derives(parser, derives)?;
         return trait_item(parser, attrs);
     }
 
     if parser.at_keyword(KeywordKind.Fn) {
+        reject_derives(parser, derives)?;
         return function_item(parser, attrs);
     }
 
     if parser.at_keyword(KeywordKind.Const) {
+        reject_derives(parser, derives)?;
         return const_item(parser, attrs);
     }
 
@@ -181,10 +259,12 @@ fn declaration(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
             parser.error("Attributes are not allowed on impl blocks", attrs[0u64].span);
             return Option<Item&>.None;
         }
+        reject_derives(parser, derives)?;
 
         return impl_item(parser);
     }
 
+    reject_derives(parser, derives)?;
     let message = String.from("Expected a declaration keyword (fn, const, struct, enum, trait, impl, typedef, opaque, extern, import, from) but got '");
     defer message.drop();
     message.push_str(parser.peek().value());
@@ -279,8 +359,11 @@ fn const_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
 }
 
 fn field_info(parser: Parser&) -> Option<FieldInfo&> {
-    let attrs = attributes(parser)?;
+    let derives = Vec<DeriveSpec>.new();
+    defer derives.drop();
+    let attrs = attributes(parser, &derives)?;
     defer attrs.drop();
+    reject_derives(parser, &derives)?;
     let name = parser.identifier()?;
     parser.take_punct(PunctuatorKind.Colon);
     parser.ready()?;
@@ -289,7 +372,7 @@ fn field_info(parser: Parser&) -> Option<FieldInfo&> {
     Option<FieldInfo&>.Some(val=parser.arena.alloc_field_info(FieldInfoData(attrs=attrs.take(), name=name, field_type=ty), name.span))
 }
 
-fn struct_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn struct_item(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> Option<Item&> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
@@ -311,10 +394,31 @@ fn struct_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.StructDef(attrs=attrs.take(), name=name, generics=generics.take(), fields=fields.take()), name.span))
+    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.StructDef(attrs=attrs.take(), derives=derives.take(), name=name, generics=generics.take(), fields=fields.take()), name.span))
 }
 
 fn variant_info(parser: Parser&) -> Option<VariantInfo&> {
+    let tag = Option<u64>.None;
+    let tag_span = Option<Span>.None;
+    if at_tag(parser) {
+        let start = parser.peek().span;
+        parser.advance();
+        parser.take_punct(PunctuatorKind.LParen);
+        parser.ready()?;
+
+        let token = parser.peek();
+        if !token.is_integer() {
+            parser.error("tag requires an unsigned integer literal", token.span);
+            return Option<VariantInfo&>.None;
+        }
+        let value = token.integer_value();
+        parser.advance();
+        let end = parser.take_punct(PunctuatorKind.RParen);
+        parser.ready()?;
+        tag = Option<u64>.Some(val=value);
+        tag_span = Option<Span>.Some(val=start + end);
+    }
+
     let name = parser.identifier()?;
     let fields = Vec<VarInfo&>.new();
     defer fields.drop();
@@ -333,10 +437,10 @@ fn variant_info(parser: Parser&) -> Option<VariantInfo&> {
         parser.ready()?;
     }
 
-    Option<VariantInfo&>.Some(val=parser.arena.alloc_variant_info(VariantInfoData(name=name, fields=fields.take()), name.span))
+    Option<VariantInfo&>.Some(val=parser.arena.alloc_variant_info(VariantInfoData(name=name, fields=fields.take(), tag=tag, tag_span=tag_span), name.span))
 }
 
-fn enum_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn enum_item(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> Option<Item&> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
@@ -358,12 +462,15 @@ fn enum_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.EnumDef(attrs=attrs.take(), name=name, generics=generics.take(), variants=variants.take()), name.span))
+    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.EnumDef(attrs=attrs.take(), derives=derives.take(), name=name, generics=generics.take(), variants=variants.take()), name.span))
 }
 
 fn method_decl(parser: Parser&) -> Option<MethodDecl&> {
-    let attrs = attributes(parser)?;
+    let derives = Vec<DeriveSpec>.new();
+    defer derives.drop();
+    let attrs = attributes(parser, &derives)?;
     defer attrs.drop();
+    reject_derives(parser, &derives)?;
     parser.take_keyword(KeywordKind.Fn);
     parser.ready()?;
 
@@ -384,7 +491,58 @@ fn method_def(parser: Parser&, decl: MethodDecl&) -> Option<MethodDef&> {
     Option<MethodDef&>.Some(val=parser.arena.alloc_method_def(MethodDefData(decl=decl, body=body), decl.span))
 }
 
+// A recipe stores its signature and body text; instantiation re-lexes that text.
+fn derivation(parser: Parser&) -> Option<TraitMember> {
+    parser.advance();
+    let shape = if parser.at_keyword(KeywordKind.Struct) {
+        parser.advance();
+        DeriveShape.Struct
+    } elif parser.at_keyword(KeywordKind.Enum) {
+        parser.advance();
+        DeriveShape.Enum
+    } else {
+        parser.error("Expected 'struct' or 'enum' after derive", parser.peek().span);
+        return Option<TraitMember>.None;
+    };
+
+    let signature_start = parser.peek().span.start;
+    let decl = method_decl(parser)?;
+    if !parser.at_punct(PunctuatorKind.LBrace) {
+        parser.error("A derivation recipe requires a method body", parser.peek().span);
+        return Option<TraitMember>.None;
+    }
+
+    let signature_span = Span(start=signature_start, end=parser.previous_span().end);
+    let open = parser.peek().span;
+    parser.advance();
+    let depth = 1u64;
+    let close = open;
+
+    while depth != 0u64 {
+        if parser.at_end() {
+            parser.error("Unterminated derivation body", open);
+            return Option<TraitMember>.None;
+        }
+        if parser.at_punct(PunctuatorKind.LBrace) {
+            depth += 1u64;
+        } elif parser.at_punct(PunctuatorKind.RBrace) {
+            depth -= 1u64;
+            close = parser.peek().span;
+        }
+        parser.advance();
+    }
+
+    let body_span = Span(start=open.start, end=close.end);
+    let signature = parser.names.intern_text(parser.source_text(signature_span));
+    let body = parser.names.intern_text(parser.source_text(body_span));
+    Option<TraitMember>.Some(val=TraitMember.Derivation(value=DerivationData(shape=shape, signature=signature, body=body, signature_span=signature_span, body_span=body_span)))
+}
+
 fn trait_member(parser: Parser&) -> Option<TraitMember> {
+    if at_identifier(parser, "derive") {
+        return derivation(parser);
+    }
+
     let decl = method_decl(parser)?;
     if parser.at_punct(PunctuatorKind.LBrace) {
         return Option<TraitMember>.Some(val=TraitMember.Definition(value=method_def(parser, decl)?));

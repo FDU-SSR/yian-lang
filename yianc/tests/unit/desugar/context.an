@@ -9,7 +9,7 @@ from std.core.ops import Index;
 
 fn parsed(source: str, names: TextPool&) -> AstTree {
     let tokens = *Lexer.new(source, names).run().unwrap();
-    *parse_source(tokens, names).unwrap()
+    *parse_source(tokens, names, source).unwrap()
 }
 struct Counter { tries: u64 }
 impl AstVisitor for Counter {

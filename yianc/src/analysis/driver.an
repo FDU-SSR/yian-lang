@@ -13,7 +13,6 @@ from yianc.analysis.resolution.declarations import collect_declarations;
 from yianc.analysis.resolution.imports import resolve_imports;
 from yianc.analysis.resolution.definitions import resolve_definitions;
 from yianc.analysis.resolution.methods import resolve_impls;
-from yianc.analysis.resolution.automatic import register_automatic;
 from yianc.analysis.passes.restricted import check_restricted;
 from yianc.analysis.passes.type_check import check_procedures;
 from yianc.analysis.constant.definitions import evaluate_constants;
@@ -92,7 +91,6 @@ impl MiddleEndDriver {
         at_stage(resolve_imports(&context), AnalysisStage.Resolve)?;
         at_stage(resolve_definitions(&context), AnalysisStage.Resolve)?;
         at_stage(resolve_impls(&context), AnalysisStage.Resolve)?;
-        at_stage(register_automatic(&context), AnalysisStage.Resolve)?;
         at_stage(evaluate_constants(&context), AnalysisStage.Resolve)?;
         at_stage(finalize_types(&context), AnalysisStage.Finalize)?;
         at_stage(check_impls(&context), AnalysisStage.Resolve)?;

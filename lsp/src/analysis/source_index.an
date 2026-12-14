@@ -21,6 +21,7 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index, PartialEq;
 from std.core.path import Path, PathBuf;
 
+derive(PartialEq<Self>)
 pub enum DeclKind {
     Module,
     Type,
@@ -78,6 +79,7 @@ impl DeclKind {
     }
 }
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 struct SpanKey {
     source: u64,
     start_row: u64,
@@ -86,59 +88,24 @@ struct SpanKey {
     end_column: u64,
 }
 
-impl PartialEq<SpanKey> for SpanKey {
-    fn eq(other: SpanKey&) -> bool {
-        self.source == other.source && self.start_row == other.start_row &&
-        self.start_column == other.start_column && self.end_row == other.end_row &&
-        self.end_column == other.end_column
-    }
-}
 
-impl Hash<Murmur3Hasher> for SpanKey {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.source.hash(hasher);
-        self.start_row.hash(hasher);
-        self.start_column.hash(hasher);
-        self.end_row.hash(hasher);
-        self.end_column.hash(hasher);
-    }
-}
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 struct DeclKey {
     span: SpanKey,
     kind: u32,
 }
 
-impl PartialEq<DeclKey> for DeclKey {
-    fn eq(other: DeclKey&) -> bool { self.span == other.span && self.kind == other.kind }
-}
 
-impl Hash<Murmur3Hasher> for DeclKey {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.span.hash(hasher);
-        self.kind.hash(hasher);
-    }
-}
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 struct OccurrenceKey {
     span: SpanKey,
     target: u64,
     context: u64,
 }
 
-impl PartialEq<OccurrenceKey> for OccurrenceKey {
-    fn eq(other: OccurrenceKey&) -> bool {
-        self.span == other.span && self.target == other.target && self.context == other.context
-    }
-}
 
-impl Hash<Murmur3Hasher> for OccurrenceKey {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.span.hash(hasher);
-        self.target.hash(hasher);
-        self.context.hash(hasher);
-    }
-}
 
 pub struct DeclInfo {
     pub source: UnitId,
@@ -587,7 +554,7 @@ impl TryAstVisitor<String> for Binder {
                 match alias { Some(value) => self.skip_identifier(value.span), None => {}, }
                 self.item_scopes.push(false);
             },
-            Alias(_, _, _, _) | StructDef(_, _, _, _) | EnumDef(_, _, _, _) | TraitDef(_, _, _, _) | Impl(_, _, _, _, _) => {
+            Alias(_, _, _, _) | StructDef(_, _, _, _, _) | EnumDef(_, _, _, _, _) | TraitDef(_, _, _, _) | Impl(_, _, _, _, _) => {
                 self.push_scope();
                 self.item_scopes.push(true);
             },
@@ -793,7 +760,7 @@ impl SourceIndex {
                     return Result<Self, String>.Err(String.from("could not lex an analyzed source"));
                 },
             };
-            let tree = match parse_source(scanned.clone(), names) {
+            let tree = match parse_source(scanned.clone(), names, file.text()) {
                 Ok(value) => value,
                 Err(error) => {
                     defer error.drop();
@@ -885,7 +852,7 @@ impl SourceIndex {
                 self.collect_generics(source, generics);
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), id);
             },
-            StructDef(_, name, generics, fields) => {
+            StructDef(_, _, name, generics, fields) => {
                 let struct_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Struct,
                     name.data.name.as_str(), Option<SourceSpan>.None);
                 self.collect_generics(source, generics);
@@ -896,7 +863,7 @@ impl SourceIndex {
                 }
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), struct_id);
             },
-            EnumDef(_, name, generics, variants) => {
+            EnumDef(_, _, name, generics, variants) => {
                 let enum_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Enum,
                     name.data.name.as_str(), Option<SourceSpan>.None);
                 self.collect_generics(source, generics);
@@ -921,6 +888,7 @@ impl SourceIndex {
                     match member {
                         Declaration(value) => self.collect_method(source, *value, owner),
                         Definition(value) => self.collect_method(source, value.data.decl, owner),
+                        Derivation(_) => {},
                     }
                 }
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), trait_id);
@@ -949,7 +917,9 @@ impl SourceIndex {
                 }
             },
             Impl(_, _, _, methods, _) => {
+                // Generated impls repeat their recipe's method names; the derive annotation owns them.
                 for method in *methods {
+                    if method.data.decl.data.name.data.synthetic { continue; }
                     self.collect_method(source, method.data.decl, Option<SourceSpan>.None);
                 }
             },

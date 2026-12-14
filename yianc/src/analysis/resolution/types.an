@@ -179,9 +179,9 @@ pub fn resolve_const(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, expr
         },
         GenericConstExpr(name) => {
             let name_id = ctx.names.intern(name.data.name.as_str());
-            let symbol = match ctx.symbols.lookup(scope, name_id) {
+            let symbol = match ctx.lookup(unit, scope, name_id, expr.span)? {
                 Some(value) => value,
-                None => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, expr.span, DiagnosticCode.Undefined, "unknown constant parameter")),
+                None => return Result<TypeId, AnalysisError>.Err(ctx.unresolved_name(unit, expr.span, name.data.name.as_str(), DiagnosticCode.Undefined, "unknown constant parameter '", "'")),
             };
             named_constant(ctx, unit, symbol, expr.span)
         },
@@ -301,10 +301,9 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
         NamedType(name) => {
             let text = name.data.name.as_str();
             let name_id = ctx.names.intern(text);
-            let symbol = match ctx.symbols.lookup(scope, name_id) {
+            let symbol = match ctx.lookup(unit, scope, name_id, syntax.span)? {
                 Some(value) => value,
-                None => return Result<TypeId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.UnknownType,
-                    Option<SourceSpan>.Some(ctx.span(unit, syntax.span)), "Undefined type: ", text, "")),
+                None => return Result<TypeId, AnalysisError>.Err(ctx.unresolved_name(unit, syntax.span, text, DiagnosticCode.UnknownType, "Undefined type: ", "")),
             };
             let record = *ctx.symbols.get(symbol).unwrap();
 
@@ -396,9 +395,9 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                     }
 
                     let interned = ctx.names.intern(name.data.name.as_str());
-                    let symbol = match ctx.symbols.lookup(scope, interned) {
+                    let symbol = match ctx.lookup(unit, scope, interned, syntax.span)? {
                         Some(value) => value,
-                        None => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Undefined, "unknown generic type")),
+                        None => return Result<TypeId, AnalysisError>.Err(ctx.unresolved_name(unit, syntax.span, name.data.name.as_str(), DiagnosticCode.Undefined, "unknown generic type '", "'")),
                     };
                     return apply_arguments(ctx, unit, scope, symbol, arguments, syntax.span);
                 },
@@ -496,7 +495,7 @@ pub fn resolve_argument(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, s
         NamedType(name) => {
             let interned = ctx.names.intern(name.data.name.as_str());
 
-            match ctx.symbols.lookup(scope, interned) {
+            match ctx.lookup(unit, scope, interned, syntax.span)? {
                 Some(symbol) => {
                     let record = *ctx.symbols.get(symbol).unwrap();
 

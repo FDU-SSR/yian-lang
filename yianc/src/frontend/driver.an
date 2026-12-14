@@ -120,14 +120,10 @@ impl FrontendDriver {
         }
 
         let parsed = Vec<AstTree>.with_capacity(count);
-        let desugared_count = 0u64;
-        defer {
-            for i in desugared_count..parsed.len() { parsed[i].drop(); }
-            parsed.drop();
-        };
         for i in 0u64..count {
             parsed_count += 1;
-            let result = parse_source(scanned[i], names);
+            let file = self.sources.file(UnitId(i));
+            let result = parse_source(scanned[i], names, file.text());
             match result {
                 Ok(tree) => parsed.push(tree),
                 Err(problem) => {
@@ -139,36 +135,30 @@ impl FrontendDriver {
             }
         }
 
-        let desugared = Vec<AstTree>.with_capacity(count);
-        defer {
-            for i in 0u64..desugared.len() { desugared[i].drop(); }
-            desugared.drop();
-        };
+        let units = UnitTable.new();
+        rollback units.drop();
         for i in 0u64..count {
-            let file = self.sources.file(UnitId(i));
-            let result = desugar(&parsed[i], file.path().as_str(), names);
+            let id = UnitId(i);
+            units.add(id, *self.sources.file(id), parsed[i]);
+        }
+        parsed.clear();
+        self.append_artifacts(&units)?;
+
+        for i in 0u64..count {
+            let id = UnitId(i);
+            let file = self.sources.file(id);
+            let result = desugar(&units[id].tree, file.path().as_str(), names);
             match result {
-                Ok(_) => {
-                    desugared.push(parsed[i]);
-                    desugared_count += 1;
-                },
+                Ok(_) => {},
                 Err(problem) => {
                     defer problem.drop();
-                    let source = SourceSpan(UnitId(i), problem.span());
+                    let source = SourceSpan(id, problem.span());
                     let diagnostic = DesugarDiagnostic(parse_code(problem.message()), source, String.from(problem.message()));
                     return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Desugar(diagnostic));
                 },
             }
         }
 
-        let units = UnitTable.new();
-        rollback units.drop();
-        for i in 0u64..count {
-            let id = UnitId(i);
-            units.add(id, *self.sources.file(id), desugared[i]);
-        }
-        desugared.clear();
-        self.append_artifacts(&units)?;
         commit;
         if let Some(directory) = dump { dump_ast(&units, directory); }
         Result<UnitTable, FrontendStageError>.Ok(units)

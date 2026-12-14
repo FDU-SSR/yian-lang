@@ -199,7 +199,7 @@ yianc --dump tests/basic/array/assign.an
 
 各阶段驱动在写出转储前创建转储目录。创建目录或写出转储失败时以 panic 终止。
 
-编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`types.tsv`、`symbols.tsv`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`types.tsv` 逐行给出每个定义的编号、种类、所属模块、声明行和名字，`symbols.tsv` 给出每个符号的编号、种类、单元、可见性和名字，用于把内部编号反查回源码。`tokens.txt` 在词法阶段成功后写出源码 token（含宏定义和调用），`ast.txt` 在前端成功后写出宏展开并脱糖后的 AST，`hir.txt` 在中端成功后写出，`cfg.txt` 在 CFG 生成后写出，`ir.ll` 在生成编译产物后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`、`types.tsv`、`symbols.tsv`。默认关闭。
+编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`types.tsv`、`symbols.tsv`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`types.tsv` 逐行给出每个定义的编号、种类、所属模块、声明行和名字，`symbols.tsv` 给出每个符号的编号、种类、单元、可见性和名字，用于把内部编号反查回源码。`tokens.txt` 在词法阶段成功后写出源码 token，`ast.txt` 在前端成功后写出脱糖后的 AST，其中保留派生标注和配方。派生方法在语义分析时生成，`hir.txt` 在中端成功后写出，`cfg.txt` 在 CFG 生成后写出，`ir.ll` 在生成编译产物后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`、`types.tsv`、`symbols.tsv`。默认关闭。
 
 `cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
 

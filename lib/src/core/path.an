@@ -1,5 +1,6 @@
 from std.core.string import String;
 from std.core.option import Option;
+from std.core.clone import Clone;
 from std.core.drop import Drop;
 from std.core.range import Range;
 from std.core.ops import Deref, Index;
@@ -99,6 +100,7 @@ impl Format for Path {
     }
 }
 
+derive(Clone, Drop)
 pub struct PathBuf { value: String }
 impl PathBuf {
     static pub fn new() -> Self { Self(value=String.new()) }
@@ -121,7 +123,6 @@ impl Deref<Path> for PathBuf {
     fn deref() -> Path { self.as_path() }
 }
 
-impl Drop for PathBuf { fn drop() { self.value.drop(); } }
 
 impl Format for PathBuf {
     fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {

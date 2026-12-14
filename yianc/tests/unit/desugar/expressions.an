@@ -24,8 +24,9 @@ fn function_body(tree: AstTree&) -> Block& {
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("fn f() { 1..4; x in values; assert ready(): \"message\"; assert ready(); value()?; }", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "fn f() { 1..4; x in values; assert ready(): \"message\"; assert ready(); value()?; }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     desugar(&tree, "expressions.an", &names).unwrap();
     let body = function_body(&tree);
     match &body.data.stmts[0].data { Semi(expr) => match &expr.data {

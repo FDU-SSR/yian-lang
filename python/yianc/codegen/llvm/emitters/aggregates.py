@@ -134,6 +134,9 @@ class AggregateEmitter:
         payload_type: int | None,
         payload_fields: list[LLValue] | None,
     ) -> LLValue:
+        if self.__ll_type_ctx.is_zst(enum_type_id):
+            return self.__core.ir.undef(enum_type_id)
+
         if self.__ll_type_ctx.is_niche_enum(enum_type_id):
             if payload_type is None:
                 ll_type = self.__ll_type_ctx.get_ll_type(enum_type_id).ir_type
@@ -175,6 +178,9 @@ class AggregateEmitter:
 
     def enum_is_variant(self, address: LLValue, variant: Type.EnumVariant) -> LLValue:
         enum_value = self.__memory.load(address)
+        if self.__ll_type_ctx.is_zst(enum_value.type_id):
+            # A zero-sized enum has at most one variant and carries no discriminant.
+            return LLValue(self.__type_ctx.bool_id, ir.Constant(ir.IntType(1), 1))
         if self.__ll_type_ctx.is_niche_enum(enum_value.type_id):
             zero = self.is_all_zero(enum_value)
             if variant.payload_type is None:

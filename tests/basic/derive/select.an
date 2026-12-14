@@ -1,0 +1,57 @@
+// Derive expansion over a struct and an enum defined in this file.
+trait Meta {
+    fn field_count() -> u64;
+    fn tag_of() -> u64;
+    fn index_of() -> u64;
+    fn name() -> str;
+
+    derive struct fn field_count() -> u64 {
+        let total: u64 = 0;
+        $(total += 1;)*
+        total
+    }
+
+    derive struct fn tag_of() -> u64 { 0 }
+    derive struct fn index_of() -> u64 { 0 }
+    derive struct fn name() -> str { "" }
+
+    derive enum fn field_count() -> u64 { 0 }
+
+    derive enum fn tag_of() -> u64 {
+        match self {
+            $($variant($($fresh(value)),*) => $tag),*
+        }
+    }
+
+    derive enum fn index_of() -> u64 {
+        match self {
+            $($variant($($fresh(value)),*) => $index),*
+        }
+    }
+
+    derive enum fn name() -> str {
+        match self {
+            $($variant($($fresh(value)),*) => $stringify($variant)),*
+        }
+    }
+}
+
+derive(Meta)
+struct Triple { a: u64, b: u64, c: u64 }
+
+derive(Meta)
+enum Mode { tag(5) Read, Write { width: u64 }, Idle }
+
+fn main() {
+    let triple = Triple(a=1, b=2, c=3);
+    assert triple.field_count() == 3: "struct repetition";
+    let read = Mode.Read;
+    assert read.tag_of() == 5: "explicit tag";
+    assert read.index_of() == 0: "declaration index";
+    assert read.name() == "Read": "variant name";
+    let write = Mode.Write(width=8);
+    assert write.tag_of() == 1: "implicit tag";
+    assert write.index_of() == 1: "second index";
+    assert write.name() == "Write": "payload variant name";
+    @println("derive select pass");
+}

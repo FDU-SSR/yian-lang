@@ -125,7 +125,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                 false, false, has_attr(attrs, AttrKind.Ffi), false, has_attr(attrs, AttrKind.PubFfi), has_attr(attrs, AttrKind.Pub), 0)))?;
             ctx.definitions.register(Procedure(definition, type_id, unit, *body, DefinitionKind.Function))?;
         },
-        StructDef(attrs, _, _, fields) => {
+        StructDef(attrs, _, _, _, fields) => {
             let values = Vec<StructField>.new();
             let accepted = false;
             defer {
@@ -164,7 +164,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             accepted = true;
             ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Struct(AggregateDefinition(values, HashMap<NameId, TypeId>.new())))?;
         },
-        EnumDef(attrs, _, _, variants) => {
+        EnumDef(attrs, _, _, _, variants) => {
             let values = Vec<EnumVariant>.new();
             let accepted = false;
             defer {
@@ -281,10 +281,10 @@ fn resolve_annotations(ctx: ResolutionContext&, index: u64) -> Result<(), Analys
         FuncDef(_, _, generics, _, _, _) => {
             annotations(ctx, declaration.unit, declaration.scope, generics, false)?;
         },
-        StructDef(_, _, generics, _) => {
+        StructDef(_, _, _, generics, _) => {
             annotations(ctx, declaration.unit, declaration.scope, generics, false)?;
         },
-        EnumDef(_, _, generics, _) => {
+        EnumDef(_, _, _, generics, _) => {
             annotations(ctx, declaration.unit, declaration.scope, generics, false)?;
         },
         TraitDef(_, _, generics, _) => {

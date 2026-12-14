@@ -127,10 +127,9 @@ impl ExprChecker {
         }
 
         let interned = self.ctx.names.intern(name);
-        let symbol = match self.ctx.symbols.lookup(self.scope, interned) {
+        let symbol = match self.ctx.lookup(self.unit, self.scope, interned, span)? {
             Some(value) => value,
-            None => return Result<HirId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Undefined,
-                Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), "Unknown identifier '", name, "'")),
+            None => return Result<HirId, AnalysisError>.Err(self.ctx.unresolved_name(self.unit, span, name, DiagnosticCode.Undefined, "Unknown identifier '", "'")),
         };
         let record = *self.ctx.symbols.get(symbol).unwrap();
         let type_id = record.type_id;

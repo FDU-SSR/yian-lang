@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.env import args;
 
 // bench/AWFY/an/deltablue.an: DeltaBlue incremental constraint solver (AWFY macrobenchmark).
@@ -40,6 +41,7 @@ from std.core.env import args;
 
 // -- Direction (upstream deltablue/Direction.java) --
 // Flow.Unset means the constraint has no satisfied propagation direction.
+derive(PartialEq<Self>)
 enum Flow {
     Forward,
     Backward,

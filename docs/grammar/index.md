@@ -18,15 +18,14 @@
 | [07](07.match.md)            | 模式匹配      | 结构化模式、守卫、解构绑定、条件模式、穷尽性与不可达检查              |
 | [08](08.expressions.md)      | 表达式        | 运算、赋值、错误传播、编译期条件与内建函数                          |
 | [09](09.operators.md)        | 运算符重载    | `Add`、`PartialEq`、`Index`、`Deref`、复合赋值等全部 trait          |
-| [10](10.generics.md)         | 泛型          | 泛型函数/struct/enum、泛型 impl、条件约束                           |
-| [11](11.structs_enums.md)    | 结构体与枚举  | 定义、构造、字段访问                                                |
-| [12](12.traits_impls.md)     | Trait 与 Impl | trait 定义、静态调用、trait object、默认方法、条件 impl              |
-| [13](13.modules.md)          | 模块系统      | `import`、`from...import`、可见性、Package/Standalone 模式、包名解析 |
+| [10](10.generics.md)         | 泛型          | 泛型函数/struct/enum、泛型 impl、条件约束、派生与泛型               |
+| [11](11.structs_enums.md)    | 结构体与枚举  | 定义、构造、字段访问、派生标注、枚举标签                            |
+| [12](12.traits_impls.md)     | Trait 与 Impl | trait 定义、静态调用、trait object、默认方法、条件 impl、派生配方     |
+| [13](13.modules.md)          | 模块系统      | `import`、`from...import`、可见性、Package/Standalone 模式、包名解析、配方名字归属 |
 | [14](14.standard_library.md) | 标准库        | 容器、字符串、迭代器、错误传播、同步 IO、文件系统与路径             |
 | [15](15.assign_semantics.md) | 赋值与显式内存管理 | 按位复制、显式 `Clone`、`del` 与 `Drop`、容器别名                 |
 | [16](16.runtime_errors.md)   | 运行时错误与安全终止 | fail-stop、安全错误编号、诊断格式与进程退出约定                 |
 | [17](17.ffi.md)              | C ABI FFI      | FFI 权限、C 类型、外部声明、封送操作与资源边界                    |
-| [18](18.macros.md)           | 声明式宏       | 文件内声明模板、标识符与字符串参数、列表重复                      |
 
 ## 约定
 

@@ -6,7 +6,7 @@ fn reject(source: str, part: str) {
     let names = TextPool.new();
     defer names.drop();
     let tokens = *Lexer.new(source, &names).run().unwrap();
-    match parse_source(tokens, &names) {
+    match parse_source(tokens, &names, source) {
         Err(error) => { assert error.message().contains(part): error.message(); assert error.span().start.row == 0: "error position"; error.drop(); },
         Ok(tree) => { tree.drop(); @panic("invalid program accepted"); },
     }

@@ -38,6 +38,12 @@ impl Scope {
         }
     }
 
+    pub fn local_symbols() -> Vec<SymbolId> {
+        let ids = Vec<SymbolId>.new();
+        for symbol in self.names.values() { ids.push(*symbol); }
+        ids
+    }
+
     fn bind(name: NameId, symbol: SymbolId, replace: bool) -> bool {
         if !replace && self.names.contains(&name) {
             return false;
@@ -172,23 +178,25 @@ impl SymbolSpace {
 
     pub fn lookup(scope: ScopeId, name: NameId) -> Option<SymbolId> {
         let current = Option<ScopeId>.Some(scope);
-
         while current.is_some() {
             let id = *current.unwrap();
-
-            if id.index >= self.scopes.len() {
-                return Option<SymbolId>.None;
-            }
-
-            let found = (*self.scopes.get(id.index).unwrap()).get(name);
-            if found.is_some() {
-                return found;
-            }
-
-            current = (*self.scopes.get(id.index).unwrap()).parent;
+            let record = match self.scope(id) {
+                Some(value) => value,
+                None => return Option<SymbolId>.None,
+            };
+            let found = record.get(name);
+            if found.is_some() { return found; }
+            current = record.parent;
         }
-
         Option<SymbolId>.None
+    }
+
+    pub fn module_scope(scope: ScopeId) -> ScopeId {
+        let current = scope;
+        while self.scope(current).unwrap().parent.is_some() {
+            current = *self.scope(current).unwrap().parent.unwrap();
+        }
+        current
     }
 
     // A closure shares lexical type identities without granting access to uncaptured variables.

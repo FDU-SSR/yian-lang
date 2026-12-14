@@ -274,6 +274,7 @@ class TypeCheck:
         method_ty = self.__ctx.type_ctx[self.__current_type_id]
         assert isinstance(method_ty, Type.MethodType)
 
+        scope, inherited = self.__ctx.procedures.method_scope(method_ty, def_point.symbol_ctx)
         self.__ctx.begin_def(
             unit_id=def_point.unit_id,
             def_type_id=def_point.type_id,
@@ -282,13 +283,13 @@ class TypeCheck:
             return_type_id=method_ty.return_type(self.__ctx.type_ctx),
             receiver_type_id=method_ty.receiver_type(self.__ctx.type_ctx),
             is_static=method_ty.custom_def.is_static,
-            symbol_ctx=def_point.symbol_ctx.clone(),
+            symbol_ctx=scope,
         )
         self.__current_locals = self.__ctx.locals
 
         assert self.__ctx.symbol_ctx is not None
 
-        for generic_id, generic_arg_id in zip(method_ty.custom_def.generics, method_ty.generic_args):
+        for generic_id, generic_arg_id in zip(method_ty.custom_def.generics[inherited:], method_ty.generic_args[inherited:]):
             generic_ty = self.__ctx.type_ctx[generic_id]
             if isinstance(generic_ty, Type.GenericType):
                 self.__ctx.symbol_ctx.add_symbol(generic_ty.name, SymbolKind.Type, generic_arg_id)

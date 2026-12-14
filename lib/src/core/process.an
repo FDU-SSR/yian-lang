@@ -4,7 +4,7 @@ from std.core.io import IoError, IoErrorKind, Read, Write;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.option import Option;
 from std.core.range import Range;
-from std.core.ops import Index, Deref;
+from std.core.ops import PartialEq, Index, Deref;
 from std.core.path import Path, PathBuf;
 from std.core.result import Result;
 from std.core.string import String;
@@ -298,6 +298,7 @@ impl Drop for Command {
     }
 }
 
+derive(PartialEq<Self>)
 pub enum StdioMode { Null, Inherit, Piped }
 
 pub struct SpawnOptions {

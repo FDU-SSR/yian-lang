@@ -1,4 +1,4 @@
-from yianc.frontend.ast.node import Identifier, IntLiteral, FloatLiteral, CharLiteral, StrLiteral, BoolLiteral, Program, Block, Argument, VarInfo, PatternParam, PatternLet, LetCondition, ElifBranch, MatchArm, Attr, TypeGenericParam, ConstGenericParam, FieldInfo, VariantInfo, MethodDecl, MethodDef, ExternFuncDecl, ImplCondition, CaptureItem, FieldPattern, Expr, TypeSyntax, ConstExpr, Pattern, Item, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment;
+from yianc.frontend.ast.node import Identifier, IntLiteral, FloatLiteral, CharLiteral, StrLiteral, BoolLiteral, Program, Block, Argument, VarInfo, PatternParam, PatternLet, LetCondition, ElifBranch, MatchArm, Attr, TypeGenericParam, ConstGenericParam, FieldInfo, VariantInfo, MethodDecl, MethodDef, ExternFuncDecl, ImplCondition, CaptureItem, FieldPattern, Expr, TypeSyntax, ConstExpr, Pattern, Item, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment, DeriveSpec, DeriveShape, DerivationData;
 from yianc.frontend.source import Span;
 from std.num.f64 import to_bits;
 from json.write import JsonWriter, SerializeObject;
@@ -362,6 +362,16 @@ impl AstFormatter {
         self.write_node("VariantInfo", node.span, false, |node = node| (formatter: AstFormatter&) {
             formatter.field("name");
             formatter.append_identifier(node.data.name);
+
+            formatter.field("tag");
+            match node.data.tag {
+                Some(value) => {
+                    let text = value.to_string();
+                    defer text.drop();
+                    formatter.output.write_string(text.as_str());
+                },
+                None => formatter.output.write_null(),
+            }
 
             formatter.field("fields");
             {
@@ -1541,8 +1551,20 @@ impl AstFormatter {
                     }
                 });
             },
-            StructDef(attrs, name, generics, fields) => {
-                self.write_node("StructDef", node.span, false, |attrs = attrs, name = name, generics = generics, fields = fields| (formatter: AstFormatter&) {
+            StructDef(attrs, derives, name, generics, fields) => {
+                self.write_node("StructDef", node.span, false, |attrs = attrs, derives = derives, name = name, generics = generics, fields = fields| (formatter: AstFormatter&) {
+
+                    formatter.field("derives");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
+
+                        while index < (*derives).len() {
+                            formatter.append_derive_spec(&(*derives)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
+                    }
                     formatter.field("attrs");
                     {
                         formatter.output.begin_array();
@@ -1583,8 +1605,20 @@ impl AstFormatter {
                     }
                 });
             },
-            EnumDef(attrs, name, generics, variants) => {
-                self.write_node("EnumDef", node.span, false, |attrs = attrs, name = name, generics = generics, variants = variants| (formatter: AstFormatter&) {
+            EnumDef(attrs, derives, name, generics, variants) => {
+                self.write_node("EnumDef", node.span, false, |attrs = attrs, derives = derives, name = name, generics = generics, variants = variants| (formatter: AstFormatter&) {
+
+                    formatter.field("derives");
+                    {
+                        formatter.output.begin_array();
+                        let index: u64 = 0;
+
+                        while index < (*derives).len() {
+                            formatter.append_derive_spec(&(*derives)[index]);
+                            index += 1;
+                        }
+                        formatter.output.end_array();
+                    }
                     formatter.field("attrs");
                     {
                         formatter.output.begin_array();
@@ -1811,7 +1845,42 @@ impl AstFormatter {
             Definition(value) => {
                 self.append_method_def(*value);
             },
+            Derivation(value) => {
+                self.append_derivation(&value);
+            },
         }
+    }
+
+    fn append_derive_spec(node: DeriveSpec&) {
+        self.write_node("DeriveSpec", node.name.span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("name");
+            formatter.append_identifier(node.name);
+
+            formatter.field("arguments");
+            {
+                formatter.output.begin_array();
+                let index: u64 = 0;
+
+                while index < node.arguments.len() {
+                    formatter.append_type_syntax(node.arguments[index]);
+                    index += 1;
+                }
+                formatter.output.end_array();
+            }
+        });
+    }
+
+    fn append_derivation(node: DerivationData&) {
+        self.write_node("Derivation", node.signature_span, false, |node = node| (formatter: AstFormatter&) {
+            formatter.field("shape");
+            formatter.output.write_string(match node.shape { Struct => "struct", Enum => "enum" });
+
+            formatter.field("signature");
+            formatter.output.write_string(node.signature.as_str());
+
+            formatter.field("body");
+            formatter.output.write_string(node.body.as_str());
+        });
     }
 
     fn append_pattern_arguments(node: PatternArguments&) {

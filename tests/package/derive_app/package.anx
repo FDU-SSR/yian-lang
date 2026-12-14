@@ -1,0 +1,7 @@
+[package]
+name = "derive_app"
+kind = "bin"
+version = "0.1.0"
+
+[dependencies]
+derive_lib = { path = "../derive_lib" }

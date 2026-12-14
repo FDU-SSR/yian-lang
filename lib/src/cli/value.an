@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.string import String;
 from std.core.vec import Vec;
 from std.core.option import Option;
@@ -6,7 +7,9 @@ from std.core.drop import Drop;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.path import PathBuf;
 
+derive(PartialEq<Self>)
 pub enum ValueType { Text, Bool, I64, U64, F64 }
+derive(PartialEq<Self>)
 pub enum Action { Store, StoreTrue, StoreFalse, Append, Count }
 pub enum Nargs { One, Optional, Exact { count: u64 }, ZeroOrMore, OneOrMore }
 impl Nargs {
@@ -57,6 +60,7 @@ impl Drop for ArgValue {
     }
 }
 
+derive(PartialEq<Self>)
 pub enum CliErrorKind { Declaration, UnknownOption, MissingValue, InvalidValue, WrongCount, Required, Conflict }
 pub struct CliError { kind: CliErrorKind, argument: String, message: String, index: Option<u64> }
 impl CliError {
@@ -77,6 +81,7 @@ impl CliError {
     }
 }
 impl Drop for CliError { fn drop() { self.argument.drop(); self.message.drop(); } }
+derive(PartialEq<Self>)
 pub enum QueryError { UnknownName, WrongType, WrongShape }
 
 pub struct MatchEntry { pub name: String, pub value: Option<ArgValue>, pub supplied: bool }
@@ -204,5 +209,5 @@ impl Drop for ArgMatches {
     }
 }
 // The result owns matched values or help text; callers explicitly call drop to release them.
+derive(Drop)
 pub enum ParseOutcome { Parsed { arg_matches: ArgMatches }, Help { text: String } }
-impl Drop for ParseOutcome { fn drop() { match self { Parsed(value) => value.drop(), Help(text) => text.drop(), } } }

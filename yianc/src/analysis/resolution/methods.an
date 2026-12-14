@@ -1,3 +1,4 @@
+from yianc.analysis.resolution.derive import resolve_derives;
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.types import resolve_type;
 from yianc.analysis.resolution.declarations import collect_generics, has_attr;
@@ -7,7 +8,7 @@ from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.types.model import DefinitionHeader, NominalKind, DefinitionBody, CallableDefinition;
 from yianc.common.ids import UnitId, ScopeId, TypeId, DefId, NameId, SymbolId;
 from yianc.common.location import SourceSpan;
-from yianc.frontend.ast.node import Item, MethodDecl, Block;
+from yianc.frontend.ast.node import Item, MethodDecl, MethodDef, Block;
 from yianc.frontend.ast.atoms import AttrKind;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind, AnalysisStage;
 from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
@@ -32,7 +33,7 @@ fn bind_self(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, type_id: Typ
     Result<(), AnalysisError>.Ok(())
 }
 
-pub fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiver: TypeId, previous: Vec<TypeId>&, syntax: MethodDecl&, body: Option<Block&>, trait_member: bool) -> Result<TypeId, AnalysisError> {
+fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiver: TypeId, previous: Vec<TypeId>&, syntax: MethodDecl&, body: Option<Block&>, trait_member: bool) -> Result<TypeId, AnalysisError> {
     let seen = Vec<AttrKind>.new();
     defer seen.drop();
 
@@ -162,6 +163,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
                 let id = match member {
                     Declaration(value) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
                     Definition(value) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
+                    Derivation(_) => { continue; },
                 };
                 let nominal = match ctx.types.require(id)? {
                     Nominal(value, _) => *value,
@@ -198,7 +200,7 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         index += 1;
     }
 
-    Result<(), AnalysisError>.Ok(())
+    resolve_derives(ctx)
 }
 
 fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<(), AnalysisError> {
@@ -246,20 +248,24 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 obligations.push(ImplCondition(ctx.symbols.get(symbol).unwrap().type_id, traits));
             }
 
-            for method in *items {
-                let name = ctx.names.intern(method.data.decl.data.name.data.name.as_str());
-
-                if methods.contains(&name) {
-                    return Result<(), AnalysisError>.Err(ctx.error(unit, method.span, DiagnosticCode.Duplicate, "duplicate impl method"));
-                }
-
-                methods.insert(name, resolve_method(ctx, unit, scope, receiver, &generic_ids, method.data.decl, Option<Block&>.Some(method.data.body), trait_id.is_some())?);
-            }
-
+            resolve_methods(ctx, unit, scope, receiver, &generic_ids, items, trait_id.is_some(), &methods)?;
             accepted = true;
-            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, methods, false));
+            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, methods));
         },
         _ => {},
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+pub fn resolve_methods(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, receiver: TypeId,
+    generic_ids: Vec<TypeId>&, items: Vec<MethodDef&>&, trait_member: bool,
+    methods: HashMap<NameId, TypeId>&) -> Result<(), AnalysisError> {
+    for method in *items {
+        let name = ctx.names.intern(method.data.decl.data.name.data.name.as_str());
+        if methods.contains(&name) {
+            return Result<(), AnalysisError>.Err(ctx.error(unit, method.span, DiagnosticCode.Duplicate, "duplicate impl method"));
+        }
+        methods.insert(name, resolve_method(ctx, unit, scope, receiver, generic_ids, method.data.decl, Option<Block&>.Some(method.data.body), trait_member)?);
     }
     Result<(), AnalysisError>.Ok(())
 }

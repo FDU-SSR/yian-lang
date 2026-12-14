@@ -11,6 +11,46 @@ enum Frame { Array { count: u64 }, Object { count: u64, expect_key: bool } }
 // Implementations append complete key/value pairs to the current object.
 pub trait SerializeObject {
     fn write_json_fields(output: JsonWriter&);
+
+    derive struct fn write_json_fields(output: JsonWriter&) {
+        $(
+            output.key($stringify($field));
+            self.$field.write_json_value(output);
+        )*
+    }
+}
+
+// One value written directly into the current array slot, key, or root.
+pub trait SerializeValue {
+    fn write_json_value(output: JsonWriter&);
+}
+
+impl SerializeValue for u64 {
+    fn write_json_value(output: JsonWriter&) { output.write_u64(*self); }
+}
+
+impl SerializeValue for i64 {
+    fn write_json_value(output: JsonWriter&) { output.write_i64(*self); }
+}
+
+impl SerializeValue for f64 {
+    fn write_json_value(output: JsonWriter&) { output.write_f64(*self); }
+}
+
+impl SerializeValue for bool {
+    fn write_json_value(output: JsonWriter&) { output.write_bool(*self); }
+}
+
+impl SerializeValue for String {
+    fn write_json_value(output: JsonWriter&) { output.write_string(self.as_str()); }
+}
+
+impl SerializeValue for Value {
+    fn write_json_value(output: JsonWriter&) { output.write_value(self); }
+}
+
+impl<T> SerializeValue for T if T: SerializeObject {
+    fn write_json_value(output: JsonWriter&) { output.write_object(self); }
 }
 
 // JsonWriter owns its buffer. The first error is sticky; finish consumes the output.

@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.common.ids import UnitId;
+from yianc.common.ids import UnitId, ScopeId;
 from yianc.common.location import SourceSpan;
-from yianc.frontend.ast.node import Identifier;
+from yianc.frontend.ast.node import Identifier, Item;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
@@ -52,7 +52,7 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, 
     }
 }
 
-fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str, alias: str, span: Span) -> Result<bool, AnalysisError> {
+fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: UnitId, name: str, alias: str, span: Span) -> Result<bool, AnalysisError> {
     let name_id = ctx.names.intern(name);
     let symbol = match ctx.symbols.lookup(ctx.scopes[target.id], name_id) {
         Some(value) => value,
@@ -73,9 +73,7 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str,
         return Result<bool, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
     }
 
-    let scope = ctx.scopes[unit.id];
-
-    match ctx.symbols.lookup(scope, alias_id) {
+    match ctx.symbols.scope(scope).unwrap().get(alias_id) {
         Some(previous) => {
             if previous == symbol {
                 return Result<bool, AnalysisError>.Ok(true);
@@ -90,6 +88,22 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str,
     Result<bool, AnalysisError>.Ok(true)
 }
 
+pub fn resolve_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, item: Item&) -> Result<(), AnalysisError> {
+    if let Import(paths, target, alias, _) = &item.data {
+        let destination = target_unit(ctx, unit, paths, item.span)?;
+        let name = target.data.name.as_str();
+        let alias_name = match alias {
+            Some(value) => value.data.name.as_str(),
+            None => name,
+        };
+        if !bind_import(ctx, unit, scope, destination, name, alias_name, target.span)? {
+            return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
+                Option<SourceSpan>.Some(ctx.span(unit, target.span)), "Symbol '", name, "' is not found in the imported unit"));
+        }
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
 pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
     while index < ctx.units.len() {
@@ -97,21 +111,7 @@ pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         let record = *ctx.units.get(unit).unwrap();
         let root = record.tree.root;
         for item in root.data.items {
-            match &item.data {
-                Import(paths, target, alias, _) => {
-                    let destination = target_unit(ctx, unit, paths, item.span)?;
-                    let name = target.data.name.as_str();
-                    let alias_name = match alias {
-                        Some(value) => value.data.name.as_str(),
-                        None => name,
-                    };
-                    if !bind_import(ctx, unit, destination, name, alias_name, target.span)? {
-                        return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
-                            Option<SourceSpan>.Some(ctx.span(unit, target.span)), "Symbol '", name, "' is not found in the imported unit"));
-                    }
-                },
-                _ => {},
-            }
+            resolve_import(ctx, unit, ctx.scopes[unit.id], *item)?;
         }
         index += 1;
     }
@@ -199,7 +199,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
             }
 
             if !explicit && bound.is_none() {
-                if !bind_import(ctx, unit, found, entry[1], entry[1], record.tree.root.span)? {
+                if !bind_import(ctx, unit, ctx.scopes[unit.id], found, entry[1], entry[1], record.tree.root.span)? {
                     return Result<(), AnalysisError>.Err(ctx.error(unit, record.tree.root.span, DiagnosticCode.Undefined, "prelude symbol is missing"));
                 }
             }

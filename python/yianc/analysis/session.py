@@ -227,7 +227,7 @@ class AnalysisSession:
                     prefix.append(Tok.Punctuator(Tok.PunctuatorKind.EOF, error.span))
                 source_tokens = lexer.export()
                 tokens.append(source_tokens)
-                parser = Parser(source_tokens, editor=True)
+                parser = Parser(source_tokens, editor=True, source=sources[path])
                 program = parser.parse()
                 frontend_diagnostics.extend(diagnostic_from_error(error, stage=Stage.PARSE) for error in parser.errors)
                 try:
@@ -487,9 +487,10 @@ class AnalysisSession:
 
     def __parse(self, token_lists: list[list[Token]], sources: Mapping[Path, str]) -> list[AST.Program] | AnalysisResult:
         programs: list[AST.Program] = []
-        for tokens in token_lists:
+        paths = list(sources)
+        for index, tokens in enumerate(token_lists):
             try:
-                programs.append(Parser(tokens).parse())
+                programs.append(Parser(tokens, source=sources[paths[index]]).parse())
             except ANALYSIS_ERRORS as error:
                 return self.__failed(error, Stage.PARSE, sources)
         return programs

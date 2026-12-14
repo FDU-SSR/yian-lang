@@ -152,6 +152,7 @@ pub fn parse_type(parser: Parser&) -> Option<TypeSyntax&> {
 
             parser.take_punct(PunctuatorKind.RAngle);
             parser.ready()?;
+            let full = span + parser.previous_span();
 
             let cptr = match &base.data { NamedType(name) => name.data.name.as_str() == "cptr", _ => false };
             if cptr {
@@ -167,26 +168,30 @@ pub fn parse_type(parser: Parser&) -> Option<TypeSyntax&> {
                         return Option<TypeSyntax&>.None;
                     },
                 };
-                base = parser.arena.alloc_type_syntax(TypeData.CPtrType(pointee_type=pointee), span);
+                base = parser.arena.alloc_type_syntax(TypeData.CPtrType(pointee_type=pointee), full);
             } else {
-                base = parser.arena.alloc_type_syntax(TypeData.InstanceType(base=base, generic_args=args.take()), span);
+                base = parser.arena.alloc_type_syntax(TypeData.InstanceType(base=base, generic_args=args.take()), full);
             }
         } elif parser.at_punct(PunctuatorKind.Star) {
             parser.advance();
-            base = parser.arena.alloc_type_syntax(TypeData.PointerType(pointee_type=base), span);
+            let full = span + parser.previous_span();
+            base = parser.arena.alloc_type_syntax(TypeData.PointerType(pointee_type=base), full);
         } elif parser.at_punct(PunctuatorKind.Ampersand) {
             parser.advance();
-            base = parser.arena.alloc_type_syntax(TypeData.RefType(pointee_type=base), span);
+            let full = span + parser.previous_span();
+            base = parser.arena.alloc_type_syntax(TypeData.RefType(pointee_type=base), full);
         } elif parser.at_punct(PunctuatorKind.LBracket) {
             parser.advance();
             if parser.at_punct(PunctuatorKind.RBracket) {
                 parser.advance();
-                base = parser.arena.alloc_type_syntax(TypeData.SliceType(element_type=base), span);
+                let full = span + parser.previous_span();
+                base = parser.arena.alloc_type_syntax(TypeData.SliceType(element_type=base), full);
             } else {
                 let size = parse_const_expr(parser)?;
                 parser.take_punct(PunctuatorKind.RBracket);
                 parser.ready()?;
-                base = parser.arena.alloc_type_syntax(TypeData.ArrayType(element_type=base, size=size), span);
+                let full = span + parser.previous_span();
+                base = parser.arena.alloc_type_syntax(TypeData.ArrayType(element_type=base, size=size), full);
             }
         } else {
             break;

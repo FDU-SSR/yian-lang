@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from yianc.error import CompilerError
-from yianc.frontend.lex.position import SrcSpan
-from yianc.frontend.lex.token import (Keyword, KeywordKind, Punctuator, StrLiteral,
-                                         PunctuatorKind, Token)
+from yianc.frontend.lex.position import SrcPosition, SrcSpan
+from yianc.frontend.lex.token import (Identifier, IntLiteral, Keyword, KeywordKind, Punctuator,
+                                         StrLiteral, PunctuatorKind, Token)
 from yianc.frontend.parse import ast as AST
 from yianc.frontend.parse.error import ParseError
-from yianc.frontend.parse.macro import _Macro, _expand_declaration
 from yianc.frontend.parse.parser_expr import ExprParser
 from yianc.frontend.parse.parser_type import TypeParser
 from yianc.frontend.parse.stream import (EMPTY_SET,
@@ -20,8 +19,10 @@ def ch_parse(): return CompilerLog.get("parse")
 
 
 class Parser:
-    def __init__(self, tokens: list[Token], *, editor: bool = False):
+    def __init__(self, tokens: list[Token], *, editor: bool = False, source: str = ""):
         self.__stream = TokenStream(tokens, editor=editor)
+        # Recipe text is sliced from the original source, never rebuilt from tokens.
+        self.__source = source
 
         self.__type_parser = TypeParser(self.__stream)
         self.__expr_parser = ExprParser(self.__stream, self.__type_parser)
@@ -31,54 +32,52 @@ class Parser:
         return tuple(self.__stream.errors)
 
     def parse(self) -> AST.Program:
-        items = self.__parse_items({})
+        items = self.__parse_items()
         return AST.Program(span=SrcSpan.combine_all([item.span for item in items]), items=items)
 
-    def __parse_items(self, macros: dict[str, _Macro] | None) -> list[AST.ProgramItem]:
+    def __parse_items(self) -> list[AST.ProgramItem]:
         items: list[AST.ProgramItem] = []
 
         while not self.__stream.at_end():
-            mark = self.__stream.mark()
             try:
                 attrs = self.__stream.consume_attrs()
-                if macros is not None:
-                    expanded = _expand_declaration(self.__stream, macros, attrs[0].span if attrs else None)
-                    if expanded is not None:
-                        if expanded:
-                            eof = Punctuator(PunctuatorKind.EOF, expanded[-1].span)
-                            items.extend(Parser([*expanded, eof]).__parse_items(None))
-                        continue
-                else:
-                    token = self.__stream.peek()
-                    if not isinstance(token, Keyword) or token.kind not in (
-                            KeywordKind.Struct, KeywordKind.Enum, KeywordKind.Fn, KeywordKind.Impl, KeywordKind.Const):
-                        raise ParseError("macro template must generate struct, enum, fn, impl or const declarations", token.span)
+                derives = self.__parse_derives()
+                if derives:
+                    attrs.extend(self.__stream.consume_attrs())
                 match self.__stream.peek():
                     case Keyword(KeywordKind.Import, _):
                         if attrs:
                             raise ParseError("Attributes are not allowed on import statements", attrs[0].span)
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.extend(self.__parse_import())
                     case Keyword(KeywordKind.From, _):
                         if attrs:
                             raise ParseError("Attributes are not allowed on import statements", attrs[0].span)
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.extend(self.__parse_import())
                     case Keyword(KeywordKind.Typedef, _):
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.append(self.__parse_alias(attrs=attrs))
                     case Keyword(KeywordKind.Opaque, _):
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.append(self.__parse_opaque_type(attrs))
                     case Keyword(KeywordKind.Extern, _):
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.append(self.__parse_extern_block(attrs))
                     case Keyword(KeywordKind.Impl, _):
                         if attrs:
                             raise ParseError("Attributes are not allowed on impl blocks", attrs[0].span)
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.append(self.__parse_impl())
                     case Keyword(KeywordKind.Struct, _):
-                        items.append(self.__parse_struct(attrs=attrs))
+                        items.append(self.__parse_struct(attrs=attrs, derives=derives))
                     case Keyword(KeywordKind.Enum, _):
-                        items.append(self.__parse_enum(attrs=attrs))
+                        items.append(self.__parse_enum(attrs=attrs, derives=derives))
                     case Keyword(KeywordKind.Trait, _):
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.append(self.__parse_trait(attrs=attrs))
                     case Keyword(KeywordKind.Fn, _):
+                        if derives: raise ParseError("Unexpected 'derive' on a declaration other than struct or enum", derives[0].span)
                         items.append(self.__parse_func_def(attrs=attrs))
                     case Keyword(KeywordKind.Const, _):
                         items.append(self.__parse_const_def(attrs=attrs))
@@ -293,7 +292,39 @@ class Parser:
             self.__stream.consume_punctuator(PunctuatorKind.Comma)
         return conditions
 
-    def __parse_struct(self, attrs: list[AST.Attr]) -> AST.StructDef:
+    def __parse_derives(self) -> list[AST.DeriveSpec]:
+        specs: list[AST.DeriveSpec] = []
+        while True:
+            token = self.__stream.peek()
+            if not (isinstance(token, Identifier) and token.name == "derive"):
+                break
+            following = self.__stream.peek_nth(1)
+            if not (isinstance(following, Punctuator) and following.kind == PunctuatorKind.LParen):
+                break
+            self.__stream.advance()
+            self.__stream.consume_punctuator(PunctuatorKind.LParen)
+            while True:
+                name = self.__stream.consume_identifier()
+                arguments: list[AST.ASTType] = []
+                token = self.__stream.peek()
+                if isinstance(token, Punctuator) and token.kind == PunctuatorKind.LAngle:
+                    self.__stream.consume_punctuator(PunctuatorKind.LAngle)
+                    while True:
+                        arguments.append(self.__parse_type())
+                        token = self.__stream.peek()
+                        if not (isinstance(token, Punctuator) and token.kind == PunctuatorKind.Comma):
+                            break
+                        self.__stream.consume_punctuator(PunctuatorKind.Comma)
+                    self.__stream.consume_punctuator(PunctuatorKind.RAngle)
+                specs.append(AST.DeriveSpec(span=name.span, name=name, arguments=arguments))
+                token = self.__stream.peek()
+                if not (isinstance(token, Punctuator) and token.kind == PunctuatorKind.Comma):
+                    break
+                self.__stream.consume_punctuator(PunctuatorKind.Comma)
+            self.__stream.consume_punctuator(PunctuatorKind.RParen)
+        return specs
+
+    def __parse_struct(self, attrs: list[AST.Attr], derives: list[AST.DeriveSpec] | None = None) -> AST.StructDef:
         self.__stream.consume_keyword(KeywordKind.Struct)
 
         name = self.__stream.consume_identifier()
@@ -303,9 +334,10 @@ class Parser:
         fields = self.__stream.consume_separated(self.__parse_field_info, SEP_COMMA, TERM_RBRACE)
         self.__stream.consume_punctuator(PunctuatorKind.RBrace)
 
-        return AST.StructDef(span=name.span, attrs=attrs, name=name, generics=generics, fields=fields)
+        return AST.StructDef(span=name.span, attrs=attrs, name=name, generics=generics, fields=fields,
+                             derives=derives or [])
 
-    def __parse_enum(self, attrs: list[AST.Attr]) -> AST.EnumDef:
+    def __parse_enum(self, attrs: list[AST.Attr], derives: list[AST.DeriveSpec] | None = None) -> AST.EnumDef:
         self.__stream.consume_keyword(KeywordKind.Enum)
 
         name = self.__stream.consume_identifier()
@@ -315,7 +347,8 @@ class Parser:
         variants = self.__stream.consume_separated(self.__parse_variant_info, SEP_COMMA, TERM_RBRACE)
         self.__stream.consume_punctuator(PunctuatorKind.RBrace)
 
-        return AST.EnumDef(span=name.span, attrs=attrs, name=name, generics=generics, variants=variants)
+        return AST.EnumDef(span=name.span, attrs=attrs, name=name, generics=generics, variants=variants,
+                           derives=derives or [])
 
     def __parse_trait(self, attrs: list[AST.Attr]) -> AST.TraitDef:
         self.__stream.consume_keyword(KeywordKind.Trait)
@@ -371,6 +404,22 @@ class Parser:
         return AST.FieldInfo(span=name.span, attrs=attrs, name=name, field_type=field_type)
 
     def __parse_variant_info(self) -> AST.VariantInfo:
+        tag: int | None = None
+        tag_span: SrcSpan | None = None
+        token = self.__stream.peek()
+        following = self.__stream.peek_nth(1)
+        if (isinstance(token, Identifier) and token.name == "tag"
+                and isinstance(following, Punctuator) and following.kind == PunctuatorKind.LParen):
+            start = token.span
+            self.__stream.advance()
+            self.__stream.consume_punctuator(PunctuatorKind.LParen)
+            literal = self.__stream.peek()
+            if not isinstance(literal, IntLiteral):
+                raise ParseError("tag requires an unsigned integer literal", literal.span)
+            tag = literal.value
+            self.__stream.advance()
+            end = self.__stream.consume_punctuator(PunctuatorKind.RParen)
+            tag_span = start + end.span
         name = self.__stream.consume_identifier()
 
         token = self.__stream.peek()
@@ -381,7 +430,7 @@ class Parser:
         else:
             fields: list[AST.VarInfo] = []
 
-        return AST.VariantInfo(span=name.span, name=name, fields=fields)
+        return AST.VariantInfo(span=name.span, name=name, fields=fields, tag=tag, tag_span=tag_span)
 
     def __parse_var_info(self) -> AST.VarInfo:
         name = self.__stream.consume_identifier()
@@ -400,7 +449,57 @@ class Parser:
             return AST.VarInfo(span=pattern.span, name=pattern.name, var_type=var_type)
         return AST.PatternParam(span=pattern.span, pattern=pattern, var_type=var_type)
 
+    def __slice_source(self, start: SrcPosition, end: SrcPosition) -> str:
+        lines = self.__source.split("\n")
+        if start.row == end.row:
+            return lines[start.row][start.col:end.col]
+        parts = [lines[start.row][start.col:]]
+        parts.extend(lines[start.row + 1:end.row])
+        parts.append(lines[end.row][:end.col])
+        return "\n".join(parts)
+
+    def __parse_derivation(self) -> AST.TraitDerivation:
+        start_token = self.__stream.peek()
+        self.__stream.advance()
+        shape_token = self.__stream.peek()
+        if isinstance(shape_token, Keyword) and shape_token.kind == KeywordKind.Enum:
+            shape = "enum"
+        elif isinstance(shape_token, Keyword) and shape_token.kind == KeywordKind.Struct:
+            shape = "struct"
+        else:
+            raise ParseError("Expected 'struct' or 'enum' after derive", shape_token.span)
+        self.__stream.advance()
+        signature_start = self.__stream.peek().span.start
+        decl = self.__parse_method_decl()
+        opening = self.__stream.peek()
+        if not (isinstance(opening, Punctuator) and opening.kind == PunctuatorKind.LBrace):
+            raise ParseError("A derivation recipe requires a method body", opening.span)
+        signature_span = SrcSpan(signature_start, opening.span.start.clone())
+        self.__stream.consume_punctuator(PunctuatorKind.LBrace)
+        depth = 1
+        closing = opening.span
+        while depth != 0:
+            token = self.__stream.peek()
+            if isinstance(token, Punctuator) and token.kind == PunctuatorKind.EOF:
+                raise ParseError("Unterminated derivation body", opening.span)
+            if isinstance(token, Punctuator) and token.kind == PunctuatorKind.LBrace:
+                depth += 1
+            elif isinstance(token, Punctuator) and token.kind == PunctuatorKind.RBrace:
+                depth -= 1
+                closing = token.span
+            self.__stream.advance()
+        body_span = SrcSpan(opening.span.start.clone(), closing.end.clone())
+        return AST.TraitDerivation(span=start_token.span, shape=shape,
+            signature=self.__slice_source(signature_span.start, signature_span.end),
+            body=self.__slice_source(body_span.start, body_span.end),
+            signature_span=signature_span, body_span=body_span)
+
     def __parse_trait_item(self) -> AST.TraitItem:
+        token = self.__stream.peek()
+        following = self.__stream.peek_nth(1)
+        if (isinstance(token, Identifier) and token.name == "derive"
+                and isinstance(following, Keyword) and following.kind in (KeywordKind.Struct, KeywordKind.Enum)):
+            return self.__parse_derivation()
         decl = self.__parse_method_decl()
 
         token = self.__stream.peek()

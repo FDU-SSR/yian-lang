@@ -6,8 +6,9 @@ from std.core.ops import Index;
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("fn f() { match value { name @ Some((a, b)) => a, [first, .., last] => last, Pair(left=x, ..) => x, 1..5 | 8 => 0, _ => 1 } if let Some(x) = next() { x; } while let Some(y) = next() { y; } }", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "fn f() { match value { name @ Some((a, b)) => a, [first, .., last] => last, Pair(left=x, ..) => x, 1..5 | 8 => 0, _ => 1 } if let Some(x) = next() { x; } while let Some(y) = next() { y; } }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     let body = match &tree.root.data.items[0].data { FuncDef(_, _, _, _, _, body) => *body, _ => @panic("function") };
     match &body.data.stmts[0].data { Match(_, arms) => {
         assert arms.len() == 5: "match arms";

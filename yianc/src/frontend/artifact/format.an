@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.source import Position, Span;
 
@@ -25,7 +26,7 @@ pub const MAGIC_0: u8 = b'Y';
 pub const MAGIC_1: u8 = b'A';
 pub const MAGIC_2: u8 = b'S';
 pub const MAGIC_3: u8 = b'T';
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 5;
 pub const HEADER_BYTES: u64 = 24;
 pub const RECORD_LENGTH_BYTES: u64 = 8;
 pub const RECORD_TAGS_BYTES: u64 = 2;
@@ -181,6 +182,10 @@ pub const PARAMETER_NAMED: u8 = 1;
 pub const PARAMETER_PATTERN: u8 = 2;
 pub const TRAIT_MEMBER_DECLARATION: u8 = 1;
 pub const TRAIT_MEMBER_DEFINITION: u8 = 2;
+pub const TRAIT_MEMBER_DERIVATION: u8 = 3;
+
+pub const DERIVE_SHAPE_STRUCT: u8 = 0;
+pub const DERIVE_SHAPE_ENUM: u8 = 1;
 
 // Pattern argument tags.
 pub const PATTERN_ARGUMENTS_NONE: u8 = 1;
@@ -192,9 +197,6 @@ pub const FORMAT_PART_LITERAL: u8 = 1;
 pub const FORMAT_PART_VALUE: u8 = 2;
 pub const FORMAT_COUNT_LITERAL: u8 = 1;
 pub const FORMAT_COUNT_DYNAMIC: u8 = 2;
-pub const FORMAT_ALIGNMENT_DEFAULT: u8 = 1;
-pub const FORMAT_ALIGNMENT_LEFT: u8 = 2;
-pub const FORMAT_ALIGNMENT_RIGHT: u8 = 3;
 
 // Type source tags.
 pub const TYPE_SOURCE_SYNTAX: u8 = 1;
@@ -202,108 +204,20 @@ pub const TYPE_SOURCE_ARGUMENT_TYPE: u8 = 2;
 pub const TYPE_SOURCE_CALLABLE_RETURN: u8 = 3;
 
 // Attribute kind tags.
-pub const ATTR_PUB: u8 = 1;
-pub const ATTR_PUB_FFI: u8 = 2;
-pub const ATTR_FFI: u8 = 3;
-pub const ATTR_STATIC: u8 = 4;
 
 // Match arm origin tags.
-pub const ORIGIN_USER: u8 = 1;
-pub const ORIGIN_CONDITION: u8 = 2;
-pub const ORIGIN_FOR_ITEM: u8 = 3;
-pub const ORIGIN_SYNTHETIC: u8 = 4;
 
 // Builtin kind tags.
-pub const BUILTIN_SIZE_OF: u8 = 1;
-pub const BUILTIN_UNDEF: u8 = 2;
-pub const BUILTIN_DANGLING: u8 = 3;
-pub const BUILTIN_BIT_CAST: u8 = 4;
-pub const BUILTIN_ALLOC: u8 = 5;
-pub const BUILTIN_REALLOC: u8 = 6;
-pub const BUILTIN_PANIC: u8 = 7;
-pub const BUILTIN_RUNTIME_FAIL: u8 = 8;
-pub const BUILTIN_ASSUME_INIT: u8 = 9;
-pub const BUILTIN_MEM_COPY: u8 = 10;
-pub const BUILTIN_SLICE_FROM_PARTS: u8 = 11;
-pub const BUILTIN_SLICE_RANGE: u8 = 12;
-pub const BUILTIN_SLICE_GET_PTR: u8 = 13;
-pub const BUILTIN_SLICE_GET_LEN: u8 = 14;
-pub const BUILTIN_STR_FROM_PARTS: u8 = 15;
-pub const BUILTIN_STR_GET_PTR: u8 = 16;
-pub const BUILTIN_STR_GET_LEN: u8 = 17;
-pub const BUILTIN_ARG_BYTES: u8 = 18;
-pub const BUILTIN_FFI_ADDR: u8 = 19;
-pub const BUILTIN_FFI_PARTS: u8 = 20;
-pub const BUILTIN_FFI_NULL: u8 = 21;
-pub const BUILTIN_FFI_PTR_CAST: u8 = 22;
-pub const BUILTIN_APPEND: u8 = 23;
-pub const BUILTIN_WRITE: u8 = 24;
-pub const BUILTIN_PRINT: u8 = 25;
-pub const BUILTIN_PRINTLN: u8 = 26;
-pub const BUILTIN_EPRINT: u8 = 27;
-pub const BUILTIN_EPRINTLN: u8 = 28;
 
 // Binary operator tags.
-pub const BINARY_ADD: u8 = 1;
-pub const BINARY_SUB: u8 = 2;
-pub const BINARY_MUL: u8 = 3;
-pub const BINARY_DIV: u8 = 4;
-pub const BINARY_MOD: u8 = 5;
-pub const BINARY_BIT_AND: u8 = 6;
-pub const BINARY_BIT_OR: u8 = 7;
-pub const BINARY_BIT_XOR: u8 = 8;
-pub const BINARY_SHL: u8 = 9;
-pub const BINARY_SHR: u8 = 10;
-pub const BINARY_EQ: u8 = 11;
-pub const BINARY_NEQ: u8 = 12;
-pub const BINARY_LT: u8 = 13;
-pub const BINARY_GT: u8 = 14;
-pub const BINARY_LEQ: u8 = 15;
-pub const BINARY_GEQ: u8 = 16;
-pub const BINARY_LOGICAL_AND: u8 = 17;
-pub const BINARY_LOGICAL_OR: u8 = 18;
-pub const BINARY_ASSIGN: u8 = 19;
-pub const BINARY_ADD_ASSIGN: u8 = 20;
-pub const BINARY_SUB_ASSIGN: u8 = 21;
-pub const BINARY_MUL_ASSIGN: u8 = 22;
-pub const BINARY_DIV_ASSIGN: u8 = 23;
-pub const BINARY_MOD_ASSIGN: u8 = 24;
-pub const BINARY_BIT_AND_ASSIGN: u8 = 25;
-pub const BINARY_BIT_OR_ASSIGN: u8 = 26;
-pub const BINARY_BIT_XOR_ASSIGN: u8 = 27;
-pub const BINARY_SHL_ASSIGN: u8 = 28;
-pub const BINARY_SHR_ASSIGN: u8 = 29;
-pub const BINARY_INDEX: u8 = 30;
-pub const BINARY_IN: u8 = 31;
-pub const BINARY_RANGE: u8 = 32;
 
 // Unary operator tags.
-pub const UNARY_NEG: u8 = 1;
-pub const UNARY_BIT_NOT: u8 = 2;
-pub const UNARY_LOGICAL_NOT: u8 = 3;
-pub const UNARY_DEREF: u8 = 4;
-pub const UNARY_ADDR_OF: u8 = 5;
 
 // Integer suffix tags.
-pub const INT_SUFFIX_UNSUFFIXED: u8 = 1;
-pub const INT_SUFFIX_I8: u8 = 2;
-pub const INT_SUFFIX_I16: u8 = 3;
-pub const INT_SUFFIX_I32: u8 = 4;
-pub const INT_SUFFIX_I64: u8 = 5;
-pub const INT_SUFFIX_U8: u8 = 6;
-pub const INT_SUFFIX_U16: u8 = 7;
-pub const INT_SUFFIX_U32: u8 = 8;
-pub const INT_SUFFIX_U64: u8 = 9;
-pub const INT_SUFFIX_INT: u8 = 10;
-pub const INT_SUFFIX_UINT: u8 = 11;
 
 // Float suffix tags.
-pub const FLOAT_SUFFIX_UNSUFFIXED: u8 = 1;
-pub const FLOAT_SUFFIX_F16: u8 = 2;
-pub const FLOAT_SUFFIX_F32: u8 = 3;
-pub const FLOAT_SUFFIX_F64: u8 = 4;
-pub const FLOAT_SUFFIX_FLOAT: u8 = 5;
 
+derive(PartialEq<Self>)
 pub enum NodeKind {
     Identifier,
     IntLiteral,
@@ -406,6 +320,16 @@ impl ByteWriter {
             Some(position) => {
                 self.byte(1);
                 self.position(position);
+            },
+            None => self.byte(0),
+        }
+    }
+
+    pub fn optional_word64(value: Option<u64>) {
+        match value {
+            Some(number) => {
+                self.byte(1);
+                self.word64(number);
             },
             None => self.byte(0),
         }
@@ -524,6 +448,15 @@ impl ByteReader {
         let row = self.word64()?;
         let column = self.word64()?;
         return Result<Option<Position>, Diagnostic>.Ok(Option<Position>.Some(val=Position(row=row, column=column)));
+    }
+
+    pub fn optional_word64() -> Result<Option<u64>, Diagnostic> {
+        let flag = self.byte()?;
+        if flag == 0 { return Result<Option<u64>, Diagnostic>.Ok(Option<u64>.None); }
+        if flag != 1 {
+            return Result<Option<u64>, Diagnostic>.Err(invalid("invalid optional word tag"));
+        }
+        return Result<Option<u64>, Diagnostic>.Ok(Option<u64>.Some(val=self.word64()?));
     }
 }
 

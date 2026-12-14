@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from json.parse import parse as parse_json;
 from json.value import Value, Number, Object;
 from json.write import JsonWriter;
@@ -22,6 +23,7 @@ pub enum Message {
     ErrorResponse { id: RequestId, error: RpcError },
 }
 
+derive(PartialEq<Self>)
 pub enum ProtocolErrorKind {
     InvalidJson,
     InvalidRequest,

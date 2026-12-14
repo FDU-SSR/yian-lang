@@ -1,6 +1,6 @@
-from yianc.frontend.artifact.tags import decode_attr_kind, decode_match_origin, decode_builtin_kind, decode_binary_operator, decode_unary_operator, decode_int_suffix, decode_float_suffix, decode_format_alignment;
-from yianc.frontend.artifact.format import ByteWriter, ByteReader, invalid, MAGIC_0, MAGIC_1, MAGIC_2, MAGIC_3, FORMAT_VERSION, HEADER_BYTES, RECORD_LENGTH_BYTES, RECORD_TAGS_BYTES, SPAN_BYTES, MIN_RECORD_BODY_BYTES, MIN_RECORD_BYTES, NODE_IDENTIFIER, NODE_INT_LITERAL, NODE_FLOAT_LITERAL, NODE_CHAR_LITERAL, NODE_STR_LITERAL, NODE_BOOL_LITERAL, NODE_PROGRAM, NODE_BLOCK, NODE_ARGUMENT, NODE_VAR_INFO, NODE_PATTERN_PARAM, NODE_PATTERN_LET, NODE_LET_CONDITION, NODE_ELIF_BRANCH, NODE_MATCH_ARM, NODE_ATTR, NODE_TYPE_GENERIC_PARAM, NODE_CONST_GENERIC_PARAM, NODE_FIELD_INFO, NODE_VARIANT_INFO, NODE_METHOD_DECL, NODE_METHOD_DEF, NODE_EXTERN_FUNC_DECL, NODE_IMPL_CONDITION, NODE_CAPTURE_ITEM, NODE_FIELD_PATTERN, NODE_EXPR, NODE_TYPE_SYNTAX, NODE_CONST_EXPR, NODE_PATTERN, NODE_ITEM, EXPR_IDENTIFIER, EXPR_LITERAL, EXPR_BINARY, EXPR_UNARY, EXPR_TRY, EXPR_TRAIT_CALL, EXPR_CALL, EXPR_METHOD_CALL, EXPR_FIELD_ACCESS, EXPR_BUILTIN, EXPR_TYPE_ITEM, EXPR_BLOCK, EXPR_TUPLE, EXPR_ARRAY, EXPR_ARRAY_REPEAT, EXPR_DYN_VALUE, EXPR_DYN_BUFFER, EXPR_VAR_DECL, EXPR_PATTERN_LET, EXPR_IF, EXPR_COMPTIME_IF, EXPR_FOR, EXPR_WHILE, EXPR_LOOP, EXPR_MATCH, EXPR_MATCHES, EXPR_RETURN, EXPR_BREAK, EXPR_CONTINUE, EXPR_DEFER, EXPR_ROLLBACK, EXPR_COMMIT, EXPR_ASSERT, EXPR_DELETE, EXPR_SEMI, EXPR_CLOSURE, EXPR_COMPILE_CONFIG, EXPR_FORMAT_TEMPLATE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_STR, TYPE_CHAR, TYPE_NEVER, TYPE_DEDUCED, TYPE_C_SCALAR, TYPE_C_PTR, TYPE_NAMED, TYPE_ARRAY, TYPE_TUPLE, TYPE_POINTER, TYPE_REFERENCE, TYPE_SLICE, TYPE_INSTANCE, TYPE_FUNCTION, CONST_LITERAL, CONST_GENERIC, CONST_UNARY, CONST_BINARY, PATTERN_WILDCARD, PATTERN_LITERAL, PATTERN_RANGE, PATTERN_NAME, PATTERN_BIND, PATTERN_OR, PATTERN_CONSTRUCT, PATTERN_TUPLE, PATTERN_SEQUENCE, ITEM_IMPORT, ITEM_ALIAS, ITEM_FUNC_DEF, ITEM_CONST_DEF, ITEM_OPAQUE_TYPE_DEF, ITEM_EXTERN_BLOCK, ITEM_STRUCT_DEF, ITEM_ENUM_DEF, ITEM_TRAIT_DEF, ITEM_IMPL, LITERAL_INTEGER, LITERAL_FLOAT, LITERAL_CHARACTER, LITERAL_STRING, LITERAL_BOOLEAN, RANGE_INTEGER, RANGE_CHARACTER, CONDITION_EXPRESSION, CONDITION_LET, GENERIC_ARGUMENT_TYPE, GENERIC_ARGUMENT_CONSTANT, GENERIC_PARAM_TYPE, GENERIC_PARAM_CONSTANT, PARAMETER_NAMED, PARAMETER_PATTERN, TRAIT_MEMBER_DECLARATION, TRAIT_MEMBER_DEFINITION, PATTERN_ARGUMENTS_NONE, PATTERN_ARGUMENTS_POSITIONAL, PATTERN_ARGUMENTS_NAMED, FORMAT_PART_LITERAL, FORMAT_PART_VALUE, FORMAT_COUNT_LITERAL, FORMAT_COUNT_DYNAMIC, FORMAT_ALIGNMENT_DEFAULT, FORMAT_ALIGNMENT_LEFT, FORMAT_ALIGNMENT_RIGHT, TYPE_SOURCE_SYNTAX, TYPE_SOURCE_ARGUMENT_TYPE, TYPE_SOURCE_CALLABLE_RETURN, ATTR_PUB, ATTR_PUB_FFI, ATTR_FFI, ATTR_STATIC, ORIGIN_USER, ORIGIN_CONDITION, ORIGIN_FOR_ITEM, ORIGIN_SYNTHETIC, BUILTIN_SIZE_OF, BUILTIN_UNDEF, BUILTIN_DANGLING, BUILTIN_BIT_CAST, BUILTIN_ALLOC, BUILTIN_REALLOC, BUILTIN_PANIC, BUILTIN_RUNTIME_FAIL, BUILTIN_ASSUME_INIT, BUILTIN_MEM_COPY, BUILTIN_SLICE_FROM_PARTS, BUILTIN_SLICE_RANGE, BUILTIN_SLICE_GET_PTR, BUILTIN_SLICE_GET_LEN, BUILTIN_STR_FROM_PARTS, BUILTIN_STR_GET_PTR, BUILTIN_STR_GET_LEN, BUILTIN_ARG_BYTES, BUILTIN_FFI_ADDR, BUILTIN_FFI_PARTS, BUILTIN_FFI_NULL, BUILTIN_FFI_PTR_CAST, BUILTIN_APPEND, BUILTIN_WRITE, BUILTIN_PRINT, BUILTIN_PRINTLN, BUILTIN_EPRINT, BUILTIN_EPRINTLN, BINARY_ADD, BINARY_SUB, BINARY_MUL, BINARY_DIV, BINARY_MOD, BINARY_BIT_AND, BINARY_BIT_OR, BINARY_BIT_XOR, BINARY_SHL, BINARY_SHR, BINARY_EQ, BINARY_NEQ, BINARY_LT, BINARY_GT, BINARY_LEQ, BINARY_GEQ, BINARY_LOGICAL_AND, BINARY_LOGICAL_OR, BINARY_ASSIGN, BINARY_ADD_ASSIGN, BINARY_SUB_ASSIGN, BINARY_MUL_ASSIGN, BINARY_DIV_ASSIGN, BINARY_MOD_ASSIGN, BINARY_BIT_AND_ASSIGN, BINARY_BIT_OR_ASSIGN, BINARY_BIT_XOR_ASSIGN, BINARY_SHL_ASSIGN, BINARY_SHR_ASSIGN, BINARY_INDEX, BINARY_IN, BINARY_RANGE, UNARY_NEG, UNARY_BIT_NOT, UNARY_LOGICAL_NOT, UNARY_DEREF, UNARY_ADDR_OF, INT_SUFFIX_UNSUFFIXED, INT_SUFFIX_I8, INT_SUFFIX_I16, INT_SUFFIX_I32, INT_SUFFIX_I64, INT_SUFFIX_U8, INT_SUFFIX_U16, INT_SUFFIX_U32, INT_SUFFIX_U64, INT_SUFFIX_INT, INT_SUFFIX_UINT, FLOAT_SUFFIX_UNSUFFIXED, FLOAT_SUFFIX_F16, FLOAT_SUFFIX_F32, FLOAT_SUFFIX_F64, FLOAT_SUFFIX_FLOAT;
-from yianc.frontend.ast.node import Identifier, IdentifierData, IntLiteral, IntLiteralData, FloatLiteral, FloatLiteralData, CharLiteral, CharLiteralData, StrLiteral, StrLiteralData, BoolLiteral, BoolLiteralData, Program, ProgramData, Block, BlockData, Argument, ArgumentData, VarInfo, VarInfoData, PatternParam, PatternParamData, PatternLet, PatternLetData, LetCondition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, Attr, AttrData, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, MethodDecl, MethodDeclData, MethodDef, MethodDefData, ExternFuncDecl, ExternFuncDeclData, ImplCondition, ImplConditionData, CaptureItem, CaptureItemData, FieldPattern, FieldPatternData, Expr, ExprData, TypeSyntax, TypeData, ConstExpr, ConstExprData, Pattern, PatternData, Item, ItemData, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment, TypeSource;
+from std.core.ordinal import Ordinal;
+from yianc.frontend.artifact.format import ByteWriter, ByteReader, invalid, MAGIC_0, MAGIC_1, MAGIC_2, MAGIC_3, FORMAT_VERSION, HEADER_BYTES, RECORD_LENGTH_BYTES, RECORD_TAGS_BYTES, SPAN_BYTES, MIN_RECORD_BODY_BYTES, MIN_RECORD_BYTES, NODE_IDENTIFIER, NODE_INT_LITERAL, NODE_FLOAT_LITERAL, NODE_CHAR_LITERAL, NODE_STR_LITERAL, NODE_BOOL_LITERAL, NODE_PROGRAM, NODE_BLOCK, NODE_ARGUMENT, NODE_VAR_INFO, NODE_PATTERN_PARAM, NODE_PATTERN_LET, NODE_LET_CONDITION, NODE_ELIF_BRANCH, NODE_MATCH_ARM, NODE_ATTR, NODE_TYPE_GENERIC_PARAM, NODE_CONST_GENERIC_PARAM, NODE_FIELD_INFO, NODE_VARIANT_INFO, NODE_METHOD_DECL, NODE_METHOD_DEF, NODE_EXTERN_FUNC_DECL, NODE_IMPL_CONDITION, NODE_CAPTURE_ITEM, NODE_FIELD_PATTERN, NODE_EXPR, NODE_TYPE_SYNTAX, NODE_CONST_EXPR, NODE_PATTERN, NODE_ITEM, EXPR_IDENTIFIER, EXPR_LITERAL, EXPR_BINARY, EXPR_UNARY, EXPR_TRY, EXPR_TRAIT_CALL, EXPR_CALL, EXPR_METHOD_CALL, EXPR_FIELD_ACCESS, EXPR_BUILTIN, EXPR_TYPE_ITEM, EXPR_BLOCK, EXPR_TUPLE, EXPR_ARRAY, EXPR_ARRAY_REPEAT, EXPR_DYN_VALUE, EXPR_DYN_BUFFER, EXPR_VAR_DECL, EXPR_PATTERN_LET, EXPR_IF, EXPR_COMPTIME_IF, EXPR_FOR, EXPR_WHILE, EXPR_LOOP, EXPR_MATCH, EXPR_MATCHES, EXPR_RETURN, EXPR_BREAK, EXPR_CONTINUE, EXPR_DEFER, EXPR_ROLLBACK, EXPR_COMMIT, EXPR_ASSERT, EXPR_DELETE, EXPR_SEMI, EXPR_CLOSURE, EXPR_COMPILE_CONFIG, EXPR_FORMAT_TEMPLATE, TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_STR, TYPE_CHAR, TYPE_NEVER, TYPE_DEDUCED, TYPE_C_SCALAR, TYPE_C_PTR, TYPE_NAMED, TYPE_ARRAY, TYPE_TUPLE, TYPE_POINTER, TYPE_REFERENCE, TYPE_SLICE, TYPE_INSTANCE, TYPE_FUNCTION, CONST_LITERAL, CONST_GENERIC, CONST_UNARY, CONST_BINARY, PATTERN_WILDCARD, PATTERN_LITERAL, PATTERN_RANGE, PATTERN_NAME, PATTERN_BIND, PATTERN_OR, PATTERN_CONSTRUCT, PATTERN_TUPLE, PATTERN_SEQUENCE, ITEM_IMPORT, ITEM_ALIAS, ITEM_FUNC_DEF, ITEM_CONST_DEF, ITEM_OPAQUE_TYPE_DEF, ITEM_EXTERN_BLOCK, ITEM_STRUCT_DEF, ITEM_ENUM_DEF, ITEM_TRAIT_DEF, ITEM_IMPL, LITERAL_INTEGER, LITERAL_FLOAT, LITERAL_CHARACTER, LITERAL_STRING, LITERAL_BOOLEAN, RANGE_INTEGER, RANGE_CHARACTER, CONDITION_EXPRESSION, CONDITION_LET, GENERIC_ARGUMENT_TYPE, GENERIC_ARGUMENT_CONSTANT, GENERIC_PARAM_TYPE, GENERIC_PARAM_CONSTANT, PARAMETER_NAMED, PARAMETER_PATTERN, TRAIT_MEMBER_DECLARATION, TRAIT_MEMBER_DEFINITION, PATTERN_ARGUMENTS_NONE, PATTERN_ARGUMENTS_POSITIONAL, PATTERN_ARGUMENTS_NAMED, FORMAT_PART_LITERAL, FORMAT_PART_VALUE, FORMAT_COUNT_LITERAL, FORMAT_COUNT_DYNAMIC, TYPE_SOURCE_SYNTAX, TYPE_SOURCE_ARGUMENT_TYPE, TYPE_SOURCE_CALLABLE_RETURN, TRAIT_MEMBER_DERIVATION, DERIVE_SHAPE_STRUCT, DERIVE_SHAPE_ENUM;
+from yianc.frontend.ast.node import Identifier, IdentifierData, IntLiteral, IntLiteralData, FloatLiteral, FloatLiteralData, CharLiteral, CharLiteralData, StrLiteral, StrLiteralData, BoolLiteral, BoolLiteralData, Program, ProgramData, Block, BlockData, Argument, ArgumentData, VarInfo, VarInfoData, PatternParam, PatternParamData, PatternLet, PatternLetData, LetCondition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, Attr, AttrData, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, MethodDecl, MethodDeclData, MethodDef, MethodDefData, ExternFuncDecl, ExternFuncDeclData, ImplCondition, ImplConditionData, CaptureItem, CaptureItemData, FieldPattern, FieldPatternData, Expr, ExprData, TypeSyntax, TypeData, ConstExpr, ConstExprData, Pattern, PatternData, Item, ItemData, Literal, RangeBounds, Condition, GenericArgument, GenericParam, Parameter, TraitMember, PatternArguments, FormatPart, FormatSpec, FormatCount, FormatAlignment, TypeSource, DeriveSpec, DeriveShape, DerivationData;
 from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.lex.token import FloatSuffix, IntSuffix;
@@ -8,6 +8,15 @@ from yianc.frontend.ast.arena import AstArena, AstTree;
 from yianc.diagnostics.model import Diagnostic;
 from yianc.common.text_pool import TextPool;
 from std.num.f64 import from_bits, to_bits;
+from yianc.frontend.source import Span;
+
+fn read_ordinal<T>(reader: ByteReader&, message: str) -> Result<T, Diagnostic> {
+    let index = u64(reader.byte()?);
+    match T.from_ordinal(index) {
+        Some(value) => Result<T, Diagnostic>.Ok(value),
+        None => Result<T, Diagnostic>.Err(invalid(message)),
+    }
+}
 
 // DecodedNode memoizes reconstructed nodes by record index so shared references stay shared.
 enum DecodedNode {
@@ -652,7 +661,50 @@ impl ModuleDecoder {
             let node = self.decode_method_def(child)?;
             return Result<TraitMember, Diagnostic>.Ok(TraitMember.Definition(value=node));
         }
+        if tag == TRAIT_MEMBER_DERIVATION {
+            let shape_byte = reader.byte()?;
+            let shape = if shape_byte == DERIVE_SHAPE_STRUCT {
+                DeriveShape.Struct
+            } elif shape_byte == DERIVE_SHAPE_ENUM {
+                DeriveShape.Enum
+            } else {
+                return Result<TraitMember, Diagnostic>.Err(invalid("invalid derive shape"));
+            };
+            let signature = self.names.intern_text(reader.text()?);
+            let body = self.names.intern_text(reader.text()?);
+            let signature_span = reader.span()?;
+            let body_span = reader.span()?;
+            return Result<TraitMember, Diagnostic>.Ok(TraitMember.Derivation(value=DerivationData(shape=shape, signature=signature, body=body, signature_span=signature_span, body_span=body_span)));
+        }
         return Result<TraitMember, Diagnostic>.Err(invalid("unknown trait member tag"));
+    }
+
+    fn decode_derives(reader: ByteReader&) -> Result<Vec<DeriveSpec>, Diagnostic> {
+        let count = reader.word64()?;
+        if count > reader.remaining() {
+            return Result<Vec<DeriveSpec>, Diagnostic>.Err(invalid("malformed derive count"));
+        }
+        let values = Vec<DeriveSpec>.new();
+        let index: u64 = 0;
+        while index < count {
+            let name_index = reader.word64()?;
+            let name = self.decode_identifier(name_index)?;
+            let argument_count = reader.word64()?;
+            if argument_count > reader.remaining() {
+                values.drop();
+                return Result<Vec<DeriveSpec>, Diagnostic>.Err(invalid("malformed derive argument count"));
+            }
+            let arguments = Vec<TypeSyntax&>.new();
+            let position: u64 = 0;
+            while position < argument_count {
+                let child = reader.word64()?;
+                arguments.push(self.decode_type_syntax(child)?);
+                position += 1;
+            }
+            values.push(DeriveSpec(name=name, arguments=arguments));
+            index += 1;
+        }
+        return Result<Vec<DeriveSpec>, Diagnostic>.Ok(values);
     }
 
     fn decode_pattern_arguments(reader: ByteReader&) -> Result<PatternArguments, Diagnostic> {
@@ -697,7 +749,7 @@ impl ModuleDecoder {
     }
 
     fn decode_format_spec(reader: ByteReader&) -> Result<FormatSpec, Diagnostic> {
-        let alignment = decode_format_alignment(reader)?;
+        let alignment = read_ordinal<FormatAlignment>(reader, "unknown format alignment tag")?;
         let zero_pad = reader.boolean()?;
         let width = self.decode_optional_format_count(reader)?;
         let precision = self.decode_optional_format_count(reader)?;
@@ -787,7 +839,7 @@ impl ModuleDecoder {
         let span = reader.span()?;
         let value = reader.word64()?;
         let negative = reader.boolean()?;
-        let suffix = decode_int_suffix(&reader)?;
+        let suffix = read_ordinal<IntSuffix>(&reader, "unknown integer suffix tag")?;
         let text = reader.text()?;
         let raw = self.names.intern_text(text);
         let node = self.arena.alloc_int_literal(IntLiteralData(value=value, negative=negative, suffix=suffix, raw=raw), span);
@@ -818,7 +870,7 @@ impl ModuleDecoder {
         }
         let span = reader.span()?;
         let bits = reader.word64()?;
-        let suffix = decode_float_suffix(&reader)?;
+        let suffix = read_ordinal<FloatSuffix>(&reader, "unknown float suffix tag")?;
         let text = reader.text()?;
         let raw = self.names.intern_text(text);
         let node = self.arena.alloc_float_literal(FloatLiteralData(value=from_bits(bits), suffix=suffix, raw=raw), span);
@@ -1217,7 +1269,7 @@ impl ModuleDecoder {
         };
         let body_index = reader.word64()?;
         let body = self.decode_block(body_index)?;
-        let origin = decode_match_origin(&reader)?;
+        let origin = read_ordinal<MatchArmOrigin>(&reader, "unknown match arm origin tag")?;
         let node = self.arena.alloc_match_arm(MatchArmData(pattern=pattern, guard=guard, body=body, origin=origin), span);
         self.finish_node(index, DecodedNode.DMatchArm(node=node));
         return Result<MatchArm&, Diagnostic>.Ok(node);
@@ -1245,7 +1297,7 @@ impl ModuleDecoder {
             return Result<Attr&, Diagnostic>.Err(invalid("invalid node variant tag"));
         }
         let span = reader.span()?;
-        let kind = decode_attr_kind(&reader)?;
+        let kind = read_ordinal<AttrKind>(&reader, "unknown attribute tag")?;
         let node = self.arena.alloc_attr(AttrData(kind=kind), span);
         self.finish_node(index, DecodedNode.DAttr(node=node));
         return Result<Attr&, Diagnostic>.Ok(node);
@@ -1367,8 +1419,13 @@ impl ModuleDecoder {
         let span = reader.span()?;
         let name_index = reader.word64()?;
         let name = self.decode_identifier(name_index)?;
+        let tag = reader.optional_word64()?;
+        let tag_span = match tag {
+            Some(_) => Option<Span>.Some(val=reader.span()?),
+            None => Option<Span>.None,
+        };
         let fields = self.decode_var_info_refs(&reader)?;
-        let node = self.arena.alloc_variant_info(VariantInfoData(name=name, fields=fields), span);
+        let node = self.arena.alloc_variant_info(VariantInfoData(name=name, fields=fields, tag=tag, tag_span=tag_span), span);
         self.finish_node(index, DecodedNode.DVariantInfo(node=node));
         return Result<VariantInfo&, Diagnostic>.Ok(node);
     }
@@ -1606,14 +1663,14 @@ impl ModuleDecoder {
             let literal = self.decode_literal(&reader)?;
             ExprData.Literal(literal=literal)
         } elif tag == EXPR_BINARY {
-            let op = decode_binary_operator(&reader)?;
+            let op = read_ordinal<BinaryOperator>(&reader, "unknown binary operator tag")?;
             let left_index = reader.word64()?;
             let left = self.decode_expr(left_index)?;
             let right_index = reader.word64()?;
             let right = self.decode_expr(right_index)?;
             ExprData.Binary(op=op, left=left, right=right)
         } elif tag == EXPR_UNARY {
-            let op = decode_unary_operator(&reader)?;
+            let op = read_ordinal<UnaryOperator>(&reader, "unknown unary operator tag")?;
             let child = reader.word64()?;
             let operand = self.decode_expr(child)?;
             ExprData.Unary(op=op, operand=operand)
@@ -1650,7 +1707,7 @@ impl ModuleDecoder {
             let field_name = self.decode_identifier(field_index)?;
             ExprData.FieldAccess(receiver=receiver, field_name=field_name)
         } elif tag == EXPR_BUILTIN {
-            let kind = decode_builtin_kind(&reader)?;
+            let kind = read_ordinal<BuiltinKind>(&reader, "unknown builtin tag")?;
             let type_args = self.decode_type_syntax_refs(&reader)?;
             let args = self.decode_argument_refs(&reader)?;
             ExprData.Builtin(kind=kind, type_args=type_args, args=args)
@@ -1961,12 +2018,12 @@ impl ModuleDecoder {
             let name = self.decode_identifier(child)?;
             ConstExprData.GenericConstExpr(name=name)
         } elif tag == CONST_UNARY {
-            let op = decode_unary_operator(&reader)?;
+            let op = read_ordinal<UnaryOperator>(&reader, "unknown unary operator tag")?;
             let child = reader.word64()?;
             let operand = self.decode_const_expr(child)?;
             ConstExprData.UnaryConstExpr(op=op, operand=operand)
         } elif tag == CONST_BINARY {
-            let op = decode_binary_operator(&reader)?;
+            let op = read_ordinal<BinaryOperator>(&reader, "unknown binary operator tag")?;
             let left_index = reader.word64()?;
             let left = self.decode_const_expr(left_index)?;
             let right_index = reader.word64()?;
@@ -2138,18 +2195,20 @@ impl ModuleDecoder {
             ItemData.ExternBlock(attrs=attrs, abi=abi, functions=functions)
         } elif tag == ITEM_STRUCT_DEF {
             let attrs = self.decode_attr_refs(&reader)?;
+            let derives = self.decode_derives(&reader)?;
             let child = reader.word64()?;
             let name = self.decode_identifier(child)?;
             let generics = self.decode_generic_params(&reader)?;
             let fields = self.decode_field_info_refs(&reader)?;
-            ItemData.StructDef(attrs=attrs, name=name, generics=generics, fields=fields)
+            ItemData.StructDef(attrs=attrs, derives=derives, name=name, generics=generics, fields=fields)
         } elif tag == ITEM_ENUM_DEF {
             let attrs = self.decode_attr_refs(&reader)?;
+            let derives = self.decode_derives(&reader)?;
             let child = reader.word64()?;
             let name = self.decode_identifier(child)?;
             let generics = self.decode_generic_params(&reader)?;
             let variants = self.decode_variant_info_refs(&reader)?;
-            ItemData.EnumDef(attrs=attrs, name=name, generics=generics, variants=variants)
+            ItemData.EnumDef(attrs=attrs, derives=derives, name=name, generics=generics, variants=variants)
         } elif tag == ITEM_TRAIT_DEF {
             let attrs = self.decode_attr_refs(&reader)?;
             let child = reader.word64()?;

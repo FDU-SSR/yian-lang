@@ -1,31 +1,32 @@
 from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
 
-macro define_id($name: ident, $field: ident) {
-    pub struct $name {
-        pub $field: u64
-    }
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct UnitId { pub id: u64 }
 
-    impl PartialEq<$name> for $name {
-        fn eq(other: $name&) -> bool {
-            self.$field == other.$field
-        }
-    }
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct LibId { pub index: u64 }
 
-    impl Hash<Murmur3Hasher> for $name {
-        fn hash(hasher: Murmur3Hasher&) {
-            self.$field.hash(hasher);
-        }
-    }
-}
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct NameId { pub index: u64 }
 
-define_id!(UnitId, id);
-define_id!(LibId, index);
-define_id!(NameId, index);
-define_id!(TypeId, index);
-define_id!(SymbolId, index);
-define_id!(DefId, index);
-define_id!(ScopeId, index);
-define_id!(ImplId, index);
-define_id!(HirId, index);
-define_id!(PatternId, index);
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct TypeId { pub index: u64 }
+
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct SymbolId { pub index: u64 }
+
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct DefId { pub index: u64 }
+
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct ScopeId { pub index: u64 }
+
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct ImplId { pub index: u64 }
+
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct HirId { pub index: u64 }
+
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
+pub struct PatternId { pub index: u64 }

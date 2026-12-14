@@ -1,4 +1,6 @@
-from yianc.common.ids import UnitId, TypeId, ScopeId, SymbolId, DefId, HirId;
+from yianc.frontend.ast.arena import AstTree;
+from std.core.ops import PartialEq;
+from yianc.common.ids import UnitId, TypeId, ScopeId, SymbolId, DefId, HirId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.common.text_pool import TextPool;
 from yianc.analysis.permissions import SourcePermissions;
@@ -24,6 +26,7 @@ from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
+derive(PartialEq<Self>)
 pub enum DeclarationState {
     Declared,
     Resolving,
@@ -58,6 +61,8 @@ pub struct ResolutionContext {
     pub program: bool,
     pub scopes: Vec<ScopeId>,
     declarations: Arena<Declaration>,
+    pub generated: Vec<AstTree>,
+    pub recipe_scopes: HashMap<DefId, ScopeId>,
     pub callable_scopes: HashMap<DefId, ScopeId>,
     pub constants: HashMap<SymbolId, HirId>,
     pub closure_captures: HashMap<DefId, Vec<SymbolId>>,
@@ -68,6 +73,34 @@ pub struct ResolutionContext {
 }
 
 impl ResolutionContext {
+    // A lexical reference can cross modules through a recipe's definition scope.
+    pub fn lookup(unit: UnitId, scope: ScopeId, name: NameId, span: Span) -> Result<Option<SymbolId>, AnalysisError> {
+        let result = self.symbols.lookup(scope, name);
+        if let Some(id) = result {
+            let symbol = self.symbols.get(id).unwrap();
+            if symbol.unit != unit && self.symbols.module_scope(scope) != self.scopes[unit.id] {
+                if !symbol.is_public {
+                    return Result<Option<SymbolId>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
+                        Option<SourceSpan>.Some(self.span(unit, span)), "derivation recipe references private name '", self.names.text(name), "'"));
+                }
+                if symbol.ffi_only && !self.permissions.get(unit.id).unwrap().allows_ffi {
+                    return Result<Option<SymbolId>, AnalysisError>.Err(self.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
+                }
+                if let Some(package) = self.source_info.owner(self.units.file(symbol.unit).path().as_str()) {
+                    if !self.source_info.imports_allowed(self.units.file(unit).path().as_str(), package.name.as_str()) {
+                        return Result<Option<SymbolId>, AnalysisError>.Err(self.error(unit, span, DiagnosticCode.Type, "derivation recipe reference requires an undeclared package dependency"));
+                    }
+                }
+            }
+        }
+        Result<Option<SymbolId>, AnalysisError>.Ok(result)
+    }
+
+    pub fn unresolved_name(unit: UnitId, span: Span, name: str, code: DiagnosticCode, prefix: str, suffix: str)
+    -> AnalysisError {
+        AnalysisError.named(code, Option<SourceSpan>.Some(self.span(unit, span)), prefix, name, suffix)
+    }
+
     static pub fn new(units: UnitTable&, source_info: SourceInfo&, names: TextPool&,
         types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&,
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
@@ -93,7 +126,7 @@ impl ResolutionContext {
             accepted = true;
             Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
                 permissions, definitions, worklist, impls, raw_pointers, false, scopes,
-                Arena<Declaration>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
+                Arena<Declaration>.new(), Vec<AstTree>.new(), HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
                 HashMap<DefId, Vec<SymbolId>>.new(), evaluator, Vec<SymbolId>.new(),
                 Vec<SymbolId>.new(), reporter))
         }
@@ -196,6 +229,9 @@ impl ResolutionContext {
 
 impl Drop for ResolutionContext {
     fn drop() {
+        for tree in self.generated { tree.drop(); }
+        self.generated.drop();
+        self.recipe_scopes.drop();
         self.declarations.drop();
         self.callable_scopes.drop();
         self.constants.drop();

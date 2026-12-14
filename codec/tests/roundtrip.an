@@ -1,0 +1,115 @@
+from codec.codec import Decode, DecodeError, Encode, Encoder, Decoder, from_bytes, to_bytes;
+
+derive(Encode, Decode)
+pub struct Point { x: u32, y: u32, label: String }
+
+derive(Encode, Decode)
+pub enum Message {
+    tag(0) Ping,
+    tag(7) Move { point: Point },
+}
+
+fn check_point(bytes: Vec<u8>&) {
+    assert bytes.len() == 10: "point length";
+    assert bytes[0] == 1 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0: "x bytes";
+    assert bytes[4] == 2 && bytes[5] == 0 && bytes[6] == 0 && bytes[7] == 0: "y bytes";
+    assert bytes[8] == 1 && bytes[9] == 65: "label bytes";
+}
+
+fn check_message(bytes: Vec<u8>&) {
+    assert bytes.len() == 11: "message length";
+    assert bytes[0] == 7: "tag";
+    check_point_tail(bytes);
+}
+
+fn check_point_tail(bytes: Vec<u8>&) {
+    assert bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 0: "x bytes";
+    assert bytes[5] == 2 && bytes[6] == 0 && bytes[7] == 0 && bytes[8] == 0: "y bytes";
+    assert bytes[9] == 1 && bytes[10] == 65: "label bytes";
+}
+
+fn check_vector(bytes: Vec<u8>&) {
+    assert bytes.len() == 9: "vector length";
+    assert bytes[0] == 2: "element count";
+    assert bytes[1] == 7 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 0: "first";
+    assert bytes[5] == 9 && bytes[6] == 0 && bytes[7] == 0 && bytes[8] == 0: "second";
+}
+
+derive(Encode, Decode)
+pub struct Bag { values: Vec<u32> }
+
+fn main() {
+    let point = Point(x=1, y=2, label=String.from("A"));
+    let encoded = to_bytes(&point);
+    defer encoded.drop();
+    check_point(&encoded);
+
+    let decoded = from_bytes<Point>(encoded.as_slice()).unwrap();
+    defer decoded.dispose();
+    assert decoded.x == 1 && decoded.y == 2 && decoded.label.as_str() == "A": "struct roundtrip";
+
+    let message = Message.Move(point=point);
+    let message_bytes = to_bytes(&message);
+    defer message_bytes.drop();
+    check_message(&message_bytes);
+
+    let message_back = from_bytes<Message>(message_bytes.as_slice()).unwrap();
+    defer message_back.dispose();
+    match &message_back {
+        Move(inner) => assert inner.x == 1: "enum roundtrip",
+        _ => @panic("wrong variant"),
+    }
+
+    let unknown: u8[1] = [9];
+    match from_bytes<Message>(unknown.as_slice()) {
+        Err(problem) => match &problem {
+            InvalidTag(tag) => assert *tag == 9: "unknown tag",
+            _ => @panic("wrong error"),
+        },
+        Ok(_) => @panic("unknown tag accepted"),
+    }
+
+    let short: u8[3] = [1, 0, 0];
+    match from_bytes<u32>(short.as_slice()) {
+        Err(problem) => match &problem {
+            Truncated(at) => assert *at == 3: "truncation position",
+            _ => @panic("wrong truncation error"),
+        },
+        Ok(_) => @panic("truncated input accepted"),
+    }
+
+    let long: u8[5] = [1, 0, 0, 0, 9];
+    match from_bytes<u32>(long.as_slice()) {
+        Err(problem) => match &problem { TrailingBytes(_) => {}, _ => @panic("wrong trailing error") },
+        Ok(_) => @panic("trailing bytes accepted"),
+    }
+
+    let bad: u8[2] = [1, 255];
+    match from_bytes<String>(bad.as_slice()) {
+        Err(problem) => match &problem { InvalidUtf8(at) => assert *at == 1: "utf8 position", _ => @panic("wrong utf8 error") },
+        Ok(_) => @panic("invalid utf8 accepted"),
+    }
+
+    let overflow: u8[10] = [128, 128, 128, 128, 128, 128, 128, 128, 128, 128];
+    match from_bytes<Message>(overflow.as_slice()) {
+        Err(problem) => match &problem { InvalidVarint(_) => {}, _ => @panic("wrong varint error") },
+        Ok(_) => @panic("overflowing varint accepted"),
+    }
+
+    let values: Vec<u32> = Vec<u32>.new();
+    values.push(7);
+    values.push(9);
+    let vector_bytes = to_bytes(&values);
+    defer vector_bytes.drop();
+    check_vector(&vector_bytes);
+    let vector_back = from_bytes<Vec<u32>>(vector_bytes.as_slice()).unwrap();
+    defer vector_back.dispose();
+    assert vector_back.len() == 2 && vector_back[0] == 7 && vector_back[1] == 9: "vector roundtrip";
+
+    let bag_bytes: u8[5] = [1, 7, 0, 0, 0];
+    let bag = from_bytes<Bag>(bag_bytes.as_slice()).unwrap();
+    defer bag.dispose();
+    assert bag.values.len() == 1 && bag.values[0] == 7: "struct with vector";
+
+    @println("codec roundtrip ok");
+}

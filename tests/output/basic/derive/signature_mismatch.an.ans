@@ -1,0 +1,1 @@
+Method 'same' in impl of trait 'Same<u64>' for type 'Left' does not match the signature of the trait method

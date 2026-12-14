@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.env import args;
 from std.core.fs import write_string;
 from std.core.io import Read, Stdin;
@@ -11,6 +12,7 @@ const EXIT_SYNTAX: i32 = 3;
 
 const HELP_TEXT: str = "Usage: yian-fmt [options] [PATH...]\n\nFormat YIAN sources.\n\nOptions:\n  PATH...              Format exactly one source file and print it\n  -w, --write          Rewrite selected sources in place\n      --check          List sources that need formatting\n      --stdin          Read one source from standard input\n      --stdin-filepath PATH  Source path label required with --stdin\n  -h, --help           Show this help\n      --version        Show the version\n";
 
+derive(PartialEq<Self>)
 enum Mode { Print, Write, Check, Stdin }
 
 struct Options {

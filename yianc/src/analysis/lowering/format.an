@@ -17,7 +17,7 @@ from yianc.analysis.ty.relations import default_type;
 from yianc.analysis.ty.aggregate import payload_fields;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
-from std.core.ops import Index;
+from std.core.ops import PartialEq, Index;
 from std.core.path import Path;
 from yianc.types.space import NEVER_TYPE_ID, STR_TYPE_ID, UNIT_TYPE_ID, BOOL_TYPE_ID, I64_TYPE_ID, U64_TYPE_ID;
 from yianc.common.integer_value import IntegerValue, IntegerWidth;
@@ -32,6 +32,7 @@ pub enum FormatDestination {
 }
 
 // Write failures either become the expression's Result value or panic for entries without one.
+derive(PartialEq<Self>)
 enum FormatFailure {
     Propagate,
     Panic,

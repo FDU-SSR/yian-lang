@@ -1,0 +1,23 @@
+from json.write import JsonWriter, SerializeObject;
+
+derive(SerializeObject)
+pub struct Status { count: u64, ready: bool, name: String }
+
+derive(SerializeObject)
+pub struct Outer { inner: Status, delta: i64 }
+
+fn main() {
+    let status = Status(count=2, ready=true, name=String.from("Ada"));
+    let writer = JsonWriter.new();
+    writer.write_object(&status);
+    let text = writer.finish().unwrap();
+    defer text.drop();
+    assert text.as_str() == "{\"count\":2,\"ready\":true,\"name\":\"Ada\"}": "field order and values";
+
+    let outer = Outer(inner=status, delta=-1);
+    let nested = JsonWriter.new();
+    nested.write_object(&outer);
+    let nested_text = nested.finish().unwrap();
+    defer nested_text.drop();
+    assert nested_text.as_str() == "{\"inner\":{\"count\":2,\"ready\":true,\"name\":\"Ada\"},\"delta\":-1}": "nested object";
+}

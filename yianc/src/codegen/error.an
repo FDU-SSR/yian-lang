@@ -1,7 +1,9 @@
+from std.core.ops import PartialEq;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, AnalysisStage, DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.common.location import SourceSpan;
 from std.core.convert import From;
 
+derive(PartialEq<Self>)
 pub enum CodegenErrorKind {
     User,
     Target,

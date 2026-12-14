@@ -6,8 +6,9 @@ from std.core.ops import Index;
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("typedef A<T, const N: u64> = Vec<(T&, u8[N + 1])>; typedef B = fn(i32*, u8[]) -> cptr<c_char>;", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "typedef A<T, const N: u64> = Vec<(T&, u8[N + 1])>; typedef B = fn(i32*, u8[]) -> cptr<c_char>;";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     assert tree.root.data.items.len() == 2: "aliases";
     match &tree.root.data.items[0].data { Alias(_, name, generics, target) => {
         assert name.data.name.as_str() == "A" && generics.len() == 2: "generic alias";

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from yianc.analysis.error import AnalysisError
 from yianc.analysis.symbol.symbol import AliasDefId, AliasSymbol, Symbol, SymbolAttribute, SymbolKind
 from yianc.analysis.ty.intrinsics import IntrinsicIds
 from yianc.error import CompilerError
@@ -29,6 +30,7 @@ class Scope:
 class SymbolCtx:
     def __init__(self):
         self.allows_ffi = False
+        self.denied: dict[int, AnalysisError] = {}
         self.__all_symbols: dict[int, Symbol | AliasSymbol] = {}
         self.__next_id_holder: list[int] = [0]
         self.__current_scope = Scope(symbols={}, parent=None)
@@ -222,7 +224,10 @@ class SymbolCtx:
             if name in scope.unavailable:
                 return None
             if name in scope.symbols:
-                return self.__all_symbols[scope.symbols[name]]
+                symbol_id = scope.symbols[name]
+                if symbol_id in self.denied:
+                    raise self.denied[symbol_id]
+                return self.__all_symbols[symbol_id]
             scope = scope.parent
         return None  # Symbol not found
 
@@ -252,6 +257,7 @@ class SymbolCtx:
         """Clone the context using copy-on-write symbol dictionaries."""
         new_ctx = SymbolCtx()
         new_ctx.allows_ffi = self.allows_ffi
+        new_ctx.denied = self.denied.copy()
         new_ctx.__all_symbols = self.__all_symbols
         new_ctx.__next_id_holder = self.__next_id_holder
         new_ctx.__current_scope = self.__current_scope.clone_shared()

@@ -1,0 +1,13 @@
+trait Same<Rhs> {
+    fn same(rhs: Rhs&) -> bool;
+
+    derive struct fn same(rhs: Self&) -> bool { true }
+}
+
+derive(Same<u64>)
+struct Left { x: u64 }
+
+fn main() {
+    let left = Left(x=1);
+    left.same(&left);
+}

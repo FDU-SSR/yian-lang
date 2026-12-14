@@ -55,4 +55,3 @@ nav:
   - 赋值与显式内存管理: 15.assign_semantics.md
   - 运行时错误与安全终止: 16.runtime_errors.md
   - C ABI FFI: 17.ffi.md
-  - 声明式宏: 18.macros.md

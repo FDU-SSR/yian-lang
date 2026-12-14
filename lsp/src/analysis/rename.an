@@ -112,8 +112,8 @@ impl TryAstVisitor<str> for RenameOccurrences {
 }
 
 fn check_procedure(tokens: Vec<Token>, procedure: Option<QueryDecl&>, occurrences: Vec<RenameOccurrence>&,
-    names: TextPool&) -> Result<(), str> {
-    let tree = match parse_source(tokens, names) {
+    names: TextPool&, text: str) -> Result<(), str> {
+    let tree = match parse_source(tokens, names, text) {
         Ok(value) => value,
         Err(problem) => {
             problem.drop();
@@ -171,15 +171,6 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
         }
         let tokens = lex(text.as_str(), names)?;
         defer tokens.drop();
-        let macro_source = false;
-        let after_macro = false;
-        for token in tokens {
-            if after_macro && token.is_identifier() {
-                macro_source = true;
-                break;
-            }
-            after_macro = token.is_identifier() && token.value() == "macro";
-        }
         let occurrences = Vec<RenameOccurrence>.new();
         defer occurrences.drop();
         let edits = Vec<Value>.new();
@@ -207,7 +198,6 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
             if alias {
                 return Result<Value, str>.Err("rename would change an explicit import alias");
             }
-            if macro_source { occurrences.push(RenameOccurrence(token.span, false)); }
             if file == declaration.file && token.span.start == declaration.span.start { found = true; }
             if let Some(name) = new_name {
                 if name == old_name { continue; }
@@ -221,7 +211,7 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
             Option<QueryDecl&>.Some(declaration)
         } else { Option<QueryDecl&>.None };
         if procedure.is_some() || !occurrences.is_empty() {
-            check_procedure(tokens.take(), procedure, &occurrences, names)?;
+            check_procedure(tokens.take(), procedure, &occurrences, names, source.text.as_str())?;
         }
         if file == declaration.file && !found {
             return Result<Value, str>.Err("the declaration has no editable identifier");

@@ -172,10 +172,10 @@ fn collect_item(ctx: ResolutionContext&, unit: UnitId, item: Item&, empty: Vec<G
         FuncDef(attrs, name, generics, _, _, _) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Function, Option<NominalKind>.Some(NominalKind.Function), false)?;
         },
-        StructDef(attrs, name, generics, _) => {
+        StructDef(attrs, _, name, generics, _) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Type, Option<NominalKind>.Some(NominalKind.Struct), false)?;
         },
-        EnumDef(attrs, name, generics, _) => {
+        EnumDef(attrs, _, name, generics, _) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Type, Option<NominalKind>.Some(NominalKind.Enum), false)?;
         },
         TraitDef(attrs, name, generics, _) => {

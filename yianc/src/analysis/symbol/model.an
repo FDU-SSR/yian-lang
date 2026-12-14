@@ -1,6 +1,8 @@
+from std.core.ops import PartialEq;
 from yianc.common.ids import NameId, TypeId, SymbolId, UnitId, DefId;
 from yianc.common.location import SourceSpan;
 
+derive(PartialEq<Self>)
 pub enum SymbolKind {
     Type,
     Function,

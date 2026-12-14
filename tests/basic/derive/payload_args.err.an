@@ -1,0 +1,6 @@
+enum Mode { Write { width: u64 } }
+
+fn main() {
+    let mode = Mode.Write();
+    mode;
+}

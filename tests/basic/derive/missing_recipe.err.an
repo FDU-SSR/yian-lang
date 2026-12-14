@@ -1,0 +1,9 @@
+trait Only {
+    fn value() -> u64;
+    derive enum fn value() -> u64 { 0 }
+}
+
+derive(Only)
+struct Thing { x: u64 }
+
+fn main() {}

@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.string import String;
 from std.core.io import Write, IoError, IoErrorKind;
 from std.core.range import Range;
@@ -14,6 +15,7 @@ const ALIGNMENT_LEFT: u64 = 1;
 const ALIGNMENT_RIGHT: u64 = 2;
 
 // Default alignment keeps each representation's own direction: text left, numbers right.
+derive(PartialEq<Self>)
 pub enum Alignment {
     Default,
     Left,
@@ -21,12 +23,14 @@ pub enum Alignment {
 }
 
 // Both parameter kinds share range validation; the kind names the diagnostic.
+derive(PartialEq<Self>)
 pub enum ParameterKind {
     Width,
     Precision,
 }
 
 // Padding separate text width from numeric sign handling and non-finite values.
+derive(PartialEq<Self>)
 pub enum PaddingKind {
     Text,
     Number,

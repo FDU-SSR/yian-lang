@@ -11,8 +11,9 @@ fn inner(node: Expr&) -> Expr& {
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("fn f() { x?; x??; -x?; (&x)?; f()?(); x?.field; x?[i]; }", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "fn f() { x?; x??; -x?; (&x)?; f()?(); x?.field; x?[i]; }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     let body = match &tree.root.data.items[0].data { FuncDef(_, _, _, _, _, body) => *body, _ => @panic("function") };
     let first = inner(body.data.stmts[0]);
     match &first.data { TryExpr(value) => {

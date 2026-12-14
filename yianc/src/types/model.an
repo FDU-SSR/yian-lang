@@ -7,11 +7,13 @@ from std.collections.hash_map import HashMap;
 from std.core.hash import Hash;
 from std.core.ops import PartialEq;
 
+derive(PartialEq<Self>)
 pub enum AccessMode {
     Private,
     Public,
 }
 
+derive(PartialEq<Self>)
 pub enum NominalKind {
     Struct,
     Enum,
@@ -20,6 +22,7 @@ pub enum NominalKind {
     Method,
 }
 
+derive(PartialEq<Self>)
 pub enum ProcedureLinkage {
     Owned,
     Merged,

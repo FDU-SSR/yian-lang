@@ -2,7 +2,7 @@ from std.core.drop import Drop;
 from std.core.io import File, OpenMode, OpenOptions, IoError, IoErrorKind, io_status;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.option import Option;
-from std.core.ops import Index;
+from std.core.ops import PartialEq, Index;
 from std.core.range import Range;
 from std.core.result import Result;
 from std.core.string import String;
@@ -24,6 +24,7 @@ extern "C" {
     fn yian_io_dir_next(directory: cptr<DirHandle>, buffer: cptr<u8>, capacity: u64) -> i64;
     fn yian_io_dir_close(directory: cptr<DirHandle>) -> i32;
 }
+derive(PartialEq<Self>)
 pub enum DirEntryKind { File, Directory, Link, Other }
 pub struct Metadata { kind: DirEntryKind, size: u64, seconds: i64, nanos: u32 }
 impl Metadata {

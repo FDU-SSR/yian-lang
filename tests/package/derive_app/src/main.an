@@ -1,0 +1,129 @@
+from derive_lib.lib import CleanLog, ConstData, ConstWidth, LibraryData, Make, MyClone, MyDrop, MyHash, MyName, MyOrdinal, MyPartialEq, Read, TestHasher, Tracked;
+from std.core.hash import Hash, Murmur3Hasher;
+
+// The recipe for Make must not bind to this declaration.
+pub struct Shared { pub value: str }
+
+derive(Read<U>)
+struct Packet<U, T> { first: T, other: Shared }
+
+fn helper() -> u64 { 99 }
+
+derive(Make)
+pub struct Thing { pub flag: u64 }
+
+derive(MyClone, MyPartialEq<Self>, MyHash<TestHasher>, MyHash<Murmur3Hasher>)
+pub struct Pair<T> { pub first: T, pub second: u64 }
+
+derive(MyClone, MyPartialEq<Self>, MyHash<TestHasher>, MyName)
+pub enum Choice { Empty, Full { value: u64 }, Flag { value: u64 } }
+
+derive(MyName)
+pub struct Named { pub alpha: u64, pub beta: u64 }
+
+derive(MyOrdinal)
+pub enum Single { Only }
+
+derive(MyOrdinal)
+pub enum Mode { tag(90) Read, tag(7) Write, Idle }
+
+derive(MyDrop)
+pub struct Blob { pub first: Tracked, pub second: Tracked, pub third: Tracked }
+
+derive(MyDrop)
+pub enum Mixed { Both { first: Tracked, second: Tracked }, Nothing }
+
+fn early_exit(log: CleanLog&) -> u64 {
+    let blob = Blob(first=Tracked(id=10, log=log), second=Tracked(id=11, log=log), third=Tracked(id=12, log=log));
+    defer blob.my_drop();
+    return 7;
+}
+
+fn main() {
+    assert ConstData().const_width() == @sizeof<u64>();
+    let data = LibraryData(value=3);
+    assert data.read(7u64) == 7u64;
+    assert data.width() == @sizeof<u64&>();
+    assert data.field_width() == @sizeof<u32>();
+    let packet = Packet<u16, u8>(first=1, other=Shared(value="a"));
+    assert packet.read(9u64) == 9u64;
+    assert packet.width() == @sizeof<u16>();
+    assert packet.field_width() == @sizeof<u8>() + @sizeof<Shared>();
+    let thing = Thing(flag=0);
+    assert thing.make() == 42: "definition-site binding";
+    let named = Named(alpha=0, beta=0);
+    assert named.field_name() == "alpha": "field name string";
+
+    let pair: Pair<u64> = Pair(first=u64(7), second=u64(9));
+    let copy = pair.my_clone();
+    assert copy.my_eq(&pair): "derived equality";
+    let changed: Pair<u64> = Pair(first=u64(7), second=u64(8));
+    assert !changed.my_eq(&pair): "different field";
+    let mut_hasher = TestHasher.new(0);
+    pair.my_hash(&mut_hasher);
+    let pair_hash = mut_hasher.total;
+    mut_hasher = TestHasher.new(0);
+    copy.my_hash(&mut_hasher);
+    assert mut_hasher.total == pair_hash: "equal values hash equally";
+
+    let murmur = Murmur3Hasher.with_seed(0);
+    let murmur_manual = Murmur3Hasher.with_seed(0);
+    pair.my_hash(&murmur);
+    pair.first.hash(&murmur_manual);
+    pair.second.hash(&murmur_manual);
+    assert murmur.finish() == murmur_manual.finish(): "murmur3 field order";
+
+    let full = Choice.Full(value=5);
+    assert full.variant_name() == "Full": "variant name string";
+    let same = Choice.Full(value=5);
+    assert full.my_eq(&same): "same variant and payload";
+    let flagged = Choice.Flag(value=5);
+    assert !full.my_eq(&flagged): "different variant";
+    let mut_choice_hasher = TestHasher.new(0);
+    full.my_hash(&mut_choice_hasher);
+    // Index 1 then payload 5.
+    let expected: u64 = (((0 * 31) + 1 + 1) * 31) + 5 + 1;
+    assert mut_choice_hasher.total == expected: "enum hash order";
+
+    assert Mode.Read.my_ordinal() == 0: "first ordinal";
+    assert Mode.Write.my_ordinal() == 1: "tag does not change ordinal";
+    assert Mode.Idle.my_ordinal() == 2: "third ordinal";
+    match Mode.from_my_ordinal(1) {
+        Some(value) => assert value.my_ordinal() == 1: "ordinal roundtrip",
+        None => @panic("ordinal missing"),
+    }
+    match Mode.from_my_ordinal(9) {
+        Some(_) => @panic("ordinal out of range"),
+        None => {},
+    }
+
+    let log = CleanLog.new();
+    defer log.entries.drop();
+    let blob = Blob(first=Tracked(id=1, log=&log), second=Tracked(id=2, log=&log), third=Tracked(id=3, log=&log));
+    assert log.entries.len() == 0: "no implicit cleanup";
+    blob.my_drop();
+    assert log.entries.len() == 3: "three cleanups";
+    assert log.entries[0] == 1 && log.entries[1] == 2 && log.entries[2] == 3: "declaration order";
+
+    let inner = CleanLog.new();
+    defer inner.entries.drop();
+    let mixed = Mixed.Both(first=Tracked(id=4, log=&inner), second=Tracked(id=5, log=&inner));
+    mixed.my_drop();
+    assert inner.entries.len() == 2: "active variant only";
+    let empty = Mixed.Nothing;
+    empty.my_drop();
+    assert inner.entries.len() == 2: "empty variant cleans nothing";
+
+    let early_log = CleanLog.new();
+    defer early_log.entries.drop();
+    assert early_exit(&early_log) == 7: "early value";
+    assert early_log.entries.len() == 3: "defer runs once";
+
+    assert Single.Only.my_ordinal() == 0: "single variant ordinal";
+    match Single.from_my_ordinal(u64.max()) {
+        Some(_) => @panic("out of range ordinal"),
+        None => {},
+    }
+
+    @println("derive ok");
+}

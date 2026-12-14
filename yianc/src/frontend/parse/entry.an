@@ -1,20 +1,12 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.ast.arena import AstTree;
-from yianc.frontend.expand import ExpandError, expand_macro;
 from yianc.frontend.lex.token import Token;
 from yianc.frontend.parse.items import parse_program;
 from yianc.frontend.parse.state import ParseError, Parser;
-from std.core.convert import From;
-
-impl From<ExpandError> for ParseError {
-    static fn from(error: ExpandError) -> Self { Self.new(error.message, error.span) }
-}
 
 // Consume the source tokens and return the tree of ordinary declarations.
-pub fn parse_source(tokens: Vec<Token>, names: TextPool&) -> Result<AstTree, ParseError> {
-    let expanded = expand_macro(tokens)?;
-    defer expanded.drop();
-    let parser = Parser.new(&expanded, names);
+pub fn parse_source(tokens: Vec<Token>, names: TextPool&, source: str) -> Result<AstTree, ParseError> {
+    let parser = Parser.new(&tokens, names, source);
     defer parser.drop();
     parse_program(&parser)
 }

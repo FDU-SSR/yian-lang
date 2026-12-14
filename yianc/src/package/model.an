@@ -1,7 +1,9 @@
+from std.core.ops import PartialEq;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from std.collections.hash_map import HashMap;
 from std.core.path import PathBuf;
 
+derive(PartialEq<Self>)
 pub enum PackageKind {
     Bin,
     Lib,

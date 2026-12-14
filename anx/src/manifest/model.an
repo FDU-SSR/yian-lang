@@ -1,18 +1,17 @@
+from std.core.ops import PartialEq;
 from std.core.path import PathBuf;
 from anx.diagnostics.model import Diagnostic, release_diagnostics;
 
+derive(PartialEq<Self>)
 pub enum PackageKind { Bin, Lib, Hybrid }
 
+derive(Drop)
 pub struct DependencySpec { key: String, path: PathBuf }
 
 impl DependencySpec {
     static pub fn new(key: str, path: PathBuf) -> Self { Self(key=String.from(key), path=path) }
     pub fn key() -> str { self.key.as_str() }
     pub fn path() -> str { self.path.as_str() }
-}
-
-impl Drop for DependencySpec {
-    fn drop() { self.key.drop(); self.path.drop(); }
 }
 
 pub struct NativeLLVM { major: u64, components: Vec<String>, sources: Vec<PathBuf> }

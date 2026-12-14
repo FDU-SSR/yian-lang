@@ -1,6 +1,9 @@
+from std.core.ordinal import Ordinal;
+from std.core.ops import PartialEq;
 from yianc.common.text_pool import CText;
 from yianc.frontend.source import Span;
 
+derive(PartialEq<Self>)
 pub enum KeywordKind {
     Import,
     From,
@@ -197,6 +200,7 @@ impl KeywordKind {
     }
 }
 
+derive(PartialEq<Self>)
 pub enum PunctuatorKind {
     LParen,
     RParen,
@@ -418,6 +422,8 @@ impl PunctuatorKind {
     }
 }
 
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum IntSuffix {
     Unsuffixed,
     I8,
@@ -467,6 +473,8 @@ impl IntSuffix {
     }
 }
 
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum FloatSuffix {
     Unsuffixed,
     F16,
@@ -529,6 +537,11 @@ impl Token {
     }
 
     pub fn kind() -> TokenPayload& { return &self.payload; }
+
+    // Copy the payload under another source position, keeping ownership shared.
+    pub fn at(span: Span) -> Token {
+        return Token(payload=self.payload, span=span, raw=self.raw);
+    }
 
     pub fn is_keyword_token() -> bool {
         match self.payload { Keyword(_) => true, _ => false }

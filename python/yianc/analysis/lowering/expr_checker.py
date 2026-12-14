@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from yianc.analysis.const_eval import ConstantValue
-from yianc.analysis.error import AnalysisError, EditorIncomplete
+from yianc.analysis.error import AnalysisError, EditorIncomplete, unresolved_name
 from yianc.analysis.lowering.assign_check import build_assign
 from yianc.analysis.lowering.builtin_dispatcher import BuiltinDispatcher
 from yianc.analysis.lowering.call_dispatcher import CallDispatcher
@@ -228,7 +228,7 @@ class ExprChecker:
 
         symbol = self.__ctx.symbol_ctx.lookup(node.name.name)
         if symbol is None or symbol.kind not in (SymbolKind.Type, SymbolKind.ConstGeneric, SymbolKind.Function, SymbolKind.Alias):
-            raise AnalysisError(f"Unknown type '{node.name.name}'", node.name.span)
+            raise unresolved_name(node.name.name, node.name.span, "Unknown type '", "'")
 
         # A type written in an expression (`Point.new(...)`, `Pair<Meters>.of(...)`)
         # is a reference like any other: recording it is what lets navigation,
@@ -279,7 +279,7 @@ class ExprChecker:
             }
             if node.name in c_types and self.__ctx.ffi_allowed:
                 return HIR.Ty(span=node.span, type_id=c_types[node.name], is_place=False)
-            raise AnalysisError(f"Unknown identifier '{node.name}'", node.span)
+            raise unresolved_name(node.name, node.span, "Unknown identifier '", "'")
 
         if isinstance(symbol, AliasSymbol):
             type_id = self.__ctx.resolve_type_symbol(symbol, span=node.span)

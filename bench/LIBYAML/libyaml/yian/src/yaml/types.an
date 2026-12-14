@@ -57,6 +57,7 @@ pub enum EventKind {
     MappingEnd,
 }
 
+derive(PartialEq<Self>)
 pub enum ScalarStyle {
     Any,
     Plain,
@@ -66,12 +67,14 @@ pub enum ScalarStyle {
     Folded,
 }
 
+derive(PartialEq<Self>)
 pub enum CollectionStyle {
     Any,
     Block,
     Flow,
 }
 
+derive(PartialEq<Self>)
 pub enum Encoding {
     Any,
     Utf8,
@@ -79,6 +82,7 @@ pub enum Encoding {
     Utf16Be,
 }
 
+derive(PartialEq<Self>)
 pub enum ErrorKind {
     Reader,
     Scanner,
@@ -203,6 +207,7 @@ pub struct Event {
     pub data: EventData,
 }
 
+derive(PartialEq<Self>)
 pub enum ParserState {
     StreamStart,
     ImplicitDocumentStart,

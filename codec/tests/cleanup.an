@@ -1,0 +1,69 @@
+from codec.codec import Decode, DecodeError, Encode, Encoder, Decoder, from_bytes;
+
+// Disposal prints one marker per id so a failed decode shows exactly what was cleaned.
+pub struct Marked { pub id: u64 }
+
+impl Encode for Marked {
+    fn encode(out: Encoder&) { out.write_byte(u8(self.id)); }
+}
+
+impl Decode for Marked {
+    static fn decode(input: Decoder&) -> Result<Marked, DecodeError> {
+        let id = input.read_byte()?;
+        Result<Marked, DecodeError>.Ok(Marked(id=u64(id)))
+    }
+
+    fn dispose() { @println(f"d{self.id}"); }
+}
+
+derive(Decode)
+pub struct PairOf { a: Marked, b: Marked }
+
+derive(Decode)
+pub struct Outer { inner: PairOf, tail: Marked }
+
+derive(Decode)
+pub enum Mixed { Both { a: Marked, b: Marked }, Nothing }
+
+fn expect_err<T>(result: Result<T, DecodeError>&, message: str) {
+    match result {
+        Err(_) => {},
+        Ok(value) => {
+            value.dispose();
+            @panic(message);
+        },
+    }
+}
+
+fn main() {
+    let short: u8[1] = [1];
+    let partial = from_bytes<PairOf>(short.as_slice());
+    expect_err(&partial, "short struct accepted");
+
+    let nested: u8[2] = [1, 2];
+    let outer = from_bytes<Outer>(nested.as_slice());
+    expect_err(&outer, "short nested struct accepted");
+
+    let vector: u8[2] = [2, 1];
+    let partial_vector = from_bytes<Vec<Marked>>(vector.as_slice());
+    expect_err(&partial_vector, "short vector accepted");
+
+    let full: u8[2] = [1, 2];
+    let value = match from_bytes<PairOf>(full.as_slice()) {
+        Ok(decoded) => decoded,
+        Err(_) => @panic("complete struct rejected"),
+    };
+    value.dispose();
+
+    let trailing: u8[2] = [5, 9];
+    match from_bytes<Marked>(trailing.as_slice()) {
+        Err(problem) => match &problem { TrailingBytes(_) => {}, _ => @panic("wrong trailing error") },
+        Ok(_) => @panic("trailing bytes accepted"),
+    }
+
+    let unknown: u8[1] = [9];
+    match from_bytes<Mixed>(unknown.as_slice()) {
+        Err(problem) => match &problem { InvalidTag(tag) => assert *tag == 9: "unknown tag", _ => @panic("wrong tag error") },
+        Ok(_) => @panic("unknown tag accepted"),
+    }
+}

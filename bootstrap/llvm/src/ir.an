@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.ffi.c_string import c_string_bytes;
 from ffi.bytes import copy_c_bytes, copy_c_string;
 from llvm.raw_types import LLVMOpaqueContext, LLVMOpaqueModule, LLVMOpaqueBuilder;
@@ -50,20 +51,24 @@ pub struct IrBlock {
     owner: cptr<LLVMOpaqueModule>,
 }
 
+derive(PartialEq<Self>)
 pub enum IntCompare {
     Eq, Ne, Ugt, Uge, Ult, Ule, Sgt, Sge, Slt, Sle,
 }
 
+derive(PartialEq<Self>)
 pub enum RealCompare {
     Oeq, Ogt, Oge, Olt, Ole, One, Ord, Uno, Une,
 }
 
+derive(PartialEq<Self>)
 pub enum BinaryOp {
     Add, Sub, Mul, Udiv, Sdiv, Urem, Srem,
     Fadd, Fsub, Fmul, Fdiv, Frem,
     Shl, Lshr, Ashr, And, Or, Xor,
 }
 
+derive(PartialEq<Self>)
 pub enum CastOp {
     Trunc, Zext, Sext, Fptrunc, Fpext, Fptoui, Fptosi,
     Uitofp, Sitofp, Ptrtoint, Inttoptr, Bitcast,

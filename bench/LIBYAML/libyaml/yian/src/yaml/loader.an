@@ -2,6 +2,7 @@ from libyaml.yaml.parser import Parser, parser_error, parser_parse_ref;
 from libyaml.yaml.types import CollectionStyle, ErrorKind, Event, EventData, EventKind,
     Mark, ParserError, ScalarStyle, TagDirective, VersionDirective, event_delete,
     mark_new, tag_directive_delete;
+from std.core.ops import PartialEq;
 from std.core.vec import Vec;
 
 // Document composer derived from libyaml 0.2.5 loader.c.
@@ -16,6 +17,7 @@ const TAG_STR: str = "tag:yaml.org,2002:str";
 const TAG_SEQ: str = "tag:yaml.org,2002:seq";
 const TAG_MAP: str = "tag:yaml.org,2002:map";
 
+derive(PartialEq<Self>)
 pub enum NodeKind {
     Scalar,
     Sequence,

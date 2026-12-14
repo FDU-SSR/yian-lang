@@ -192,6 +192,7 @@ class DefinitionState:
     def begin_def(self, *, unit_id: int, def_type_id: int, def_kind: DefKind, ast_body: AST.Block,
                   return_type_id: int, receiver_type_id: int | None, is_static: bool, symbol_ctx: SymbolCtx) -> DefFacts:
         """Begin a definition: store its facts, make it current, and reset traversal state."""
+        symbol_ctx.enter_scope()
         facts = DefFacts(
             def_type_id=def_type_id,
             unit_id=unit_id,

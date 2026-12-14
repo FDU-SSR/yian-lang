@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.env import args;
 
 // bench/AWFY/an/havlak.an: Havlak loop recognition (AWFY macrobenchmark).
@@ -264,6 +265,7 @@ struct UnionFindNode {
 
 // -- Node classification (upstream HavlakLoopFinder.BasicBlockClass) --
 
+derive(PartialEq<Self>)
 enum BBClass {
     Top,
     NonHeader,

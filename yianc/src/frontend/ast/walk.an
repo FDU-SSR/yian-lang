@@ -1290,7 +1290,7 @@ pub fn try_walk_item<E>(node: Item&, visitor: TryAstVisitor<E>&) -> Result<(), E
                 }
             };
         },
-        StructDef(attrs, name, generics, fields) => {
+        StructDef(attrs, _, name, generics, fields) => {
             {
                 let index: u64 = 0;
 
@@ -1319,7 +1319,7 @@ pub fn try_walk_item<E>(node: Item&, visitor: TryAstVisitor<E>&) -> Result<(), E
                 }
             };
         },
-        EnumDef(attrs, name, generics, variants) => {
+        EnumDef(attrs, _, name, generics, variants) => {
             {
                 let index: u64 = 0;
 
@@ -1517,6 +1517,7 @@ pub fn try_walk_trait_member<E>(node: TraitMember&, visitor: TryAstVisitor<E>&) 
         Definition(value) => {
             try_walk_method_def(*value, visitor)?;
         },
+        Derivation(_) => {},
     };
 
     Result<(), E>.Ok(())

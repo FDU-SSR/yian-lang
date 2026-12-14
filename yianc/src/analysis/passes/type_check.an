@@ -1,15 +1,15 @@
+from yianc.types.substitution import substitute;
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import has_attr;
 from yianc.analysis.definition.registry import DefinitionKind;
-from yianc.common.ids import DefId;
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.session.output import drop_procedures, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
-from yianc.analysis.ty.callable import signature, schedule;
+from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
 from yianc.analysis.passes.entry import select_entry;
 from yianc.frontend.ast.node import Item;
 from yianc.frontend.ast.atoms import AttrKind;
-from yianc.common.ids import TypeId, SymbolId, NameId, UnitId;
+from yianc.common.ids import TypeId, SymbolId, NameId, UnitId, DefId, ScopeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_concrete_value;
@@ -144,7 +144,27 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
     for parameter in callable.parameters {
         validate_concrete_value(ctx, parameter.type_id, location)?;
     }
-    let scope = ctx.symbols.create_callable_scope(*parent, callable.result)?;
+    let lexical = *parent;
+    let first_generic = 0u64;
+    if let Some(recipe) = ctx.recipe_scopes.get(&procedure.definition) {
+        let definition = ctx.types.definition(procedure.definition).unwrap();
+        first_generic = match definition.body()? {
+            Method(method) => method.inherited_generics,
+            _ => @panic("recipe must be a method"),
+        };
+        // Substitute identities in the recipe environment without importing receiver parameter names.
+        lexical = ctx.symbols.create_scope(Option<ScopeId>.Some(*parent))?;
+        let substitutions = instance_substitutions(ctx, type_id)?;
+        defer substitutions.drop();
+        let bindings = ctx.symbols.scope(*recipe).unwrap().local_symbols();
+        defer bindings.drop();
+        for id in bindings {
+            let binding = *ctx.symbols.get(*id).unwrap();
+            binding.type_id = substitute(ctx.types, binding.type_id, &substitutions)?;
+            ctx.symbols.bind(lexical, binding.name, ctx.symbols.add(binding), false)?;
+        }
+    }
+    let scope = ctx.symbols.create_callable_scope(lexical, callable.result)?;
     let checker = ExprChecker.new(ctx, procedure.unit, scope);
     defer checker.drop();
     checker.ffi_allowed = callable.is_ffi;
@@ -171,7 +191,7 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
     match ctx.types.require(type_id)? {
         Nominal(id, arguments) => {
             let header = *ctx.types.definition(*id).unwrap();
-            let index = 0u64;
+            let index = first_generic;
 
             while index < arguments.len() {
                 let generic = *header.generic(index).unwrap();

@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 // Assignment cases for scalar, aggregate, generic, enum, and zero-field values.
 //
 // Expected output: 0
@@ -61,6 +62,7 @@ fn case_generic_struct_assignment() {
     assert p2.second: "second should be true";
 }
 
+derive(PartialEq<Self>)
 enum CopyColor {
     Red,
     Green,

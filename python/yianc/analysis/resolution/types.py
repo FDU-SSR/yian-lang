@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from yianc.analysis.const_eval import ConstantExpressionEvaluator, ConstantValue
-from yianc.analysis.error import AnalysisError
+from yianc.analysis.error import AnalysisError, unresolved_name
 from yianc.analysis.facts.names import NameReferences
 from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolKind
 from yianc.analysis.resolution.aliases import AliasRegistry
@@ -76,7 +76,25 @@ class TypeResolver:
         ty = self.__ctx[symbol.type_id]
         if not isinstance(ty, Type.CustomType) or len(arguments) != len(ty.custom_def.generics):
             raise AnalysisError("Generic argument count mismatch", use_span)
-        return self.__ctx.alloc_instance(symbol.type_id, arguments)
+        normalized = [self.__normalize_generic_argument(generic, argument, use_span)
+                      for generic, argument in zip(ty.custom_def.generics, arguments, strict=True)]
+        return self.__ctx.alloc_instance(symbol.type_id, normalized)
+
+    def __normalize_generic_argument(self, generic: int, argument: int, span: SrcSpan) -> int:
+        parameter = self.__ctx[generic]
+        actual = self.__ctx[argument]
+        if not isinstance(parameter, Type.ConstGenericType) or not isinstance(actual, Type.LiteralValueType):
+            return argument
+        expected = self.__ctx[parameter.value_type]
+        if isinstance(expected, Type.IntType):
+            bits = expected.size * 8
+            low = -(1 << (bits - 1)) if expected.signed else 0
+            high = (1 << (bits - int(expected.signed))) - 1
+            if not low <= actual.value <= high:
+                raise AnalysisError("constant argument is out of range", span)
+        elif isinstance(expected, Type.BoolType) and not isinstance(actual.value, bool):
+            raise AnalysisError("boolean argument requires a boolean constant", span)
+        return self.__ctx.alloc_literal_value(actual.value, parameter.value_type)
 
     def __resolve(self, ty: ASTType, symbol_ctx: SymbolCtx) -> int:
         """Resolve each type constructor from its semantic components."""
@@ -133,7 +151,7 @@ class TypeResolver:
             case ASTTy.NamedType(name=name):
                 symbol = symbol_ctx.lookup(name.name)
                 if symbol is None:
-                    raise AnalysisError(f"Undefined type: {name}", ty.span)
+                    raise unresolved_name(name.name, ty.span, "Undefined type: ")
                 if symbol.kind not in (SymbolKind.Type, SymbolKind.ConstGeneric, SymbolKind.Alias):
                     raise AnalysisError(f"{name} is not a type", ty.span)
                 # Record the name as written: editors navigate and hover type
@@ -205,7 +223,7 @@ class TypeResolver:
             case GenericConstExpr(name=name):
                 symbol = symbol_ctx.lookup(name.name)
                 if symbol is None:
-                    raise AnalysisError(f"Undefined const generic '{name.name}'", const_expr.span)
+                    raise unresolved_name(name.name, const_expr.span, "Undefined const generic '", "'")
                 if isinstance(symbol, AliasSymbol):
                     raise AnalysisError(f"'{name.name}' is not a compile-time constant", const_expr.span)
                 if symbol.kind == SymbolKind.Constant:
@@ -265,7 +283,7 @@ class TypeResolver:
             case GenericConstExpr(name=name):
                 symbol = symbol_ctx.lookup(name.name)
                 if symbol is None:
-                    raise AnalysisError(f"Undefined const generic '{name.name}'", expr.span)
+                    raise unresolved_name(name.name, expr.span, "Undefined const generic '", "'")
                 if isinstance(symbol, AliasSymbol):
                     raise AnalysisError(f"'{name.name}' is not a compile-time integer", expr.span)
                 if symbol.kind == SymbolKind.Constant:

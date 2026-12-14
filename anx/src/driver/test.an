@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.core.fs import Directory, create_dir_all, read_to_string, remove_dir, remove_file, rename;
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
@@ -9,6 +10,7 @@ from anx.driver.options import CompileOptions;
 from anx.manifest.model import PackageKind;
 from anx.project.model import Project;
 
+derive(PartialEq<Self>)
 pub enum PointerMode { Both, Fat, Raw }
 
 struct ProjectTest {

@@ -92,10 +92,10 @@ pub fn describe_into(output: Vec<DefinitionEntry>&, package_key: str, module: st
                     member += 1u64;
                 }
             },
-            StructDef(attrs, name, _, _) => {
+            StructDef(attrs, name, _, _, _) => {
                 add_entry(&output, package_key, module, "struct", is_public(attrs), node, u64.max(), item.span);
             },
-            EnumDef(attrs, name, _, _) => {
+            EnumDef(attrs, name, _, _, _) => {
                 add_entry(&output, package_key, module, "enum", is_public(attrs), node, u64.max(), item.span);
             },
             TraitDef(attrs, name, _, members) => {
@@ -106,6 +106,7 @@ pub fn describe_into(output: Vec<DefinitionEntry>&, package_key: str, module: st
                     match member_item {
                         Declaration(value) => add_method(&output, package_key, module, public, node, member, value.span),
                         Definition(value) => add_method(&output, package_key, module, public, node, member, value.span),
+                        Derivation(_) => {},
                     }
                     member += 1u64;
                 }

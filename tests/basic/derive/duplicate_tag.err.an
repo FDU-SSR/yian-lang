@@ -1,0 +1,3 @@
+enum Mode { Ready, tag(0) Busy }
+
+fn main() {}

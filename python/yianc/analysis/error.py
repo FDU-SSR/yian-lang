@@ -9,6 +9,10 @@ class AnalysisError(ValueError):
         self.span = span
 
 
+def unresolved_name(name: str, span: SrcSpan, prefix: str, suffix: str = "") -> AnalysisError:
+    return AnalysisError(prefix + name + suffix, span)
+
+
 class ComptimeConditionError(AnalysisError):
     """A compile-time condition cannot be evaluated to a boolean value."""
 

@@ -49,6 +49,16 @@ impl Drop for DesugarDiagnostic {
     fn drop() { self.message.drop(); }
 }
 
+pub struct DeriveDiagnostic {
+    pub code: DiagnosticCode,
+    pub source: SourceSpan,
+    pub message: String,
+}
+
+impl Drop for DeriveDiagnostic {
+    fn drop() { self.message.drop(); }
+}
+
 pub enum FrontendStageError {
     Lex { error: LexDiagnostic },
     Parse { error: ParseDiagnostic },

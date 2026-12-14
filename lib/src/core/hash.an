@@ -13,6 +13,21 @@ pub trait BuildHasher<T> {
 // Hashing borrows the caller's accumulator so nested writes update the same state.
 pub trait Hash<T> {
     fn hash(hasher: T&);
+
+    derive struct fn hash(hasher: T&) {
+        $(self.$field.hash(hasher);)*
+    }
+
+    derive enum fn hash(hasher: T&) {
+        match self {
+            $(
+                $variant($($fresh(value)),*) => {
+                    $index.hash(hasher);
+                    $((*$fresh(value)).hash(hasher);)*
+                },
+            )*
+        }
+    }
 }
 
 pub struct Murmur3Hasher {

@@ -68,7 +68,7 @@ fn main() {
     let end = *field(&token_array[0], "end").as_array().unwrap();
     unsigned(&end[0], 0);
     unsigned(&end[1], 6);
-    let tree = *parse_source(tokens, &names).unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap();
     defer tree.drop();
     desugar(&tree, "memory.an", &names).unwrap();
     let check = Check(0u64, 0u64, 0u64, 0u64);

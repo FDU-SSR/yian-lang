@@ -7,16 +7,17 @@ from std.core.ops import Index;
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("from pkg.api import A as B; macro pair($name: ident) { struct $name<T> { pub left: T, right: u64 } } pair!(Pair); enum Choice { Empty, Full { value: u64 } } trait Show { fn show() -> str; fn ready() -> bool { true } } impl Show for Pair<u64> { pub fn show() -> str { \"ok\" } } opaque type Handle; extern \"C\" { fn count(p: cptr<Handle>) -> c_int; } pub ffi fn wrap() -> u64 { let f = |n=1|(x: u64) -> u64 { n + x }; f(2) }", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "from pkg.api import A as B; struct Pair<T> { pub left: T, right: u64 } enum Choice { Empty, Full { value: u64 } } trait Show { fn show() -> str; fn ready() -> bool { true } } impl Show for Pair<u64> { pub fn show() -> str { \"ok\" } } opaque type Handle; extern \"C\" { fn count(p: cptr<Handle>) -> c_int; } pub ffi fn wrap() -> u64 { let f = |n=1|(x: u64) -> u64 { n + x }; f(2) }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     let items = tree.root.data.items;
     assert items.len() == 8: "declaration count";
     match &items[0].data { Import(paths, target, alias, _) => {
         assert paths.len() == 2 && target.data.name.as_str() == "A": "import path";
         assert alias.unwrap().data.name.as_str() == "B": "import alias";
     }, _ => @panic("import") };
-    match &items[1].data { StructDef(_, _, generics, fields) => { assert generics.len() == 1 && fields.len() == 2: "struct fields"; }, _ => @panic("struct") };
-    match &items[2].data { EnumDef(_, _, _, variants) => { assert variants.len() == 2 && variants[1].data.fields.len() == 1: "enum payload"; }, _ => @panic("enum") };
+    match &items[1].data { StructDef(_, _, _, generics, fields) => { assert generics.len() == 1 && fields.len() == 2: "struct fields"; }, _ => @panic("struct") };
+    match &items[2].data { EnumDef(_, _, _, _, variants) => { assert variants.len() == 2 && variants[1].data.fields.len() == 1: "enum payload"; }, _ => @panic("enum") };
     match &items[3].data { TraitDef(_, _, _, members) => {
         assert members.len() == 2: "trait members";
         match &members[0] { Declaration(_) => {}, _ => @panic("trait declaration") };

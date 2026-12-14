@@ -5,6 +5,16 @@ from std.core.range import Range;
 // The clone method should return a new instance of the type equivalent to the original.
 pub trait Clone {
     fn clone() -> Self;
+
+    derive struct fn clone() -> Self {
+        Self($(self.$field.clone()),*)
+    }
+
+    derive enum fn clone() -> Self {
+        match self {
+            $($variant($($fresh(value)),*) => Self.$variant($((*$fresh(value)).clone()),*)),*
+        }
+    }
 }
 
 // Clone is an ordinary trait. Scalar implementations are explicit; pointers,

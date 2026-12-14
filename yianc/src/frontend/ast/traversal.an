@@ -1269,7 +1269,7 @@ pub fn rewrite_item_children(node: Item&, rewriter: AstRewriter&) {
                 }
             };
         },
-        StructDef(attrs, name, generics, fields) => {
+        StructDef(attrs, _, name, generics, fields) => {
             {
                 let index: u64 = 0;
 
@@ -1296,7 +1296,7 @@ pub fn rewrite_item_children(node: Item&, rewriter: AstRewriter&) {
                 }
             };
         },
-        EnumDef(attrs, name, generics, variants) => {
+        EnumDef(attrs, _, name, generics, variants) => {
             {
                 let index: u64 = 0;
 
@@ -1471,6 +1471,7 @@ pub fn rewrite_trait_member(node: TraitMember&, rewriter: AstRewriter&) {
         Definition(value) => {
             *value = rewriter.rewrite_method_def(*value);
         },
+        Derivation(_) => {},
     };
 }
 

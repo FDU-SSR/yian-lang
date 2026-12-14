@@ -1,3 +1,5 @@
+from std.core.ordinal import Ordinal;
+from std.core.ops import PartialEq;
 from yianc.common.text_pool import CText;
 from yianc.frontend.source import Position, Span;
 from yianc.frontend.lex.token import IntSuffix, FloatSuffix;
@@ -30,6 +32,8 @@ pub typedef TypeGenericParam = Node<TypeGenericParamData>;
 pub typedef ConstGenericParam = Node<ConstGenericParamData>;
 pub typedef FieldInfo = Node<FieldInfoData>;
 pub typedef VariantInfo = Node<VariantInfoData>;
+pub struct DeriveSpec { pub name: Identifier&, pub arguments: Vec<TypeSyntax&> }
+impl Drop for DeriveSpec { fn drop() { self.arguments.drop(); } }
 pub struct MethodDecl { pub data: MethodDeclData, pub span: Span }
 impl Drop for MethodDecl { fn drop() { self.data.drop(); } }
 pub typedef MethodDef = Node<MethodDefData>;
@@ -46,6 +50,7 @@ pub typedef Pattern = Node<PatternData>;
 pub typedef Item = Node<ItemData>;
 
 // Literal category tags contain neither values nor source spans.
+derive(PartialEq<Self>)
 pub enum LiteralKind { Integer, Float, Character, StringLiteral, Boolean }
 
 // Literal expressions and patterns share these literal node references.
@@ -87,10 +92,23 @@ pub enum Parameter {
     Pattern { value: PatternParam& },
 }
 
-// A trait method member is a declaration without a body or a definition with a default body.
+// A trait method member is a declaration without a body, a definition with a default body, or a derivation recipe.
 pub enum TraitMember {
     Declaration { value: MethodDecl& },
     Definition { value: MethodDef& },
+    Derivation { value: DerivationData },
+}
+
+derive(PartialEq<Self>)
+pub enum DeriveShape { Struct, Enum }
+
+// A derivation recipe keeps its signature and body as source text; instantiation re-lexes it.
+pub struct DerivationData {
+    pub shape: DeriveShape,
+    pub signature: CText,
+    pub body: CText,
+    pub signature_span: Span,
+    pub body_span: Span,
 }
 
 // Constructor-pattern arguments can be absent, positional patterns, or named field patterns.
@@ -138,10 +156,8 @@ impl Drop for BoolLiteralData {
     fn drop() {}
 }
 
+derive(Drop)
 pub struct ProgramData { pub items: Vec<Item&> }
-impl Drop for ProgramData {
-    fn drop() { self.items.drop(); }
-}
 
 pub struct BlockData { pub stmts: Vec<Expr&>, pub end: Option<Position>, pub parameter_bindings: Vec<PatternLet&> }
 impl Drop for BlockData {
@@ -206,7 +222,7 @@ impl Drop for FieldInfoData {
     fn drop() { self.attrs.drop(); }
 }
 
-pub struct VariantInfoData { pub name: Identifier&, pub fields: Vec<VarInfo&> }
+pub struct VariantInfoData { pub name: Identifier&, pub fields: Vec<VarInfo&>, pub tag: Option<u64>, pub tag_span: Option<Span> }
 impl Drop for VariantInfoData {
     fn drop() { self.fields.drop(); }
 }
@@ -253,6 +269,8 @@ pub enum TypeSource {
 }
 
 // A format specification is present only for an explicit colon; counts are literal or dynamic expressions.
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum FormatAlignment {
     Default,
     Left,
@@ -507,8 +525,8 @@ pub enum ItemData {
     ConstDef { attrs: Vec<Attr&>, name: Identifier&, const_type: TypeSyntax&, value: Expr& },
     OpaqueTypeDef { attrs: Vec<Attr&>, name: Identifier& },
     ExternBlock { attrs: Vec<Attr&>, abi: CText, functions: Vec<ExternFuncDecl&> },
-    StructDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, fields: Vec<FieldInfo&> },
-    EnumDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, variants: Vec<VariantInfo&> },
+    StructDef { attrs: Vec<Attr&>, derives: Vec<DeriveSpec>, name: Identifier&, generics: Vec<GenericParam>, fields: Vec<FieldInfo&> },
+    EnumDef { attrs: Vec<Attr&>, derives: Vec<DeriveSpec>, name: Identifier&, generics: Vec<GenericParam>, variants: Vec<VariantInfo&> },
     TraitDef { attrs: Vec<Attr&>, name: Identifier&, generics: Vec<GenericParam>, items: Vec<TraitMember> },
     Impl { generics: Vec<GenericParam>, target: TypeSyntax&, trait_type: Option<TypeSyntax&>, items: Vec<MethodDef&>, conditions: Vec<ImplCondition&> },
 }
@@ -538,13 +556,17 @@ impl Drop for ItemData {
                 attrs.drop();
                 functions.drop();
             },
-            StructDef(attrs, name, generics, fields) => {
+            StructDef(attrs, derives, name, generics, fields) => {
                 attrs.drop();
+                for spec in derives { spec.drop(); }
+                derives.drop();
                 generics.drop();
                 fields.drop();
             },
-            EnumDef(attrs, name, generics, variants) => {
+            EnumDef(attrs, derives, name, generics, variants) => {
                 attrs.drop();
+                for spec in derives { spec.drop(); }
+                derives.drop();
                 generics.drop();
                 variants.drop();
             },

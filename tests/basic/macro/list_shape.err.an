@@ -1,2 +1,0 @@
-macro bad(; $($name:ident => $field:ident),*) {}
-bad!(; Thing : key);

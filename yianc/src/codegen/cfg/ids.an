@@ -2,82 +2,35 @@ from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
 
 // IDs belong to one CFG owner. Block, value, and local IDs are scoped to a function.
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 pub struct FunctionId {
     pub index: u64,
 }
 
-impl PartialEq<FunctionId> for FunctionId {
-    fn eq(other: FunctionId&) -> bool {
-        self.index == other.index
-    }
-}
 
-impl Hash<Murmur3Hasher> for FunctionId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 pub struct BlockId {
     pub index: u64,
 }
 
-impl PartialEq<BlockId> for BlockId {
-    fn eq(other: BlockId&) -> bool {
-        self.index == other.index
-    }
-}
 
-impl Hash<Murmur3Hasher> for BlockId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 pub struct ValueId {
     pub index: u64,
 }
 
-impl PartialEq<ValueId> for ValueId {
-    fn eq(other: ValueId&) -> bool {
-        self.index == other.index
-    }
-}
 
-impl Hash<Murmur3Hasher> for ValueId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 pub struct ScopeId {
     pub index: u64,
 }
 
-impl PartialEq<ScopeId> for ScopeId {
-    fn eq(other: ScopeId&) -> bool {
-        self.index == other.index
-    }
-}
 
-impl Hash<Murmur3Hasher> for ScopeId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
-}
 
+derive(PartialEq<Self>, Hash<Murmur3Hasher>)
 pub struct LocalId {
     pub index: u64,
-}
-
-impl PartialEq<LocalId> for LocalId {
-    fn eq(other: LocalId&) -> bool {
-        self.index == other.index
-    }
-}
-
-impl Hash<Murmur3Hasher> for LocalId {
-    fn hash(hasher: Murmur3Hasher&) {
-        self.index.hash(hasher);
-    }
 }

@@ -5,6 +5,12 @@ from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.ast.format import AstFormatter;
 from yianc.frontend.artifact import decode_module, encode_module;
+from yianc.frontend.artifact.format import ByteReader, HEADER_BYTES, MIN_RECORD_BODY_BYTES, NODE_ATTR;
+from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.node import FormatAlignment;
+from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
+from yianc.frontend.lex.token import IntSuffix, FloatSuffix;
+from std.core.ordinal import Ordinal;
 from json.write import JsonWriter;
 
 fn render(tree: AstTree&) -> String {
@@ -18,12 +24,51 @@ fn render(tree: AstTree&) -> String {
     }
 }
 
+fn check_ordinals<T>(first: T, last: T, last_index: u64) {
+    assert first.ordinal() == 0u64;
+    assert last.ordinal() == last_index;
+    assert T.from_ordinal(0u64).unwrap().ordinal() == 0u64;
+    assert T.from_ordinal(last_index).unwrap().ordinal() == last_index;
+    assert T.from_ordinal(last_index + 1u64).is_none();
+}
+
+fn check_decode_error(bytes: u8[], names: TextPool&, expected: str) {
+    match decode_module(bytes, names) {
+        Ok(tree) => { tree.drop(); @panic("invalid artifact was accepted"); },
+        Err(problem) => {
+            defer problem.drop();
+            assert problem.message.as_str() == expected;
+        },
+    }
+}
+
+// Attribute records have one payload byte immediately after the common record header.
+fn attribute_payload(bytes: u8[]) -> u64 {
+    let reader = ByteReader.new(bytes, HEADER_BYTES, bytes.len());
+    while reader.remaining() != 0u64 {
+        let length = *reader.word64().unwrap();
+        let start = reader.offset();
+        if *reader.byte().unwrap() == NODE_ATTR { return start + MIN_RECORD_BODY_BYTES; }
+        reader.skip(length - 1u64);
+    }
+    @panic("encoded tree has no attribute");
+}
+
 fn main() {
+    check_ordinals(AttrKind.Pub, AttrKind.Static, 3);
+    check_ordinals(MatchArmOrigin.User, MatchArmOrigin.Synthetic, 3);
+    check_ordinals(BuiltinKind.SizeOf, BuiltinKind.Eprintln, 27);
+    check_ordinals(BinaryOperator.Add, BinaryOperator.Range, 31);
+    check_ordinals(UnaryOperator.Neg, UnaryOperator.AddrOf, 4);
+    check_ordinals(IntSuffix.Unsuffixed, IntSuffix.Uint, 10);
+    check_ordinals(FloatSuffix.Unsuffixed, FloatSuffix.Float, 4);
+    check_ordinals(FormatAlignment.Default, FormatAlignment.Right, 2);
+
     let names = TextPool.new();
     defer names.drop();
-    let source = "struct Pair<T> { pub left: T, right: T } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; if let Some(v) = load(x)? { return v; } return x + y; }";
+    let source = "trait Marker { fn code() -> u64; derive enum fn code() -> u64 { match self { $($variant() => $index),* } } } derive(Marker) enum Choice { tag(7) One, Two } struct Pair<T> { pub left: T, right: T } struct Flagged { pub flag: bool, data: u8[-1 + 2] } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; let negative = -1i32; let ratio = 1.5f64; let text = f\"{ratio:>4}\"; let size = @sizeof(u64); if let Some(v) = load(x)? { return v; } return x + y; }";
     let tokens = *Lexer.new(source, &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap();
     defer tree.drop();
     desugar(&tree, "artifact.an", &names).unwrap();
 
@@ -43,6 +88,32 @@ fn main() {
     let again = encode_module(&decoded);
     defer again.drop();
     assert again.as_slice() == bytes.as_slice(): "encoding is stable";
+
+    // The module tree accepts only the current format version.
+    bytes[4u64] = 2u8;
+    let old_names = TextPool.new();
+    defer old_names.drop();
+    check_decode_error(bytes.as_slice(), &old_names, "artifact: unsupported format version");
+    bytes[4u64] = 3u8;
+    let previous_names = TextPool.new();
+    defer previous_names.drop();
+    check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
+    bytes[4u64] = 4u8;
+    check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
+    bytes[4u64] = 5u8;
+
+    let tag_offset = attribute_payload(bytes.as_slice());
+    let tag = bytes[tag_offset];
+    let bad_tag_names = TextPool.new();
+    defer bad_tag_names.drop();
+    bytes[tag_offset] = 99u8;
+    check_decode_error(bytes.as_slice(), &bad_tag_names, "artifact: unknown attribute tag");
+    bytes[tag_offset] = tag;
+
+    let shortened = bytes.as_slice()[0u64..(bytes.len() - 1u64)];
+    let truncated_names = TextPool.new();
+    defer truncated_names.drop();
+    check_decode_error(shortened, &truncated_names, "artifact: record length exceeds the section");
 
     bytes[0u64] = 0u8;
     let broken_names = TextPool.new();

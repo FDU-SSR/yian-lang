@@ -193,7 +193,7 @@ class PatternChecker:
         if variant is None:
             raise AnalysisError(f"Unknown enum variant '{name.name}'", name.span)
         self.__ctx.names.record(name.span, variant, synthetic=name.synthetic)
-        if positional is None and named is None and not rest:
+        if (not positional) and (not named) and not rest:
             return HIR.EnumPattern(span, variant, type_id, None)
         if variant.payload_type is None:
             raise AnalysisError(f"Variant '{name.name}' has no payload", span)

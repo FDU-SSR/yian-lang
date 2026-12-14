@@ -1,0 +1,29 @@
+from codec.codec import Decode, Encode, from_bytes, to_bytes;
+from codec_shared.lib import Event, Record;
+
+fn main() {
+    let weights = Vec<u32>.new();
+    weights.push(1);
+    weights.push(2);
+    weights.push(4);
+    let record = Record(id=3, title=String.from("go"), weights=weights);
+    defer record.dispose();
+    let event = Event.Updated(record=record);
+    let bytes = to_bytes(&event);
+    defer bytes.drop();
+    let decoded = from_bytes<Event>(bytes.as_slice()).unwrap();
+    defer decoded.dispose();
+    match &decoded {
+        Updated(inner) => {
+            assert inner.id == 3: "id";
+            assert inner.title.as_str() == "go": "title";
+            assert inner.weights.len() == 3 && inner.weights[2] == 4: "weights";
+        },
+        _ => @panic("wrong event"),
+    }
+    let started = Event.Started;
+    let started_bytes = to_bytes(&started);
+    defer started_bytes.drop();
+    assert started_bytes.len() == 1 && started_bytes[0] == 1: "tag only";
+    @println("codec bin ok");
+}

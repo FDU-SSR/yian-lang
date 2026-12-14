@@ -1,5 +1,9 @@
+from std.core.ordinal import Ordinal;
+from std.core.ops import PartialEq;
 from yianc.frontend.lex.token import Token, PunctuatorKind;
 
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum BinaryOperator {
     Add,
     Sub,
@@ -197,6 +201,8 @@ impl BinaryOperator {
     }
 }
 
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum UnaryOperator {
     Neg,
     BitNot,

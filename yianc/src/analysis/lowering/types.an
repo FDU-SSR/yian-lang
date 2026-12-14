@@ -42,7 +42,7 @@ impl ExprChecker {
             },
             NamedType(name) => {
                 let interned = self.ctx.names.intern(name.data.name.as_str());
-                match self.ctx.symbols.lookup(self.scope, interned) {
+                match self.ctx.lookup(self.unit, self.scope, interned, syntax.span)? {
                     Some(symbol) => {
                         let record = *self.ctx.symbols.get(symbol).unwrap();
                         if record.kind == SymbolKind.Alias {

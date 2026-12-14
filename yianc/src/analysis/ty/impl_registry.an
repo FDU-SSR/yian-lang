@@ -22,7 +22,6 @@ pub struct ImplRecord {
     pub trait_id: Option<TypeId>,
     pub conditions: Vec<ImplCondition>,
     pub methods: HashMap<NameId, TypeId>,
-    pub automatic: bool,
 }
 
 impl Drop for ImplRecord {

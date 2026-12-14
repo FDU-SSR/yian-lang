@@ -7,13 +7,18 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from yianc.analysis.passes.desugar import Desugar
+from yianc.analysis.passes.restricted_ops import check_restricted_ops
+from yianc.frontend.derive import expand_methods
+from yianc.frontend.parse.ast_type import InstanceType, NamedType
 from yianc.analysis.state import SemanticState
 from yianc.analysis.error import AnalysisError, EditorIncomplete
-from yianc.analysis.resolution.enum_equality import build_unit_enum_equality_body
 from yianc.analysis.source_provenance import default_stdlib_root
+from yianc.analysis.symbol.context import SymbolCtx
 from yianc.analysis.symbol.symbol import AliasSymbol, SymbolAttribute, SymbolKind
 from yianc.analysis.ty import ty as Type
 from yianc.frontend.lex.position import SrcSpan
@@ -40,6 +45,8 @@ class GlobalResolve:
         # resolved, so record the edges here for the declaration index.
         self.__import_edges: dict[int, list[int]] = {}
 
+        self.__traits: dict[int, tuple[UnitData, AST.TraitDef]] = {}
+        self.__imports: dict[tuple[int, str], tuple[UnitData, str]] = {}
         self.__build_std_lookup()
 
     def run(self) -> None:
@@ -81,6 +88,12 @@ class GlobalResolve:
 
         for unit in self.__ctx.unit_datas.values():
             self.__resolve_definitions(unit)
+
+        for unit in self.__ctx.unit_datas.values():
+            for item in unit.items():
+                if isinstance(item, (AST.StructDef, AST.EnumDef)):
+                    for spec in item.derives:
+                        self.__attempt(lambda item=item: self.__derive(unit, item, spec))
 
         self.__attempt(self.__ctx.evaluate_constants)
 
@@ -288,7 +301,7 @@ class GlobalResolve:
             self.__const_annotations.append((unit, item_generics, generics))
         return generics
 
-    def __resolve_imports(self, unit: UnitData) -> None:
+    def __resolve_imports(self, unit: UnitData, *, generated: bool = False) -> None:
         """Resolves all import statements in the unit and adds the imported symbols to the symbol context."""
         for item in unit.items():
             checkpoint = unit.symbol_ctx.checkpoint() if self.__ctx.editor_recovery else None
@@ -313,6 +326,8 @@ class GlobalResolve:
                     raise AnalysisError(f"Symbol '{item.target.name}' requires FFI permission", item.target.span)
 
                 imported_name = item.alias.name if item.alias is not None else item.target.name
+                if not generated:
+                    self.__imports[unit.unit_id, imported_name] = target_unit, item.target.name
                 import_span = item.alias.span if item.alias is not None else item.target.span
                 if isinstance(target_symbol, AliasSymbol):
                     unit.symbol_ctx.add_alias(imported_name, target_symbol.alias_id, set(), import_span)
@@ -327,8 +342,9 @@ class GlobalResolve:
                 # for `import A` it is the name that is bound, and for `import A as B`
                 # the original spelling of `A` appears nowhere else in the file.  An
                 # editor needs it to rename `A` without leaving the import behind.
-                self.__ctx.names.record(item.target.span, target_symbol, target_type)
-                self.__import_edges.setdefault(unit.unit_id, []).append(target_unit.unit_id)
+                if not generated:
+                    self.__ctx.names.record(item.target.span, target_symbol, target_type)
+                    self.__import_edges.setdefault(unit.unit_id, []).append(target_unit.unit_id)
             except AnalysisError as error:
                 if not self.__ctx.editor_recovery:
                     raise
@@ -672,24 +688,6 @@ class GlobalResolve:
 
         # update the enum symbol with the resolved type
         ty.custom_def.variants = variants
-        if all(variant.payload_type is None for variant in variants):
-            self.__register_unit_enum_equality(unit, symbol.type_id, ty)
-
-    def __register_unit_enum_equality(self, unit: UnitData, enum_type_id: int, enum_type: Type.EnumType) -> None:
-        types = self.__ctx.type_ctx
-        trait_id = types.alloc_instance(types.partial_eq_id, [enum_type_id])
-        impl = types.register_impl(enum_type.custom_def.span, list(enum_type.custom_def.generics),
-                                   enum_type_id, trait_id, automatic=True)
-        method_id = types.alloc_method("eq", enum_type.custom_def.span)
-        method = types[method_id]
-        assert isinstance(method, Type.MethodType)
-        self.__ctx.type_ctx.bind_template(method_id, enum_type.custom_def.generics)
-        method.custom_def.receiver_type = enum_type_id
-        method.custom_def.parameters = [Type.Parameter("other", types.alloc_ref(enum_type_id))]
-        method.custom_def.return_type = types.bool_id
-        method.custom_def.is_header = False
-        impl.methods["eq"] = method_id
-        self.__ctx.procedures.register(method_id, build_unit_enum_equality_body(enum_type), unit.unit_id)
 
     def __resolve_trait_def(self, unit: UnitData, trait_def: AST.TraitDef) -> None:
         symbol = unit.symbol_ctx.lookup_typed(trait_def.name.name)
@@ -698,6 +696,7 @@ class GlobalResolve:
         assert isinstance(ty, Type.TraitType)
 
         # resolve generics and methods
+        self.__traits[id(ty.custom_def)] = unit, trait_def
         self.__enter_generic_scope(unit, trait_def.generics, ty.custom_def.generics)
         self_type_id = self.__ctx.type_ctx.alloc_self_type(symbol.type_id)
         unit.symbol_ctx.add_symbol("Self", SymbolKind.Type, self_type_id)
@@ -712,11 +711,83 @@ class GlobalResolve:
                     method_type_id = self.__resolve_method_decl(unit, item.decl, ty.custom_def.generics, self_type_id, False)
                     method_name = item.decl.name.name
                     self.__ctx.procedures.register(method_type_id, item.body, unit.unit_id)
+                case _:
+                    continue
             methods[method_name] = method_type_id
         unit.symbol_ctx.exit_scope()
 
         # update the trait symbol with the resolved type
         ty.custom_def.methods = methods
+
+    def __derive(self, unit: UnitData, item: AST.StructDef | AST.EnumDef, spec: AST.DeriveSpec) -> None:
+        target = unit.symbol_ctx.lookup_typed(item.name.name)
+        assert target is not None
+        receiver = self.__ctx.type_ctx[target.type_id]
+        assert isinstance(receiver, (Type.StructType, Type.EnumType))
+        generics = receiver.custom_def.generics
+        site = replace(unit, symbol_ctx=unit.symbol_ctx.clone())
+        self.__enter_generic_scope(site, item.generics, generics)
+        site.symbol_ctx.add_symbol("Self", SymbolKind.Type, target.type_id)
+        base = NamedType(spec.span, spec.name)
+        trait_id = self.__ctx.resolve_type_in(
+            InstanceType(spec.span, base, list(spec.arguments)) if spec.arguments else base, site.symbol_ctx)
+        trait = self.__ctx.type_ctx[trait_id]
+        if not isinstance(trait, Type.TraitType):
+            raise AnalysisError("derive annotation names a non-trait declaration", spec.span)
+        owner, declaration = self.__traits[id(trait.custom_def)]
+        if len(declaration.generics) != len(spec.arguments):
+            raise AnalysisError("derive arguments do not match the trait parameters", spec.span)
+        program, prefix = expand_methods(item, spec, declaration)
+        impl = program.items[0]
+        assert isinstance(impl, AST.Impl)
+        Desugar(program).run()
+        parent = self.__recipe_scope(unit, owner, spec)
+        parent.enter_scope()
+        self.__resolve_imports(replace(unit, program=program, symbol_ctx=parent), generated=True)
+        generated = replace(unit, program=program, symbol_ctx=parent.clone())
+        check_restricted_ops((generated,))
+        bindings: dict[str, tuple[SymbolKind, int]] = {}
+        for param, argument in zip(declaration.generics, trait.generic_args, strict=True):
+            kind = SymbolKind.ConstGeneric if isinstance(param, AST.ConstGenericParam) else SymbolKind.Type
+            bindings[param.name.name] = kind, argument
+        if isinstance(receiver, Type.StructType):
+            for index, field in enumerate(receiver.custom_def.fields):
+                bindings[f"{prefix}type_None_{index}"] = SymbolKind.Type, field.type_id
+        else:
+            for number, variant in enumerate(receiver.custom_def.variants):
+                if variant.payload_type is not None:
+                    payload = self.__ctx.type_ctx[variant.payload_type]
+                    assert isinstance(payload, Type.StructType)
+                    for index, field in enumerate(payload.custom_def.fields):
+                        bindings[f"{prefix}type_{number}_{index}"] = SymbolKind.Type, field.type_id
+        scope = generated.symbol_ctx
+        scope.enter_scope()
+        for name, (kind, argument) in bindings.items():
+            scope.add_symbol(name, kind, argument)
+        scope.enter_scope()
+        scope.add_symbol("Self", SymbolKind.Type, target.type_id)
+        record = self.__ctx.type_ctx.register_impl(spec.span, list(generics), target.type_id, trait_id, {})
+        self.__resolve_methods(generated, impl, generics, target.type_id, record.methods)
+        for method_id in record.methods.values():
+            self.__ctx.procedures.bind_recipe(method_id, parent, bindings, len(generics))
+
+    def __recipe_scope(self, unit: UnitData, owner: UnitData, spec: AST.DeriveSpec) -> SymbolCtx:
+        parent = owner.symbol_ctx.clone()
+        parent.allows_ffi = unit.allows_ffi
+        packages = self.__ctx.packages
+        if owner is not unit:
+            for symbol_id, symbol in parent.items():
+                if symbol.span is None or parent.lookup_global(symbol.name) is not symbol:
+                    continue
+                source, name = self.__imports.get((owner.unit_id, symbol.name), (owner, symbol.name))
+                original = source.symbol_ctx.lookup_exportable(name)
+                if original is None:
+                    parent.denied[symbol_id] = AnalysisError(f"Recipe reference '{name}' is not declared 'pub'", spec.span)
+                elif SymbolAttribute.FfiPublic in original.attributes and not unit.allows_ffi:
+                    parent.denied[symbol_id] = AnalysisError(f"Symbol '{name}' requires FFI permission", spec.span)
+                elif packages and packages.package_of(source.path) not in packages.visible_from(packages.package_of(unit.path)):
+                    parent.denied[symbol_id] = AnalysisError(f"Recipe reference '{name}' requires an undeclared package dependency", spec.span)
+        return parent
 
     def __resolve_impl(self, unit: UnitData, impl: AST.Impl) -> None:
         # resolve generics, target type and trait
@@ -749,15 +820,15 @@ class GlobalResolve:
 
         impl_obj = self.__ctx.type_ctx.register_impl(impl.span, generics, target_type_id, trait_type_id, conditions)
 
+        self.__resolve_methods(unit, impl, generics, target_type_id, impl_obj.methods)
+        unit.symbol_ctx.exit_scope()
+
+    def __resolve_methods(self, unit: UnitData, impl: AST.Impl, generics: Sequence[int],
+                          target_type_id: int, methods: dict[str, int]) -> None:
         for item in impl.items:
             method_id = self.__resolve_method_decl(unit, item.decl, generics, target_type_id, False)
-
-            # Keep the resolved body associated with its callable definition.
             self.__ctx.procedures.register(method_id, item.body, unit.unit_id)
-
-            impl_obj.methods[item.decl.name.name] = method_id
-
-        unit.symbol_ctx.exit_scope()
+            methods[item.decl.name.name] = method_id
 
     def __resolve_method_decl(self, unit: UnitData, decl: AST.MethodDecl, prev_generics: Sequence[int], receiver_type_id: int, is_header: bool) -> int:
         if decl.signature_recovered:

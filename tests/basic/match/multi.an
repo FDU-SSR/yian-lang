@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 // Test single- and multi-value patterns across Int, Char, and Enum.
 // Int/Char patterns use comma separators; Enum patterns use | separator.
 //
@@ -8,6 +9,7 @@
 // small
 // option_a
 
+derive(PartialEq<Self>)
 enum Color {
     Red,
     Blue,

@@ -87,15 +87,13 @@ impl ExprChecker {
                 }
 
                 let interned = self.ctx.names.intern(name.data.name.as_str());
-                let symbol = match self.ctx.symbols.lookup(self.scope, interned) {
+                let symbol = match self.ctx.lookup(self.unit, self.scope, interned, name.span)? {
                     Some(value) => value,
-                    None => return Result<HirId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
-                        Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)), "Unknown type '", name.data.name.as_str(), "'")),
+                    None => return Result<HirId, AnalysisError>.Err(self.ctx.unresolved_name(self.unit, name.span, name.data.name.as_str(), DiagnosticCode.Type, "Unknown type '", "'")),
                 };
                 let kind = self.ctx.symbols.get(symbol).unwrap().kind;
                 if kind != SymbolKind.Type && kind != SymbolKind.Function && kind != SymbolKind.Alias {
-                    return Result<HirId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
-                        Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)), "Unknown type '", name.data.name.as_str(), "'"));
+                    return Result<HirId, AnalysisError>.Err(self.ctx.unresolved_name(self.unit, name.span, name.data.name.as_str(), DiagnosticCode.Type, "Unknown type '", "'"));
                 }
 
                 let type_id = apply_arguments(self.ctx, self.unit, self.scope, symbol, generics, span)?;

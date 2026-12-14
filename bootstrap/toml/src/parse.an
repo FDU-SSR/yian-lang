@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator;
@@ -6,6 +7,7 @@ from std.num.f64 import from_bits;
 // IDs remain valid for the lifetime of their owning parsed document.
 pub struct NodeId { index: u64 }
 
+derive(PartialEq<Self>)
 pub enum NodeKind {
     String, Integer, Float, Boolean, OffsetDateTime, LocalDateTime,
     LocalDate, LocalTime, Array, Table,
@@ -408,6 +410,7 @@ impl ParseError {
 }
 impl Drop for ParseError { fn drop() { self.message.drop(); } }
 
+derive(PartialEq<Self>)
 enum TableForm { Root, HeaderImplicit, Explicit, Dotted, Inline, ArrayElement, Other }
 
 struct ByteCursor { bytes: u8[], index: u64 }

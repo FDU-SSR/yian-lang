@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 // Integration coverage for zero-sized values across language and runtime paths.
 //
 // Expected output: 0
@@ -8,8 +9,10 @@ struct Empty {}
 struct AllZst { x: (), y: () }
 struct WrapZst { p: ()* }
 
+derive(PartialEq<Self>)
 enum E0 { Only }
 enum EZst { Z { v: Empty } }
+derive(PartialEq<Self>)
 enum EMany { A, B }
 
 fn unit() -> () { return; }
@@ -71,9 +74,11 @@ fn case_comprehensive_integration() {
 }
 
 struct EnumEmpty {}
+derive(PartialEq<Self>)
 enum E0Focused { Only }
 enum EZ { Z { v: EnumEmpty } }
 enum EV { V { v: () } }
+derive(PartialEq<Self>)
 enum E2 { A, B }
 enum EN { N { v: i32 } }
 

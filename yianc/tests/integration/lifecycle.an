@@ -46,13 +46,13 @@ fn success() {
     defer names.drop();
     let source = String.from("fn owned() { let text = \"中😀\"; for x in values() { consume(x); } }");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
-    source.drop();
     assert tokens[1].value() == "owned": "interned token identifier survives source release";
     let distinct = names.len();
     names.intern("owned");
     names.intern("中😀");
     assert names.len() == distinct: "identifier and decoded literal are already interned";
-    let tree = *parse_source(tokens, &names).unwrap();
+    let tree = *parse_source(tokens, &names, source.as_str()).unwrap();
+    source.drop();
     defer tree.drop();
     let counter = Counter(0u64);
     walk_program(tree.root, &counter);
@@ -83,8 +83,8 @@ fn parse_failure() {
     defer names.drop();
     let source = String.from("struct Owned { field: str } fn broken() { let text = \"owned\"; call(");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
+    let result = parse_source(tokens, &names, source.as_str());
     source.drop();
-    let result = parse_source(tokens, &names);
     match result {
         Err(error) => { assert error.message().as_slice().len() != 0: "parse error survives token release"; error.drop(); },
         Ok(tree) => { tree.drop(); @panic("parse failure accepted"); },
@@ -95,8 +95,8 @@ fn desugar_failure() {
     defer names.drop();
     let source = String.from("const VALUE: i32 = source()?;");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source.as_str()).unwrap();
     source.drop();
-    let tree = *parse_source(tokens, &names).unwrap();
     let result = desugar(&tree, "owned.an", &names);
     tree.drop();
     match result {
@@ -113,7 +113,7 @@ fn unfinished_parser() {
     defer names.drop();
     let tokens = *Lexer.new("name", &names).run().unwrap();
     defer tokens.drop();
-    let parser = Parser.new(&tokens, &names);
+    let parser = Parser.new(&tokens, &names, "name");
     defer parser.drop();
     parser.identifier().unwrap();
     parser.error("owned error", tokens[0].span);

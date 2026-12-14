@@ -1,3 +1,7 @@
+from std.core.ordinal import Ordinal;
+from std.core.ops import PartialEq;
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum AttrKind {
     Pub,
     PubFfi,
@@ -16,6 +20,8 @@ impl AttrKind {
     }
 }
 
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum MatchArmOrigin {
     User,
     Condition,
@@ -34,6 +40,8 @@ impl MatchArmOrigin {
     }
 }
 
+derive(PartialEq<Self>)
+derive(Ordinal)
 pub enum BuiltinKind {
     SizeOf,
     Undef,

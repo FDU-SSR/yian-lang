@@ -2,7 +2,7 @@ from yianc.analysis.permissions import SourcePermissions;
 from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
-from yianc.frontend.ast.node import Expr;
+from yianc.frontend.ast.node import Expr, Program;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.walk import TryAstVisitor, try_walk_program;
 from yianc.frontend.unit import UnitTable;
@@ -51,16 +51,19 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
         let id = UnitId(index);
         let unit = *units.get(id).unwrap();
 
-        if !permissions.get(index).unwrap().allows_restricted {
-            let visitor = RestrictedVisitor(id);
-            match try_walk_program<AnalysisError>(unit.tree.root, &visitor) {
-                Ok(_) => {},
-                Err(error) => return Result<(), AnalysisError>.Err(error.with_stage(AnalysisStage.Restricted)),
-            }
-        }
-
+        check_program(id, unit.tree.root, permissions.get(index).unwrap())?;
         index += 1;
     }
 
+    Result<(), AnalysisError>.Ok(())
+}
+
+pub fn check_program(id: UnitId, root: Program&, permissions: SourcePermissions&) -> Result<(), AnalysisError> {
+    if !permissions.allows_restricted {
+        let visitor = RestrictedVisitor(id);
+        if let Err(error) = try_walk_program<AnalysisError>(root, &visitor) {
+            return Result<(), AnalysisError>.Err(error.with_stage(AnalysisStage.Restricted));
+        }
+    }
     Result<(), AnalysisError>.Ok(())
 }

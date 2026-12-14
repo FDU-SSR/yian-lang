@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 // Enum storage, snapshot, and explicit release semantics.
 //
 // Construction evaluates payload fields once in source order, by-value matches
@@ -19,6 +20,7 @@ enum Nested {
     Inner { packet: Packet, extra: i32 },
 }
 
+derive(PartialEq<Self>)
 enum Marker {
     Only,
 }

@@ -71,7 +71,7 @@ def verify_text(text: str, path: Path) -> tuple[Problem, ...]:
     if tokens is None:
         return (Problem(path, "syntax", "does not lex"),)
     try:
-        Parser(tokens).parse()
+        Parser(tokens, source=text).parse()
     except Exception as error:  # the corpus must be valid; a parse error is a finding
         return (Problem(path, "syntax", first_line(str(error))),)
     formatted = format_text(text, path=path)

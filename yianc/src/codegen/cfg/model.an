@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.error import CodegenError;
 from yianc.codegen.representation import TypeRepresentation;
@@ -57,6 +58,7 @@ impl Drop for FunctionFatPlan {
     fn drop() { self.scopes.drop(); }
 }
 
+derive(PartialEq<Self>)
 pub enum SafetyStage {
     Neutral,
     Prepared,
@@ -182,6 +184,7 @@ impl Operation {
 }
 
 // Guard sites name fixed points in one LLVM template. The CFG fixes kind, site, and order.
+derive(PartialEq<Self>)
 pub enum GuardSite {
     Before,
     AfterAllocation,
@@ -189,6 +192,7 @@ pub enum GuardSite {
     AfterArgumentLoad,
 }
 
+derive(PartialEq<Self>)
 pub enum GuardKind {
     ByteExtent,
     AllocationSize,
@@ -235,6 +239,7 @@ pub struct Instruction {
 }
 
 // Checks borrow value identities. They carry no LLVM handles or mutable liveness facts.
+derive(PartialEq<Self>)
 pub enum AccessKind {
     Pointer,
     Reference,

@@ -1,4 +1,6 @@
+from std.core.ops import PartialEq;
 // Skip suppresses both the child walk and the matching leave callback.
+derive(PartialEq<Self>)
 pub enum WalkControl {
     Continue,
     Skip,

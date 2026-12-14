@@ -23,20 +23,12 @@ const FACT_LIMIT: u64 = 4096u64;
 const PRODUCER_CHECK: u64 = 0xFFFFFFFFFFFFFFFFu64;
 
 // A canonical symbolic word is a frame word shared by one logical scope or one SSA value.
+derive(PartialEq<Self>)
 enum WordKey {
     Frame { scope: ScopeId },
     Value { value: ValueId },
 }
 
-impl PartialEq<WordKey> for WordKey {
-    fn eq(other: WordKey&) -> bool {
-        match (self, other) {
-            (Frame(left), Frame(right)) => *left == *right,
-            (Value(left), Value(right)) => *left == *right,
-            _ => false,
-        }
-    }
-}
 
 impl Hash<Murmur3Hasher> for WordKey {
     fn hash(hasher: Murmur3Hasher&) {

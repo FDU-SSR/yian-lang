@@ -162,13 +162,13 @@ impl ExprChecker {
         // Overloaded operands can have different types, such as String + str.
         let comparison = op == BinaryOperator.Eq || op == BinaryOperator.Neq || op == BinaryOperator.Lt || op == BinaryOperator.Leq || op == BinaryOperator.Gt || op == BinaryOperator.Geq;
 
-        if comparison && lhs_type == rhs_type && is_zst(self.ctx, lhs_type)? {
-            // Operands still execute even when the comparison has a constant result.
+        // Unit values compare structurally; both operands still execute in order.
+        if (op == BinaryOperator.Eq || op == BinaryOperator.Neq) &&
+        lhs_type == TypeId(UNIT_TYPE_ID) && rhs_type == TypeId(UNIT_TYPE_ID) {
             let values = Vec<HirId>.new();
             values.push(lhs);
             values.push(rhs);
-            let truth = op == BinaryOperator.Eq || op == BinaryOperator.Leq || op == BinaryOperator.Geq;
-            values.push(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(truth)));
+            values.push(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(op == BinaryOperator.Eq)));
             return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.Block(HirBlock(values))));
         }
 

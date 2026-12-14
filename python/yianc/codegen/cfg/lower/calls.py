@@ -61,15 +61,15 @@ class CallsLowerer:
         method_type = self.__state.session.type_ctx[expr.method_id]
         assert isinstance(method_type, Type.MethodType)
 
-        arg_vals = [self.__resolver.resolve_val(arg) for arg in expr.args]
-
         if method_type.custom_def.is_static:
+            arg_vals = [self.__resolver.resolve_val(arg) for arg in expr.args]
             return self.build_call(expr.method_id, arg_vals, expr.type_id)
 
         # non-static: pass receiver address as the first argument.
         # Method signatures use a T& receiver. In fat mode T* is 24 B and T& is 16 B;
         # conversion discards index/size, while receivers already typed T& retain their representation.
         receiver_addr = self.__values.resolve_addr_fat(expr.receiver)
+        arg_vals = [self.__resolver.resolve_val(arg) for arg in expr.args]
         # Request an in_bounds check before converting a T* receiver to T&.
         # Conversion removes index/size; self access in the method body uses only CheckRefAccess(live),
         # so the bounds semantics of a valid one-past-end pointer (index==size) would otherwise be lost.

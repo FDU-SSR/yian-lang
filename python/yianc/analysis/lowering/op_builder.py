@@ -652,6 +652,12 @@ class OpBuilder:
         if desc.is_assign and not left_hir.is_place:
             raise AnalysisError("left operand of assignment must be a place expression", span)
 
+        # Unit equality evaluates both operands in order before producing the result.
+        if (desc.op in (BinaryOperator.Eq, BinaryOperator.Neq)
+                and left_hir.type_id == right_hir.type_id == TypeCtx.void_id):
+            result = HIR.BoolLiteral(span, desc.op == BinaryOperator.Eq, TypeCtx.bool_id, is_place=False)
+            return HIR.Block(span, [left_hir, right_hir, result], TypeCtx.bool_id, is_place=False)
+
         builtin_expr = self.__binary_helper(
             span=span,
             op=desc.op,
@@ -662,14 +668,6 @@ class OpBuilder:
         )
         if builtin_expr is not None:
             return builtin_expr
-
-        # ZST values: all indistinguishable — EQ/LEQ/GEQ true, NE/LT/GT false.
-        if desc.op in (BinaryOperator.Eq, BinaryOperator.Neq, BinaryOperator.Lt,
-                        BinaryOperator.Gt, BinaryOperator.Leq, BinaryOperator.Geq):
-            if self.__type_ctx.is_zst(left_hir.type_id):
-                op = desc.op
-                is_true = op in (BinaryOperator.Eq, BinaryOperator.Leq, BinaryOperator.Geq)
-                return HIR.BoolLiteral(span, is_true, TypeCtx.bool_id, is_place=False)
 
         if desc.op in (BinaryOperator.Eq, BinaryOperator.Neq, BinaryOperator.Lt, BinaryOperator.Gt, BinaryOperator.Leq, BinaryOperator.Geq):
             left_ty = self.__type_ctx[left_hir.type_id]

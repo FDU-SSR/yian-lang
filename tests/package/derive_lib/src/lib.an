@@ -1,0 +1,229 @@
+from std.core.hash import Murmur3Hasher;
+from std.core.ops import Index;
+
+// Test-only traits carry derivation recipes; the standard library stays untouched.
+pub trait MyClone {
+    fn my_clone() -> Self;
+
+    derive struct fn my_clone() -> Self {
+        Self($(self.$field.my_clone()),*)
+    }
+
+    derive enum fn my_clone() -> Self {
+        match self {
+            $($variant($($fresh(value)),*) => Self.$variant($((*$fresh(value)).my_clone()),*)),*
+        }
+    }
+}
+
+pub trait MyPartialEq<Rhs> {
+    fn my_eq(rhs: Rhs&) -> bool;
+    fn my_ne(rhs: Rhs&) -> bool { !self.my_eq(rhs) }
+
+    derive struct fn my_eq(rhs: Self&) -> bool {
+        $(if !(self.$field == rhs.$field) { return false; })*
+        true
+    }
+
+    derive enum fn my_eq(rhs: Self&) -> bool {
+        match self {
+            $($variant($($fresh(left)),*) => match rhs {
+                $variant($($fresh(right)),*) => {
+                    $(if !(*$fresh(left) == *$fresh(right)) { return false; })*
+                    true
+                },
+                _ => false,
+            }, )*
+        }
+    }
+}
+
+pub trait MyHash<H> {
+    fn my_hash(hasher: H&);
+
+    derive struct fn my_hash(hasher: H&) {
+        $(self.$field.my_hash(hasher);)*
+    }
+
+    derive enum fn my_hash(hasher: H&) {
+        match self {
+            $(
+                $variant($($fresh(value)),*) => {
+                    $index.my_hash(hasher);
+                    $((*$fresh(value)).my_hash(hasher);)*
+                },
+            )*
+        }
+    }
+}
+
+pub trait MyDrop {
+    fn my_drop();
+
+    derive struct fn my_drop() {
+        $(self.$field.my_drop();)*
+    }
+
+    derive enum fn my_drop() {
+        match self {
+            $($variant($($fresh(value)),*) => { $((*$fresh(value)).my_drop();)* },)*
+        }
+    }
+}
+
+pub trait MyOrdinal {
+    fn my_ordinal() -> u64;
+    static fn from_my_ordinal(value: u64) -> Option<Self>;
+
+    derive enum fn my_ordinal() -> u64 {
+        match self {
+            $($variant() => $index),*
+        }
+    }
+
+    derive enum static fn from_my_ordinal(value: u64) -> Option<Self> {
+        match value {
+            $($index => Option<Self>.Some(Self.$variant()),)*
+            _ => Option<Self>.None,
+        }
+    }
+}
+
+// A hasher that records the order of written words.
+pub struct TestHasher { pub total: u64 }
+
+impl TestHasher {
+    static pub fn new(seed: u64) -> Self { Self(total=seed) }
+
+    pub fn mix(value: u64) { self.total = (self.total * 31) + value + 1; }
+}
+
+impl MyHash<TestHasher> for u64 {
+    fn my_hash(hasher: TestHasher&) { hasher.mix(*self); }
+}
+
+impl MyHash<TestHasher> for String {
+    fn my_hash(hasher: TestHasher&) {
+        for byte in self.as_slice() { hasher.mix(u64(byte)); }
+    }
+}
+
+impl MyHash<Murmur3Hasher> for u64 {
+    fn my_hash(hasher: Murmur3Hasher&) {
+        let value: u64 = *self;
+        let buffer: u8[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+        let index: u64 = 0;
+        while index < 8 {
+            buffer[index] = u8(value >> (index * 8));
+            index += 1;
+        }
+        hasher.write(buffer.as_slice());
+    }
+}
+
+impl MyHash<Murmur3Hasher> for String {
+    fn my_hash(hasher: Murmur3Hasher&) { hasher.write(self.as_slice()); }
+}
+
+impl MyClone for u64 {
+    fn my_clone() -> u64 { *self }
+}
+
+impl MyClone for String {
+    fn my_clone() -> String { String.from(self.as_str()) }
+}
+
+impl MyPartialEq<u64> for u64 {
+    fn my_eq(rhs: u64&) -> bool { *self == *rhs }
+}
+
+impl MyPartialEq<String> for String {
+    fn my_eq(rhs: String&) -> bool { self.as_str() == rhs.as_str() }
+}
+
+// A type that records each explicit cleanup in declaration order.
+pub struct CleanLog { pub entries: Vec<u64> }
+
+impl CleanLog {
+    static pub fn new() -> Self { Self(entries=Vec<u64>.new()) }
+}
+
+pub struct Tracked { pub id: u64, pub log: CleanLog& }
+
+impl MyDrop for Tracked {
+    fn my_drop() { self.log.entries.push(self.id); }
+}
+
+impl MyDrop for u64 {
+    fn my_drop() {}
+}
+
+impl MyDrop for String {
+    fn my_drop() { self.drop(); }
+}
+
+// Definition-site binding: the recipe below must keep referring to this type.
+pub struct Shared { pub value: u64 }
+
+pub fn helper() -> u64 { 1 }
+
+pub trait Read<T> {
+    fn read(T: u64) -> u64;
+    fn width() -> u64;
+    fn field_width() -> u64;
+
+    derive struct fn read(T: u64) -> u64 { T }
+    derive struct fn width() -> u64 { @sizeof<T>() }
+    derive struct fn field_width() -> u64 {
+        let total: u64 = 0;
+        $(total += @sizeof<$type>();)*
+        total
+    }
+}
+
+derive(Read<u64&>)
+pub struct LibraryData { pub value: u32 }
+
+pub trait ConstWidth<const N: u64> {
+    fn const_width() -> u64;
+
+    derive struct fn const_width() -> u64 { @sizeof(N) }
+}
+
+const SMALL: u8 = 2;
+
+derive(ConstWidth<SMALL>)
+pub struct ConstData {}
+
+pub trait Make {
+    fn make() -> u64;
+
+    derive struct fn make() -> u64 {
+        let external = helper();
+        let helper = 11u64;
+        let __derive_vx_fx_value = Shared(value=8).value;
+        let $fresh(value) = 22u64;
+        external + helper + __derive_vx_fx_value + $fresh(value)
+    }
+}
+
+// Name recipes produce source identifiers as string literals.
+pub trait MyName {
+    fn field_name() -> str;
+    fn variant_name() -> str;
+
+    derive struct fn field_name() -> str {
+        $(return $stringify($field);)*
+        ""
+    }
+
+    derive struct fn variant_name() -> str { "" }
+
+    derive enum fn field_name() -> str { "" }
+
+    derive enum fn variant_name() -> str {
+        match self {
+            $($variant($($fresh(value)),*) => $stringify($variant)),*
+        }
+    }
+}

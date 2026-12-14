@@ -14,10 +14,19 @@ fn diverge() -> () {
     return @panic("unreachable");
 }
 
+fn operand(count: u64&, expected: u64) -> () {
+    assert *count == expected;
+    *count += 1u64;
+}
+
 fn main() {
     let first: () = noop();
     let second: () = explicit();
     assert first == second: "every unit value is equal";
+    let count = 0u64;
+    assert operand(&count, 0) == operand(&count, 1);
+    assert !(operand(&count, 2) != operand(&count, 3));
+    assert count == 4u64;
     assert f"{first}" == "()": "the unit value formats as ()";
     fallthrough(true);
     if false { diverge(); }

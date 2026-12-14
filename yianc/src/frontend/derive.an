@@ -1,0 +1,570 @@
+from yianc.common.ids import UnitId;
+from yianc.common.location import SourceSpan;
+from yianc.common.text_pool import CText, TextPool;
+from yianc.diagnostics.model import DiagnosticCode;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.ast.node import DerivationData, DeriveShape, DeriveSpec, FieldInfo, Item, TraitMember, VariantInfo;
+from yianc.frontend.parse.items import parse_program;
+from yianc.frontend.parse.state import Parser;
+from yianc.frontend.lex.lexer import Lexer;
+from yianc.frontend.lex.token import IntSuffix, KeywordKind, PunctuatorKind, Token, TokenPayload;
+from yianc.frontend.prepare import DeriveDiagnostic;
+from yianc.frontend.source import Span;
+from std.core.fmt import ToString;
+from std.core.iter import Iterator, IntoIterator;
+from std.core.ops import Index;
+
+// Read-only views of the deriving item; the owning item outlives every expansion.
+struct ShapeInfo {
+    is_enum: bool,
+    fields: Vec<FieldInfo&>,
+    variants: Vec<VariantInfo&>,
+}
+
+// The position inside a repetition: an enum variant and, inside it, one field.
+struct ExpandState { variant: Option<u64>, field: Option<u64> }
+
+// One recipe's token stream. Trait parameters and their arguments stay with the caller.
+struct Expansion {
+    tokens: Vec<Token>,
+    shape: ShapeInfo,
+    unit: UnitId,
+    def_unit: UnitId,
+    recipe_span: Span,
+    method: CText,
+}
+impl Drop for Expansion {
+    fn drop() { self.tokens.drop(); }
+}
+
+fn failure(unit: UnitId, span: Span, message: str) -> DeriveDiagnostic {
+    DeriveDiagnostic(code=DiagnosticCode.Type, source=SourceSpan(unit, span), message=String.from(message))
+}
+
+// Recipe structure errors reuse the parse code; type-level derivation errors keep the type code.
+fn syntax_failure(unit: UnitId, span: Span, message: str) -> DeriveDiagnostic {
+    DeriveDiagnostic(code=DiagnosticCode.Syntax, source=SourceSpan(unit, span), message=String.from(message))
+}
+
+fn lexical_failure(unit: UnitId, span: Span, message: str) -> DeriveDiagnostic {
+    DeriveDiagnostic(code=DiagnosticCode.Lexical, source=SourceSpan(unit, span), message=String.from(message))
+}
+
+fn keyword_token(word: KeywordKind, span: Span) -> Token {
+    Token.new(TokenPayload.Keyword(value=word), span)
+}
+
+fn punctuator_token(symbol: PunctuatorKind, span: Span) -> Token {
+    Token.new(TokenPayload.Punctuator(value=symbol), span)
+}
+
+fn identifier_token(name: CText, span: Span) -> Token {
+    Token.new(TokenPayload.Identifier(value=name), span)
+}
+
+fn integer_token(value: u64, span: Span) -> Token {
+    Token.new(TokenPayload.Integer(value=value, suffix=IntSuffix.U64), span)
+}
+
+fn string_token(value: CText, span: Span) -> Token {
+    Token.new(TokenPayload.StringLiteral(value=value), span)
+}
+
+fn lex_text(text: str, names: TextPool&) -> Result<Vec<Token>, String> {
+    let result = match Lexer.new(text, names).run() {
+        Ok(value) => value,
+        Err(error) => {
+            let message = String.from(error.message());
+            error.drop();
+            return Result<Vec<Token>, String>.Err(message);
+        },
+    };
+    result.pop();
+    Result<Vec<Token>, String>.Ok(result)
+}
+
+fn shape_of(item: Item&) -> ShapeInfo {
+    match &item.data {
+        StructDef(_, _, _, _, fields) => {
+            ShapeInfo(is_enum=false, fields=*fields, variants=Vec<VariantInfo&>.new())
+        },
+        EnumDef(_, _, _, _, variants) => {
+            ShapeInfo(is_enum=true, fields=Vec<FieldInfo&>.new(), variants=*variants)
+        },
+        _ => @panic("derive target is not a struct or enum"),
+    }
+}
+
+fn shape_matches(kind: DeriveShape, is_enum: bool) -> bool {
+    match kind {
+        Struct => !is_enum,
+        Enum => is_enum,
+    }
+}
+
+fn field_count(shape: ShapeInfo&, variant: u64) -> u64 {
+    if shape.is_enum { return shape.variants[variant].data.fields.len(); }
+    return shape.fields.len();
+}
+
+fn field_name(shape: ShapeInfo&, variant: Option<u64>, index: u64) -> CText {
+    match variant {
+        Some(value) => shape.variants[value].data.fields[index].data.name.data.name,
+        None => shape.fields[index].data.name.data.name,
+    }
+}
+
+fn field_type_span(shape: ShapeInfo&, variant: Option<u64>, index: u64) -> Span {
+    match variant {
+        Some(value) => shape.variants[value].data.fields[index].data.var_type.span,
+        None => shape.fields[index].data.field_type.span,
+    }
+}
+
+fn variant_name(shape: ShapeInfo&, index: u64) -> CText {
+    shape.variants[index].data.name.data.name
+}
+
+fn field_name_span(shape: ShapeInfo&, variant: Option<u64>, index: u64) -> Span {
+    match variant {
+        Some(value) => shape.variants[value].data.fields[index].data.name.span,
+        None => shape.fields[index].data.name.span,
+    }
+}
+
+fn variant_name_span(shape: ShapeInfo&, index: u64) -> Span {
+    shape.variants[index].data.name.span
+}
+
+fn variant_tag_span(shape: ShapeInfo&, index: u64) -> Span {
+    match shape.variants[index].data.tag_span {
+        Some(value) => value,
+        None => shape.variants[index].data.name.span,
+    }
+}
+
+fn variant_tag(shape: ShapeInfo&, index: u64) -> u64 {
+    match shape.variants[index].data.tag {
+        Some(value) => value,
+        None => index,
+    }
+}
+
+fn fresh_name(state: ExpandState, method: str, name: str) -> String {
+    let text = String.from("@fresh/");
+    text.push_str(method);
+    text.push_str("/v");
+    match state.variant {
+        Some(value) => { let digits = value.to_string(); text.push_str(digits.as_str()); digits.drop(); },
+        None => text.push('x'),
+    }
+    text.push_str("_f");
+    match state.field {
+        Some(value) => { let digits = value.to_string(); text.push_str(digits.as_str()); digits.drop(); },
+        None => text.push('x'),
+    }
+    text.push('_');
+    text.push_str(name);
+    text
+}
+
+fn token_name(token: Token) -> CText {
+    match token.kind() {
+        Identifier(value) => return *value,
+        _ => @panic("token is not an identifier"),
+    }
+}
+
+fn expand_bound(exp: Expansion&, out: Vec<Token>&, names: TextPool&, state: ExpandState, word: CText, span: Span)
+-> Result<(), DeriveDiagnostic> {
+    let shape = exp.shape;
+    if word.as_str() == "variant" {
+        match state.variant {
+            Some(value) => out.push(identifier_token(variant_name(&shape, value), span)),
+            None => return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "binding is outside an enum variant")),
+        }
+    } elif word.as_str() == "tag" {
+        match state.variant {
+            Some(value) => out.push(integer_token(variant_tag(&shape, value), span)),
+            None => return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "binding is outside an enum variant")),
+        }
+    } elif word.as_str() == "index" {
+        match state.variant {
+            Some(value) => out.push(integer_token(value, variant_tag_span(&shape, value))),
+            None => return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "binding is outside an enum variant")),
+        }
+    } elif word.as_str() == "field" {
+        match state.field {
+            Some(value) => out.push(identifier_token(field_name(&shape, state.variant, value), field_name_span(&shape, state.variant, value))),
+            None => return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "binding is outside a field repetition")),
+        }
+    } elif word.as_str() == "type" {
+        match state.field {
+            Some(value) => {
+                let name = field_type_name(names, state.variant, value);
+                out.push(identifier_token(name, field_type_span(&shape, state.variant, value)));
+            },
+            None => return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "binding is outside a field repetition")),
+        }
+    } else {
+        return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "unknown derive binding"));
+    }
+    Result<(), DeriveDiagnostic>.Ok(())
+}
+
+fn expand_sequence(exp: Expansion&, out: Vec<Token>&, names: TextPool&, start: u64, end: u64, state: ExpandState) -> Result<(), DeriveDiagnostic> {
+    let index = start;
+    // A method called on the current field reports at that field, not at the recipe text.
+    let field_anchor = Option<Span>.None;
+    while index < end {
+        let token = exp.tokens[index];
+        if !token.is_punct(PunctuatorKind.Dollar) {
+            let after_dot = index > start && exp.tokens[index - 1].is_punct(PunctuatorKind.Dot);
+            if after_dot && token.is_identifier() && field_anchor.is_some() {
+                out.push(identifier_token(token_name(token), *field_anchor.unwrap()));
+            } else {
+                out.push(token);
+            }
+            if after_dot { field_anchor = Option<Span>.None; }
+            index += 1;
+            continue;
+        }
+        if index + 1 >= end {
+            return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "incomplete derive binding"));
+        }
+        let next = exp.tokens[index + 1];
+        if next.is_punct(PunctuatorKind.LParen) {
+            index = expand_repetition(exp, out, names, index, end, state)?;
+            continue;
+        }
+        // `$type` spells its binding with the reserved word `type`.
+        let type_keyword = next.is_keyword(KeywordKind.Type);
+        if !type_keyword && !next.is_identifier() {
+            return Result<(), DeriveDiagnostic>.Err(failure(exp.unit, next.span, "unknown derive binding"));
+        }
+        let word = if type_keyword { names.intern_text("type") } else { token_name(next) };
+        if word.as_str() == "fresh" || word.as_str() == "stringify" {
+            if index + 2 >= end || !exp.tokens[index + 2].is_punct(PunctuatorKind.LParen) {
+                return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "binding requires parentheses"));
+            }
+            let closed = index + 2;
+            if word.as_str() == "fresh" {
+                if closed + 2 >= end || !exp.tokens[closed + 1].is_identifier() || !exp.tokens[closed + 2].is_punct(PunctuatorKind.RParen) {
+                    return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "invalid fresh-name binding"));
+                }
+                let generated = fresh_name(state, exp.method.as_str(), exp.tokens[closed + 1].value());
+                let value = names.intern_text(generated.as_str());
+                generated.drop();
+                out.push(identifier_token(value, next.span));
+                index = closed + 3;
+                continue;
+            }
+            if closed + 3 >= end || !exp.tokens[closed + 1].is_punct(PunctuatorKind.Dollar) ||
+            !exp.tokens[closed + 2].is_identifier() || !exp.tokens[closed + 3].is_punct(PunctuatorKind.RParen) {
+                return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "invalid stringify binding"));
+            }
+            let inner = token_name(exp.tokens[closed + 2]);
+            if inner.as_str() == "field" {
+                match state.field {
+                    Some(value) => out.push(string_token(field_name(&exp.shape, state.variant, value), next.span)),
+                    None => return Result<(), DeriveDiagnostic>.Err(failure(exp.unit, next.span, "binding is outside a field repetition")),
+                }
+            } elif inner.as_str() == "variant" {
+                match state.variant {
+                    Some(value) => out.push(string_token(variant_name(&exp.shape, value), next.span)),
+                    None => return Result<(), DeriveDiagnostic>.Err(failure(exp.unit, next.span, "binding is outside an enum variant")),
+                }
+            } else {
+                return Result<(), DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "invalid stringify binding"));
+            }
+            index = closed + 4;
+            continue;
+        }
+        expand_bound(exp, out, names, state, word, next.span)?;
+        if field_anchor.is_none() && word.as_str() == "field" && state.field.is_some() &&
+        index + 2 < end && exp.tokens[index + 2].is_punct(PunctuatorKind.Dot) {
+            match state.field {
+                Some(value) => field_anchor = Option<Span>.Some(val=field_name_span(&exp.shape, state.variant, value)),
+                None => {},
+            }
+        }
+        index += 2;
+    }
+    Result<(), DeriveDiagnostic>.Ok(())
+}
+
+fn repetition_count(shape: ShapeInfo&, state: ExpandState, span: Span, unit: UnitId) -> Result<u64, DeriveDiagnostic> {
+    if !shape.is_enum {
+        if state.field.is_some() {
+            return Result<u64, DeriveDiagnostic>.Err(syntax_failure(unit, span, "unsupported repetition depth"));
+        }
+        return Result<u64, DeriveDiagnostic>.Ok(shape.fields.len());
+    }
+    match state.variant {
+        None => Result<u64, DeriveDiagnostic>.Ok(shape.variants.len()),
+        Some(value) => match state.field {
+            None => Result<u64, DeriveDiagnostic>.Ok(field_count(shape, value)),
+            Some(_) => Result<u64, DeriveDiagnostic>.Err(syntax_failure(unit, span, "unsupported repetition depth")),
+        },
+    }
+}
+
+// `$(...)*` and `$(...),*` iterate variants at the outer level and fields inside a variant.
+fn expand_repetition(exp: Expansion&, out: Vec<Token>&, names: TextPool&, open: u64, end: u64, state: ExpandState) -> Result<u64, DeriveDiagnostic> {
+    let depth = 0u64;
+    let cursor = open + 2;
+    let close = 0u64;
+    let found = false;
+    while cursor < end {
+        if exp.tokens[cursor].is_punct(PunctuatorKind.LParen) {
+            depth += 1;
+        } elif exp.tokens[cursor].is_punct(PunctuatorKind.RParen) {
+            if depth == 0 {
+                close = cursor;
+                found = true;
+                break;
+            }
+            depth -= 1;
+        }
+        cursor += 1;
+    }
+    if !found {
+        return Result<u64, DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "unterminated repetition"));
+    }
+
+    let separator = false;
+    let next = close + 2;
+    let marker = close + 1;
+    if marker >= end {
+        return Result<u64, DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "repetition requires '*'"));
+    }
+    if !exp.tokens[marker].is_punct(PunctuatorKind.Star) {
+        if exp.tokens[marker].is_punct(PunctuatorKind.Comma) && marker + 1 < end && exp.tokens[marker + 1].is_punct(PunctuatorKind.Star) {
+            separator = true;
+            next = close + 3;
+        } else {
+            return Result<u64, DeriveDiagnostic>.Err(syntax_failure(exp.def_unit, exp.recipe_span, "repetition requires '*'"));
+        }
+    }
+
+    let count = repetition_count(&exp.shape, state, exp.recipe_span, exp.def_unit)?;
+    let index = 0u64;
+    while index < count {
+        if separator && index != 0 {
+            out.push(punctuator_token(PunctuatorKind.Comma, exp.tokens[close].span));
+        }
+        let inner = if !exp.shape.is_enum {
+            ExpandState(variant=state.variant, field=Option<u64>.Some(val=index))
+        } elif state.variant.is_none() {
+            ExpandState(variant=Option<u64>.Some(val=index), field=Option<u64>.None)
+        } else {
+            ExpandState(variant=state.variant, field=Option<u64>.Some(val=index))
+        };
+        expand_sequence(exp, out, names, open + 2, close, inner)?;
+        index += 1;
+    }
+    Result<u64, DeriveDiagnostic>.Ok(next)
+}
+
+fn recipe_method_name(tokens: Vec<Token>&) -> Option<CText> {
+    let index: u64 = 0;
+    while index < tokens.len() {
+        if tokens[index].is_keyword(KeywordKind.Fn) && index + 1 < tokens.len() {
+            if tokens[index + 1].is_identifier() { return Option<CText>.Some(val=token_name(tokens[index + 1])); }
+        }
+        index += 1;
+    }
+    Option<CText>.None
+}
+
+fn declared_methods(members: Vec<TraitMember>&, names: Vec<CText>&, required: Vec<CText>&) {
+    for member in *members {
+        match member {
+            Declaration(value) => {
+                names.push(value.data.name.data.name);
+                required.push(value.data.name.data.name);
+            },
+            Definition(value) => names.push(value.data.decl.data.name.data.name),
+            Derivation(_) => {},
+        }
+    }
+}
+
+fn recipe_span_of(names: Vec<CText>&, spans: Vec<Span>&, name: CText) -> Span {
+    let index: u64 = 0;
+    while index < names.len() {
+        if names[index].as_str() == name.as_str() { return spans[index]; }
+        index += 1;
+    }
+    @panic("recipe method span is missing")
+}
+
+fn contains_name(values: Vec<CText>&, name: CText) -> bool {
+    for value in *values {
+        if value.as_str() == name.as_str() { return true; }
+    }
+    false
+}
+
+// Generated tokens take the position of the construct they came from in the deriving unit, so
+// recipe text from another file never appears as a coordinate in this file.
+fn anchored_tokens(tokens: Vec<Token>, anchor: Span) {
+    let index: u64 = 0;
+    while index < tokens.len() {
+        tokens[index] = tokens[index].at(anchor);
+        index += 1;
+    }
+}
+
+fn recipe_tokens(value: DerivationData&, names: TextPool&, anchor: Span) -> Result<Vec<Token>, String> {
+    let tokens = match lex_text(value.signature.as_str(), names) {
+        Ok(result) => result,
+        Err(message) => return Result<Vec<Token>, String>.Err(message),
+    };
+    anchored_tokens(tokens, anchor);
+    let body = match lex_text(value.body.as_str(), names) {
+        Ok(result) => result,
+        Err(message) => {
+            tokens.drop();
+            return Result<Vec<Token>, String>.Err(message);
+        },
+    };
+    anchored_tokens(body, anchor);
+    tokens.extend_from_slice(body.as_slice());
+    body.drop();
+    Result<Vec<Token>, String>.Ok(tokens)
+}
+
+pub fn validate_tags(unit: UnitId, item: Item&) -> Result<(), DeriveDiagnostic> {
+    match &item.data {
+        EnumDef(_, _, _, _, variants) => {
+            let explicit = false;
+            for variant in *variants {
+                if variant.data.tag.is_some() { explicit = true; }
+            }
+            if !explicit { return Result<(), DeriveDiagnostic>.Ok(()); }
+
+            let values = Vec<u64>.new();
+            defer values.drop();
+            let index = 0u64;
+            while index < variants.len() {
+                let value = match variants[index].data.tag { Some(found) => found, None => index };
+                let duplicate = false;
+                for previous in *values {
+                    if *previous == value { duplicate = true; }
+                }
+                if duplicate {
+                    let span = match variants[index].data.tag_span {
+                        Some(found) => found,
+                        None => variants[index].data.name.span,
+                    };
+                    return Result<(), DeriveDiagnostic>.Err(DeriveDiagnostic(code=DiagnosticCode.Duplicate,
+                        source=SourceSpan(unit, span), message=String.from("duplicate enum tag")));
+                }
+                values.push(value);
+                index += 1;
+            }
+        },
+        _ => {},
+    }
+    Result<(), DeriveDiagnostic>.Ok(())
+}
+
+// The same unspellable name binds the resolved field type in the recipe scope.
+pub fn field_type_name(names: TextPool&, variant: Option<u64>, index: u64) -> CText {
+    let name = fresh_name(ExpandState(variant, Option<u64>.Some(index)), "", "type");
+    defer name.drop();
+    names.intern_text(name.as_str())
+}
+
+pub fn expand_methods(names: TextPool&, unit: UnitId, item: Item&, spec: DeriveSpec&,
+    origin: UnitId, members: Vec<TraitMember>&) -> Result<AstTree, DeriveDiagnostic> {
+    let shape = shape_of(item);
+    let out = Vec<Token>.new();
+    defer out.drop();
+
+    let declared = Vec<CText>.new();
+    defer declared.drop();
+    let required = Vec<CText>.new();
+    defer required.drop();
+    declared_methods(members, &declared, &required);
+
+    let recipes = Vec<CText>.new();
+    defer recipes.drop();
+    let recipe_spans = Vec<Span>.new();
+    defer recipe_spans.drop();
+    for member in *members {
+        match member {
+            Derivation(value) => {
+                if !shape_matches(value.shape, shape.is_enum) { continue; }
+                let signature = match lex_text(value.signature.as_str(), names) {
+                    Ok(value) => value,
+                    Err(message) => { return Result<AstTree, DeriveDiagnostic>.Err(lexical_failure(origin, value.signature_span, message.as_str())); },
+                };
+                match recipe_method_name(&signature) {
+                    Some(name) => { recipes.push(name); recipe_spans.push(value.signature_span); },
+                    None => {
+                        signature.drop();
+                        return Result<AstTree, DeriveDiagnostic>.Err(failure(origin, value.signature_span, "recipe has no method name"));
+                    },
+                }
+                signature.drop();
+            },
+            _ => {},
+        }
+    }
+    for name in recipes {
+        if !contains_name(&declared, name) {
+            let message = String.from("derivation recipe names no declared method '");
+            defer message.drop();
+            message.push_str(name.as_str());
+            message.push('\'');
+            return Result<AstTree, DeriveDiagnostic>.Err(DeriveDiagnostic(code=DiagnosticCode.Type,
+                source=SourceSpan(origin, recipe_span_of(&recipes, &recipe_spans, name)), message=String.from(message.as_str())));
+        }
+    }
+    for name in required {
+        if !contains_name(&recipes, name) {
+            let message = String.from("derivation is missing a recipe for required method '");
+            defer message.drop();
+            message.push_str(name.as_str());
+            message.push('\'');
+            return Result<AstTree, DeriveDiagnostic>.Err(failure(unit, spec.name.span, message.as_str()));
+        }
+    }
+    // The wrapper lets the ordinary parser and desugar passes process a method list.
+    out.push(keyword_token(KeywordKind.Impl, spec.name.span));
+    out.push(identifier_token(names.intern_text("Self"), spec.name.span));
+    out.push(punctuator_token(PunctuatorKind.LBrace, spec.name.span));
+
+    for member in *members {
+        match member {
+            Derivation(value) => {
+                if !shape_matches(value.shape, shape.is_enum) { continue; }
+                match recipe_tokens(value, names, spec.name.span) {
+                    Ok(tokens) => {
+                        let method = *recipe_method_name(&tokens).unwrap();
+                        let exp = Expansion(tokens=tokens, shape=shape, unit=unit, def_unit=origin,
+                            recipe_span=Span(start=value.signature_span.start, end=value.body_span.end), method=method);
+                        defer exp.drop();
+                        expand_sequence(&exp, &out, names, 0u64, exp.tokens.len(), ExpandState(variant=Option<u64>.None, field=Option<u64>.None))?;
+                    },
+                    Err(message) => { return Result<AstTree, DeriveDiagnostic>.Err(lexical_failure(origin, value.body_span, message.as_str())); },
+                }
+            },
+            _ => {},
+        }
+    }
+
+    out.push(punctuator_token(PunctuatorKind.RBrace, spec.name.span));
+    out.push(Token.new(TokenPayload.EndOfFile, spec.name.span));
+    let parser = Parser.new(&out, names, "");
+    defer parser.drop();
+    match parse_program(&parser) {
+        Ok(tree) => Result<AstTree, DeriveDiagnostic>.Ok(tree),
+        Err(problem) => {
+            defer problem.drop();
+            Result<AstTree, DeriveDiagnostic>.Err(failure(unit, problem.span(), problem.message()))
+        },
+    }
+}

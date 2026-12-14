@@ -111,12 +111,39 @@ pub trait PartialEq<Rhs> {
     fn ne(rhs: Rhs&) -> bool {
         !self.eq(rhs)
     }
+
+    derive struct fn eq(rhs: Self&) -> bool {
+        $(if !(self.$field == rhs.$field) { return false; })*
+        true
+    }
+
+    derive enum fn eq(rhs: Self&) -> bool {
+        match self {
+            $($variant($($fresh(left)),*) => match rhs {
+                $variant($($fresh(right)),*) => {
+                    $(if !(*$fresh(left) == *$fresh(right)) { return false; })*
+                    true
+                },
+                _ => false,
+            }, )*
+        }
+    }
 }
 
 pub enum Ordering {
     Less,
     Equal,
     Greater,
+}
+
+impl PartialEq<Ordering> for Ordering {
+    fn eq(other: Ordering&) -> bool {
+        match self {
+            Less => match other { Less => true, _ => false },
+            Equal => match other { Equal => true, _ => false },
+            Greater => match other { Greater => true, _ => false },
+        }
+    }
 }
 
 pub trait PartialOrd<Rhs> {

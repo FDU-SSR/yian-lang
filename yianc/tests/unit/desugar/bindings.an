@@ -23,8 +23,9 @@ impl AstVisitor for Counter {
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("fn f((x, y): (u64, u64)) { for (a, b) in make() { use(a, b); } let c = ||((m, n): (u64, u64)) -> u64 { m + n }; } impl Pair { fn sum((a, b): (u64, u64)) -> u64 { a + b } }", &names).run().unwrap();
-    let tree = *parse_source(tokens, &names).unwrap(); defer tree.drop();
+    let source = "fn f((x, y): (u64, u64)) { for (a, b) in make() { use(a, b); } let c = ||((m, n): (u64, u64)) -> u64 { m + n }; } impl Pair { fn sum((a, b): (u64, u64)) -> u64 { a + b } }";
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    let tree = *parse_source(tokens, &names, source).unwrap(); defer tree.drop();
     desugar(&tree, "bindings.an", &names).unwrap();
     match &tree.root.data.items[0].data { FuncDef(_, _, _, params, _, body) => {
         assert params.len() == 1 && body.data.parameter_bindings.len() == 1: "parameter normalization";

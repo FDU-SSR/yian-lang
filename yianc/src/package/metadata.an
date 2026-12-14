@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from yianc.package.compat import Compatibility;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.package.json_fields import string as json_string, boolean as json_boolean, unsigned as json_unsigned;
@@ -34,6 +35,7 @@ pub fn package_name(metadata: Object&, path: str) -> Result<String, Diagnostic> 
 }
 
 // The artifact kind separates metadata-only check products from linkable libraries.
+derive(PartialEq<Self>)
 pub enum ArtifactKind {
     Interface,
     Library,

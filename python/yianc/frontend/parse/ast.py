@@ -217,12 +217,20 @@ class FieldInfo:
 
 
 @dataclass
+class DeriveSpec:
+    span: SrcSpan
+    name: Identifier
+    arguments: list[ASTType] = field(default_factory=list[ASTType])
+
+
+@dataclass
 class StructDef:
     span: SrcSpan
     attrs: list[Attr]
     name: Identifier
     generics: list[GenericParam]
     fields: list[FieldInfo]
+    derives: list[DeriveSpec] = field(default_factory=list[DeriveSpec])
 
     def __repr__(self) -> str:
         attrs_str = " ".join(str(attr) for attr in self.attrs)
@@ -236,6 +244,8 @@ class VariantInfo:
     span: SrcSpan
     name: Identifier
     fields: list[VarInfo]
+    tag: int | None = None
+    tag_span: SrcSpan | None = None
 
     def __repr__(self) -> str:
         fields_str = ", ".join(str(field) for field in self.fields)
@@ -249,6 +259,7 @@ class EnumDef:
     name: Identifier
     generics: list[GenericParam]
     variants: list[VariantInfo]
+    derives: list[DeriveSpec] = field(default_factory=list[DeriveSpec])
 
     def __repr__(self) -> str:
         attrs_str = " ".join(str(attr) for attr in self.attrs)
@@ -272,6 +283,18 @@ class Impl:
             return f"impl{generics_str} {self.trait} for {self.target} {{ ... }}"
         else:
             return f"impl{generics_str} {self.target} {{ ... }}"
+
+
+@dataclass
+class TraitDerivation:
+    """A struct or enum method template inside a trait."""
+
+    span: SrcSpan
+    shape: str
+    signature: str
+    body: str
+    signature_span: SrcSpan
+    body_span: SrcSpan
 
 
 @dataclass
@@ -838,6 +861,7 @@ ProgramItem: TypeAlias = (
 
 
 TraitItem: TypeAlias = (
+    TraitDerivation |
     MethodDecl | MethodDef
 )
 

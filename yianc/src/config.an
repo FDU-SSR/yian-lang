@@ -1,3 +1,4 @@
+from std.core.ops import PartialEq;
 from std.cli import ArgumentParser, Nargs, ArgMatches, Action;
 from std.core.path import Path, PathBuf;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
@@ -40,6 +41,7 @@ impl Drop for CliError {
     }
 }
 
+derive(PartialEq<Self>)
 pub enum OutputKind {
     Exe, Ll, Bc,
     Lib, Obj,
@@ -51,6 +53,7 @@ impl OutputKind {
     }
 }
 
+derive(PartialEq<Self>)
 pub enum OptLevel {
     O0, O1, O2, O3,
 }

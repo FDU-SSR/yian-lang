@@ -130,11 +130,7 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
                     continue;
                 }
 
-                let rank = if record.automatic {
-                    0u32
-                } else {
-                    1u32
-                };
+                let rank = 1u32;
                 let exact = record.target == target && record.generics.len() == 0;
                 let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target)? {
                     Generic(_) => true,
@@ -368,13 +364,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
         }
 
         let candidate = substitute(ctx.types, method, &substitutions)?;
-        let rank = if record.trait_id.is_none() {
-            2u32
-        } elif record.automatic {
-            0u32
-        } else {
-            1u32
-        };
+        let rank = if record.trait_id.is_none() { 2u32 } else { 1u32 };
         let exact = record.target == target && record.generics.len() == 0;
         let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target)? {
             Generic(_) => true,
