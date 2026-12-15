@@ -38,6 +38,17 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 - 调用标准库时，在 [lib/src](../../../lib/src) 查实际签名、导入路径、返回类型和资源约定。涉及包内或跨包导入时，先看项目的 `package.anx` 和[模块规则](../../../docs/grammar/13.modules.md)。
 - 遇到编译诊断，先定位报错对应的源表达式，按当前语法和类型修正。使用默认的指针检查模式。涉及外部 C 接口时，查阅 [FFI](../../../docs/grammar/17.ffi.md) 中的权限、类型和资源边界。
 
+### 模式、派生与回调
+
+- 模式解构默认要求字段数完全一致；只绑定部分字段或为将来新增字段留余地时，写命名字段加尾部 `..`：`Variant(first = a, second = b, ..)`、无绑定时 `Variant(..)`，嵌套如 `Return(value = Some(v), ..)`。命名字段模式须列全字段或使用 `..`。
+- 位置前缀加 `..`（`Variant(a, b, ..)`）会丢弃 `..` 前的位置值，需要绑定就写命名字段。`|` 备选项绑定相同局部名时可写在同一分支；消费者不依赖全部字段时避免精确位置模式，防止新增普通字段后逐处同步。见[模式匹配](../../../docs/grammar/07.match.md)。
+- 闭包用显式捕获列表，如 `|targets_in = &targets| (value: Item) -> () { ... }`，前缀 `&` 捕获引用。只需为单个 ID 或类型适配回调时，可用私有泛型适配器实现访问者 trait，不必引入 trait object 或临时 `Vec`；回调不应修改结构时按值传参。
+- 派生配方可写泛型方法，签名与 trait 中的方法声明一致（含方法泛型与参数），如 `derive struct fn visit_ids<V>(visitor: V&) { $(self.$field.visit_ids(visitor);)* }`；配方生成无条件 impl，`Vec`、`Option` 等条件实现须手写 `impl<...> Trait for Type if T: Trait`。
+- 配方体内按对应重复层可用 `$field`、`$variant`、`$index`、`$tag`、`$stringify`、`$fresh` 和 `Self`；struct 字段与当前枚举变体字段按声明顺序处理，重复最多两层，字段绑定不能脱离字段层使用。
+- 派生只把操作转交给字段协议方法，不会自动递归 `Vec`、`Option`、元组或叶子；这些类型需要显式实现协议。
+- 按访问者能力分派时用 `comptime if @implements<V, Trait<Self>>() { Trait<Self>.method<V>(visitor, self); } else {}` 配合 trait 限定调用；未知字段类型不要加静默忽略的兜底实现。
+- trait 默认方法体可用，派生生成的方法可覆盖默认实现；叶子可写空 impl 继承默认方法，但持有资源的类型应显式实现复制和清理。
+
 ## 上下文协调与自动解引用
 
 `coerce` 从期望类型出发。函数/方法实参、返回值、`let` 标注、字段和 `Option` 构造都会给出期望类型；表达式先按[上下文解引用转换](../../../docs/grammar/02.type_system.md#上下文解引用转换)逐层解引用 `T&`/`T*`，普通值类型再沿 `Deref<U>` 链继续，直到期望类型。
@@ -55,12 +66,15 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 编写代码时按下面的规则管理资源。向用户解释代码时，仅在用户询问或操作影响结果时说明具体后果，例如“这次追加可能触发扩容，使之前保存的元素地址失效”。容器、哈希与缓冲 I/O 的接口见[标准库参考](../../../docs/grammar/14.standard_library.md)。
 
 - 赋值、传参和返回都是浅复制，来源仍可使用。`T&` 没有借用检查或生命周期推断。对资源指定一个清理责任方，标明责任转交，并用 `defer` 覆盖提前返回路径。`Clone` 和 `Drop` 是显式调用的标准库 trait，作用域结束不会自动清理，`del` 只释放当前分配块。见[赋值与内存管理](../../../docs/grammar/15.assign_semantics.md)。
+- `Drop` 只在显式调用 `.drop()` 时执行；`derive(Drop)` 为每个字段生成 `.drop()` 调用，任一字段类型未实现 `Drop` 就会失败。标量 ID、`Option` 等字段常需手写 `impl Drop for T` 并委托给类型自己的字段协议。
 - `@panic`、运行时安全错误和 `exit()` 会直接终止进程，跳过 `defer` 和 `rollback`。终止分支里只为回收进程内存而写的 `drop()` 或 `del` 应省略。终止前完成需要保留的输出，例如报告诊断或刷新缓冲区。普通 `return` 和 `?` 的提前返回仍会执行适用的延迟清理。见[控制流](../../../docs/grammar/06.control_flow.md)。
 - 参数和字段用 `T&` 表达借用，用 `Option<T&>` 表达可选借用。用 `&value` 取引用，解引用取值仍遵循浅复制语义。字段保存引用或函数返回引用时，在声明上方说明所有者和有效期。普通代码优先用引用、数组和切片，原始指针留给 C ABI、运行时存储和底层容器。
 - 浅复制 `String` 或容器会共享底层资源。`str` 借用文本，需要在来源释放后保留文本时用 `String.from(...)` 创建拥有缓冲区的值。需要独立副本时核对具体类型的 `clone()` 深度。`ptr.clone()` 会解引用并克隆指向的值。
 - 多步资源获取需要按阶段回退时，用 `rollback` 在每步成功后登记撤销操作，并在全部成功后用 `commit` 提交当前块；失败路径与普通 `defer` 一起逆序清理已登记的操作。`commit` 只作用于当前词法块，内层块的提交不会取消外层登记，普通 `defer` 始终执行。见[控制流](../../../docs/grammar/06.control_flow.md)。
-- `Vec`、`HashMap`、`HashSet` 和 `Arena` 的清理只释放容器存储，元素持有的资源由调用方负责。`Vec`、`HashMap` 和 `HashSet` 的 `clone()` 复制存储，元素依然是浅复制。`Vec` 扩容和哈希表结构修改可能使引用或迭代器失效。需要跨追加保留稳定引用时用 `Arena`，ID、队列和临时缓冲区可用 `Vec`。迭代哈希表时，将结构修改留到迭代结束后。
+- `Vec`、`HashMap`、`HashSet` 和 `Arena` 的清理只释放容器存储，元素持有的资源由调用方负责。`Vec`、`HashMap` 和 `HashSet` 的 `clone()` 复制存储，元素依然是浅复制。实现持有资源元素的容器时，先逐项清理元素再释放容器存储；复制时按元素个数一次预留容量并逐项独立复制。`Vec` 扩容和哈希表结构修改可能使引用或迭代器失效。需要跨追加保留稳定引用时用 `Arena`，ID、队列和临时缓冲区可用 `Vec`。迭代哈希表时，将结构修改留到迭代结束后。
 - 处理 `insert_or_replace` 和 `remove_entry` 返回的旧资源，以及 `get_or_insert_with` 命中时退回的输入键。普通 `insert` 和 `remove` 丢弃的资源也由调用方负责。实现哈希时，`Hash<T>.hash` 通过 `T&` 更新同一个累加器。相等的值应有相同哈希，复合类型用同一组字段判断相等和计算哈希，浮点哈希将正负零归一。
+- 替换字段或取出可选值前，用 `Option.take()` 取回旧载荷并显式清理，源字段随之变为空，避免重复清理。
+- 函数按值接收并取得所有权后，在普通 `return`、`?` 或拒绝路径清理尚未转交的值，成功路径转交所有权，同一值只清理一次。
 - 需要提交缓冲输出并得到写入错误时，显式调用 `flush()`。`BufWriter.drop()` 只释放缓冲区。
 
 ## 注释、排版与测试
@@ -75,6 +89,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 
 - **包项目**：在含 `package.anx` 的项目目录执行 `anx check` 检查项目。`bin` 和 `hybrid` 根包需要有效的程序入口。纯库可以独立检查，从各模块中有函数体的非泛型顶层 `pub fn` 出发。`anx build` 为纯库生成库产物，为可运行项目生成可执行文件。`anx run` 构建并运行可运行项目。见 [anx CLI](../../../docs/anx/03.cli.md)。
 - **独立程序**：使用 `yianc` 编译单个 `.an` 文件；标准库按配置的资源根自动加入。多文件程序使用 `anx build`；手工交接使用 `yianc --unit` 单包描述和 `--link`，依赖产物（含 std）由描述列出。下面的示例从 YIAN 仓库根目录编译并运行一个现有程序。见[编译器 CLI](../../../yianc/docs/compile_script.md)。
+- `yianc --unit` 的包源码由描述文件的 `modules` 声明，命令行不再附加 `.an` 位置参数（会报 `E601`）；`--link` 同样不接受源码参数。
 
 ```bash
 yianc --compiler-root . -o access tests/basic/array/access.an
