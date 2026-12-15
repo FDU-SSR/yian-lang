@@ -39,7 +39,8 @@ enum Shape { Empty, Point { x: u64, y: u64 } }
 ## 字段值
 
 字段通过 `SerializeValue` 写入当前对象：`u64`、`i64`、`f64`、`bool`、`String`、`Value`，
-实现了 `SerializeObject` 的类型，以及 `T&`、`T[]` 和 `Option<T>`（元素实现 `SerializeValue`
-时分别写入目标值、数组，以及值或 `null`）都有实现。嵌套对象直接写入子对象；需要特殊格式或跳过字段时
+实现了 `SerializeObject` 的类型，以及 `T&`、`T[]`、`Vec<T>`、`(A, B)` 和 `Option<T>`（元素或分量
+实现 `SerializeValue` 时分别写入目标值、数组、按元素顺序的数组、二元素数组，以及值或 `null`）
+都有实现。嵌套对象直接写入子对象；需要特殊格式或跳过字段时
 手写 `write_json_fields`。字段类型缺少写入方法时，错误指向该字段。写入非有限浮点数会让
 `finish` 返回 `NonFiniteNumber`。

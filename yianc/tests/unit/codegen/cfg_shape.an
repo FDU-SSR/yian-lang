@@ -1,0 +1,450 @@
+from yianc.common.ids import TypeId, UnitId;
+from yianc.common.location import SourceSpan;
+from yianc.frontend.source import Position, Span;
+from yianc.frontend.ast.operator import BinaryOperator;
+from yianc.frontend.ast.atoms import BuiltinKind;
+from yianc.codegen.cfg.fields import CfgPayload, VisitCfgId;
+from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
+from yianc.codegen.cfg.model import Operation, Terminator, IndexBounds, Instruction, SafetyCheck,
+OperationGuard, LiveProof;
+
+const VALUE_OFFSET: u64 = 100;
+const BLOCK_OFFSET: u64 = 200;
+const LOCAL_OFFSET: u64 = 300;
+const SCOPE_OFFSET: u64 = 400;
+
+struct OffsetRemap {}
+
+impl VisitCfgId<ValueId> for OffsetRemap {
+    fn visit(id: ValueId&) { *id = ValueId(id.index + VALUE_OFFSET); }
+}
+
+impl VisitCfgId<BlockId> for OffsetRemap {
+    fn visit(id: BlockId&) { *id = BlockId(id.index + BLOCK_OFFSET); }
+}
+
+impl VisitCfgId<LocalId> for OffsetRemap {
+    fn visit(id: LocalId&) { *id = LocalId(id.index + LOCAL_OFFSET); }
+}
+
+impl VisitCfgId<ScopeId> for OffsetRemap {
+    fn visit(id: ScopeId&) { *id = ScopeId(id.index + SCOPE_OFFSET); }
+}
+
+struct ValueCollector { indices: Vec<u64> }
+
+impl VisitCfgId<ValueId> for ValueCollector {
+    fn visit(id: ValueId&) { self.indices.push(id.index); }
+}
+
+struct BlockCollector { indices: Vec<u64> }
+
+impl VisitCfgId<BlockId> for BlockCollector {
+    fn visit(id: BlockId&) { self.indices.push(id.index); }
+}
+
+fn operand_indices(operation: Operation&) -> Vec<u64> {
+    let result = Vec<u64>.new();
+    operation.for_each_operand(|result_in = &result| (value: ValueId) -> () {
+        result_in.push(value.index);
+    });
+    result
+}
+
+fn successor_indices(terminator: Terminator&) -> Vec<u64> {
+    let result = Vec<u64>.new();
+    terminator.for_each_successor(|result_in = &result| (destination: BlockId) -> () {
+        result_in.push(destination.index);
+    });
+    result
+}
+
+fn check_operands() {
+    let binary = Operation.Binary(BinaryOperator.Add, ValueId(2), ValueId(2));
+    let binary_ids = operand_indices(&binary);
+    defer binary_ids.drop();
+    assert binary_ids.len() == 2u64 && binary_ids[0] == 2u64 && binary_ids[1] == 2u64:
+    "binary operands keep evaluation order and duplicates";
+    binary.drop();
+
+    let binary_order = Operation.Binary(BinaryOperator.Sub, ValueId(2), ValueId(3));
+    let order_ids = operand_indices(&binary_order);
+    defer order_ids.drop();
+    assert order_ids.len() == 2u64 && order_ids[0] == 2u64 && order_ids[1] == 3u64:
+    "binary operands stay left then right";
+    binary_order.drop();
+
+    let fields = Vec<ValueId>.new();
+    fields.push(ValueId(20));
+    fields.push(ValueId(20));
+    fields.push(ValueId(30));
+    let init = Operation.EnumInitAt(ValueId(10), TypeId(10), 5u64, fields);
+    let init_ids = operand_indices(&init);
+    defer init_ids.drop();
+    assert init_ids.len() == 4u64 && init_ids[0] == 10u64 && init_ids[1] == 20u64 &&
+    init_ids[2] == 20u64 && init_ids[3] == 30u64:
+    "enum initialization visits address then every field";
+    init.drop();
+
+    let nonzero_length = IndexBounds.Array(ValueId(30));
+    let index = Operation.IndexAddress(ValueId(10), TypeId(10), ValueId(20), nonzero_length);
+    let index_ids = operand_indices(&index);
+    defer index_ids.drop();
+    assert index_ids.len() == 3u64 && index_ids[0] == 10u64 && index_ids[1] == 20u64 &&
+    index_ids[2] == 30u64:
+    "index address visits address, index, and bounds limit";
+    index.drop();
+
+    let incoming = Vec<(ValueId, BlockId)>.new();
+    incoming.push((ValueId(1), BlockId(1)));
+    incoming.push((ValueId(2), BlockId(1)));
+    incoming.push((ValueId(1), BlockId(3)));
+    let phi = Operation.Phi(incoming);
+    let phi_ids = operand_indices(&phi);
+    defer phi_ids.drop();
+    assert phi_ids.len() == 3u64 && phi_ids[0] == 1u64 && phi_ids[1] == 2u64 && phi_ids[2] == 1u64:
+    "phi operands are incoming values only";
+    phi.drop();
+
+    let store = Operation.Store(LocalId(5), ValueId(5));
+    let store_ids = operand_indices(&store);
+    defer store_ids.drop();
+    assert store_ids.len() == 1u64 && store_ids[0] == 5u64:
+    "store bypasses its local ID";
+    store.drop();
+
+    let write = Operation.Write(ValueId(4), ValueId(5));
+    let write_ids = operand_indices(&write);
+    defer write_ids.drop();
+    assert write_ids.len() == 2u64 && write_ids[0] == 4u64 && write_ids[1] == 5u64:
+    "write visits address then value";
+    write.drop();
+
+    let local_only = Operation.Load(LocalId(5));
+    let local_ids = operand_indices(&local_only);
+    defer local_ids.drop();
+    assert local_ids.len() == 0u64: "load local ID is not an operand";
+    local_only.drop();
+
+    let address = Operation.Address(LocalId(5));
+    let address_ids = operand_indices(&address);
+    defer address_ids.drop();
+    assert address_ids.len() == 0u64: "address local ID is not an operand";
+    address.drop();
+
+    let scope = Operation.ScopeEnter(ScopeId(5));
+    let scope_ids = operand_indices(&scope);
+    defer scope_ids.drop();
+    assert scope_ids.len() == 0u64: "scope ID is not an operand";
+    scope.drop();
+
+    let type_args = Vec<TypeId>.new();
+    type_args.push(TypeId(7));
+    let args = Vec<ValueId>.new();
+    args.push(ValueId(7));
+    let builtin = Operation.Builtin(BuiltinKind.Alloc, type_args, args);
+    let builtin_ids = operand_indices(&builtin);
+    defer builtin_ids.drop();
+    assert builtin_ids.len() == 1u64 && builtin_ids[0] == 7u64:
+    "builtin type arguments are not operands";
+    builtin.drop();
+
+    let instruction_span = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
+    let incoming_result = Vec<(ValueId, BlockId)>.new();
+    incoming_result.push((ValueId(2), BlockId(3)));
+    let instruction = Instruction(instruction_span, Option<ValueId>.Some(ValueId(8)),
+        Operation.Phi(incoming_result), Vec<SafetyCheck>.new(), Vec<OperationGuard>.new(),
+        Vec<LiveProof>.new());
+    let instruction_ids = operand_indices(&instruction.operation);
+    defer instruction_ids.drop();
+    assert instruction_ids.len() == 1u64 && instruction_ids[0] == 2u64:
+    "instruction result is not an operand";
+    instruction.drop();
+}
+
+fn check_successors() {
+    let jump = Terminator.Jump(BlockId(4));
+    let jump_ids = successor_indices(&jump);
+    defer jump_ids.drop();
+    assert jump_ids.len() == 1u64 && jump_ids[0] == 4u64: "jump carries one successor";
+    jump.drop();
+
+    let branch = Terminator.Branch(ValueId(4), BlockId(4), BlockId(5));
+    let branch_ids = successor_indices(&branch);
+    defer branch_ids.drop();
+    assert branch_ids.len() == 2u64 && branch_ids[0] == 4u64 && branch_ids[1] == 5u64:
+    "branch enumerates yes then no and ignores condition";
+    branch.drop();
+
+    let repeated = Terminator.Branch(ValueId(9), BlockId(7), BlockId(7));
+    let repeated_ids = successor_indices(&repeated);
+    defer repeated_ids.drop();
+    assert repeated_ids.len() == 2u64 && repeated_ids[0] == 7u64 && repeated_ids[1] == 7u64:
+    "equal branch targets are enumerated twice";
+    repeated.drop();
+
+    let returned = Terminator.Return(Option<ValueId>.Some(ValueId(3)));
+    let returned_ids = successor_indices(&returned);
+    defer returned_ids.drop();
+    assert returned_ids.len() == 0u64: "return has no successor";
+    returned.drop();
+
+    let empty_return = Terminator.Return(Option<ValueId>.None);
+    let empty_ids = successor_indices(&empty_return);
+    defer empty_ids.drop();
+    assert empty_ids.len() == 0u64: "empty return has no successor";
+    empty_return.drop();
+
+    let unreachable = Terminator.Unreachable;
+    let unreachable_ids = successor_indices(&unreachable);
+    defer unreachable_ids.drop();
+    assert unreachable_ids.len() == 0u64: "unreachable has no successor";
+    unreachable.drop();
+}
+
+fn check_copies() {
+    let incoming = Vec<(ValueId, BlockId)>.new();
+    incoming.push((ValueId(1), BlockId(2)));
+    incoming.push((ValueId(1), BlockId(3)));
+    incoming.push((ValueId(4), BlockId(2)));
+    let phi = Operation.Phi(incoming);
+    let phi_copy = phi.copy_payload();
+    phi_copy.visit_ids(&OffsetRemap());
+    let copied_phi = operand_indices(&phi_copy);
+    defer copied_phi.drop();
+    assert copied_phi.len() == 3u64 && copied_phi[0] == 101u64 && copied_phi[1] == 101u64 &&
+    copied_phi[2] == 104u64: "copied phi values are remapped";
+    let copied_blocks = BlockCollector(Vec<u64>.new());
+    phi_copy.visit_ids(&copied_blocks);
+    defer copied_blocks.indices.drop();
+    assert copied_blocks.indices.len() == 3u64 && copied_blocks.indices[0] == 202u64 &&
+    copied_blocks.indices[1] == 203u64 && copied_blocks.indices[2] == 202u64:
+    "copied phi successors are remapped";
+    let original_phi = operand_indices(&phi);
+    defer original_phi.drop();
+    assert original_phi.len() == 3u64 && original_phi[0] == 1u64 && original_phi[1] == 1u64 &&
+    original_phi[2] == 4u64: "source phi stays unchanged after copy remap";
+    phi_copy.drop();
+    let surviving_phi = operand_indices(&phi);
+    defer surviving_phi.drop();
+    assert surviving_phi.len() == 3u64 && surviving_phi[0] == 1u64 && surviving_phi[1] == 1u64 &&
+    surviving_phi[2] == 4u64: "source phi remains readable after copy drop";
+    phi.drop();
+
+    let bounds = IndexBounds.Array(ValueId(5));
+    let index = Operation.IndexAddress(ValueId(3), TypeId(9), ValueId(4), bounds);
+    let index_copy = index.copy_payload();
+    index_copy.visit_ids(&OffsetRemap());
+    let copied_index = operand_indices(&index_copy);
+    defer copied_index.drop();
+    assert copied_index.len() == 3u64 && copied_index[0] == 103u64 && copied_index[1] == 104u64 &&
+    copied_index[2] == 105u64: "copied index address remaps bounds limit";
+    match &index_copy {
+        IndexAddress(element=element, ..) => {
+            assert element.index == 9u64: "copied index address keeps element type";
+        },
+        _ => @panic("copy changed the index address variant"),
+    }
+    let original_index = operand_indices(&index);
+    defer original_index.drop();
+    assert original_index.len() == 3u64 && original_index[0] == 3u64 &&
+    original_index[1] == 4u64 && original_index[2] == 5u64:
+    "source index address stays unchanged";
+    index_copy.drop();
+    let surviving_index = operand_indices(&index);
+    defer surviving_index.drop();
+    assert surviving_index.len() == 3u64 && surviving_index[0] == 3u64 &&
+    surviving_index[1] == 4u64 && surviving_index[2] == 5u64:
+    "source index address remains readable after copy drop";
+    index.drop();
+
+    let slice_bounds = IndexBounds.Slice(ValueId(6));
+    let slice_index = Operation.IndexAddress(ValueId(2), TypeId(2), ValueId(2), slice_bounds);
+    let slice_copy = slice_index.copy_payload();
+    slice_copy.visit_ids(&OffsetRemap());
+    let copied_slice = operand_indices(&slice_copy);
+    defer copied_slice.drop();
+    assert copied_slice.len() == 3u64 && copied_slice[0] == 102u64 &&
+    copied_slice[1] == 102u64 && copied_slice[2] == 106u64:
+    "copied slice bounds limit is remapped";
+    slice_copy.drop();
+    slice_index.drop();
+
+    let type_args = Vec<TypeId>.new();
+    type_args.push(TypeId(11));
+    type_args.push(TypeId(12));
+    let args = Vec<ValueId>.new();
+    args.push(ValueId(6));
+    args.push(ValueId(6));
+    args.push(ValueId(7));
+    let builtin = Operation.Builtin(BuiltinKind.Alloc, type_args, args);
+    let builtin_copy = builtin.copy_payload();
+    builtin_copy.visit_ids(&OffsetRemap());
+    let copied_args = operand_indices(&builtin_copy);
+    defer copied_args.drop();
+    assert copied_args.len() == 3u64 && copied_args[0] == 106u64 && copied_args[1] == 106u64 &&
+    copied_args[2] == 107u64: "copied builtin arguments are remapped";
+    match &builtin_copy {
+        Builtin(type_args=types, ..) => {
+            assert types.len() == 2u64 && types[0].index == 11u64 && types[1].index == 12u64:
+            "copied builtin type arguments stay unchanged";
+        },
+        _ => @panic("copy changed the builtin variant"),
+    }
+    let original_args = operand_indices(&builtin);
+    defer original_args.drop();
+    assert original_args.len() == 3u64 && original_args[0] == 6u64 && original_args[1] == 6u64 &&
+    original_args[2] == 7u64: "source builtin arguments stay unchanged";
+    builtin_copy.drop();
+    let surviving_args = operand_indices(&builtin);
+    defer surviving_args.drop();
+    assert surviving_args.len() == 3u64 && surviving_args[0] == 6u64 &&
+    surviving_args[1] == 6u64 && surviving_args[2] == 7u64:
+    "source builtin arguments remain readable after copy drop";
+    builtin.drop();
+
+    let store = Operation.Store(LocalId(3), ValueId(3));
+    let store_copy = store.copy_payload();
+    store_copy.visit_ids(&OffsetRemap());
+    let copied_store = operand_indices(&store_copy);
+    defer copied_store.drop();
+    assert copied_store.len() == 1u64 && copied_store[0] == 103u64:
+    "copied store remaps its value";
+    match &store_copy {
+        Store(local=local, value=value, ..) => {
+            assert local.index == 303u64 && value.index == 103u64:
+            "copied store remaps local and value";
+        },
+        _ => @panic("copy changed the store variant"),
+    }
+    store_copy.drop();
+    let surviving_store = operand_indices(&store);
+    defer surviving_store.drop();
+    assert surviving_store.len() == 1u64 && surviving_store[0] == 3u64:
+    "source store remains readable after copy drop";
+    match &store {
+        Store(local=local, value=value, ..) => {
+            assert local.index == 3u64 && value.index == 3u64:
+            "source store keeps local and value";
+        },
+        _ => @panic("source store variant changed"),
+    }
+    store.drop();
+
+    let scoped = Operation.ScopeEnter(ScopeId(8));
+    let scope_copy = scoped.copy_payload();
+    scope_copy.visit_ids(&OffsetRemap());
+    match &scope_copy {
+        ScopeEnter(scope=scope, ..) => { assert scope.index == 408u64: "copied scope ID is remapped"; },
+        _ => @panic("copy changed the scope variant"),
+    }
+    scope_copy.drop();
+    match &scoped {
+        ScopeEnter(scope=scope, ..) => { assert scope.index == 8u64: "source scope stays unchanged"; },
+        _ => @panic("source scope variant changed"),
+    }
+    scoped.drop();
+
+    let construct = Operation.EnumConstruct(2u64, Option<ValueId>.Some(ValueId(7)));
+    let construct_copy = construct.copy_payload();
+    construct_copy.visit_ids(&OffsetRemap());
+    let copied_construct = operand_indices(&construct_copy);
+    defer copied_construct.drop();
+    assert copied_construct.len() == 1u64 && copied_construct[0] == 107u64:
+    "copied enum payload value is remapped";
+    match &construct_copy {
+        EnumConstruct(discriminant=discriminant, payload=payload, ..) => {
+            assert *discriminant == 2u64: "copied enum discriminant stays unchanged";
+            match payload {
+                Some(value) => { assert value.index == 107u64: "copied option payload is remapped"; },
+                None => @panic("copied enum payload became None"),
+            }
+        },
+        _ => @panic("copy changed the enum construct variant"),
+    }
+    construct_copy.drop();
+    let surviving_construct = operand_indices(&construct);
+    defer surviving_construct.drop();
+    assert surviving_construct.len() == 1u64 && surviving_construct[0] == 7u64:
+    "source enum construct remains readable after copy drop";
+    construct.drop();
+
+    let none_construct = Operation.EnumConstruct(3u64, Option<ValueId>.None);
+    let none_copy = none_construct.copy_payload();
+    none_copy.visit_ids(&OffsetRemap());
+    let copied_none = operand_indices(&none_copy);
+    defer copied_none.drop();
+    assert copied_none.len() == 0u64: "copied None option has no operand";
+    match &none_copy {
+        EnumConstruct(discriminant=discriminant, payload=payload, ..) => {
+            assert *discriminant == 3u64: "copied None enum keeps discriminant";
+            match payload {
+                None => {},
+                Some(_) => @panic("copied None enum payload became Some"),
+            }
+        },
+        _ => @panic("copy changed the None enum variant"),
+    }
+    none_copy.drop();
+    none_construct.drop();
+
+    let branch = Terminator.Branch(ValueId(1), BlockId(2), BlockId(3));
+    let branch_copy = branch.copy_payload();
+    branch_copy.visit_ids(&OffsetRemap());
+    let copied_values = ValueCollector(Vec<u64>.new());
+    branch_copy.visit_ids(&copied_values);
+    defer copied_values.indices.drop();
+    assert copied_values.indices.len() == 1u64 && copied_values.indices[0] == 101u64:
+    "copied branch condition is remapped";
+    let copied_targets = successor_indices(&branch_copy);
+    defer copied_targets.drop();
+    assert copied_targets.len() == 2u64 && copied_targets[0] == 202u64 && copied_targets[1] == 203u64:
+    "copied branch targets are remapped";
+    let original_targets = successor_indices(&branch);
+    defer original_targets.drop();
+    assert original_targets.len() == 2u64 && original_targets[0] == 2u64 && original_targets[1] == 3u64:
+    "source branch stays unchanged after copy remap";
+    branch_copy.drop();
+    let surviving_targets = successor_indices(&branch);
+    defer surviving_targets.drop();
+    assert surviving_targets.len() == 2u64 && surviving_targets[0] == 2u64 && surviving_targets[1] == 3u64:
+    "source branch remains readable after copy drop";
+    let surviving_values = ValueCollector(Vec<u64>.new());
+    branch.visit_ids(&surviving_values);
+    defer surviving_values.indices.drop();
+    assert surviving_values.indices.len() == 1u64 && surviving_values.indices[0] == 1u64:
+    "source branch condition stays unchanged";
+    branch.drop();
+
+    let returned = Terminator.Return(Option<ValueId>.Some(ValueId(4)));
+    let return_copy = returned.copy_payload();
+    return_copy.visit_ids(&OffsetRemap());
+    let copied_return = ValueCollector(Vec<u64>.new());
+    return_copy.visit_ids(&copied_return);
+    defer copied_return.indices.drop();
+    assert copied_return.indices.len() == 1u64 && copied_return.indices[0] == 104u64:
+    "copied return value is remapped";
+    return_copy.drop();
+    let surviving_return = ValueCollector(Vec<u64>.new());
+    returned.visit_ids(&surviving_return);
+    defer surviving_return.indices.drop();
+    assert surviving_return.indices.len() == 1u64 && surviving_return.indices[0] == 4u64:
+    "source return value remains readable after copy drop";
+    returned.drop();
+
+    let empty_return = Terminator.Return(Option<ValueId>.None);
+    let empty_copy = empty_return.copy_payload();
+    empty_copy.visit_ids(&OffsetRemap());
+    let copied_empty = ValueCollector(Vec<u64>.new());
+    empty_copy.visit_ids(&copied_empty);
+    defer copied_empty.indices.drop();
+    assert copied_empty.indices.len() == 0u64: "copied None return has no value";
+    empty_copy.drop();
+    empty_return.drop();
+}
+
+fn main() {
+    check_operands();
+    check_successors();
+    check_copies();
+}

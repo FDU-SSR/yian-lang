@@ -91,6 +91,22 @@ impl<T> SerializeValue for T[] if T: SerializeValue {
     }
 }
 
+impl<T> SerializeValue for Vec<T> if T: SerializeValue {
+    fn write_json_value(output: JsonWriter&) {
+        let items: T[] = self.as_slice();
+        items.write_json_value(output);
+    }
+}
+
+impl<A, B> SerializeValue for (A, B) if A: SerializeValue, B: SerializeValue {
+    fn write_json_value(output: JsonWriter&) {
+        output.begin_array();
+        (*self)[0].write_json_value(output);
+        (*self)[1].write_json_value(output);
+        output.end_array();
+    }
+}
+
 impl<T> SerializeValue for Option<T> if T: SerializeValue {
     fn write_json_value(output: JsonWriter&) {
         match self {

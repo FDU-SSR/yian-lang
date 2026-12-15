@@ -1,5 +1,6 @@
 from std.core.ops import PartialEq;
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
+from yianc.codegen.cfg.fields import VisitCfgId, CfgPayload;
 from yianc.codegen.error import CodegenError;
 from yianc.codegen.representation import TypeRepresentation;
 from yianc.common.ids import TypeId, NameId;
@@ -10,6 +11,7 @@ from yianc.types.space import TypeSpace, INT_LITERAL_TYPE_ID, FLOAT_LITERAL_TYPE
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
+from json.write import SerializeValue;
 
 // Direct placeholders are rejected without a store; nested graphs are checked at lowering boundaries.
 fn reject_literal(type_id: TypeId) {
@@ -65,7 +67,8 @@ pub enum SafetyStage {
     Optimized,
 }
 
-
+derive(CfgPayload)
+derive(SerializeValue)
 pub enum IndexBounds {
     Array { length: ValueId },
     Slice { length: ValueId },
@@ -73,10 +76,12 @@ pub enum IndexBounds {
 
 impl IndexBounds {
     pub fn limit() -> ValueId {
-        match self { Array(length) | Slice(length) => *length, }
+        match self { Array(length = length, ..) | Slice(length = length, ..) => *length, }
     }
 }
 
+derive(CfgPayload)
+derive(SerializeValue)
 pub enum Operation {
     Load { local: LocalId },
     Store { local: LocalId, value: ValueId },
@@ -116,70 +121,19 @@ pub enum Operation {
 
 impl Drop for Operation {
     fn drop() {
-        match self {
-            Call(_, args) => args.drop(),
-            Invoke(_, args) => args.drop(),
-            TraitObject(_, methods) => methods.drop(),
-            DynamicCall(_, _, _, args) => args.drop(),
-            Phi(incoming) => incoming.drop(),
-            Aggregate(fields) => fields.drop(),
-            EnumInitAt(_, _, _, fields) => fields.drop(),
-            Builtin(_, type_args, args) => { type_args.drop(); args.drop(); },
-            _ => {},
-        }
+        self.drop_payload();
     }
 }
 
-impl Operation {
-    pub fn name() -> str {
-        match self {
-            Load(_) => "load", Store(_, _) => "store", Binary(_, _, _) => "binary", Unary(_, _) => "unary",
-            Cast(_) => "cast", Call(_, _) => "call", Invoke(_, _) => "invoke", Phi(_) => "phi",
-            Address(_) => "address", Read(_) => "read", Write(_, _) => "write", Aggregate(_) => "aggregate",
-            Extract(_, _) => "extract", FieldAddress(_, _, _) => "field-address", Builtin(_, _, _) => "builtin",
-            EnumConstruct(_, _) => "enum", EnumTag(_) => "tag", EnumPayload(_) => "payload", EnumPayloadAddress(_, _) => "payload-address",
-            EnumInitAt(_, _, _, _) => "enum-init-at", EnumTagAt(_, _) => "enum-tag-at",
-            EnumFieldAt(_, _, _, _) => "enum-field-at", EnumCopyAt(_, _, _) => "enum-copy-at",
-            Delete(_) => "delete", PointerOffset(_, _, _) => "pointer-offset", PointerDifference(_, _) => "pointer-difference",
-            IndexAddress(_, _, _, _) => "index-address", Repeat(_, _) => "repeat", Fill(_, _, _) => "fill",
-            TraitObject(_, _) => "trait-object", DynamicCall(_, _, _, _) => "dynamic-call",
-            ScopeEnter(_) => "scope-enter", ScopeExit(_) => "scope-exit", SafetyPoint => "safety-point",
-        }
-    }
+struct OperandVisitor<F> { callback: F }
 
-    pub fn operands() -> Vec<ValueId> {
-        let result = Vec<ValueId>.new();
-        match self {
-            Store(_, value) | Unary(_, value) | Cast(value) | Read(value) | Extract(value, _) |
-            FieldAddress(value, _, _) | EnumTag(value) | EnumPayload(value) | EnumPayloadAddress(value, _) |
-            Delete(value) | Repeat(value, _) | TraitObject(value, _) => result.push(*value),
-            Write(left, right) | Binary(_, left, right) | PointerOffset(left, right, _) | PointerDifference(left, right) => {
-                result.push(*left);
-                result.push(*right);
-            },
-            Call(_, args) | Builtin(_, _, args) | Aggregate(args) => { for arg in *args { result.push(*arg); } },
-            Phi(incoming) => { for edge in *incoming { result.push(edge[0]); } },
-            EnumConstruct(_, payload) => match payload { Some(value) => result.push(*value), None => {}, },
-            EnumInitAt(address, _, _, fields) => {
-                result.push(*address);
-                for field in *fields { result.push(*field); }
-            },
-            EnumTagAt(address, _) => result.push(*address),
-            EnumFieldAt(address, _, _, _) => result.push(*address),
-            EnumCopyAt(destination, source, _) => { result.push(*destination); result.push(*source); },
-            IndexAddress(address, _, index, bounds) => {
-                result.push(*address);
-                result.push(*index);
-                result.push(bounds.limit());
-            },
-            Invoke(callable, args) | DynamicCall(callable, _, _, args) => {
-                result.push(*callable);
-                for arg in *args { result.push(*arg); }
-            },
-            Fill(destination, element, count) => { result.push(*destination); result.push(*element); result.push(*count); },
-            _ => {},
-        }
-        result
+impl<F> VisitCfgId<ValueId> for OperandVisitor<F> {
+    fn visit(id: ValueId&) { (self.callback)(*id); }
+}
+
+impl Operation {
+    pub fn for_each_operand<F>(visit: F) {
+        self.visit_ids(&OperandVisitor(callback=visit));
     }
 }
 
@@ -240,6 +194,7 @@ pub struct Instruction {
 
 // Checks borrow value identities. They carry no LLVM handles or mutable liveness facts.
 derive(PartialEq)
+derive(SerializeValue)
 pub enum AccessKind {
     Pointer,
     Reference,
@@ -251,6 +206,7 @@ impl AccessKind {
     }
 }
 
+derive(SerializeValue)
 pub enum SafetyCheck {
     Access { address: ValueId, kind: AccessKind },
     InBounds { pointer: ValueId },
@@ -262,31 +218,6 @@ pub enum SafetyCheck {
     AccessBounds { address: ValueId, kind: AccessKind },
 }
 
-impl SafetyCheck {
-    pub fn name() -> str {
-        match self {
-            Access(_, _) => "access",
-            InBounds(_) => "in-bounds",
-            View(_) => "view",
-            Index(_, _) => "index",
-            Nonempty(_) => "nonempty",
-            Copy(_, _, _) => "copy",
-            Live(_, _) => "live",
-            AccessBounds(_, _) => "access-bounds",
-        }
-    }
-
-    pub fn operands() -> Vec<ValueId> {
-        let values = Vec<ValueId>.new();
-        match self {
-            Access(value, _) | InBounds(value) | View(value) | Nonempty(value) | Live(value, _) | AccessBounds(value, _) => values.push(*value),
-            Index(index, bounds) => { values.push(*index); values.push(bounds.limit()); },
-            Copy(destination, source, count) => { values.push(*destination); values.push(*source); values.push(*count); },
-        }
-        values
-    }
-}
-
 impl Drop for Instruction {
     fn drop() {
         self.operation.drop();
@@ -296,6 +227,8 @@ impl Drop for Instruction {
     }
 }
 
+derive(CfgPayload)
+derive(SerializeValue)
 pub enum Terminator {
     Return { value: Option<ValueId> },
     Jump { destination: BlockId },
@@ -308,10 +241,29 @@ pub struct BasicBlock {
     pub terminator: Option<Terminator>,
 }
 
+struct SuccessorVisitor<F> { callback: F }
+
+impl<F> VisitCfgId<BlockId> for SuccessorVisitor<F> {
+    fn visit(id: BlockId&) { (self.callback)(*id); }
+}
+
+impl Terminator {
+    pub fn for_each_successor<F>(visit: F) {
+        self.visit_ids(&SuccessorVisitor(callback=visit));
+    }
+}
+
+impl Drop for Terminator {
+    fn drop() {
+        self.drop_payload();
+    }
+}
+
 impl Drop for BasicBlock {
     fn drop() {
         for instruction in self.instructions { instruction.drop(); }
         self.instructions.drop();
+        match self.terminator.take() { Some(value) => value.drop(), None => {}, }
     }
 }
 
@@ -460,8 +412,15 @@ impl CfgFunction {
     }
 
     pub fn terminate(block: BlockId, terminator: Terminator) -> Result<(), CodegenError> {
-        let target = self.block(block)?;
+        let target = match self.block(block) {
+            Ok(value) => value,
+            Err(problem) => {
+                terminator.drop();
+                return Result<(), CodegenError>.Err(problem);
+            },
+        };
         if target.terminator.is_some() {
+            terminator.drop();
             @panic("CFG block has multiple terminators");
         }
 

@@ -88,12 +88,12 @@ fn stable_locals(function: CfgFunction&) -> Result<HashMap<LocalId, ValueId>, Co
     for block_index in 0u64..function.block_count() {
         for instruction in function.block(BlockId(block_index))?.instructions {
             match &instruction.operation {
-                Store(local, value) => {
+                Store(local = local, value = value, ..) => {
                     let count = match counts.get(local) { Some(current) => *current, None => 0u64 };
                     counts.insert(*local, count + 1u64);
                     values.insert(*local, *value);
                 },
-                Address(local) => { captured.insert(*local); },
+                Address(local = local, ..) => { captured.insert(*local); },
                 _ => {},
             }
         }
@@ -177,7 +177,7 @@ fn reaching_loads(function: CfgFunction&) -> Result<HashMap<ValueId, ValueId>, C
     for block_index in 0u64..function.block_count() {
         for instruction in function.block(BlockId(block_index))?.instructions {
             match &instruction.operation {
-                Address(local) => { captured.insert(*local); },
+                Address(local = local, ..) => { captured.insert(*local); },
                 _ => {},
             }
         }
@@ -204,10 +204,10 @@ fn reaching_loads(function: CfgFunction&) -> Result<HashMap<ValueId, ValueId>, C
                     let out = clone_local_state(&state);
                     for instruction in function.block(BlockId(block_index))?.instructions {
                         match &instruction.operation {
-                            Store(local, value) => {
+                            Store(local = local, value = value, ..) => {
                                 if captured.contains(local) { out.remove(local); } else { out.insert(*local, *value); }
                             },
-                            Address(local) => { out.remove(local); },
+                            Address(local = local, ..) => { out.remove(local); },
                             _ => {},
                         }
                     }
@@ -240,7 +240,7 @@ fn reaching_loads(function: CfgFunction&) -> Result<HashMap<ValueId, ValueId>, C
             Some(state) => {
                 for instruction in function.block(BlockId(block_index))?.instructions {
                     match &instruction.operation {
-                        Load(local) => {
+                        Load(local = local, ..) => {
                             match state.get(local) {
                                 Some(value) => {
                                     match instruction.result {
@@ -251,10 +251,10 @@ fn reaching_loads(function: CfgFunction&) -> Result<HashMap<ValueId, ValueId>, C
                                 None => {},
                             }
                         },
-                        Store(local, value) => {
+                        Store(local = local, value = value, ..) => {
                             if captured.contains(local) { state.remove(local); } else { state.insert(*local, *value); }
                         },
-                        Address(local) => { state.remove(local); },
+                        Address(local = local, ..) => { state.remove(local); },
                         _ => {},
                     }
                 }
@@ -289,13 +289,13 @@ fn word_inner(function: CfgFunction&, id: ValueId, stable: HashMap<LocalId, Valu
             };
             visiting.push(id);
             let result = match &*operation {
-                Address(local) => match function.local(*local) {
+                Address(local = local, ..) => match function.local(*local) {
                     Ok(record) => WordKey.Frame(record.scope),
                     Err(_) => WordKey.Value(id),
                 },
-                FieldAddress(base, _, _) | EnumPayloadAddress(base, _) | IndexAddress(base, _, _, _) |
-                PointerOffset(base, _, _) | Cast(base) | TraitObject(base, _) => word_inner(function, *base, stable, loads, visiting),
-                Phi(incoming) => {
+                FieldAddress(address = base, ..) | EnumPayloadAddress(address = base, ..) | IndexAddress(address = base, ..) |
+                PointerOffset(pointer = base, ..) | Cast(value = base, ..) | TraitObject(source = base, ..) => word_inner(function, *base, stable, loads, visiting),
+                Phi(incoming = incoming, ..) => {
                     if incoming.is_empty() {
                         WordKey.Value(id)
                     } else {
@@ -308,7 +308,7 @@ fn word_inner(function: CfgFunction&, id: ValueId, stable: HashMap<LocalId, Valu
                         if uniform { first } else { WordKey.Value(id) }
                     }
                 },
-                Load(local) => match loads.get(&id) {
+                Load(local = local, ..) => match loads.get(&id) {
                     Some(value) => word_inner(function, *value, stable, loads, visiting),
                     None => match stable.get(local) {
                         Some(value) => word_inner(function, *value, stable, loads, visiting),
@@ -354,16 +354,19 @@ fn predecessors(function: CfgFunction&) -> Result<Vec<Vec<BlockId>>, CodegenErro
         let destinations = Vec<BlockId>.new();
         defer destinations.drop();
         match &block.terminator {
-            Some(terminator) => match terminator {
-                Jump(destination) => destinations.push(*destination),
-                Branch(_, yes, no) => {
-                    destinations.push(*yes);
-                    if *no != *yes { destinations.push(*no); }
-                },
-                _ => {},
+            Some(terminator) => {
+                terminator.for_each_successor(
+                    |destinations_in = &destinations| (destination: BlockId) -> () {
+                        destinations_in.push(destination);
+                    });
             },
             None => @panic("CFG block has no terminator"),
         }
+        let seen_destinations = HashSet<BlockId>.new();
+        defer seen_destinations.drop();
+        let unique_count = 0u64;
+        for destination in destinations { if seen_destinations.insert(*destination) { destinations[unique_count] = *destination; unique_count += 1u64; } }
+        destinations.truncate(unique_count);
         for destination in destinations {
             function.block(*destination)?;
             rows[destination.index].push(origin);
@@ -462,11 +465,11 @@ fn summary_kills(summaries: HashMap<TypeId, bool>&, callable: TypeId) -> bool {
 // Releasing, reallocating, dynamic dispatch, unresolved Invoke and unknown calls invalidate facts.
 fn operation_kills(operation: Operation&, summaries: HashMap<TypeId, bool>&) -> bool {
     match operation {
-        Delete(_) => true,
-        Builtin(kind, _, _) => *kind == BuiltinKind.Realloc,
-        Call(callable, _) => summary_kills(summaries, *callable),
-        Invoke(_, _) => true,
-        DynamicCall(_, _, _, _) => true,
+        Delete(..) => true,
+        Builtin(kind = kind, ..) => *kind == BuiltinKind.Realloc,
+        Call(callable = callable, ..) => summary_kills(summaries, *callable),
+        Invoke(..) => true,
+        DynamicCall(..) => true,
         _ => false,
     }
 }
@@ -475,7 +478,7 @@ fn operation_kills(operation: Operation&, summaries: HashMap<TypeId, bool>&) -> 
 fn apply_effects(operation: Operation&, summaries: HashMap<TypeId, bool>&,
     state: HashMap<WordKey, Option<CheckLocation>>&) {
     match operation {
-        ScopeExit(scope) => { state.remove(&WordKey.Frame(*scope)); },
+        ScopeExit(scope = scope, ..) => { state.remove(&WordKey.Frame(*scope)); },
         _ => { if operation_kills(operation, summaries) { state.clear(); } },
     }
 }
@@ -497,9 +500,9 @@ fn compute_summaries(module: CfgModule&) -> Result<HashMap<TypeId, bool>, Codege
         for block_index in 0u64..function.block_count() {
             for instruction in function.block(BlockId(block_index))?.instructions {
                 match &instruction.operation {
-                    Delete(_) | Invoke(_, _) | DynamicCall(_, _, _, _) => { own.insert(function.callable, true); },
-                    Builtin(kind, _, _) => { if *kind == BuiltinKind.Realloc { own.insert(function.callable, true); } },
-                    Call(callable, _) => {
+                    Delete(..) | Invoke(..) | DynamicCall(..) => { own.insert(function.callable, true); },
+                    Builtin(kind = kind, ..) => { if *kind == BuiltinKind.Realloc { own.insert(function.callable, true); } },
+                    Call(callable = callable, ..) => {
                         if module.find(*callable).is_none() {
                             own.insert(function.callable, true);
                         } else {
@@ -567,7 +570,7 @@ struct LoopInfo {
 
 fn is_pure_operation(operation: Operation&) -> bool {
     match operation {
-        Load(_) | Binary(_, _, _) | Unary(_, _) | Cast(_) | Extract(_, _) | Aggregate(_) | Phi(_) => true,
+        Load(..) | Binary(..) | Unary(..) | Cast(..) | Extract(..) | Aggregate(..) | Phi(..) => true,
         _ => false,
     }
 }
@@ -626,16 +629,19 @@ fn find_loops(function: CfgFunction&, rows: Vec<Vec<BlockId>>&, dominance: Domin
         let destinations = Vec<BlockId>.new();
         defer destinations.drop();
         match &function.block(origin)?.terminator {
-            Some(terminator) => match terminator {
-                Jump(destination) => destinations.push(*destination),
-                Branch(_, yes, no) => {
-                    destinations.push(*yes);
-                    if *no != *yes { destinations.push(*no); }
-                },
-                _ => {},
+            Some(terminator) => {
+                terminator.for_each_successor(
+                    |destinations_in = &destinations| (destination: BlockId) -> () {
+                        destinations_in.push(destination);
+                    });
             },
             None => @panic("CFG block has no terminator"),
         }
+        let seen_destinations = HashSet<BlockId>.new();
+        defer seen_destinations.drop();
+        let unique_count = 0u64;
+        for destination in destinations { if seen_destinations.insert(*destination) { destinations[unique_count] = *destination; unique_count += 1u64; } }
+        destinations.truncate(unique_count);
         for destination in destinations {
             let header = *destination;
             if header.index == 0u64 { continue; }
@@ -671,7 +677,7 @@ fn find_loops(function: CfgFunction&, rows: Vec<Vec<BlockId>>&, dominance: Domin
             }
             let preheader = outside[0u64];
             let jumps = match &function.block(preheader)?.terminator {
-                Some(Jump(destination)) => *destination == header,
+                Some(Jump(destination = destination, ..)) => *destination == header,
                 _ => false,
             };
             if !jumps { nodes.drop(); continue; }
@@ -706,7 +712,7 @@ fn hoist_loops(function: CfgFunction&, types: BackendTypes&, rows: Vec<Vec<Block
             let expected = expected_checks(function, types, instruction)?;
             if expected.len() > 0u64 {
                 match &expected[0u64] {
-                    Live(address, kind) => {
+                    Live(address = address, kind = kind, ..) => {
                         let word = word_of(function, *address, &stable, &loads);
                         match candidates.get(&word) {
                             Some(candidate) => {
@@ -768,7 +774,7 @@ fn simulate_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockI
         for check_index in 0u64..instruction.checks.len() {
             let check = instruction.checks[check_index];
             match &check {
-                Live(address, _) => {
+                Live(address = address, ..) => {
                     let word = word_of(function, *address, stable, loads);
                     let witness = match state.get(&word) {
                         Some(entry) => match entry {
@@ -802,7 +808,7 @@ fn simulate_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockI
         decisions.push(row);
         apply_effects(&instruction.operation, summaries, &state);
         match &instruction.operation {
-            Address(local) => {
+            Address(local = local, ..) => {
                 let record = function.local(*local)?;
                 if !types.is_zst(record.type_id)? {
                     function.scope(record.scope)?;
@@ -810,7 +816,7 @@ fn simulate_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockI
                         Option<CheckLocation>.Some(CheckLocation(block_id, instruction_index, PRODUCER_CHECK)));
                 }
             },
-            Builtin(kind, _, _) => {
+            Builtin(kind = kind, ..) => {
                 if *kind == BuiltinKind.Alloc || *kind == BuiltinKind.Realloc {
                     match instruction.result {
                         Some(result) => {
@@ -843,7 +849,7 @@ fn apply_block_decisions(function: CfgFunction&, block_id: BlockId,
         for check_index in 0u64..instruction.checks.len() {
             match decisions[instruction_index][check_index] {
                 Some(witness) => match &instruction.checks[check_index] {
-                    Live(address, _) => proofs.push(LiveProof(*address, witness)),
+                    Live(address = address, ..) => proofs.push(LiveProof(*address, witness)),
                     _ => {},
                 },
                 None => checks.push(instruction.checks[check_index]),
@@ -968,12 +974,12 @@ fn verify_safety_point(function: CfgFunction&, types: BackendTypes&, rows: Vec<V
     if instruction.checks.is_empty() { return Result<(), CodegenError>.Ok(()); }
     for check_index in 0u64..instruction.checks.len() {
         match &instruction.checks[check_index] {
-            Live(_, _) => {},
+            Live(..) => {},
             _ => @panic("safety point carries a non-live check"),
         }
     }
     let header = match &*function.block(block_id)?.terminator.unwrap() {
-        Jump(destination) => *destination,
+        Jump(destination = destination, ..) => *destination,
         _ => @panic("safety point block does not fall through to a loop header"),
     };
     if header.index == 0u64 {
@@ -991,7 +997,7 @@ fn verify_safety_point(function: CfgFunction&, types: BackendTypes&, rows: Vec<V
     for check_index in 0u64..instruction.checks.len() {
         let check = instruction.checks[check_index];
         match &check {
-            Live(address, _) => {
+            Live(address = address, ..) => {
                 let record = function.value(*address)?;
                 if !is_address_type(types, record.type_id)? || !is_fat_address(types, record.type_id)? {
                     @panic("safety point address is not a fat pointer or reference");
@@ -1017,7 +1023,7 @@ fn verify_safety_point(function: CfgFunction&, types: BackendTypes&, rows: Vec<V
                     let expected = expected_checks(function, types, header_instruction)?;
                     if expected.len() > 0u64 {
                         match &expected[0u64] {
-                            Live(header_address, _) => {
+                            Live(address = header_address, ..) => {
                                 if word_of(function, *header_address, stable, loads) == word { found_check = true; }
                             },
                             _ => {},
@@ -1053,7 +1059,7 @@ fn verify_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockId,
             let check_index = 0u64;
             while check_index < instruction.checks.len() {
                 match &instruction.checks[check_index] {
-                    Live(address, _) => {
+                    Live(address = address, ..) => {
                         state.insert(word_of(function, *address, stable, loads),
                             Option<CheckLocation>.Some(CheckLocation(block_id, instruction_index, check_index)));
                     },
@@ -1081,7 +1087,7 @@ fn verify_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockId,
                 && same_check(&expected[expected_index], &instruction.checks[actual_index]);
             if matched {
                 match &instruction.checks[actual_index] {
-                    Live(address, _) => {
+                    Live(address = address, ..) => {
                         state.insert(word_of(function, *address, stable, loads),
                             Option<CheckLocation>.Some(CheckLocation(block_id, instruction_index, actual_index)));
                     },
@@ -1093,7 +1099,7 @@ fn verify_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockId,
                 continue;
             }
             match &expected[expected_index] {
-                Live(address, _) => {
+                Live(address = address, ..) => {
                     if proof_index >= proofs.len() {
                         @panic("optimized CFG removed a live check without a proof");
                     }
@@ -1131,7 +1137,7 @@ fn verify_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockId,
         }
         apply_effects(&instruction.operation, summaries, &state);
         match &instruction.operation {
-            Address(local) => {
+            Address(local = local, ..) => {
                 let record = function.local(*local)?;
                 if !types.is_zst(record.type_id)? {
                     function.scope(record.scope)?;
@@ -1139,7 +1145,7 @@ fn verify_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockId,
                         Option<CheckLocation>.Some(CheckLocation(block_id, instruction_index, PRODUCER_CHECK)));
                 }
             },
-            Builtin(kind, _, _) => {
+            Builtin(kind = kind, ..) => {
                 if *kind == BuiltinKind.Alloc || *kind == BuiltinKind.Realloc {
                     match instruction.result {
                         Some(result) => {

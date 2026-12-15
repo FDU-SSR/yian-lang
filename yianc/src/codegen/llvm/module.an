@@ -197,7 +197,7 @@ impl LlvmLowering {
             for block_index in 0u64..function.block_count() {
                 for instruction in function.block(BlockId(block_index))?.instructions {
                     match &instruction.operation {
-                        Call(callable, _) => { self.declare(*callable)?; },
+                        Call(callable = callable, ..) => { self.declare(*callable)?; },
                         _ => {},
                     }
                 }
@@ -287,7 +287,7 @@ impl FunctionLowering {
         for index in 0u64..cfg.block_count() {
             for instruction in cfg.block(BlockId(index))?.instructions {
                 match &instruction.operation {
-                    Repeat(_, _) => {
+                    Repeat(..) => {
                         let id = *instruction.result.unwrap();
                         let type_id = cfg.value(id)?.type_id;
                         if !owner.types.is_zst(type_id)? && plan.used_value(id) {
@@ -314,7 +314,7 @@ impl FunctionLowering {
                     for index in 0u64..cfg.block_count() {
                         for instruction in cfg.block(BlockId(index))?.instructions {
                             match &instruction.operation {
-                                Address(local) => {
+                                Address(local = local, ..) => {
                                     if !owner.types.is_zst(cfg.local(*local)?.type_id)? {
                                         let scope = cfg.local(*local)?.scope;
                                         cfg.scope(scope)?;
@@ -368,7 +368,7 @@ impl FunctionLowering {
             body.builder.position_at_end(body.blocks[index]);
             for instruction in cfg.block(BlockId(index))?.instructions {
                 match &instruction.operation {
-                    Phi(_) => {
+                    Phi(..) => {
                         let id = *instruction.result.unwrap();
                         let ty = owner.types.value_type(cfg.value(id)?.type_id)?;
                         body.values[id.index] = Option<IrValue>.Some(body.builder.phi(ty, ""));
@@ -436,11 +436,11 @@ impl FunctionLowering {
         let types = self.owner.types;
         let module = self.owner.module;
         let value = match &instruction.operation {
-            Store(local, operand) => {
+            Store(local = local, value = operand, ..) => {
                 if !types.is_zst(self.cfg.local(*local)?.type_id)? { self.builder.store(self.get(*operand)?, self.locals[local.index]); }
                 Option<IrValue>.None
             },
-            Write(address, operand) => {
+            Write(address = address, value = operand, ..) => {
                 if !types.is_zst(self.cfg.value(*operand)?.type_id)? {
                     let pointer = self.memory_address(self.cfg.value(*address)?.type_id, self.get(*address)?)?;
                     let stored = self.builder.store(self.get(*operand)?, pointer);
@@ -448,32 +448,32 @@ impl FunctionLowering {
                 }
                 Option<IrValue>.None
             },
-            Delete(value) => {
+            Delete(value = value, ..) => {
                 self.release(*value)?;
                 Option<IrValue>.None
             },
-            Fill(destination, element, count) => {
+            Fill(destination = destination, element = element, count = count, ..) => {
                 self.fill(*destination, *element, *count)?;
                 Option<IrValue>.None
             },
-            EnumInitAt(address, enumeration, discriminant, fields) => {
+            EnumInitAt(address = address, enum_type = enumeration, discriminant = discriminant, fields = fields, ..) => {
                 self.enum_init_at(*address, *enumeration, *discriminant, fields)?;
                 Option<IrValue>.None
             },
-            EnumCopyAt(destination, source, enumeration) => {
+            EnumCopyAt(destination = destination, source = source, enum_type = enumeration, ..) => {
                 self.enum_copy_at(*destination, *source, *enumeration)?;
                 Option<IrValue>.None
             },
-            ScopeEnter(scope) => {
+            ScopeEnter(scope = scope, ..) => {
                 self.enter_frame(*scope)?;
                 Option<IrValue>.None
             },
-            ScopeExit(scope) => {
+            ScopeExit(scope = scope, ..) => {
                 self.end_frame(*scope)?;
                 Option<IrValue>.None
             },
             SafetyPoint => Option<IrValue>.None,
-            Phi(_) => {
+            Phi(..) => {
                 self.finish_guards()?;
                 return Result<(), CodegenError>.Ok(());
             },
@@ -482,20 +482,20 @@ impl FunctionLowering {
                 let native = types.value_type(type_id)?;
                 let zst = types.is_zst(type_id)?;
                 let generated = match &instruction.operation {
-                    Load(local) => if zst { module.const_null(native) } else { self.builder.load(native, self.locals[local.index], "") },
-                    Address(local) => if zst { module.const_null(native) } else {
+                    Load(local = local, ..) => if zst { module.const_null(native) } else { self.builder.load(native, self.locals[local.index], "") },
+                    Address(local = local, ..) => if zst { module.const_null(native) } else {
                         let word = self.frame_lock(self.cfg.local(*local)?.scope)?;
                         self.make_place_pointer(type_id, self.locals[local.index], word)?
                     },
-                    Read(address) => if zst { module.const_null(native) } else {
+                    Read(address = address, ..) => if zst { module.const_null(native) } else {
                         let pointer = self.memory_address(self.cfg.value(*address)?.type_id, self.get(*address)?)?;
                         let loaded = self.builder.load(native, pointer, "");
                         self.builder.set_alignment(loaded, 1u32);
                         loaded
                     },
-                    Binary(op, left, right) => self.binary_value(*op, *left, *right)?,
-                    Unary(op, operand) => unary(&self.builder, types, *op, type_id, self.get(*operand)?)?,
-                    Cast(operand) => {
+                    Binary(op = op, left = left, right = right, ..) => self.binary_value(*op, *left, *right)?,
+                    Unary(op = op, value = operand, ..) => unary(&self.builder, types, *op, type_id, self.get(*operand)?)?,
+                    Cast(value = operand, ..) => {
                         let source = self.cfg.value(*operand)?.type_id;
                         let callable = match self.owner.types.semantic_store().require(source)? {
                             Nominal(definition, _) => match self.owner.types.semantic_store().definition(*definition).unwrap().header().kind {
@@ -506,7 +506,7 @@ impl FunctionLowering {
                         };
                         if callable { self.owner.declare(source)?.value() } else { self.pointer_cast(source, type_id, self.get(*operand)?)? }
                     },
-                    Call(callable, args) => {
+                    Call(callable = callable, args = args, ..) => {
                         let values = Vec<IrValue>.new();
                         defer values.drop();
                         for arg in *args {
@@ -515,7 +515,7 @@ impl FunctionLowering {
                         let called = self.builder.call(types.function_type(*callable)?, self.owner.declare(*callable)?.value(), values.as_slice(), "");
                         if zst { module.const_null(native) } else { called }
                     },
-                    Invoke(callable, args) => {
+                    Invoke(callable = callable, args = args, ..) => {
                         let values = Vec<IrValue>.new();
                         defer values.drop();
                         for arg in *args { if !types.is_zst(self.cfg.value(*arg)?.type_id)? { values.push(self.get(*arg)?); } }
@@ -523,7 +523,7 @@ impl FunctionLowering {
                         let called = self.builder.call(signature, self.get(*callable)?, values.as_slice(), "");
                         if zst { module.const_null(native) } else { called }
                     },
-                    Aggregate(fields) => {
+                    Aggregate(fields = fields, ..) => {
                         let aggregate = module.undef_value(native);
                         if !zst {
                             let index = 0u32;
@@ -534,8 +534,8 @@ impl FunctionLowering {
                         }
                         aggregate
                     },
-                    Extract(aggregate, index) => if zst { module.const_null(native) } else { self.builder.extract_value(self.get(*aggregate)?, u32(*index), "") },
-                    FieldAddress(address, aggregate, index) => {
+                    Extract(aggregate = aggregate, index = index, ..) => if zst { module.const_null(native) } else { self.builder.extract_value(self.get(*aggregate)?, u32(*index), "") },
+                    FieldAddress(address = address, aggregate = aggregate, index = index, ..) => {
                         if zst { module.const_null(native) } else {
                             let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), *index)];
                             let source = self.cfg.value(*address)?.type_id;
@@ -544,24 +544,24 @@ impl FunctionLowering {
                             self.make_place_pointer(type_id, pointer, self.pointer_word(source, self.get(*address)?)?)?
                         }
                     },
-                    EnumConstruct(discriminant, payload) => self.enum_construct(type_id, *discriminant, *payload, *instruction.result.unwrap())?,
-                    EnumTag(value) => self.enum_tag(*value)?,
-                    EnumPayload(value) => self.enum_payload(type_id, *value)?,
-                    EnumPayloadAddress(address, enumeration) => {
+                    EnumConstruct(discriminant = discriminant, payload = payload, ..) => self.enum_construct(type_id, *discriminant, *payload, *instruction.result.unwrap())?,
+                    EnumTag(value = value, ..) => self.enum_tag(*value)?,
+                    EnumPayload(value = value, ..) => self.enum_payload(type_id, *value)?,
+                    EnumPayloadAddress(address = address, enum_type = enumeration, ..) => {
                         let source = self.cfg.value(*address)?.type_id;
                         let base = self.memory_address(source, self.get(*address)?)?;
                         let pointer = self.enum_address(*enumeration, base)?;
                         self.make_place_pointer(type_id, pointer, self.pointer_word(source, self.get(*address)?)?)?
                     },
-                    EnumTagAt(address, enumeration) => self.enum_tag_at(*address, *enumeration)?,
-                    EnumFieldAt(address, enumeration, discriminant, field) => self.enum_field_at(*instruction.result.unwrap(), *address, *enumeration, *discriminant, *field)?,
-                    PointerOffset(pointer, index, subtract) => self.pointer_offset(*pointer, *index, *subtract)?,
-                    PointerDifference(left, right) => self.pointer_difference(*left, *right)?,
-                    IndexAddress(address, element, index, bounds) => self.index_address(type_id, *address, *element, *index, bounds)?,
-                    Repeat(element, count) => self.array_repeat(*instruction.result.unwrap(), *element, *count)?,
-                    TraitObject(source, methods) => self.trait_object(type_id, *source, methods)?,
-                    DynamicCall(receiver, method, slot, args) => self.dynamic_call(type_id, *receiver, *method, *slot, args)?,
-                    Builtin(kind, type_args, args) => self.builtin(type_id, *kind, type_args, args)?,
+                    EnumTagAt(address = address, enum_type = enumeration, ..) => self.enum_tag_at(*address, *enumeration)?,
+                    EnumFieldAt(address = address, enum_type = enumeration, discriminant = discriminant, field_index = field, ..) => self.enum_field_at(*instruction.result.unwrap(), *address, *enumeration, *discriminant, *field)?,
+                    PointerOffset(pointer = pointer, index = index, subtract = subtract, ..) => self.pointer_offset(*pointer, *index, *subtract)?,
+                    PointerDifference(left = left, right = right, ..) => self.pointer_difference(*left, *right)?,
+                    IndexAddress(address = address, element = element, index = index, bounds = bounds, ..) => self.index_address(type_id, *address, *element, *index, bounds)?,
+                    Repeat(element = element, count = count, ..) => self.array_repeat(*instruction.result.unwrap(), *element, *count)?,
+                    TraitObject(source = source, methods = methods, ..) => self.trait_object(type_id, *source, methods)?,
+                    DynamicCall(receiver = receiver, method = method, slot = slot, args = args, ..) => self.dynamic_call(type_id, *receiver, *method, *slot, args)?,
+                    Builtin(kind = kind, type_args = type_args, args = args, ..) => self.builtin(type_id, *kind, type_args, args)?,
                     _ => @panic("LLVM lowering has no CFG operation handler"),
                 };
                 Option<IrValue>.Some(generated)
@@ -670,17 +670,17 @@ impl FunctionLowering {
                 }
                 self.exits[id.index] = self.builder.insertion_block();
                 match &*block.terminator.unwrap() {
-                    Return(value) => {
+                    Return(value = value, ..) => {
                         match value {
                             Some(id) => { self.builder.ret(self.get(*id)?); },
                             None => { self.builder.ret_void(); },
                         }
                     },
-                    Jump(destination) => {
+                    Jump(destination = destination, ..) => {
                         self.builder.br(self.blocks[destination.index]);
                         pending.push(*destination);
                     },
-                    Branch(condition, yes, no) => {
+                    Branch(condition = condition, yes = yes, no = no, ..) => {
                         self.builder.cond_br(self.get(*condition)?, self.blocks[yes.index], self.blocks[no.index]);
                         pending.push(*no);
                         pending.push(*yes);
@@ -692,7 +692,7 @@ impl FunctionLowering {
         for index in 0u64..self.cfg.block_count() {
             for instruction in self.cfg.block(BlockId(index))?.instructions {
                 match &instruction.operation {
-                    Phi(incoming) => {
+                    Phi(incoming = incoming, ..) => {
                         let values = Vec<IrValue>.new();
                         defer values.drop();
                         let blocks = Vec<IrBlock>.new();

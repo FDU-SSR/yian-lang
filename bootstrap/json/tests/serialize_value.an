@@ -10,6 +10,7 @@ derive(SerializeValue)
 pub enum Outer {
     Unit,
     Multi { inner: Inner, items: Inner[], maybe: Option<Inner>, fields: u64, variant: u64 },
+    Packed { items: Vec<Inner>, pair: (Inner, u64) },
 }
 
 derive(SerializeObject)
@@ -71,6 +72,18 @@ fn main() {
     let unit_outer_text = render_value(&unit_outer);
     defer unit_outer_text.drop();
     assert unit_outer_text.as_str() == "{\"variant\":\"Unit\",\"fields\":{}}": "no-payload enum";
+
+    let packed_items = Vec<Inner>.new();
+    defer packed_items.drop();
+    packed_items.push(Inner.Empty);
+    packed_items.push(Inner.Value(number=6u64, label=String.from("v")));
+    let packed = Outer.Packed(
+        items=packed_items,
+        pair=(Inner.Value(number=7u64, label=String.from("w")), 8u64),
+    );
+    let packed_text = render_value(&packed);
+    defer packed_text.drop();
+    assert packed_text.as_str() == "{\"variant\":\"Packed\",\"fields\":{\"items\":[{\"variant\":\"Empty\",\"fields\":{}},{\"variant\":\"Value\",\"fields\":{\"number\":6,\"label\":\"v\"}}],\"pair\":[{\"variant\":\"Value\",\"fields\":{\"number\":7,\"label\":\"w\"}},8]}}": "vec and pair serialize as arrays in order";
 
     let inner = Inner.Value(number=8u64, label=String.from("r"));
     let ref_holder = RefHolder(item=&inner, maybe=Option<Inner&>.Some(val=&inner));

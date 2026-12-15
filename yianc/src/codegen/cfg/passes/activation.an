@@ -102,18 +102,18 @@ impl TypeSet {
 fn collect_operation(store: TypeSpace&, types: BackendTypes&, set: TypeSet&, instruction: Instruction&)
 -> Result<(), CodegenError> {
     match &instruction.operation {
-        Call(callable, _) => { set.add_callable(store, types, *callable)?; },
-        FieldAddress(_, aggregate, _) | EnumInitAt(_, aggregate, _, _) | EnumTagAt(_, aggregate)
-        | EnumFieldAt(_, aggregate, _, _) | EnumCopyAt(_, _, aggregate) => { set.add(store, types, *aggregate)?; },
-        EnumPayloadAddress(_, enumeration) => { set.add(store, types, *enumeration)?; },
-        Builtin(_, type_args, _) => {
+        Call(callable = callable, ..) => { set.add_callable(store, types, *callable)?; },
+        FieldAddress(aggregate = aggregate, ..) | EnumInitAt(enum_type = aggregate, ..) | EnumTagAt(enum_type = aggregate, ..)
+        | EnumFieldAt(enum_type = aggregate, ..) | EnumCopyAt(enum_type = aggregate, ..) => { set.add(store, types, *aggregate)?; },
+        EnumPayloadAddress(enum_type = enumeration, ..) => { set.add(store, types, *enumeration)?; },
+        Builtin(type_args = type_args, ..) => {
             for type_id in *type_args { set.add(store, types, *type_id)?; }
         },
-        DynamicCall(_, method, _, _) => { set.add_callable(store, types, *method)?; },
-        TraitObject(_, methods) => {
+        DynamicCall(method = method, ..) => { set.add_callable(store, types, *method)?; },
+        TraitObject(methods = methods, ..) => {
             for method in *methods { set.add_callable(store, types, *method)?; }
         },
-        IndexAddress(_, element, _, _) => { set.add(store, types, *element)?; },
+        IndexAddress(element = element, ..) => { set.add(store, types, *element)?; },
         _ => {},
     }
     Result<(), CodegenError>.Ok(())
@@ -171,7 +171,7 @@ fn scope_needs_lock(function: CfgFunction&, types: BackendTypes&) -> Result<Vec<
     for block_index in 0u64..function.block_count() {
         for instruction in function.block(BlockId(block_index))?.instructions {
             match &instruction.operation {
-                Address(local) => {
+                Address(local = local, ..) => {
                     let record = function.local(*local)?;
                     function.scope(record.scope)?;
                     if !types.is_zst(record.type_id)? { needs[record.scope.index] = true; }
@@ -317,21 +317,21 @@ fn expected_guards(function: CfgFunction&, types: BackendTypes&, instruction: In
     let accepted = false;
     defer { if !accepted { guards.drop(); } };
     match &instruction.operation {
-        Delete(value) => {
+        Delete(value = value, ..) => {
             let type_id = function.value(*value)?.type_id;
             if !types.raw_pointers() && !types.is_zst(type_id)? {
                 push_guard(&guards, GuardKind.HeapRoot, GuardSite.BeforeRelease);
             }
         },
-        PointerOffset(pointer, _, _) => {
+        PointerOffset(pointer = pointer, ..) => {
             let type_id = function.value(*pointer)?.type_id;
             if is_fat(types, type_id)? { push_guard(&guards, GuardKind.PointerStep, GuardSite.Before); }
         },
-        PointerDifference(left, _) => {
+        PointerDifference(left = left, ..) => {
             let type_id = function.value(*left)?.type_id;
             if is_fat(types, type_id)? { push_guard(&guards, GuardKind.PointerDifference, GuardSite.Before); }
         },
-        Address(_) | FieldAddress(_, _, _) | EnumPayloadAddress(_, _) => {
+        Address(..) | FieldAddress(..) | EnumPayloadAddress(..) => {
             let result = function.value(*instruction.result.unwrap())?.type_id;
             if is_fat(types, result)? {
                 match types.semantic_store().require(result)? {
@@ -340,7 +340,7 @@ fn expected_guards(function: CfgFunction&, types: BackendTypes&, instruction: In
                 }
             }
         },
-        IndexAddress(address, _, _, _) => {
+        IndexAddress(address = address, ..) => {
             let source = function.value(*address)?.type_id;
             let result = function.value(*instruction.result.unwrap())?.type_id;
             let pointer_result = match types.semantic_store().require(result)? { Pointer(_) => true, _ => false, };
@@ -351,17 +351,17 @@ fn expected_guards(function: CfgFunction&, types: BackendTypes&, instruction: In
                 }
             }
         },
-        Binary(op, left, _) => {
+        Binary(op = op, left = left, ..) => {
             let type_id = function.value(*left)?.type_id;
             if is_fat(types, type_id)? && *op != BinaryOperator.Eq && *op != BinaryOperator.Neq {
                 push_guard(&guards, GuardKind.PointerOrder, GuardSite.Before);
             }
         },
-        DynamicCall(_, _, _, _) => {
+        DynamicCall(..) => {
             if !types.raw_pointers() { push_guard(&guards, GuardKind.DynamicReceiver, GuardSite.Before); }
         },
-        Cast(operand) => { cast_guards(function, types, *operand, *instruction.result.unwrap(), &guards)?; },
-        Builtin(kind, _, args) => { builtin_guards(function, types, instruction, *kind, args, &guards)?; },
+        Cast(value = operand, ..) => { cast_guards(function, types, *operand, *instruction.result.unwrap(), &guards)?; },
+        Builtin(kind = kind, args = args, ..) => { builtin_guards(function, types, instruction, *kind, args, &guards)?; },
         _ => {},
     }
     accepted = true;

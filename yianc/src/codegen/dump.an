@@ -1,12 +1,32 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, ScopeId;
-from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, SafetyCheck, OperationGuard, LiveProof, CheckLocation, Terminator, SafetyStage, GuardKind, GuardSite;
+from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
+from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, OperationGuard, LiveProof, CheckLocation, SafetyStage, GuardKind, GuardSite;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation;
-from json.write import JsonWriter, SerializeObject;
-from std.core.convert import From;
+from yianc.common.ids import TypeId;
+from json.write import JsonWriter, SerializeObject, SerializeValue;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path;
+
+impl SerializeValue for ValueId {
+    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
+}
+
+impl SerializeValue for BlockId {
+    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
+}
+
+impl SerializeValue for LocalId {
+    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
+}
+
+impl SerializeValue for ScopeId {
+    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
+}
+
+impl SerializeValue for TypeId {
+    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
+}
 
 fn stage_name(stage: SafetyStage) -> str {
     match stage { Neutral => "neutral", Prepared => "prepared", Optimized => "optimized" }
@@ -158,89 +178,23 @@ impl SerializeObject for BlockDump {
         for instruction in block.instructions { output.write_object(instruction); }
         output.end_array();
         output.key("terminator");
-        output.write_object(block.terminator.unwrap());
+        let terminator = block.terminator.unwrap();
+        terminator.write_json_value(output);
     }
 }
 
 impl SerializeObject for Instruction {
     fn write_json_fields(output: JsonWriter&) {
         output.key("operation");
-        output.write_string(self.operation.name());
+        self.operation.write_json_value(output);
         output.key("result");
-        match self.result { Some(value) => output.write_u64(value.index), None => output.write_null(), }
-        output.key("operands");
-        output.begin_array();
-        let operands = self.operation.operands();
-        defer operands.drop();
-        for operand in operands { output.write_u64(operand.index); }
-        output.end_array();
+        self.result.write_json_value(output);
         output.key("checks");
-        output.begin_array();
-        for check in self.checks { output.write_object(check); }
-        output.end_array();
+        self.checks.write_json_value(output);
         output.key("guards");
-        output.begin_array();
-        for guard in self.guards { output.write_object(guard); }
-        output.end_array();
+        self.guards.write_json_value(output);
         output.key("live_proofs");
-        output.begin_array();
-        for proof in self.live_proofs { output.write_object(proof); }
-        output.end_array();
-        match &self.operation {
-            Binary(op, _, _) => { output.key("operator"); output.write_string(op.spelling()); },
-            Unary(op, _) => { output.key("operator"); output.write_string(op.spelling()); },
-            Call(callable, _) => { output.key("callee"); output.write_u64(callable.index); },
-            Builtin(kind, type_args, _) => {
-                output.key("builtin");
-                output.write_string(kind.spelling());
-                output.key("types");
-                output.begin_array();
-                for type_id in *type_args { output.write_u64(type_id.index); }
-                output.end_array();
-            },
-            EnumConstruct(tag, _) => { output.key("tag"); output.write_u64(*tag); },
-            EnumInitAt(_, enumeration, discriminant, _) => {
-                output.key("enum");
-                output.write_u64(enumeration.index);
-                output.key("tag");
-                output.write_u64(*discriminant);
-            },
-            EnumTagAt(_, enumeration) | EnumCopyAt(_, _, enumeration) => {
-                output.key("enum");
-                output.write_u64(enumeration.index);
-            },
-            EnumFieldAt(_, enumeration, discriminant, field) => {
-                output.key("enum");
-                output.write_u64(enumeration.index);
-                output.key("tag");
-                output.write_u64(*discriminant);
-                output.key("field");
-                output.write_u64(*field);
-            },
-            Extract(_, field) | FieldAddress(_, _, field) => { output.key("field"); output.write_u64(*field); },
-            ScopeEnter(scope) | ScopeExit(scope) => { output.key("scope"); output.write_u64(scope.index); },
-            _ => {},
-        }
-    }
-}
-
-impl SerializeObject for SafetyCheck {
-    fn write_json_fields(output: JsonWriter&) {
-        output.key("kind");
-        output.write_string(self.name());
-        match self {
-            Access(_, kind) | Live(_, kind) | AccessBounds(_, kind) => {
-                output.key("code");
-                output.write_string(kind.code());
-            },
-            _ => {},
-        }
-        output.key("operands");
-        output.begin_array();
-        let operands = self.operands();
-        defer operands.drop();
-        for operand in operands { output.write_u64(operand.index); }
-        output.end_array();
+        self.live_proofs.write_json_value(output);
     }
 }
 
@@ -270,29 +224,6 @@ impl SerializeObject for CheckLocation {
         output.write_u64(self.instruction);
         output.key("check");
         output.write_u64(self.check);
-    }
-}
-
-impl SerializeObject for Terminator {
-    fn write_json_fields(output: JsonWriter&) {
-        match self {
-            Return(value) => {
-                output.key("kind");
-                output.write_string("return");
-                output.key("value");
-                match value { Some(id) => output.write_u64(id.index), None => output.write_null(), }
-            },
-            Jump(destination) => { output.key("jump"); output.write_u64(destination.index); },
-            Branch(condition, yes, no) => {
-                output.key("condition");
-                output.write_u64(condition.index);
-                output.key("yes");
-                output.write_u64(yes.index);
-                output.key("no");
-                output.write_u64(no.index);
-            },
-            Unreachable => { output.key("kind"); output.write_string("unreachable"); },
-        }
     }
 }
 

@@ -97,10 +97,19 @@ pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&)
             Some(value) => value,
             None => @panic("CFG block has no terminator"),
         };
-        match terminator {
-            Jump(destination) => pending.push((*destination, false)),
-            Branch(_, yes, no) => { pending.push((*no, false)); pending.push((*yes, false)); },
-            _ => {},
+        let segment_start = pending.len();
+        terminator.for_each_successor(|pending_in = &pending| (destination: BlockId) -> () {
+            pending_in.push((destination, false));
+        });
+        let left = segment_start;
+        let right = pending.len();
+        while left < right {
+            right -= 1u64;
+            if left >= right { break; }
+            let saved = pending[left];
+            pending[left] = pending[right];
+            pending[right] = saved;
+            left += 1u64;
         }
     }
     for index in 0u64..postorder.len() {

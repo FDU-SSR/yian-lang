@@ -16,14 +16,10 @@ fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
         if reachable[id.index] { continue; }
         reachable[id.index] = true;
         let block = function.block(id)?;
-        match &*block.terminator.unwrap() {
-            Jump(destination) => pending.push(*destination),
-            Branch(_, yes, no) => {
-                pending.push(*yes);
-                pending.push(*no);
-            },
-            _ => {},
-        }
+        block.terminator.unwrap().for_each_successor(
+            |pending_in = &pending| (destination: BlockId) -> () {
+                pending_in.push(destination);
+            });
     }
 
     // Arena IDs remain stable. Dead records contain no operations or outgoing edges.
@@ -33,13 +29,14 @@ fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
             for instruction in block.instructions { instruction.drop(); }
             block.instructions.drop();
             block.instructions = Vec<Instruction>.new();
+            match block.terminator.take() { Some(value) => value.drop(), None => {}, }
             block.terminator = Option<Terminator>.Some(Terminator.Unreachable);
             continue;
         }
 
         for instruction in block.instructions {
             match &instruction.operation {
-                Phi(incoming) => {
+                Phi(incoming=incoming, ..) => {
                     let edge = 0u64;
                     while edge < incoming.len() {
                         if !reachable[incoming[edge][1].index] { incoming.remove(edge); } else { edge += 1u64; }
@@ -48,11 +45,16 @@ fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
                 _ => {},
             }
         }
-        match &*block.terminator.unwrap() {
-            Branch(_, yes, no) => {
-                if *yes == *no { block.terminator = Option<Terminator>.Some(Terminator.Jump(*yes)); }
+        let folded = match &*block.terminator.unwrap() {
+            Branch(yes=yes, no=no, ..) => if *yes == *no { Option<BlockId>.Some(*yes) } else { Option<BlockId>.None },
+            _ => Option<BlockId>.None,
+        };
+        match folded {
+            Some(destination) => {
+                match block.terminator.take() { Some(value) => value.drop(), None => {}, }
+                block.terminator = Option<Terminator>.Some(Terminator.Jump(destination));
             },
-            _ => {},
+            None => {},
         }
     }
     Result<(), CodegenError>.Ok(())

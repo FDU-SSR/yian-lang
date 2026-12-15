@@ -205,7 +205,7 @@ yianc --dump tests/basic/array/assign.an
 
 观察 JSON 使用 512 的嵌套深度上限。序列化超限时 panic `stage dump exceeds JSON writer limits`；写入失败时按观察文件 panic `write token dump <path>: ...`、`write ast dump <path>: ...`、`write HIR dump <path>: ...`、`write CFG dump <path>: ...` 或 `write IR dump <path>: ...`。深度超限不写出截断文件；目标路径被目录等对象占用时保留该目标并报告失败。`types.tsv` 与 `symbols.tsv` 的逐行追加失败被忽略。
 
-`cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
+`cfg.txt` 是函数数组，按函数、块和终结指令分层：每个函数对象包含 `function`、`callable`、`result`、`parameters`、`safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（`id`、`parent`、`callable`、`needs_lock`）、`representations`（`type`、`representation`）、`values`（`id`、`type` 及种类字段）和 `blocks`；每个块包含 `block`、`instructions` 与 `terminator`。每条指令只写出 `operation`、`result`、`checks`、`guards` 和 `live_proofs` 五个键。`Operation`、`Terminator`、`SafetyCheck`、`IndexBounds` 与 `AccessKind` 写成 `{"variant": "变体名", "fields": {...}}`，无载荷变体的 `fields` 为空对象，`AccessKind` 作为嵌套枚举出现在字段中。ID 写出各自数值索引，`Vec` 与切片写成数组，二元组写成二元素数组，空 `Option` 写成 `null`。`guards` 保留 `kind` 与 `site`，`live_proofs` 保留 `address` 与 `witness`（`block`、`instruction`、`check`）。`ScopeEnter` 与 `ScopeExit` 的 scope ID 位于 `fields.scope`，不写顶层投影键。
 
 ### 2.9 `--compiler-root` — 指定检出根
 

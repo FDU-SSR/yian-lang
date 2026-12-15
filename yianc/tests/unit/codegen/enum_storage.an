@@ -130,6 +130,14 @@ fn append(entry: BlockId, function: CfgFunction&, location: SourceSpan, type_id:
     }
 }
 
+fn operand_count(operation: Operation&) -> u64 {
+    let total = 0u64;
+    operation.for_each_operand(|total_in = &total| (operand: ValueId) -> () {
+        *total_in += 1u64;
+    });
+    total
+}
+
 fn effect(entry: BlockId, function: CfgFunction&, location: SourceSpan, operation: Operation) {
     match function.append(entry, location, Option<TypeId>.None, operation) {
         Ok(_) => {},
@@ -213,33 +221,29 @@ fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
     for index in 0u64..function.block_count() {
         for instruction in function.block(BlockId(index)).unwrap().instructions {
             match &instruction.operation {
-                EnumInitAt(_, _, _, operands) => {
+                EnumInitAt(fields=operands, ..) => {
                     initialized = instruction.checks.len();
                     assert instruction.result.is_none(): "enum place initialization is an effect";
-                    let listed = instruction.operation.operands();
-                    defer listed.drop();
-                    assert listed.len() == operands.len() + 1u64: "the destination and every field are operands";
-                    assert count_of(&instruction.checks, "access") == 1u64: "the destination receives an access check";
+                    let listed = operand_count(&instruction.operation);
+                    assert listed == operands.len() + 1u64: "the destination and every field are operands";
+                    assert access_count(&instruction.checks) == 1u64: "the destination receives an access check";
                 },
-                EnumTagAt(_, _) => {
+                EnumTagAt(..) => {
                     tagged = instruction.checks.len();
-                    let listed = instruction.operation.operands();
-                    defer listed.drop();
-                    assert listed.len() == 1u64: "the tag read has its address as its only operand";
+                    let listed = operand_count(&instruction.operation);
+                    assert listed == 1u64: "the tag read has its address as its only operand";
                 },
-                EnumFieldAt(_, _, _, _) => {
+                EnumFieldAt(..) => {
                     fielded = instruction.checks.len();
-                    let listed = instruction.operation.operands();
-                    defer listed.drop();
-                    assert listed.len() == 1u64: "the field read has its address as its only operand";
+                    let listed = operand_count(&instruction.operation);
+                    assert listed == 1u64: "the field read has its address as its only operand";
                 },
-                EnumCopyAt(_, _, _) => {
+                EnumCopyAt(..) => {
                     copied = instruction.checks.len();
-                    copy_accesses = count_of(&instruction.checks, "access");
+                    copy_accesses = access_count(&instruction.checks);
                     assert instruction.result.is_none(): "enum place copy is an effect";
-                    let listed = instruction.operation.operands();
-                    defer listed.drop();
-                    assert listed.len() == 2u64: "both copy addresses are operands";
+                    let listed = operand_count(&instruction.operation);
+                    assert listed == 2u64: "both copy addresses are operands";
                 },
                 _ => {},
             }
@@ -252,9 +256,14 @@ fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
     assert copy_accesses == 2u64: "copy checks are access checks";
 }
 
-fn count_of(checks: Vec<SafetyCheck>&, name: str) -> u64 {
+fn access_count(checks: Vec<SafetyCheck>&) -> u64 {
     let total = 0u64;
-    for check in *checks { if check.name() == name { total += 1u64; } }
+    for check in *checks {
+        match check {
+            Access(..) => { total += 1u64; },
+            _ => {},
+        }
+    }
     total
 }
 

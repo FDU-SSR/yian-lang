@@ -1,6 +1,7 @@
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
+from yianc.codegen.cfg.fields import VisitCfgId, CfgPayload;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Operation, ValueKind, Terminator, Instruction,
-    IndexBounds, SafetyCheck, OperationGuard, LiveProof, SafetyStage;
+    SafetyCheck, OperationGuard, LiveProof, SafetyStage;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.types import BackendTypes;
 from yianc.codegen.error import CodegenError;
@@ -46,127 +47,47 @@ fn remap_value(values: HashMap<ValueId, ValueId>&, id: ValueId) -> Result<ValueI
     }
 }
 
-fn remap_local(locals: HashMap<LocalId, LocalId>&, id: LocalId) -> Result<LocalId, CodegenError> {
-    match locals.get(&id) {
-        Some(value) => Result<LocalId, CodegenError>.Ok(*value),
-        None => @panic("inlined operand has no remapped local"),
+struct InlineRemap {
+    values: HashMap<ValueId, ValueId>&,
+    blocks: Vec<BlockId>&,
+    locals: HashMap<LocalId, LocalId>&,
+    scopes: Vec<ScopeId>&,
+}
+
+impl VisitCfgId<ValueId> for InlineRemap {
+    fn visit(id: ValueId&) {
+        match self.values.get(id) {
+            Some(value) => { *id = *value; },
+            None => @panic("inlined operand has no remapped value"),
+        }
     }
 }
 
-fn remap_bounds(bounds: IndexBounds&, values: HashMap<ValueId, ValueId>&) -> Result<IndexBounds, CodegenError> {
-    match bounds {
-        Array(limit) => Result<IndexBounds, CodegenError>.Ok(IndexBounds.Array(remap_value(values, *limit)?)),
-        Slice(limit) => Result<IndexBounds, CodegenError>.Ok(IndexBounds.Slice(remap_value(values, *limit)?)),
+impl VisitCfgId<BlockId> for InlineRemap {
+    fn visit(id: BlockId&) {
+        match self.blocks.as_slice().get(id.index) {
+            Some(value) => { *id = *value; },
+            None => @panic("inlined Phi successor is outside the callee"),
+        }
     }
 }
 
-fn remap_values(ids: Vec<ValueId>&, values: HashMap<ValueId, ValueId>&, result: Vec<ValueId>&)
--> Result<(), CodegenError> {
-    for id in *ids { result.push(remap_value(values, *id)?); }
-    Result<(), CodegenError>.Ok(())
+impl VisitCfgId<LocalId> for InlineRemap {
+    fn visit(id: LocalId&) {
+        match self.locals.get(id) {
+            Some(value) => { *id = *value; },
+            None => @panic("inlined operand has no remapped local"),
+        }
+    }
 }
 
-// Every nested buffer is rebuilt; source spans and type identities stay with the cloned operation.
-fn clone_operation(operation: Operation&, values: HashMap<ValueId, ValueId>&, blocks: Vec<BlockId>&,
-    locals: HashMap<LocalId, LocalId>&, scopes: Vec<ScopeId>&) -> Result<Operation, CodegenError> {
-    let cloned = match operation {
-        Load(local) => Operation.Load(remap_local(locals, *local)?),
-        Store(local, value) => Operation.Store(remap_local(locals, *local)?, remap_value(values, *value)?),
-        Binary(op, left, right) => Operation.Binary(*op, remap_value(values, *left)?, remap_value(values, *right)?),
-        Unary(op, value) => Operation.Unary(*op, remap_value(values, *value)?),
-        Cast(value) => Operation.Cast(remap_value(values, *value)?),
-        Call(callable, args) => {
-            let cloned_args = Vec<ValueId>.new();
-            remap_values(args, values, &cloned_args)?;
-            Operation.Call(*callable, cloned_args)
-        },
-        Phi(incoming) => {
-            let cloned_incoming = Vec<(ValueId, BlockId)>.new();
-            for edge in *incoming {
-                let destination = match blocks.as_slice().get(edge[1].index) {
-                    Some(value) => *value,
-                    None => @panic("inlined Phi successor is outside the callee"),
-                };
-                cloned_incoming.push((remap_value(values, edge[0])?, destination));
-            }
-            Operation.Phi(cloned_incoming)
-        },
-        Address(local) => Operation.Address(remap_local(locals, *local)?),
-        Read(address) => Operation.Read(remap_value(values, *address)?),
-        Write(address, value) => Operation.Write(remap_value(values, *address)?, remap_value(values, *value)?),
-        Aggregate(fields) => {
-            let cloned_fields = Vec<ValueId>.new();
-            remap_values(fields, values, &cloned_fields)?;
-            Operation.Aggregate(cloned_fields)
-        },
-        Extract(aggregate, field) => Operation.Extract(remap_value(values, *aggregate)?, *field),
-        FieldAddress(address, aggregate, field) =>
-            Operation.FieldAddress(remap_value(values, *address)?, *aggregate, *field),
-        Builtin(kind, type_args, args) => {
-            let cloned_types = Vec<TypeId>.new();
-            for type_id in *type_args { cloned_types.push(*type_id); }
-            let cloned_args = Vec<ValueId>.new();
-            remap_values(args, values, &cloned_args)?;
-            Operation.Builtin(*kind, cloned_types, cloned_args)
-        },
-        EnumConstruct(discriminant, payload) => {
-            let cloned_payload = match payload { Some(value) => Option<ValueId>.Some(remap_value(values, *value)?), None => Option<ValueId>.None };
-            Operation.EnumConstruct(*discriminant, cloned_payload)
-        },
-        EnumTag(value) => Operation.EnumTag(remap_value(values, *value)?),
-        EnumPayload(value) => Operation.EnumPayload(remap_value(values, *value)?),
-        EnumPayloadAddress(address, enumeration) => Operation.EnumPayloadAddress(remap_value(values, *address)?, *enumeration),
-        EnumInitAt(address, enumeration, discriminant, fields) => {
-            let cloned_fields = Vec<ValueId>.new();
-            remap_values(fields, values, &cloned_fields)?;
-            Operation.EnumInitAt(remap_value(values, *address)?, *enumeration, *discriminant, cloned_fields)
-        },
-        EnumTagAt(address, enumeration) => Operation.EnumTagAt(remap_value(values, *address)?, *enumeration),
-        EnumFieldAt(address, enumeration, discriminant, field) =>
-            Operation.EnumFieldAt(remap_value(values, *address)?, *enumeration, *discriminant, *field),
-        EnumCopyAt(destination, source, enumeration) =>
-            Operation.EnumCopyAt(remap_value(values, *destination)?, remap_value(values, *source)?, *enumeration),
-        Delete(value) => Operation.Delete(remap_value(values, *value)?),
-        PointerOffset(pointer, index, subtract) =>
-            Operation.PointerOffset(remap_value(values, *pointer)?, remap_value(values, *index)?, *subtract),
-        PointerDifference(left, right) =>
-            Operation.PointerDifference(remap_value(values, *left)?, remap_value(values, *right)?),
-        IndexAddress(address, element, index, bounds) =>
-            Operation.IndexAddress(remap_value(values, *address)?, *element, remap_value(values, *index)?,
-                remap_bounds(bounds, values)?),
-        Repeat(element, count) => Operation.Repeat(remap_value(values, *element)?, *count),
-        Invoke(callable, args) => {
-            let cloned_args = Vec<ValueId>.new();
-            remap_values(args, values, &cloned_args)?;
-            Operation.Invoke(remap_value(values, *callable)?, cloned_args)
-        },
-        Fill(destination, element, count) =>
-            Operation.Fill(remap_value(values, *destination)?, remap_value(values, *element)?, remap_value(values, *count)?),
-        TraitObject(source, methods) => {
-            let cloned_methods = Vec<TypeId>.new();
-            for method in *methods { cloned_methods.push(*method); }
-            Operation.TraitObject(remap_value(values, *source)?, cloned_methods)
-        },
-        DynamicCall(receiver, method, slot, args) => {
-            let cloned_args = Vec<ValueId>.new();
-            remap_values(args, values, &cloned_args)?;
-            Operation.DynamicCall(remap_value(values, *receiver)?, *method, *slot, cloned_args)
-        },
-        ScopeEnter(scope) => {
-            match scopes.as_slice().get(scope.index) {
-                Some(value) => Operation.ScopeEnter(*value),
-                None => @panic("inlined scope is outside the callee"),
-            }
-        },
-        ScopeExit(scope) => {
-            match scopes.as_slice().get(scope.index) {
-                Some(value) => Operation.ScopeExit(*value),
-                None => @panic("inlined scope is outside the callee"),
-            }
-        },
-        SafetyPoint => Operation.SafetyPoint,
-    };
-    Result<Operation, CodegenError>.Ok(cloned)
+impl VisitCfgId<ScopeId> for InlineRemap {
+    fn visit(id: ScopeId&) {
+        match self.scopes.as_slice().get(id.index) {
+            Some(value) => { *id = *value; },
+            None => @panic("inlined scope is outside the callee"),
+        }
+    }
 }
 
 // A known Invoke target is one Function value reached through casts or same-target Phis only.
@@ -187,8 +108,8 @@ fn resolve_invoke(function: CfgFunction&, id: ValueId, depth: u64) -> Option<Typ
                 Err(_) => return Option<TypeId>.None,
             };
             match &*operation {
-                Cast(inner) => resolve_invoke(function, *inner, depth + 1u64),
-                Phi(incoming) => {
+                Cast(value = inner, ..) => resolve_invoke(function, *inner, depth + 1u64),
+                Phi(incoming = incoming, ..) => {
                     if incoming.is_empty() { return Option<TypeId>.None; }
                     let first = match resolve_invoke(function, incoming[0][0], depth + 1u64) {
                         Some(value) => value,
@@ -214,8 +135,8 @@ fn call_targets(function: CfgFunction&) -> Result<Vec<TypeId>, CodegenError> {
     for block_index in 0u64..function.block_count() {
         for instruction in function.block(BlockId(block_index))?.instructions {
             match &instruction.operation {
-                Call(callable, _) => targets.push(*callable),
-                Invoke(callable, _) => {
+                Call(callable = callable, ..) => targets.push(*callable),
+                Invoke(callable = callable, ..) => {
                     match resolve_invoke(function, *callable, 0u64) {
                         Some(target) => targets.push(target),
                         None => {},
@@ -255,7 +176,7 @@ fn retarget_successor_phis(function: CfgFunction&, from: BlockId, to: BlockId) -
     for block_index in 0u64..function.block_count() {
         for instruction in function.block(BlockId(block_index))?.instructions {
             match &instruction.operation {
-                Phi(incoming) => {
+                Phi(incoming = incoming, ..) => {
                     for edge_index in 0u64..incoming.len() {
                         if incoming[edge_index][1] == from {
                             incoming[edge_index][1] = to;
@@ -309,7 +230,7 @@ fn eligible_callee(module: CfgModule&, types: BackendTypes&, caller: CfgFunction
     for block_index in 0u64..callee.block_count() {
         match &callee.block(BlockId(block_index))?.terminator {
             Some(terminator) => match terminator {
-                Return(value) => {
+                Return(value = value, ..) => {
                     returns += 1u64;
                     if !types.is_zst(callee.result_type)? && value.is_none() {
                         return Result<bool, CodegenError>.Ok(false);
@@ -355,7 +276,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
     let returns = 0u64;
     for block_index in 0u64..callee.block_count() {
         match &callee.block(BlockId(block_index))?.terminator {
-            Some(Return(_)) => { returns += 1u64; },
+            Some(Return(..)) => { returns += 1u64; },
             Some(_) => {},
             None => @panic("inline callee block has no terminator"),
         }
@@ -418,6 +339,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
         }
     }
 
+    let remap = InlineRemap(values=&value_map, blocks=&block_map, locals=&local_map, scopes=&scope_map);
     let continuation = function.add_block();
     block_scopes.push(parent_scope);
     let phi_count = if types.is_zst(callee.result_type)? { 0u64 } else { 1u64 };
@@ -429,7 +351,8 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
             if !instruction.checks.is_empty() || !instruction.guards.is_empty() || !instruction.live_proofs.is_empty() {
                 @panic("inline callee is not a neutral CFG");
             }
-            let operation = clone_operation(&instruction.operation, &value_map, &block_map, &local_map, &scope_map)?;
+            let operation = instruction.operation.copy_payload();
+            operation.visit_ids(&remap);
             let result = match instruction.result {
                 Some(value) => Option<ValueId>.Some(remap_value(&value_map, value)?),
                 None => Option<ValueId>.None,
@@ -446,31 +369,36 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
             }
         }
         match &*callee_block.terminator.unwrap() {
-            Return(value) => {
+            Return(value = value, ..) => {
                 match value {
                     Some(id) => return_values.push((remap_value(&value_map, *id)?, mapped_block)),
                     None => {},
                 }
                 function.terminate(mapped_block, Terminator.Jump(continuation))?;
             },
-            Jump(destination) => { function.terminate(mapped_block, Terminator.Jump(block_map[destination.index]))?; },
-            Branch(condition, yes, no) => {
-                function.terminate(mapped_block,
-                    Terminator.Branch(remap_value(&value_map, *condition)?, block_map[yes.index], block_map[no.index]))?;
+            _ => {
+                let original = callee_block.terminator.unwrap();
+                let copied = original.copy_payload();
+                copied.visit_ids(&remap);
+                function.terminate(mapped_block, copied)?;
             },
-            Unreachable => { function.terminate(mapped_block, Terminator.Unreachable)?; },
         }
     }
 
     // The original block keeps its prefix, drops the call, and jumps into the cloned body.
-    let terminator = match &function.block(block_id)?.terminator {
-        Some(value) => *value,
+    let terminator = match function.block(block_id)?.terminator.take() {
+        Some(value) => value,
         None => @panic("inline call block has no terminator"),
     };
     let call_instruction = function.block(block_id)?.instructions.remove(call_index);
     call_instruction.drop();
-    function.block(block_id)?.terminator = Option<Terminator>.None;
-    function.terminate(block_id, Terminator.Jump(block_map[0u64]))?;
+    match function.terminate(block_id, Terminator.Jump(block_map[0u64])) {
+        Ok(_) => {},
+        Err(problem) => {
+            terminator.drop();
+            return Result<Option<u64>, CodegenError>.Err(problem);
+        },
+    }
 
     // The continuation owns the original suffix; reserved index zero holds the merged return value.
     let moved = 0u64;
@@ -551,13 +479,13 @@ pub fn inline_cfg(module: CfgModule&, types: BackendTypes&, options: CfgPassOpti
                 let call_span = function.block(BlockId(block_index))?.instructions[instruction_index].span;
                 let args = Vec<ValueId>.new();
                 match &function.block(BlockId(block_index))?.instructions[instruction_index].operation {
-                    Call(target, values) => {
+                    Call(callable = target, args = values, ..) => {
                         callable = *target;
                         invoke = false;
                         matched = true;
                         for value in *values { args.push(*value); }
                     },
-                    Invoke(target, values) => {
+                    Invoke(callable = target, args = values, ..) => {
                         match resolve_invoke(function, *target, 0u64) {
                             Some(resolved) => { callable = resolved; invoke = true; matched = true; },
                             None => {},

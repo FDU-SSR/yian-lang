@@ -189,12 +189,16 @@ class NativeProbe(unittest.TestCase):
         if cached is not None:
             return cached
         source_root = (ROOT / "lib" / "src").resolve()
+        sources = sorted(source_root.rglob("*.an"))
         stem = f"std-{'raw' if raw else 'fat'}-O{optimization}"
         descriptor = cls.support / f"{stem}.json"
         descriptor.write_text(json.dumps({
             "name": "std",
             "kind": "lib",
-            "sourceRoot": str(source_root),
+            "modules": [
+                {"name": path.relative_to(source_root).as_posix()[:-3], "path": str(path)}
+                for path in sources
+            ],
             "dependencies": [],
             "libraries": [],
             "ffi": True,
@@ -205,8 +209,7 @@ class NativeProbe(unittest.TestCase):
                    f"-O{optimization}"]
         if raw:
             command.append("--raw-pointers")
-        command.extend(["-t", "lib", "--output-dir", str(output.parent), "-o", output.name,
-                        *(str(path) for path in sorted(source_root.rglob("*.an")))])
+        command.extend(["-t", "lib", "--output-dir", str(output.parent), "-o", output.name])
         completed = subprocess.run(command, cwd=cls.support, env=cls.environment, text=True,
                                    capture_output=True, check=False, timeout=600)
         if completed.returncode != 0:
@@ -229,12 +232,12 @@ class NativeProbe(unittest.TestCase):
 
     def unit_descriptor(self, source: Path, libraries: list[Path]) -> Path:
         descriptor = self.work / "unit.json"
-        root = source.resolve().parent
+        module = source.stem
         descriptor.write_text(json.dumps({
             "name": "probe",
             "kind": "bin",
-            "sourceRoot": str(root),
-            "entry": str(source.resolve()),
+            "modules": [{"name": module, "path": str(source.resolve())}],
+            "entry": module,
             "dependencies": ["std"],
             "libraries": [str(path) for path in libraries],
             "ffi": True,
@@ -253,13 +256,12 @@ class NativeProbe(unittest.TestCase):
             command = [*base, "-t", target, "--output-dir", str(output.parent), "-o", output.name]
             if dump:
                 command.append("--dump")
-            command.append(str(source))
             completed = subprocess.run(command, cwd=output.parent, env=self.environment, text=True,
                                        capture_output=True, check=False, timeout=600)
         else:
             object_path = output.parent / f"{output.name}.o"
             compiled = subprocess.run(
-                [*base, "-t", "obj", "--output-dir", str(object_path.parent), "-o", object_path.name, str(source)],
+                [*base, "-t", "obj", "--output-dir", str(object_path.parent), "-o", object_path.name],
                 cwd=output.parent, env=self.environment, text=True, capture_output=True,
                 check=False, timeout=600,
             )
@@ -324,18 +326,29 @@ class EnumStorageTests(NativeProbe):
             ir = output.read_text(encoding="utf-8")
 
             dump = json.loads((output.parent / "dump" / "cfg.txt").read_text(encoding="utf-8"))
-            operations: set[str] = set()
+            variants: set[str] = set()
             enums: set[int] = set()
+            enum_variants = ("EnumInitAt", "EnumTagAt", "EnumFieldAt", "EnumCopyAt")
             for function in dump:
                 for block in function["blocks"]:
                     for instruction in block["instructions"]:
-                        operations.add(instruction["operation"])
-                        if "enum" in instruction:
-                            enums.add(instruction["enum"])
-            for name in ("enum-init-at", "enum-tag-at", "enum-field-at", "enum-copy-at"):
-                self.assertIn(name, operations, f"the probe exercises {name}")
-            for name in ("enum", "tag", "payload"):
-                self.assertNotIn(name, operations, f"the tagged path does not fall back to {name}")
+                        self.assertEqual(
+                            set(instruction),
+                            {"operation", "result", "checks", "guards", "live_proofs"},
+                            "each instruction keeps only its five payload keys",
+                        )
+                        operation = instruction["operation"]
+                        self.assertEqual(set(operation), {"variant", "fields"}, "operation uses enum variant and fields")
+                        variant = operation["variant"]
+                        variants.add(variant)
+                        if variant in enum_variants:
+                            self.assertIsInstance(operation["fields"]["enum_type"], int,
+                                                  "enum storage operation carries a numeric enum type")
+                            enums.add(operation["fields"]["enum_type"])
+            for name in enum_variants:
+                self.assertIn(name, variants, f"the probe exercises {name}")
+            for name in ("EnumConstruct", "EnumTag", "EnumPayload"):
+                self.assertNotIn(name, variants, f"the tagged path does not fall back to {name}")
             self.assertEqual(len(enums), 1, "the probe uses one tagged enum")
             enum_id = next(iter(enums))
             enum_type = f"%yian.type.{enum_id}"

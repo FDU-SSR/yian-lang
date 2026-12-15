@@ -20,7 +20,7 @@ fn access_kind(function: CfgFunction&, types: BackendTypes&, address: ValueId) -
         match &value.kind {
             Temporary(block, position) => {
                 match &function.block(*block)?.instructions[*position].operation {
-                    FieldAddress(base, _, _) | EnumPayloadAddress(base, _) => { current = *base; continue; },
+                    FieldAddress(address = base, ..) | EnumPayloadAddress(address = base, ..) => { current = *base; continue; },
                     _ => {},
                 }
             },
@@ -49,8 +49,8 @@ fn push_access(function: CfgFunction&, types: BackendTypes&, address: ValueId, c
 
 pub fn same_bounds(left: IndexBounds&, right: IndexBounds&) -> bool {
     match (left, right) {
-        (Array(a), Array(b)) => *a == *b,
-        (Slice(a), Slice(b)) => *a == *b,
+        (Array(length = a, ..), Array(length = b, ..)) => *a == *b,
+        (Slice(length = a, ..), Slice(length = b, ..)) => *a == *b,
         _ => false,
     }
 }
@@ -58,15 +58,15 @@ pub fn same_bounds(left: IndexBounds&, right: IndexBounds&) -> bool {
 // Expected checks are produced for one instruction without touching its stored list.
 pub fn same_check(left: SafetyCheck&, right: SafetyCheck&) -> bool {
     match (left, right) {
-        (Access(address, kind), Access(other, other_kind)) => *address == *other && *kind == *other_kind,
-        (InBounds(pointer), InBounds(other)) => *pointer == *other,
-        (View(value), View(other)) => *value == *other,
-        (Index(index, bounds), Index(other, other_bounds)) => *index == *other && same_bounds(bounds, other_bounds),
-        (Nonempty(view), Nonempty(other)) => *view == *other,
-        (Copy(destination, source, count), Copy(other_destination, other_source, other_count)) =>
+        (Access(address = address, kind = kind, ..), Access(address = other, kind = other_kind, ..)) => *address == *other && *kind == *other_kind,
+        (InBounds(pointer = pointer, ..), InBounds(pointer = other, ..)) => *pointer == *other,
+        (View(value = value, ..), View(value = other, ..)) => *value == *other,
+        (Index(index = index, bounds = bounds, ..), Index(index = other, bounds = other_bounds, ..)) => *index == *other && same_bounds(bounds, other_bounds),
+        (Nonempty(view = view, ..), Nonempty(view = other, ..)) => *view == *other,
+        (Copy(destination = destination, source = source, count = count, ..), Copy(destination = other_destination, source = other_source, count = other_count, ..)) =>
             *destination == *other_destination && *source == *other_source && *count == *other_count,
-        (Live(address, kind), Live(other, other_kind)) => *address == *other && *kind == *other_kind,
-        (AccessBounds(address, kind), AccessBounds(other, other_kind)) => *address == *other && *kind == *other_kind,
+        (Live(address = address, kind = kind, ..), Live(address = other, kind = other_kind, ..)) => *address == *other && *kind == *other_kind,
+        (AccessBounds(address = address, kind = kind, ..), AccessBounds(address = other, kind = other_kind, ..)) => *address == *other && *kind == *other_kind,
         _ => false,
     }
 }
@@ -81,13 +81,13 @@ pub fn expected_checks(function: CfgFunction&, types: BackendTypes&, instruction
         None => true,
     };
     match &instruction.operation {
-        Read(address) => {
+        Read(address = address, ..) => {
             if live { push_access(function, types, *address, &checks)?; }
         },
-        Write(address, value) => {
+        Write(address = address, value = value, ..) => {
             if !types.is_zst(function.value(*value)?.type_id)? { push_access(function, types, *address, &checks)?; }
         },
-        FieldAddress(address, _, _) | EnumPayloadAddress(address, _) => {
+        FieldAddress(address = address, ..) | EnumPayloadAddress(address = address, ..) => {
             if live {
                 match types.semantic_store().require(function.value(*address)?.type_id)? {
                     Pointer(_) => checks.push(SafetyCheck.InBounds(*address)),
@@ -95,19 +95,19 @@ pub fn expected_checks(function: CfgFunction&, types: BackendTypes&, instruction
                 }
             }
         },
-        EnumInitAt(address, _, _, _) => { push_access(function, types, *address, &checks)?; },
-        EnumTagAt(address, _) | EnumFieldAt(address, _, _, _) => {
+        EnumInitAt(address = address, ..) => { push_access(function, types, *address, &checks)?; },
+        EnumTagAt(address = address, ..) | EnumFieldAt(address = address, ..) => {
             if live { push_access(function, types, *address, &checks)?; }
         },
-        EnumCopyAt(destination, source, _) => {
+        EnumCopyAt(destination = destination, source = source, ..) => {
             push_access(function, types, *destination, &checks)?;
             push_access(function, types, *source, &checks)?;
         },
-        IndexAddress(address, _, offset, bounds) => {
+        IndexAddress(address = address, index = offset, bounds = bounds, ..) => {
             checks.push(SafetyCheck.Index(*offset, *bounds));
             if live { push_access(function, types, *address, &checks)?; }
         },
-        Cast(value) => {
+        Cast(value = value, ..) => {
             if !types.raw_pointers() && live {
                 let source = types.semantic_store().require(function.value(*value)?.type_id)?;
                 let target = types.semantic_store().require(function.value(*instruction.result.unwrap())?.type_id)?;
@@ -121,10 +121,10 @@ pub fn expected_checks(function: CfgFunction&, types: BackendTypes&, instruction
                 }
             }
         },
-        TraitObject(source, _) => {
+        TraitObject(source = source, ..) => {
             if !types.is_zst(function.value(*source)?.type_id)? { push_access(function, types, *source, &checks)?; }
         },
-        Builtin(kind, _, args) => match kind {
+        Builtin(kind = kind, args = args, ..) => match kind {
             FfiAddr => { push_access(function, types, args[0], &checks)?; },
             Panic | FfiParts => checks.push(SafetyCheck.View(args[0])),
             MemCopy => {

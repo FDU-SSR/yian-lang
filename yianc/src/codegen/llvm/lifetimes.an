@@ -55,11 +55,10 @@ impl Drop for LifetimePlan {
 fn successors(cfg: CfgFunction&, block: u64) -> Vec<u64> {
     let result = Vec<u64>.new();
     match &cfg.block(BlockId(block)).unwrap().terminator {
-        Some(value) => match value {
-            Jump(destination) => result.push(destination.index),
-            Branch(_, yes, no) => { result.push(yes.index); result.push(no.index); },
-            Return(_) => {},
-            Unreachable => {},
+        Some(value) => {
+            value.for_each_successor(|result_in = &result| (destination: BlockId) -> () {
+                result_in.push(destination.index);
+            });
         },
         None => {},
     }
@@ -100,9 +99,9 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
                 instruction_index += 1u64;
                 let result = match instruction.result { Some(value) => value.index, None => { continue; }, };
                 match &instruction.operation {
-                    Address(local) => { derived.insert(result, local.index); },
-                    Cast(value) | FieldAddress(value, _, _) | IndexAddress(value, _, _, _) |
-                    EnumPayloadAddress(value, _) | EnumFieldAt(value, _, _, _) => match derived.get(&value.index) {
+                    Address(local=local, ..) => { derived.insert(result, local.index); },
+                    Cast(value=value, ..) | FieldAddress(address=value, ..) | IndexAddress(address=value, ..) |
+                    EnumPayloadAddress(address=value, ..) | EnumFieldAt(address=value, ..) => match derived.get(&value.index) {
                         Some(origin) => { derived.insert(result, *origin); },
                         None => {},
                     },
@@ -122,14 +121,14 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
             let position = instruction_index;
             instruction_index += 1u64;
             match &instruction.operation {
-                Load(local) | Address(local) => {
+                Load(local=local, ..) | Address(local=local, ..) => {
                     let cell = block_index * width + local.index;
                     if cell < cells {
                         used[cell] = true;
                         local_events[local.index].push(Event(block_index, position, true, false));
                     }
                 },
-                Store(local, _) => {
+                Store(local=local, ..) => {
                     let cell = block_index * width + local.index;
                     if cell < cells {
                         used[cell] = true;
@@ -139,23 +138,26 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
                 },
                 _ => {},
             }
-            for operand in instruction.operation.operands() {
-                match derived.get(&operand.index) {
-                    Some(origin) => {
-                        let cell = block_index * width + *origin;
-                        if cell < cells {
-                            used[cell] = true;
-                            local_events[*origin].push(Event(block_index, position, true, false));
-                        }
-                    },
-                    None => {},
-                }
-            }
+            instruction.operation.for_each_operand(
+                |used_in = used, events_in=local_events, derived_in=&derived,
+                block_in=block_index, width_in=width, cells_in=cells, position_in=position|
+                (operand: ValueId) -> () {
+                    match derived_in.get(&operand.index) {
+                        Some(origin) => {
+                            let cell = block_in * width_in + *origin;
+                            if cell < cells_in {
+                                used_in[cell] = true;
+                                events_in[*origin].push(Event(block_in, position_in, true, false));
+                            }
+                        },
+                        None => {},
+                    }
+                });
         }
         let exit = block.instructions.len();
         match &block.terminator {
             Some(value) => match value {
-                Return(Some(returned)) | Branch(returned, _, _) => match derived.get(&returned.index) {
+                Return(value=Some(returned), ..) | Branch(condition=returned, ..) => match derived.get(&returned.index) {
                     Some(origin) => {
                         let cell = block_index * width + *origin;
                         if cell < cells {
@@ -215,23 +217,26 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
         while instruction_index < block.instructions.len() {
             let instruction = &block.instructions[instruction_index];
             instruction_index += 1u64;
-            for operand in instruction.operation.operands() {
-                match &instruction.operation {
-                    Store(_, _) | Write(_, _) | Aggregate(_) | Call(_, _) | Invoke(_, _) |
-                    Builtin(_, _, _) | DynamicCall(_, _, _, _) | TraitObject(_, _) |
-                    EnumConstruct(_, _) | EnumInitAt(_, _, _, _) | Delete(_) | Phi(_) => {
-                        match derived.get(&operand.index) {
-                            Some(origin) => { escaped[*origin] = true; },
+            let escapes = match &instruction.operation {
+                Store(..) | Write(..) | Aggregate(..) | Call(..) | Invoke(..) |
+                Builtin(..) | DynamicCall(..) | TraitObject(..) |
+                EnumConstruct(..) | EnumInitAt(..) | Delete(..) | Phi(..) => true,
+                _ => false,
+            };
+            instruction.operation.for_each_operand(
+                |escaped_in = escaped, derived_in=&derived, escape=escapes|
+                (operand: ValueId) -> () {
+                    if escape {
+                        match derived_in.get(&operand.index) {
+                            Some(origin) => { escaped_in[*origin] = true; },
                             None => {},
                         }
-                    },
-                    _ => {},
-                }
-            }
+                    }
+                });
         }
         match &block.terminator {
             Some(value) => match value {
-                Return(Some(returned)) => match derived.get(&returned.index) {
+                Return(value=Some(returned), ..) => match derived.get(&returned.index) {
                     Some(origin) => { escaped[*origin] = true; },
                     None => {},
                 },
@@ -274,25 +279,28 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
                 },
                 None => {},
             }
-            for operand in instruction.operation.operands() {
-                let cell = block_index * values + operand.index;
-                if cell < value_cells {
-                    value_used[cell] = true;
-                    value_events[operand.index].push(Event(block_index, position, true, false));
-                }
-            }
+            instruction.operation.for_each_operand(
+                |used_in = value_used, events_in=value_events, block_in=block_index,
+                values_in=values, cells_in=value_cells, position_in=position|
+                (operand: ValueId) -> () {
+                    let cell = block_in * values_in + operand.index;
+                    if cell < cells_in {
+                        used_in[cell] = true;
+                        events_in[operand.index].push(Event(block_in, position_in, true, false));
+                    }
+                });
         }
         let exit = block.instructions.len();
         match &block.terminator {
             Some(value) => match value {
-                Return(Some(returned)) => {
+                Return(value=Some(returned), ..) => {
                     let cell = block_index * values + returned.index;
                     if cell < value_cells {
                         value_used[cell] = true;
                         value_events[returned.index].push(Event(block_index, exit, true, false));
                     }
                 },
-                Branch(condition, _, _) => {
+                Branch(condition=condition, ..) => {
                     let cell = block_index * values + condition.index;
                     if cell < value_cells {
                         value_used[cell] = true;
