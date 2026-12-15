@@ -1,1 +1,1 @@
-trait-qualified calls require a static method
+trait-qualified instance method call requires a receiver argument

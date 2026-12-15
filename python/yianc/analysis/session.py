@@ -38,6 +38,7 @@ from yianc.analysis.passes.restricted_ops import check_restricted_ops
 from yianc.analysis.passes.type_check import TypeCheck
 from yianc.analysis.source_provenance import build_source_trust, resolve_stdlib_root
 from yianc.analysis.ty.context import TypeCtx
+from yianc.analysis.const_eval import TargetLayout
 from yianc.analysis.unit.def_point import DefPoint
 from yianc.analysis.unit.unit_data import UnitData
 from yianc.error import CompilerError
@@ -50,7 +51,7 @@ from yianc.frontend.parse.error import ParseError
 from yianc.frontend.parse.parser import Parser
 from yianc.utils.log import format_ast_output
 
-TypeSizeFactory = Callable[[TypeCtx, Mapping[int, str], bool], Callable[[int], int]]
+TypeLayoutFactory = Callable[[TypeCtx, Mapping[int, str], bool], TargetLayout]
 
 #: The user-facing errors translated into diagnostics by the analysis pipeline.
 #: Other exception types propagate as internal errors.
@@ -154,7 +155,7 @@ class AnalysisSession:
         compiler_root: Path | None = None,
         packages: PackageMap | None = None,
         raw_pointers: bool = False,
-        type_size_factory: TypeSizeFactory,
+        type_layout_factory: TypeLayoutFactory,
     ) -> None:
         """Configure one session.
 
@@ -165,7 +166,7 @@ class AnalysisSession:
         """
         self.__packages = packages
         self.__raw_pointers = raw_pointers
-        self.__type_size_factory = type_size_factory
+        self.__type_layout_factory = type_layout_factory
         self.__std_root = (
             packages.packages["std"].source_root
             if packages is not None
@@ -322,14 +323,14 @@ class AnalysisSession:
 
         type_ctx = TypeCtx(raw_pointers=self.__raw_pointers)
         unit_names = self.__unit_names(units)
-        type_size = self.__type_size_factory(type_ctx, unit_names, self.__raw_pointers)
+        layout = self.__type_layout_factory(type_ctx, unit_names, self.__raw_pointers)
         semantic = SemanticState(
             type_ctx,
             self.__raw_pointers,
             units,
             self.__packages,
             source_trust.stdlib_root,
-            type_size,
+            layout,
         )
         semantic.editor_recovery = editor_recovery
         if editor_recovery:

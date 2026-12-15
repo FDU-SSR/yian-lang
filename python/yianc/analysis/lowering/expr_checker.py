@@ -62,7 +62,7 @@ class ExprChecker:
         self.__format_lowering = FormatLowering(ctx, self)
         self.__defer_loop_base: int | None = None
 
-    def value(self, expr: AST.Expr) -> HIR.Expr:
+    def value(self, expr: AST.Expr, *, preserve_literal_if: bool = False) -> HIR.Expr:
         if self.__ctx.editor_recovery and expr.syntax_recovered:
             if isinstance(expr, AST.Call):
                 self.value(expr.callee)
@@ -82,7 +82,7 @@ class ExprChecker:
                 self.value(expr.element)
                 self.value(expr.count)
             raise EditorIncomplete("Incomplete editor expression", expr.span)
-        result = self.__value(expr)
+        result = self.__value(expr, preserve_literal_if)
         if self.__ctx.editor_recovery and not self.__ctx.type_ctx.editor_type_available(result.type_id):
             raise EditorIncomplete("Unresolved editor type", expr.span)
         if expr.syntax_span is not None:
@@ -91,7 +91,18 @@ class ExprChecker:
             )
         return result
 
-    def __value(self, expr: AST.Expr) -> HIR.Expr:
+    def argument_value(self, expr: AST.Expr) -> HIR.Expr:
+        """Evaluate a call or constructor argument with native literal context.
+
+        The native compiler propagates an expected parameter type into an
+        untyped `if` argument, so the chosen callable can narrow its literal
+        branches. Python resolves arguments before selecting the callable;
+        keeping the literal type on a direct `if` argument lets inference and
+        the later coercion apply the same narrowing.
+        """
+        return self.value(expr, preserve_literal_if=True)
+
+    def __value(self, expr: AST.Expr, preserve_literal_if: bool) -> HIR.Expr:
         """Evaluate an expression and return its value (HIR.Expr)."""
         ch_expr().trace(lambda: f"value({type(expr).__name__})")
         match expr:
@@ -103,7 +114,7 @@ class ExprChecker:
             case AST.Block():
                 return self.check_block(expr)
             case AST.If():
-                return self.lower_if(expr)
+                return self.lower_if(expr, preserve_literals=preserve_literal_if)
             case AST.ComptimeIf():
                 return self.lower_comptime_if(expr)
             case AST.Loop():
@@ -668,7 +679,7 @@ class ExprChecker:
                         raise AnalysisError(
                             f"cannot coerce literal-typed block/if/loop/match to '{self.__ctx.type_ctx.get_name(expected)}'",
                             expr.span)
-                    expr.type_id = expected
+                    return self.__coerce_control_flow(expr, expected)
                 elif isinstance(expr_ty, (Type.IntType, Type.FloatType)) \
                         and isinstance(expected_ty, (Type.IntType, Type.FloatType)):
                     # Defaulted literals inside a tail block/if/match still need
@@ -877,7 +888,7 @@ class ExprChecker:
             return expr
         return HIR.Semi(span=stmt.span, expr=expr, type_id=TypeCtx.void_id, is_place=False)
 
-    def lower_if(self, stmt: AST.If) -> HIR.If:
+    def lower_if(self, stmt: AST.If, preserve_literals: bool = False) -> HIR.If:
         assert self.__ctx.symbol_ctx is not None
 
         if stmt.elif_branches:
@@ -895,7 +906,8 @@ class ExprChecker:
         else:
             branch_types.append(TypeCtx.void_id)
         if_type_id = self.__ctx.type_ctx.merge_types(branch_types, stmt.span)
-        if_type_id = self.__ctx.type_ctx.default_literals(if_type_id)
+        if not preserve_literals:
+            if_type_id = self.__ctx.type_ctx.default_literals(if_type_id)
 
         return HIR.If(span=stmt.span, cond=cond_expr, then_branch=then_block, else_branch=else_block, type_id=if_type_id, is_place=False)
 

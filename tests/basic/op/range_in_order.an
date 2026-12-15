@@ -1,0 +1,49 @@
+struct Probe {
+    pub calls: i32&,
+    pub expected: i32,
+}
+
+impl Probe {
+    fn contains(value: i32) -> bool {
+        *self.calls = *self.calls * 10 + 5;
+        value == self.expected
+    }
+}
+
+fn endpoint(calls: i32&, digit: i32) -> i32 {
+    *calls = *calls * 10 + digit;
+    digit
+}
+
+fn make_receiver(calls: i32&, expected: i32) -> Probe {
+    *calls = *calls * 10 + 1;
+    Probe(calls=calls, expected=expected)
+}
+
+fn make_member(calls: i32&) -> i32 {
+    *calls = *calls * 10 + 2;
+    12
+}
+
+fn main() {
+    let calls: i32 = 0;
+    let range = endpoint(&calls, 8)..endpoint(&calls, 9);
+    assert range.start == 8 && range.end == 9: "range endpoints";
+    assert calls == 89: "left-to-right range endpoints";
+    @print(f"range={calls};");
+
+    let matched = make_member(&calls) in make_receiver(&calls, 12);
+    assert matched: "membership result";
+    assert calls == 89125: "receiver, member, contains order";
+    @print(f" membership={calls};");
+
+    let receiver = Probe(calls=&calls, expected=7);
+    let reference = &receiver;
+    assert 7 in reference: "autoderef membership";
+    assert calls == 891255: "contains through reference";
+    @print(f" autoderef={calls};");
+
+    assert "bc" in "abcd": "str contains";
+    assert !("x" in "abcd"): "str contains false";
+    @println(" str=ok;");
+}

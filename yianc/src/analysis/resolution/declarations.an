@@ -9,8 +9,8 @@ from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisError
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import ERROR_TYPE_ID;
 
-pub fn has_attr(attrs: Vec<Attr&>&, kind: AttrKind) -> bool {
-    for attr in *attrs {
+pub fn has_attr(attrs: Attr[], kind: AttrKind) -> bool {
+    for attr in attrs {
         if attr.data.kind == kind {
             return true;
         }
@@ -19,11 +19,11 @@ pub fn has_attr(attrs: Vec<Attr&>&, kind: AttrKind) -> bool {
     false
 }
 
-fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Vec<Attr&>&, function: bool, external: bool) -> Result<(), AnalysisError> {
+fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[], function: bool, external: bool) -> Result<(), AnalysisError> {
     let seen = Vec<AttrKind>.new();
     defer seen.drop();
 
-    for attr in *attrs {
+    for attr in attrs {
         for previous in seen {
             if *previous == attr.data.kind {
                 return Result<(), AnalysisError>.Err(ctx.error(unit, attr.span, DiagnosticCode.Syntax, "Duplicate declaration modifier"));
@@ -59,7 +59,7 @@ fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Vec<Att
 }
 
 // Generic names bind into a child scope before any annotation is resolved.
-pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generics: Vec<GenericParam>&) -> Result<Vec<TypeId>, AnalysisError> {
+pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generics: GenericParam[]) -> Result<Vec<TypeId>, AnalysisError> {
     let ids = Vec<TypeId>.new();
     let accepted = false;
     defer {
@@ -68,15 +68,15 @@ pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, g
         }
     };
 
-    for generic in *generics {
+    for generic in generics {
         let name = match generic {
-            Type(value) => value.data.name,
-            Constant(value) => value.data.name,
+            Type(value = value, ..) => value.data.name,
+            Constant(value = value, ..) => value.data.name,
         };
         let interned = ctx.names.intern(name.data.name.as_str());
         let type_id = match generic {
-            Type(_) => ctx.types.generic(interned),
-            Constant(_) => ctx.types.const_generic(interned, TypeId(ERROR_TYPE_ID)),
+            Type(..) => ctx.types.generic(interned),
+            Constant(..) => ctx.types.const_generic(interned, TypeId(ERROR_TYPE_ID)),
         };
         let symbol = ctx.symbols.add(Symbol(interned, SymbolKind.Type, type_id, unit,
             Option<SourceSpan>.Some(ctx.span(unit, name.span)), false, false, false,
@@ -93,7 +93,7 @@ pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, g
     Result<Vec<TypeId>, AnalysisError>.Ok(ids)
 }
 
-fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Identifier&, attrs: Vec<Attr&>&, generics: Vec<GenericParam>&, kind: SymbolKind, nominal: Option<NominalKind>, external: bool) -> Result<(), AnalysisError> {
+fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Identifier&, attrs: Attr[], generics: GenericParam[], kind: SymbolKind, nominal: Option<NominalKind>, external: bool) -> Result<(), AnalysisError> {
     attributes(ctx, unit, item, attrs, kind == SymbolKind.Function, external)?;
     let name_id = ctx.names.intern(name.data.name.as_str());
 
@@ -149,8 +149,8 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
 
 pub fn collect_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let unit_index = 0u64;
-    let empty = Vec<GenericParam>.new();
-    defer empty.drop();
+    let empty: GenericParam[0];
+    let empty_slice: GenericParam[] = empty.as_slice();
 
     while unit_index < ctx.units.len() {
         let unit = UnitId(unit_index);
@@ -158,7 +158,7 @@ pub fn collect_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisError
         let root = record.tree.root;
 
         for item in root.data.items {
-            collect_item(ctx, unit, *item, &empty)?;
+            collect_item(ctx, unit, item, empty_slice)?;
         }
 
         unit_index += 1;
@@ -167,38 +167,37 @@ pub fn collect_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisError
     Result<(), AnalysisError>.Ok(())
 }
 
-fn collect_item(ctx: ResolutionContext&, unit: UnitId, item: Item&, empty: Vec<GenericParam>&) -> Result<(), AnalysisError> {
+fn collect_item(ctx: ResolutionContext&, unit: UnitId, item: Item&, empty: GenericParam[]) -> Result<(), AnalysisError> {
     match &item.data {
-        FuncDef(attrs, name, generics, _, _, _) => {
+        FuncDef(attrs = attrs, name = name, generics = generics, ..) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Function, Option<NominalKind>.Some(NominalKind.Function), false)?;
         },
-        StructDef(attrs, _, name, generics, _) => {
+        StructDef(attrs = attrs, name = name, generics = generics, ..) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Type, Option<NominalKind>.Some(NominalKind.Struct), false)?;
         },
-        EnumDef(attrs, _, name, generics, _) => {
+        EnumDef(attrs = attrs, name = name, generics = generics, ..) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Type, Option<NominalKind>.Some(NominalKind.Enum), false)?;
         },
-        TraitDef(attrs, name, generics, _) => {
+        TraitDef(attrs = attrs, name = name, generics = generics, ..) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Type, Option<NominalKind>.Some(NominalKind.Trait), false)?;
         },
-        Alias(attrs, name, generics, _) => {
+        Alias(attrs = attrs, name = name, generics = generics, ..) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Alias, Option<NominalKind>.None, false)?;
         },
-        ConstDef(attrs, name, _, _) => {
+        ConstDef(attrs = attrs, name = name, ..) => {
             collect_named(ctx, unit, item, *name, attrs, empty, SymbolKind.Constant, Option<NominalKind>.None, false)?;
         },
-        OpaqueTypeDef(attrs, name) => {
+        OpaqueTypeDef(attrs = attrs, name = name, ..) => {
             collect_named(ctx, unit, item, *name, attrs, empty, SymbolKind.Type, Option<NominalKind>.None, true)?;
         },
-        Import(_, _, _, _) => {},
-        Impl(_, _, _, _, _) => {},
-        ExternBlock(attrs, _, functions) => {
+        ExternBlock(attrs = attrs, functions = functions, ..) => {
             attributes(ctx, unit, item, attrs, false, true)?;
 
             for function in *functions {
                 collect_named(ctx, unit, item, function.data.name, attrs, empty, SymbolKind.Function, Option<NominalKind>.Some(NominalKind.Function), true)?;
             }
         },
+        _ => {},
     }
     Result<(), AnalysisError>.Ok(())
 }

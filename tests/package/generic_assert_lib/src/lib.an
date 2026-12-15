@@ -1,0 +1,11 @@
+// Generic propagation and a default-message assertion exported across package boundaries.
+pub fn combine<A, B>(first: Result<A, i32>, second: Result<B, i32>) -> Result<(A, B), i32> {
+    let left = first?;
+    let right = second?;
+    return Result<(A, B), i32>.Ok((left, right));
+}
+
+pub fn require<T>(value: T, ok: bool) -> T {
+    assert ok;
+    return value;
+}

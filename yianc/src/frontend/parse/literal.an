@@ -1,4 +1,4 @@
-from yianc.frontend.ast.node import IntLiteralData, FloatLiteralData, CharLiteralData, StrLiteralData, BoolLiteralData, Literal;
+from yianc.frontend.ast.node import IntLiteral, IntLiteralData, FloatLiteral, FloatLiteralData, CharLiteral, CharLiteralData, StrLiteral, StrLiteralData, BoolLiteral, BoolLiteralData, Literal;
 from yianc.frontend.lex.token import KeywordKind;
 from yianc.frontend.parse.state import Parser;
 
@@ -8,21 +8,20 @@ pub fn parse_literal(parser: Parser&) -> Option<Literal> {
     let token = parser.peek();
     let span = token.span;
     let literal = match token.kind() {
-        Integer(value, suffix) => Literal.Integer(value=parser.arena.alloc_int_literal(
-            IntLiteralData(value=*value, negative=false, suffix=*suffix, raw=parser.names.intern_text(token.raw)), span)),
-        Float(value, suffix) => Literal.Float(value=parser.arena.alloc_float_literal(
-            FloatLiteralData(value=*value, suffix=*suffix, raw=parser.names.intern_text(token.raw)), span)),
-        Character(value) => Literal.Character(value=parser.arena.alloc_char_literal(
-            CharLiteralData(value=*value, raw=parser.names.intern_text(token.raw)), span)),
-        StringLiteral(value) => Literal.StringLiteral(value=parser.arena.alloc_str_literal(
-            StrLiteralData(value=*value, raw=parser.names.intern_text(token.raw)), span)),
+        Integer(value, suffix) => Literal.Integer(value=parser.alloc(IntLiteral(data=IntLiteralData(
+            value=*value, negative=false, suffix=*suffix, raw=parser.names.intern_text(token.raw)), span=span))),
+        Float(value, suffix) => Literal.Float(value=parser.alloc(FloatLiteral(data=FloatLiteralData(
+            value=*value, suffix=*suffix, raw=parser.names.intern_text(token.raw)), span=span))),
+        Character(value) => Literal.Character(value=parser.alloc(CharLiteral(data=CharLiteralData(
+            value=*value, raw=parser.names.intern_text(token.raw)), span=span))),
+        StringLiteral(value) => Literal.StringLiteral(value=parser.alloc(StrLiteral(data=StrLiteralData(
+            value=*value, raw=parser.names.intern_text(token.raw)), span=span))),
         Keyword(kind) => {
             if *kind != KeywordKind.True_ && *kind != KeywordKind.False_ {
                 parser.error("Expected literal", span);
                 return Option<Literal>.None;
             }
-            Literal.Boolean(value=parser.arena.alloc_bool_literal(
-                BoolLiteralData(value=*kind == KeywordKind.True_), span))
+            Literal.Boolean(value=parser.alloc(BoolLiteral(data=BoolLiteralData(value=*kind == KeywordKind.True_), span=span)))
         },
         _ => {
             parser.error("Expected literal", span);

@@ -24,8 +24,8 @@ impl ExprChecker {
     pub fn unary(span: Span, op: UnaryOperator, operand: Expr&) -> Result<HirId, AnalysisError> {
         if op == UnaryOperator.Neg {
             match &operand.data {
-                Literal(literal) => match literal {
-                    Integer(value) => {
+                Literal(literal = literal, ..) => match literal {
+                    Integer(value = value, ..) => {
                         // The smallest signed value is checked after its leading sign.
                         let signed = match &value.data.suffix {
                             Unsuffixed | I8 | I16 | I32 | I64 | Int => true,
@@ -106,6 +106,14 @@ impl ExprChecker {
     }
 
     pub fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+        if op == BinaryOperator.In {
+            return self.membership(span, left, right);
+        }
+
+        if op == BinaryOperator.Range {
+            return self.range(span, left, right);
+        }
+
         if op == BinaryOperator.LogicalAnd || op == BinaryOperator.LogicalOr {
             let lhs = self.expression_expected(left, TypeId(BOOL_TYPE_ID))?;
             let rhs = self.expression_expected(right, TypeId(BOOL_TYPE_ID))?;
@@ -197,10 +205,6 @@ impl ExprChecker {
 
         if (op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor || op == BinaryOperator.Shl || op == BinaryOperator.Shr) && !is_integer(self.ctx, common) && !boolean_bit {
             return Result<HirId, AnalysisError>.Err(self.error(span, "operator requires integer operands"));
-        }
-
-        if op == BinaryOperator.In || op == BinaryOperator.Range {
-            @panic("range and membership operators must be desugared before lowering");
         }
 
         lhs = self.coerce(lhs, common)?;

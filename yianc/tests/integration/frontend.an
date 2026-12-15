@@ -1,27 +1,35 @@
 from yianc.common.text_pool import TextPool;
+from yianc.common.traversal import WalkControl;
+from yianc.common.ids import UnitId;
+from yianc.analysis.permissions import SourcePermissions;
+from yianc.analysis.passes.restricted import check_program;
+from yianc.diagnostics.model import DiagnosticCode;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.entry import parse_source;
-from yianc.frontend.desugar import desugar;
+from yianc.frontend.desugar.propagation import validate_propagation;
 from yianc.frontend.observe import append_token_file;
-from yianc.frontend.ast.format import AstFormatter;
-from yianc.frontend.ast.node import Expr;
-from yianc.frontend.ast.traversal import AstVisitor, walk_program;
-from json.write import JsonWriter;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.ast.node import Identifier, IdentifierData, Expr, ExprData, Pattern, PatternData, TypeSyntax, PatternLet, PatternLetData, LetCondition, LetConditionData, TypeData, Block, BlockData;
+from yianc.frontend.ast.operator import BinaryOperator;
+from yianc.frontend.ast.walk import Visit, TryVisit, Walk;
+from yianc.frontend.source import Position, Span;
+from json.write import JsonWriter, SerializeValue;
 from json.parse import parse;
 from json.value import Value;
 from std.core.ops import Index;
 from std.core.iter import Iterator, IntoIterator;
+from std.collections.region import Region;
 from std.core.path import Path;
 
 fn field(value: Value&, key: str) -> Value& {
-    match value.as_object() { Some(object) => return *object.get(key).unwrap(), None => {}, }
-    let fields = *value.as_array().unwrap();
-    for entry in *fields {
-        let pair = *entry.as_array().unwrap();
-        assert pair.len() == 2: "AST fields are ordered name/value pairs";
-        if text(&pair[0]) == key { return &pair[1]; }
+    let object = match value.as_object() {
+        Some(found) => found,
+        None => @panic("expected JSON object"),
+    };
+    match object.get(key) {
+        Some(found) => found,
+        None => @panic("missing JSON field"),
     }
-    @panic("missing JSON field")
 }
 fn text(value: Value&) -> str { *value.as_string().unwrap() }
 fn unsigned(value: Value&, expected: u64) {
@@ -32,16 +40,253 @@ fn unsigned(value: Value&, expected: u64) {
         }, _ => @panic("JSON number")
     }
 }
+
 struct Check { for_nodes: u64, while_nodes: u64, try_nodes: u64, match_nodes: u64 }
-impl AstVisitor for Check {
-    fn enter_expr(node: Expr&) -> bool {
+impl Visit<Expr> for Check {
+    fn enter(node: Expr&) -> WalkControl {
         match &node.data {
-            For(_, _, _) => { self.for_nodes += 1; }, While(_, _) => { self.while_nodes += 1; },
-            TryExpr(_) => { self.try_nodes += 1; }, Match(_, _) => { self.match_nodes += 1; }, _ => {},
+            For(..) => { self.for_nodes += 1; }, While(..) => { self.while_nodes += 1; },
+            TryExpr(..) => { self.try_nodes += 1; }, Match(..) => { self.match_nodes += 1; }, _ => {},
         };
-        true
+        WalkControl.Continue
     }
 }
+
+struct WalkTrace { trace: String, prune: bool }
+impl Visit<Expr> for WalkTrace {
+    fn enter(node: Expr&) -> WalkControl {
+        self.trace.push('+');
+        match &node.data { Binary(..) if self.prune => WalkControl.Skip, _ => WalkControl.Continue }
+    }
+    fn leave(node: Expr&) { self.trace.push('-'); }
+}
+impl Visit<Identifier> for WalkTrace {
+    fn enter(node: Identifier&) -> WalkControl {
+        self.trace.push_str(node.data.name.as_str());
+        WalkControl.Continue
+    }
+}
+
+struct TryTrace { trace: String, prune: bool }
+impl TryVisit<Expr, str> for TryTrace {
+    fn enter(node: Expr&) -> Result<WalkControl, str> {
+        self.trace.push('+');
+        match &node.data {
+            Binary(..) if self.prune => Result<WalkControl, str>.Ok(WalkControl.Skip),
+            _ => Result<WalkControl, str>.Ok(WalkControl.Continue),
+        }
+    }
+    fn leave(node: Expr&) -> Result<(), str> {
+        self.trace.push('-');
+        Result<(), str>.Ok(())
+    }
+}
+impl TryVisit<Identifier, str> for TryTrace {
+    fn enter(node: Identifier&) -> Result<WalkControl, str> {
+        self.trace.push_str(node.data.name.as_str());
+        Result<WalkControl, str>.Ok(WalkControl.Continue)
+    }
+}
+
+struct MyErr { pub stage: u64 }
+
+struct FailBoth { trace: String, identifiers: u64 }
+impl TryVisit<Expr, str> for FailBoth {
+    fn enter(node: Expr&) -> Result<WalkControl, str> {
+        self.trace.push('E');
+        Result<WalkControl, str>.Ok(WalkControl.Continue)
+    }
+    fn leave(node: Expr&) -> Result<(), str> {
+        self.trace.push('e');
+        Result<(), str>.Ok(())
+    }
+}
+impl TryVisit<Identifier, str> for FailBoth {
+    fn enter(node: Identifier&) -> Result<WalkControl, str> {
+        self.trace.push('I');
+        self.identifiers += 1;
+        if self.identifiers == 2u64 {
+            return Result<WalkControl, str>.Err("second identifier");
+        }
+        Result<WalkControl, str>.Ok(WalkControl.Continue)
+    }
+    fn leave(node: Identifier&) -> Result<(), str> {
+        self.trace.push('i');
+        Result<(), str>.Ok(())
+    }
+}
+impl TryVisit<Expr, MyErr> for FailBoth {
+    fn enter(node: Expr&) -> Result<WalkControl, MyErr> {
+        self.trace.push('X');
+        Result<WalkControl, MyErr>.Err(MyErr(stage=9u64))
+    }
+    fn leave(node: Expr&) -> Result<(), MyErr> {
+        self.trace.push('x');
+        Result<(), MyErr>.Ok(())
+    }
+}
+
+struct Silent { pub marker: u64 }
+
+struct Order { trace: String }
+impl Visit<PatternLet> for Order {
+    fn enter(node: PatternLet&) -> WalkControl { self.trace.push('P'); WalkControl.Continue }
+    fn leave(node: PatternLet&) { self.trace.push('p'); }
+}
+impl Visit<LetCondition> for Order {
+    fn enter(node: LetCondition&) -> WalkControl { self.trace.push('L'); WalkControl.Continue }
+    fn leave(node: LetCondition&) { self.trace.push('l'); }
+}
+impl Visit<Expr> for Order {
+    fn enter(node: Expr&) -> WalkControl { self.trace.push('E'); WalkControl.Continue }
+    fn leave(node: Expr&) { self.trace.push('e'); }
+}
+impl Visit<TypeSyntax> for Order {
+    fn enter(node: TypeSyntax&) -> WalkControl { self.trace.push('T'); WalkControl.Continue }
+    fn leave(node: TypeSyntax&) { self.trace.push('t'); }
+}
+impl Visit<Pattern> for Order {
+    fn enter(node: Pattern&) -> WalkControl { self.trace.push('A'); WalkControl.Continue }
+    fn leave(node: Pattern&) { self.trace.push('a'); }
+}
+impl Visit<Block> for Order {
+    fn enter(node: Block&) -> WalkControl { self.trace.push('B'); WalkControl.Continue }
+    fn leave(node: Block&) { self.trace.push('b'); }
+}
+
+fn edge_contracts(names: TextPool&) {
+    let region = Region.new();
+    defer region.drop();
+    let span = Span(start=Position(row=0u64, column=0u64), end=Position(row=0u64, column=4u64));
+    let left_name = region.alloc(Identifier(data=IdentifierData(name=names.intern_text("same"), synthetic=false), span=span));
+    let right_name = region.alloc(Identifier(data=IdentifierData(name=names.intern_text("same"), synthetic=false), span=span));
+    let left = region.alloc(Expr(data=ExprData.Identifier(name=left_name), span=span));
+    let right = region.alloc(Expr(data=ExprData.Identifier(name=right_name), span=span));
+    let root = region.alloc(Expr(data=ExprData.Binary(op=BinaryOperator.Add, left=left, right=right), span=span));
+
+    let walker = WalkTrace(trace=String.new(), prune=false);
+    defer walker.trace.drop();
+    root.walk(&walker);
+    assert walker.trace.as_str() == "++same-+same--": "ordinary enter/leave distinct same-value children";
+    walker.trace.clear();
+    walker.prune = true;
+    root.walk(&walker);
+    assert walker.trace.as_str() == "+": "ordinary skip suppresses children and leave";
+    let silent = Silent(marker=0u64);
+    root.walk(&silent);
+
+    let try_walker = TryTrace(trace=String.new(), prune=false);
+    defer try_walker.trace.drop();
+    match root.try_walk<str>(&try_walker) {
+        Ok(_) => {},
+        Err(_) => @panic("fallible traversal accepted no error"),
+    };
+    assert try_walker.trace.as_str() == "++same-+same--": "fallible enter/leave matches ordinary traversal";
+    try_walker.trace.clear();
+    try_walker.prune = true;
+    match root.try_walk<str>(&try_walker) {
+        Ok(_) => {},
+        Err(_) => @panic("fallible skip accepted error"),
+    };
+    assert try_walker.trace.as_str() == "+": "fallible skip suppresses children and leave";
+    match root.try_walk<str>(&silent) {
+        Ok(_) => {},
+        Err(_) => @panic("visitor without hooks failed"),
+    };
+
+    let fail = FailBoth(trace=String.new(), identifiers=0u64);
+    defer fail.trace.drop();
+    match root.try_walk<str>(&fail) {
+        Ok(_) => @panic("first error accepted"),
+        Err(message) => assert message == "second identifier": "string error selected",
+    };
+    assert fail.trace.as_str() == "EEIieEI": "first error suppresses siblings and leaves";
+    fail.trace.clear();
+    fail.identifiers = 0u64;
+    match root.try_walk<MyErr>(&fail) {
+        Ok(_) => @panic("custom error accepted"),
+        Err(problem) => {
+            assert problem.stage == 9u64: "custom error selected by explicit error type";
+        },
+    };
+    assert fail.trace.as_str() == "X": "custom error stops before children";
+}
+
+fn ordering_contracts(names: TextPool&) {
+    let region = Region.new();
+    defer region.drop();
+    let span = Span(start=Position(row=0u64, column=0u64), end=Position(row=0u64, column=4u64));
+    let bound = region.alloc(Identifier(data=IdentifierData(name=names.intern_text("bound"), synthetic=false), span=span));
+    let pattern = region.alloc(Pattern(data=PatternData.NamePattern(name=bound), span=span));
+    let ty = region.alloc(TypeSyntax(data=TypeData.DeducedType, span=span));
+    let leaf = region.alloc(Expr(data=ExprData.Identifier(name=bound), span=span));
+    let statements = Vec<Expr>.new();
+    defer statements.drop();
+    let stmts = region.alloc_slice(statements.as_slice());
+    let block = region.alloc(Block(data=BlockData(stmts=stmts, end=Option<Position>.None), span=span));
+    let binding = region.alloc(PatternLet(data=PatternLetData(init_expr=leaf, var_type=ty, pattern=pattern,
+        else_branch=Option<Block&>.Some(block)), span=span));
+    let order = Order(trace=String.new());
+    defer order.trace.drop();
+    binding.walk(&order);
+    assert order.trace.as_str() == "PEeTtAaBbp": "pattern let visits input, type, pattern, else branch";
+    order.trace.clear();
+    let condition = region.alloc(LetCondition(data=LetConditionData(value=leaf, pattern=pattern), span=span));
+    condition.walk(&order);
+    assert order.trace.as_str() == "LEeAal": "let condition visits value before pattern";
+}
+
+fn parse_tree(source: str, names: TextPool&) -> AstTree {
+    let tokens = *Lexer.new(source, names).run().unwrap();
+    *parse_source(tokens, names, source, "memory.an").unwrap()
+}
+
+fn closure_contexts(names: TextPool&) {
+    let valid = "fn f() { let run = |captured = source()?| () { let nested = || () { nested()? }; body()?; }; outer()?; }";
+    let tree = parse_tree(valid, names);
+    defer tree.drop();
+    validate_propagation(tree.root).unwrap();
+    let capture_in_function = "const C: fn() -> i32 = |captured = value()| () { value? };";
+    let tree2 = parse_tree(capture_in_function, names);
+    defer tree2.drop();
+    validate_propagation(tree2.root).unwrap();
+    let invalid = "const C: fn() -> i32 = |captured = value()?| () { captured };";
+    let tree3 = parse_tree(invalid, names);
+    defer tree3.drop();
+    match validate_propagation(tree3.root) {
+        Ok(_) => @panic("capture initializer propagation accepted"),
+        Err(problem) => {
+            defer problem.drop();
+            assert problem.message().contains("only allowed inside"): "capture context error";
+        },
+    }
+}
+
+fn restricted_source(source: str, names: TextPool&, restricted: bool) {
+    let tree = parse_tree(source, names);
+    defer tree.drop();
+    let permissions = SourcePermissions(allows_restricted=restricted, allows_ffi=false);
+    match check_program(UnitId(0u64), tree.root, &permissions) {
+        Ok(_) => if !restricted { @panic("restricted builtin accepted") } else {},
+        Err(problem) => {
+            defer problem.drop();
+            assert !restricted: "restricted builtin rejected with permission";
+            assert problem.code == DiagnosticCode.Restricted: "restricted diagnostic code";
+            assert problem.message.as_str().contains("restricted operation '@alloc'"): "restricted message";
+        },
+    }
+}
+
+fn restricted_contracts(names: TextPool&) {
+    restricted_source("fn f() { @alloc<u64>(1); }", names, true);
+    restricted_source("fn f() { @alloc<u64>(1); }", names, false);
+    restricted_source("fn f() { let c = |captured = @alloc<u64>(1)| () { }; }", names, false);
+    restricted_source("fn f() { let c = || () { @alloc<u64>(1); }; }", names, false);
+    restricted_source("fn f() { for x in @alloc<u64>(1) { } }", names, false);
+    restricted_source("fn f() { let Some(x) = @alloc<u64>(1) else { }; }", names, false);
+    restricted_source("fn f() { let Some(x) = source() else { @alloc<u64>(1); }; }", names, false);
+}
+
 fn main() {
     let names = TextPool.new();
     defer names.drop();
@@ -68,38 +313,51 @@ fn main() {
     let end = *field(&token_array[0], "end").as_array().unwrap();
     unsigned(&end[0], 0);
     unsigned(&end[1], 6);
-    let tree = *parse_source(tokens, &names, source).unwrap();
+    let tree = *parse_source(tokens, &names, source, "memory.an").unwrap();
     defer tree.drop();
-    desugar(&tree, "memory.an", &names).unwrap();
-    let check = Check(0u64, 0u64, 0u64, 0u64);
-    walk_program(tree.root, &check);
-    assert check.for_nodes == 0 && check.while_nodes == 0: "control sugar removed";
-    assert check.try_nodes == 0 && check.match_nodes == 3: "nested propagation lowered";
+    validate_propagation(tree.root).unwrap();
+    let check = Check(for_nodes=0u64, while_nodes=0u64, try_nodes=0u64, match_nodes=0u64);
+    tree.root.walk(&check);
+    assert check.for_nodes == 1 && check.while_nodes == 0: "source control syntax retained";
+    assert check.try_nodes == 1 && check.match_nodes == 0: "source propagation retained";
     let writer = JsonWriter.with_max_depth(512u64);
     defer writer.drop();
-    let formatter = AstFormatter.new(&writer);
-    formatter.append_program(tree.root);
+    let root = tree.root;
+    root.write_json_value(&writer);
     let ast_text = *writer.finish().unwrap();
     defer ast_text.drop();
     let ast_json = *parse(ast_text.as_str()).unwrap();
     defer ast_json.drop();
-    assert text(field(&ast_json, "tag")) == "Program": "AST root tag";
-    let items = *field(field(&ast_json, "fields"), "items").as_array().unwrap();
-    assert items.len() == 5: "declarations and propagation imports";
+    let program = field(&ast_json, "data");
+    assert field(&ast_json, "span").as_object().is_some(): "AST root span";
+    assert program.as_object().is_some(): "AST root data object";
+    let items = *field(program, "items").as_array().unwrap();
+    assert items.len() == 3: "source declarations only";
     let structs: u64 = 0;
     let enums: u64 = 0;
     let functions: u64 = 0;
     let index: u64 = 0;
     while index < items.len() {
-        let tag = text(field(&items[index], "tag"));
+        let data = field(&items[index], "data");
+        let tag = text(field(data, "variant"));
         if tag == "StructDef" { structs += 1; } elif tag == "EnumDef" { enums += 1; } elif tag == "FuncDef" {
             functions += 1;
-            let function = field(&items[index], "fields");
-            let body = field(field(function, "body"), "fields");
-            let bindings = *field(body, "parameter_bindings").as_array().unwrap();
-            assert bindings.len() == 1: "normalized parameter JSON";
+            let function = field(data, "fields");
+            let body = field(field(function, "body"), "data");
+            assert body.as_object().unwrap().get("parameter_bindings").is_none(): "parameter destructuring is not desugared into the source tree";
+            assert field(body, "stmts").as_array().is_some(): "source block statements";
+            let params = *field(function, "params").as_array().unwrap();
+            assert params.len() == 1: "pattern parameter JSON";
+            assert text(field(&params[0], "variant")) == "Pattern": "source parameter pattern retained";
+            let pattern_param = field(field(&params[0], "fields"), "value");
+            let pattern_node = field(field(pattern_param, "data"), "pattern");
+            assert text(field(field(pattern_node, "data"), "variant")) == "TuplePattern": "tuple pattern retained";
         }
         index += 1;
     }
     assert structs == 1 && enums == 1 && functions == 1: "declaration output";
+    edge_contracts(&names);
+    ordering_contracts(&names);
+    closure_contexts(&names);
+    restricted_contracts(&names);
 }

@@ -1,0 +1,8 @@
+fn get_pair((left, right): (i32, i32)*) -> i32 {
+    left + right
+}
+
+fn main() {
+    let pair = (1, 2);
+    let value = get_pair(&pair);
+}

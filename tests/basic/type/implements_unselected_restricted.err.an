@@ -1,0 +1,14 @@
+trait Mark {}
+
+struct Item {}
+
+impl Mark for Item {}
+
+fn main() {
+    let value = comptime if @implements<Item, Mark>() {
+        1
+    } else {
+        @alloc<u8>(1);
+        2
+    };
+}

@@ -79,7 +79,7 @@ pub fn package_identity(info: SourceInfo&, path: str) -> String {
 }
 
 // The root package key covers its module trees, independent of this process's IDs.
-pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatibility&) -> String {
+pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatibility&) -> Result<String, Diagnostic> {
     let root = info.root_name();
     let modules = Vec<ModuleBytes>.new();
     defer {
@@ -92,7 +92,11 @@ pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatib
         let path = units.file(unit).path().as_str();
         match info.owner(path) {
             Some(package) => if package.name.as_str() == root {
-                modules.push(ModuleBytes(module_path(info, path), encode_module(&units[unit].tree)));
+                let bytes = match encode_module(&units[unit].tree) {
+                    Ok(value) => value,
+                    Err(problem) => return Result<String, Diagnostic>.Err(problem),
+                };
+                modules.push(ModuleBytes(module_path(info, path), bytes));
             },
             None => {},
         }
@@ -120,7 +124,7 @@ pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatib
     identity.drop();
     append_native_identity(&output, info);
     append_dependency_identity(&output, info);
-    digest(&output)
+    Result<String, Diagnostic>.Ok(digest(&output))
 }
 
 fn append_file(output: Vec<u8>&, path: str) {

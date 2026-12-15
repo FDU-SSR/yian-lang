@@ -1,7 +1,11 @@
 from std.core.ordinal import Ordinal;
 from std.core.ops import PartialEq;
+from yianc.frontend.artifact.yast import Decode, Encode;
+from json.write import SerializeValue;
 derive(PartialEq)
 derive(Ordinal)
+derive(Encode, Decode)
+derive(SerializeValue)
 pub enum AttrKind {
     Pub,
     PubFfi,
@@ -22,28 +26,12 @@ impl AttrKind {
 
 derive(PartialEq)
 derive(Ordinal)
-pub enum MatchArmOrigin {
-    User,
-    Condition,
-    ForItem,
-    Synthetic,
-}
-
-impl MatchArmOrigin {
-    pub fn spelling() -> str {
-        match self {
-            User => "user",
-            Condition => "condition",
-            ForItem => "for_item",
-            Synthetic => "synthetic",
-        }
-    }
-}
-
-derive(PartialEq)
-derive(Ordinal)
+derive(Encode, Decode)
+derive(SerializeValue)
 pub enum BuiltinKind {
     SizeOf,
+    AlignOf,
+    Implements,
     Undef,
     Dangling,
     BitCast,
@@ -88,6 +76,8 @@ impl BuiltinKind {
     pub fn spelling() -> str {
         match self {
             SizeOf => "sizeof",
+            AlignOf => "alignof",
+            Implements => "implements",
             Undef => "undef",
             Dangling => "dangling",
             BitCast => "bitcast",
@@ -121,6 +111,8 @@ impl BuiltinKind {
     static pub fn from_text(text: str) -> Option<Self> {
         return match text {
             "sizeof" => Option<Self>.Some(val=Self.SizeOf),
+            "alignof" => Option<Self>.Some(val=Self.AlignOf),
+            "implements" => Option<Self>.Some(val=Self.Implements),
             "undef" => Option<Self>.Some(val=Self.Undef),
             "dangling" => Option<Self>.Some(val=Self.Dangling),
             "bitcast" => Option<Self>.Some(val=Self.BitCast),

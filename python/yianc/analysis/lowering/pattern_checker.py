@@ -196,6 +196,8 @@ class PatternChecker:
         if (not positional) and (not named) and not rest:
             return HIR.EnumPattern(span, variant, type_id, None)
         if variant.payload_type is None:
+            if not positional and not named:
+                return HIR.EnumPattern(span, variant, type_id, None)
             raise AnalysisError(f"Variant '{name.name}' has no payload", span)
         payload = ctx[variant.payload_type]
         assert isinstance(payload, Type.StructType)

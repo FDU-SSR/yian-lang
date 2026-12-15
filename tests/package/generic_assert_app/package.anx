@@ -1,0 +1,7 @@
+[package]
+name = "generic_assert_app"
+kind = "hybrid"
+version = "0.1.0"
+
+[dependencies]
+generic_assert_lib = { path = "../generic_assert_lib" }

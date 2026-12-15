@@ -29,7 +29,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, self.ctx.types.pointer(element_type), false, HirKind.DynBuffer(DynBuffer(element_type, count, initializer))))
     }
 
-    pub fn tuple(span: Span, elements: Vec<Expr&>&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn tuple(span: Span, elements: Expr[], expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let values = Vec<HirId>.new();
         let types = Vec<TypeId>.new();
         defer types.drop();
@@ -50,7 +50,7 @@ impl ExprChecker {
             }
         }
         for index in 0u64..elements.len() {
-            let element = elements[index];
+            let element = &elements[index];
             let value = match targets {
                 Some(fields) => self.expression_expected(element, (*fields)[index])?,
                 None => if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
@@ -75,7 +75,7 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Tuple(HirTuple(values))))
     }
 
-    pub fn array(span: Span, elements: Vec<Expr&>&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn array(span: Span, elements: Expr[], expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         if elements.len() == 0 {
             return Result<HirId, AnalysisError>.Err(self.error(span, "empty array literal has no element type"));
         }
@@ -91,10 +91,10 @@ impl ExprChecker {
         let element_type = match target { Some(value) => value, None => TypeId(NEVER_TYPE_ID) };
         let pending = expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID);
 
-        for element in *elements {
+        for element in elements {
             let value = match target {
-                Some(type_id) => self.expression_expected(*element, type_id)?,
-                None => if pending { self.expression_argument(*element)? } else { self.expression(*element)? },
+                Some(type_id) => self.expression_expected(element, type_id)?,
+                None => if pending { self.expression_argument(element)? } else { self.expression(element)? },
             };
             let type_id = self.type_of(value);
 

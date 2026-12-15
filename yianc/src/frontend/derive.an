@@ -85,11 +85,15 @@ fn lex_text(text: str, names: TextPool&) -> Result<Vec<Token>, String> {
 
 fn shape_of(item: Item&) -> ShapeInfo {
     match &item.data {
-        StructDef(_, _, _, _, fields) => {
-            ShapeInfo(is_enum=false, fields=*fields, variants=Vec<VariantInfo&>.new())
+        StructDef(fields = fields, ..) => {
+            let values = Vec<FieldInfo&>.new();
+            for field in *fields { values.push(field); }
+            ShapeInfo(is_enum=false, fields=values, variants=Vec<VariantInfo&>.new())
         },
-        EnumDef(_, _, _, _, variants) => {
-            ShapeInfo(is_enum=true, fields=Vec<FieldInfo&>.new(), variants=*variants)
+        EnumDef(variants = variants, ..) => {
+            let values = Vec<VariantInfo&>.new();
+            for variant in *variants { values.push(variant); }
+            ShapeInfo(is_enum=true, fields=Vec<FieldInfo&>.new(), variants=values)
         },
         _ => @panic("derive target is not a struct or enum"),
     }
@@ -97,8 +101,8 @@ fn shape_of(item: Item&) -> ShapeInfo {
 
 fn shape_matches(kind: DeriveShape, is_enum: bool) -> bool {
     match kind {
-        Struct => !is_enum,
-        Enum => is_enum,
+        Struct(..) => !is_enum,
+        Enum(..) => is_enum,
     }
 }
 
@@ -377,15 +381,15 @@ fn recipe_method_name(tokens: Vec<Token>&) -> Option<CText> {
     Option<CText>.None
 }
 
-fn declared_methods(members: Vec<TraitMember>&, names: Vec<CText>&, required: Vec<CText>&) {
-    for member in *members {
+fn declared_methods(members: TraitMember[], names: Vec<CText>&, required: Vec<CText>&) {
+    for member in members {
         match member {
-            Declaration(value) => {
+            Declaration(value = value, ..) => {
                 names.push(value.data.name.data.name);
                 required.push(value.data.name.data.name);
             },
-            Definition(value) => names.push(value.data.decl.data.name.data.name),
-            Derivation(_) => {},
+            Definition(value = value, ..) => names.push(value.data.decl.data.name.data.name),
+            _ => {},
         }
     }
 }
@@ -441,7 +445,7 @@ fn recipe_tokens(value: DerivationData&, names: TextPool&, anchor: Span) -> Resu
 
 pub fn validate_tags(unit: UnitId, item: Item&) -> Result<(), DeriveDiagnostic> {
     match &item.data {
-        EnumDef(_, _, _, _, variants) => {
+        EnumDef(variants = variants, ..) => {
             let explicit = false;
             for variant in *variants {
                 if variant.data.tag.is_some() { explicit = true; }
@@ -482,7 +486,7 @@ pub fn field_type_name(names: TextPool&, variant: Option<u64>, index: u64) -> CT
 }
 
 pub fn expand_methods(names: TextPool&, unit: UnitId, item: Item&, spec: DeriveSpec&,
-    origin: UnitId, members: Vec<TraitMember>&) -> Result<AstTree, DeriveDiagnostic> {
+    origin: UnitId, members: TraitMember[], source_path: str) -> Result<AstTree, DeriveDiagnostic> {
     let shape = shape_of(item);
     let out = Vec<Token>.new();
     defer out.drop();
@@ -497,9 +501,9 @@ pub fn expand_methods(names: TextPool&, unit: UnitId, item: Item&, spec: DeriveS
     defer recipes.drop();
     let recipe_spans = Vec<Span>.new();
     defer recipe_spans.drop();
-    for member in *members {
+    for member in members {
         match member {
-            Derivation(value) => {
+            Derivation(value = value, ..) => {
                 if !shape_matches(value.shape, shape.is_enum) { continue; }
                 let signature = match lex_text(value.signature.as_str(), names) {
                     Ok(value) => value,
@@ -541,9 +545,9 @@ pub fn expand_methods(names: TextPool&, unit: UnitId, item: Item&, spec: DeriveS
     out.push(identifier_token(names.intern_text("Self"), spec.name.span));
     out.push(punctuator_token(PunctuatorKind.LBrace, spec.name.span));
 
-    for member in *members {
+    for member in members {
         match member {
-            Derivation(value) => {
+            Derivation(value = value, ..) => {
                 if !shape_matches(value.shape, shape.is_enum) { continue; }
                 match recipe_tokens(value, names, spec.name.span) {
                     Ok(tokens) => {
@@ -562,7 +566,7 @@ pub fn expand_methods(names: TextPool&, unit: UnitId, item: Item&, spec: DeriveS
 
     out.push(punctuator_token(PunctuatorKind.RBrace, spec.name.span));
     out.push(Token.new(TokenPayload.EndOfFile, spec.name.span));
-    let parser = Parser.new(&out, names, "");
+    let parser = Parser.new(&out, names, "", source_path);
     defer parser.drop();
     match parse_program(&parser) {
         Ok(tree) => Result<AstTree, DeriveDiagnostic>.Ok(tree),

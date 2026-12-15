@@ -40,8 +40,8 @@ fn definition_key(package_key: str, module: str, kind: str, node: u64, member: u
     digest(&output)
 }
 
-fn is_public(attrs: Vec<Attr&>&) -> bool {
-    for attr in *attrs {
+fn is_public(attrs: Attr[]) -> bool {
+    for attr in attrs {
         if attr.data.kind == AttrKind.Pub || attr.data.kind == AttrKind.PubFfi {
             return true;
         }
@@ -72,53 +72,53 @@ pub fn describe_into(output: Vec<DefinitionEntry>&, package_key: str, module: st
     let node = 0u64;
     for item in tree.root.data.items {
         match &item.data {
-            Import(_, _, _, _) => {},
-            Alias(attrs, name, _, _) => {
+            Alias(attrs = attrs, name = name, ..) => {
                 add_entry(&output, package_key, module, "alias", is_public(attrs), node, u64.max(), item.span);
             },
-            FuncDef(attrs, name, _, _, _, _) => {
+            FuncDef(attrs = attrs, name = name, ..) => {
                 add_entry(&output, package_key, module, "function", is_public(attrs), node, u64.max(), item.span);
             },
-            ConstDef(attrs, name, _, _) => {
+            ConstDef(attrs = attrs, name = name, ..) => {
                 add_entry(&output, package_key, module, "constant", is_public(attrs), node, u64.max(), item.span);
             },
-            OpaqueTypeDef(attrs, name) => {
+            OpaqueTypeDef(attrs = attrs, name = name, ..) => {
                 add_entry(&output, package_key, module, "opaque", is_public(attrs), node, u64.max(), item.span);
             },
-            ExternBlock(attrs, _, functions) => {
+            ExternBlock(attrs = attrs, functions = functions, ..) => {
                 let member = 0u64;
                 for function in *functions {
                     add_entry(&output, package_key, module, "extern", is_public(attrs), node, member, function.span);
                     member += 1u64;
                 }
             },
-            StructDef(attrs, name, _, _, _) => {
+            StructDef(attrs=attrs, ..) => {
                 add_entry(&output, package_key, module, "struct", is_public(attrs), node, u64.max(), item.span);
             },
-            EnumDef(attrs, name, _, _, _) => {
+            EnumDef(attrs=attrs, ..) => {
                 add_entry(&output, package_key, module, "enum", is_public(attrs), node, u64.max(), item.span);
             },
-            TraitDef(attrs, name, _, members) => {
+            TraitDef(attrs = attrs, name = name, items = members, ..) => {
                 let public = is_public(attrs);
                 add_entry(&output, package_key, module, "trait", public, node, u64.max(), item.span);
                 let member = 0u64;
                 for member_item in *members {
                     match member_item {
-                        Declaration(value) => add_method(&output, package_key, module, public, node, member, value.span),
-                        Definition(value) => add_method(&output, package_key, module, public, node, member, value.span),
-                        Derivation(_) => {},
+                        Declaration(value = value, ..) => add_method(&output, package_key, module, public, node, member, value.span),
+                        Definition(value = value, ..) => add_method(&output, package_key, module, public, node, member, value.span),
+                        _ => {},
                     }
                     member += 1u64;
                 }
             },
-            Impl(_, _, _, methods, _) => {
+            Impl(items = methods, ..) => {
                 add_entry(&output, package_key, module, "impl", false, node, u64.max(), item.span);
                 let member = 0u64;
                 for method in *methods {
-                    add_method(&output, package_key, module, is_public(&method.data.decl.data.attrs), node, member, method.span);
+                    add_method(&output, package_key, module, is_public(method.data.decl.data.attrs), node, member, method.span);
                     member += 1u64;
                 }
             },
+            _ => {},
         }
         node += 1u64;
     }

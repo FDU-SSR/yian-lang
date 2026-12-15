@@ -2,12 +2,12 @@ from yianc.types.substitution import substitute;
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import has_attr;
 from yianc.analysis.definition.registry import DefinitionKind;
-from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.lowering.checker import ExprChecker, ParameterPattern;
 from yianc.analysis.session.output import drop_procedures, AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
 from yianc.analysis.passes.entry import select_entry;
-from yianc.frontend.ast.node import Item;
+from yianc.frontend.ast.node import Item, Parameter as SyntaxParameter;
 from yianc.frontend.ast.atoms import AttrKind;
 from yianc.common.ids import TypeId, SymbolId, NameId, UnitId, DefId, ScopeId;
 from yianc.common.location import SourceSpan;
@@ -52,7 +52,7 @@ fn schedule_library_roots(ctx: ResolutionContext&, entry: Option<TypeId>) -> Res
         index += 1;
         if in_root_package(ctx, declaration.unit) {
             match &declaration.item.data {
-                FuncDef(attrs, _, generics, _, _, _) => {
+                FuncDef(attrs = attrs, generics = generics, ..) => {
                     if generics.len() == 0 && has_attr(attrs, AttrKind.Pub) {
                         let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
                         if !is_entry(entry, type_id) {
@@ -159,7 +159,7 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
         let bindings = ctx.symbols.scope(*recipe).unwrap().local_symbols();
         defer bindings.drop();
         for id in bindings {
-            let binding = *ctx.symbols.get(*id).unwrap();
+            let binding = **ctx.symbols.get(*id).unwrap();
             binding.type_id = substitute(ctx.types, binding.type_id, &substitutions)?;
             ctx.symbols.bind(lexical, binding.name, ctx.symbols.add(binding), false)?;
         }
@@ -224,14 +224,32 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
         None => {},
     }
 
+    let bound_parameters = Vec<SymbolId>.new();
+    defer bound_parameters.drop();
     for parameter in callable.parameters {
         let span = match parameter.span {
             Some(location) => location.span,
             None => procedure.body.span,
         };
-        parameters.push(checker.bind(ctx.names.text(parameter.name), parameter.type_id, span, SymbolKind.Parameter, false)?);
+        let bound = checker.bind(ctx.names.text(parameter.name), parameter.type_id, span, SymbolKind.Parameter, false)?;
+        parameters.push(bound);
+        bound_parameters.push(bound);
     }
-    let root = match checker.block_expected(procedure.body, Option<TypeId>.Some(callable.result)) {
+    let patterns = Vec<ParameterPattern>.new();
+    defer patterns.drop();
+    if procedure.params.len() != bound_parameters.len() {
+        @panic("callable parameter list does not match procedure syntax");
+    }
+    let parameter_index = 0u64;
+    while parameter_index < procedure.params.len() {
+        match &procedure.params[parameter_index] {
+            Pattern(value = value, ..) => patterns.push(ParameterPattern(span=value.span, pattern=value.data.pattern,
+                symbol=bound_parameters[parameter_index], type_id=callable.parameters[parameter_index].type_id)),
+            _ => {},
+        }
+        parameter_index += 1;
+    }
+    let root = match checker.block_entry(procedure.body, Option<TypeId>.Some(callable.result), &patterns) {
         Ok(value) => value,
         Err(error) => {
             return Result<AnalyzedProcedure, AnalysisError>.Err(error);

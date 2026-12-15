@@ -1,11 +1,12 @@
 from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
 from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.types.model import NominalKind;
 from yianc.analysis.hir.node import HirKind, Invoke, Cast, Call as HirCall, MethodCall as HirMethodCall;
 from yianc.common.ids import HirId, TypeId;
 from yianc.common.location import SourceSpan;
-from yianc.frontend.ast.node import Expr, Argument;
+from yianc.frontend.ast.node import Expr, Argument, Identifier;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.relations import compatible, default_type, is_numeric, is_integer, has_literal;
@@ -15,8 +16,24 @@ from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID;
 
 impl ExprChecker {
-    pub fn call(span: Span, callee: Expr&, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
+    pub fn call(span: Span, callee: Expr&, args: Argument[]) -> Result<HirId, AnalysisError> {
         let target = self.expression(callee)?;
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.call_target(span, target, Option<Span>.Some(callee.span), &arguments)
+    }
+
+    // Range and membership lower through the same target dispatch as an ordinary call.
+    pub fn range(span: Span, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+        let target = self.identifier(span, "Range", false)?;
+        let arguments = Vec<SourceArgument>.new();
+        defer arguments.drop();
+        arguments.push(SourceArgument(name=Option<Identifier&>.None, value=left, span=left.span));
+        arguments.push(SourceArgument(name=Option<Identifier&>.None, value=right, span=right.span));
+        self.call_target(span, target, Option<Span>.Some(span), &arguments)
+    }
+
+    fn call_target(span: Span, target: HirId, name_span: Option<Span>, args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
         let type_id = self.type_of(target);
         let type_expression = match &self.ctx.hir.require(target)?.kind {
             Ty => true,
@@ -24,7 +41,7 @@ impl ExprChecker {
         };
 
         match self.ctx.types.require(type_id)? {
-            FunctionPointer(parameters, result) => return self.invoke(span, target, parameters, *result, args),
+            FunctionPointer(parameters, result) => return self.invoke_arguments(span, target, parameters, *result, args),
             Closure(_, parameters, result, _, _, _) => {
                 let types = Vec<TypeId>.new();
                 defer types.drop();
@@ -33,7 +50,7 @@ impl ExprChecker {
                     types.push(parameter.type_id);
                 }
 
-                return self.invoke(span, target, &types, *result, args);
+                return self.invoke_arguments(span, target, &types, *result, args);
             },
             _ => {},
         }
@@ -46,7 +63,7 @@ impl ExprChecker {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "scalar conversion requires one argument"));
             }
 
-            let value = self.expression(args[0].data.value)?;
+            let value = self.expression(args[0].value)?;
             let source = self.type_of(value);
 
             if source == TypeId(BOOL_TYPE_ID) && is_integer(self.ctx, type_id) {
@@ -57,7 +74,7 @@ impl ExprChecker {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "invalid scalar conversion"));
             }
 
-            if args[0].data.name.is_some() {
+            if args[0].name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "scalar conversion argument cannot be named"));
             }
 
@@ -76,10 +93,16 @@ impl ExprChecker {
             }
         }
 
-        self.call_nominal(span, type_id, args, Option<Span>.Some(callee.span))
+        self.call_nominal_arguments(span, type_id, args, name_span)
     }
 
-    pub fn invoke(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
+    pub fn invoke(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Argument[]) -> Result<HirId, AnalysisError> {
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.invoke_arguments(span, target, parameters, result, &arguments)
+    }
+
+    fn invoke_arguments(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
         if parameters.len() != args.len() {
             return Result<HirId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(self.ctx.span(self.unit, span)),
                 "callable", parameters.len(), args.len(), false));
@@ -95,11 +118,11 @@ impl ExprChecker {
         let index = 0u64;
 
         while index < args.len() {
-            if args[index].data.name.is_some() {
+            if args[index].name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "callable value arguments cannot be named"));
             }
 
-            values.push(self.expression_expected(args[index].data.value, parameters[index])?);
+            values.push(self.expression_expected(args[index].value, parameters[index])?);
             index += 1;
         }
 
@@ -125,11 +148,24 @@ impl ExprChecker {
         AnalysisError.arity(Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), subject.as_str(), expected, actual, false)
     }
 
-    pub fn call_nominal(span: Span, type_id: TypeId, args: Vec<Argument&>&, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
-        self.call_with_receiver(span, type_id, args, Option<HirId>.None, name_span)
+    pub fn call_nominal(span: Span, type_id: TypeId, args: Argument[], name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.call_nominal_arguments(span, type_id, &arguments, name_span)
     }
 
-    pub fn call_with_receiver(span: Span, type_id: TypeId, args: Vec<Argument&>&, receiver: Option<HirId>,
+    fn call_nominal_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+        self.call_with_receiver_arguments(span, type_id, args, Option<HirId>.None, name_span)
+    }
+
+    pub fn call_with_receiver(span: Span, type_id: TypeId, args: Argument[], receiver: Option<HirId>,
+        name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.call_with_receiver_arguments(span, type_id, &arguments, receiver, name_span)
+    }
+
+    fn call_with_receiver_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&, receiver: Option<HirId>,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
         let nominal = match self.ctx.types.require(type_id)? {
             Nominal(definition, _) => *definition,
@@ -138,7 +174,7 @@ impl ExprChecker {
         let definition = match self.ctx.types.complete_definition(nominal)? {
             Function(value) => value,
             Method(value) => value,
-            Struct(_) => return self.construct(span, type_id, args, name_span),
+            Struct(_) => return self.construct_arguments(span, type_id, args, name_span),
             _ => return Result<HirId, AnalysisError>.Err(self.error(span, "type is not callable")),
         };
 
@@ -155,16 +191,16 @@ impl ExprChecker {
         while index < args.len() {
             let arg = args[index];
 
-            match &arg.data.name {
+            match &arg.name {
                 Some(_) => return Result<HirId, AnalysisError>.Err(self.error(arg.span, "function arguments cannot be named")),
                 None => {},
             }
 
             let expected = substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?;
             let value = if has_generic(self.ctx.types, expected) {
-                self.expression_argument(arg.data.value)?
+                self.expression_argument(arg.value)?
             } else {
-                self.expression_expected(arg.data.value, expected)?
+                self.expression_expected(arg.value, expected)?
             };
             values.push(value);
             index += 1;

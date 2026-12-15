@@ -1,0 +1,12 @@
+fn message(calls: i32&) -> str {
+    *calls += 1;
+    @eprint("message evaluated\n");
+    "boom"
+}
+
+fn main() {
+    let calls: i32 = 0;
+    assert true: message(&calls);
+    @eprint(f"after-true={calls}\n");
+    assert false: message(&calls);
+}

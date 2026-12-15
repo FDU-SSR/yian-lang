@@ -1,18 +1,22 @@
 from yianc.host import NativeTarget;
-from std.core.fs import remove_dir, remove_file, write_string;
+from std.core.fs import create_dir_all, remove_dir, remove_file, write_string;
 from std.core.process import temporary_directory;
 from yianc.common.ids import UnitId;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.entry import parse_source;
-from yianc.frontend.desugar import desugar;
-from yianc.frontend.ast.format import AstFormatter;
-from yianc.frontend.ast.node import Identifier;
-from yianc.frontend.ast.traversal import AstVisitor, walk_program;
+from yianc.frontend.desugar.propagation import validate_propagation;
+from yianc.frontend.ast.arena import AstTree;
+from yianc.frontend.ast.node import Identifier, IdentifierData, Expr, ExprData, Block, BlockData, Item, ItemData, Attr, Parameter, GenericParam, Program, ProgramData, TypeSyntax;
+from yianc.frontend.ast.operator import BinaryOperator;
+from yianc.frontend.ast.walk import Visit, Walk;
+from yianc.frontend.source import Position, Span;
+from yianc.common.traversal import WalkControl;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
-from json.write import JsonWriter;
+from json.write import JsonWriter, SerializeValue;
 from json.parse import parse;
+from json.value import Value;
 from std.core.ops import Index;
 from yianc.types.space import TypeSpace;
 from yianc.common.text_pool import TextPool;
@@ -22,11 +26,16 @@ from trace.tracer import Tracer;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.frontend.driver import FrontendDriver;
+from yianc.frontend.dump import dump_ast;
 from yianc.analysis.driver import MiddleEndDriver;
+from yianc.analysis.dump import hir_dump;
+from yianc.analysis.session.output import ProcTable;
+from std.collections.region import Region;
 from yianc.codegen.session import CodegenSession;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.package.source_info import SourceInfo;
-from yianc.package.model import PackageMap;
+from yianc.package.model import PackageMap, PackageSpec, PackageKind, ModuleLocation, NativeLLVM, NativeC;
+from yianc.package.libraries import Libraries;
 from std.core.path import Path, PathBuf;
 
 struct DiagnosticCounter { count: u64 }
@@ -35,11 +44,22 @@ impl DiagnosticReporter for DiagnosticCounter {
 }
 
 struct Counter { owned_names: u64 }
-impl AstVisitor for Counter {
-    fn enter_identifier(node: Identifier&) -> bool {
+impl Visit<Identifier> for Counter {
+    fn enter(node: Identifier&) -> WalkControl {
         if node.data.name.as_str() == "owned" { self.owned_names += 1; }
-        true
+        WalkControl.Continue
     }
+}
+
+fn field(value: Value&, key: str) -> Value& {
+    match value.as_object() {
+        Some(object) => match object.get(key) {
+            Some(found) => return found,
+            None => {},
+        },
+        None => {},
+    }
+    @panic("missing JSON field")
 }
 fn success() {
     let names = TextPool.new();
@@ -51,21 +71,23 @@ fn success() {
     names.intern("owned");
     names.intern("中😀");
     assert names.len() == distinct: "identifier and decoded literal are already interned";
-    let tree = *parse_source(tokens, &names, source.as_str()).unwrap();
+    let tree = *parse_source(tokens, &names, source.as_str(), "lifecycle.an").unwrap();
     source.drop();
     defer tree.drop();
     let counter = Counter(0u64);
-    walk_program(tree.root, &counter);
+    tree.root.walk(&counter);
     assert counter.owned_names == 1: "AST names survive token release";
-    desugar(&tree, "owned.an", &names).unwrap();
+    validate_propagation(tree.root).unwrap();
     let writer = JsonWriter.with_max_depth(512u64);
     defer writer.drop();
-    let formatter = AstFormatter.new(&writer);
-    formatter.append_program(tree.root);
+    let root = tree.root;
+    root.write_json_value(&writer);
     let text = *writer.finish().unwrap();
     defer text.drop();
     let json = *parse(text.as_str()).unwrap();
-    json.drop();
+    defer json.drop();
+    assert field(&json, "data").as_object().is_some(): "serialized AST root data";
+    assert field(&json, "span").as_object().is_some(): "serialized AST root span";
 }
 fn lex_failure() {
     let names = TextPool.new();
@@ -83,29 +105,29 @@ fn parse_failure() {
     defer names.drop();
     let source = String.from("struct Owned { field: str } fn broken() { let text = \"owned\"; call(");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
-    let result = parse_source(tokens, &names, source.as_str());
+    let result = parse_source(tokens, &names, source.as_str(), "lifecycle.an");
     source.drop();
     match result {
         Err(error) => { assert error.message().as_slice().len() != 0: "parse error survives token release"; error.drop(); },
         Ok(tree) => { tree.drop(); @panic("parse failure accepted"); },
     }
 }
-fn desugar_failure() {
+fn propagation_validation_failure() {
     let names = TextPool.new();
     defer names.drop();
     let source = String.from("const VALUE: i32 = source()?;");
     let tokens = *Lexer.new(source.as_str(), &names).run().unwrap();
-    let tree = *parse_source(tokens, &names, source.as_str()).unwrap();
+    let tree = *parse_source(tokens, &names, source.as_str(), "lifecycle.an").unwrap();
     source.drop();
-    let result = desugar(&tree, "owned.an", &names);
+    let result = validate_propagation(tree.root);
     tree.drop();
     match result {
         Err(error) => {
-            assert error.message().contains("only allowed inside"): "desugar error owns message";
-            assert error.span().end.column > error.span().start.column: "desugar error owns range";
+            assert error.message().contains("only allowed inside"): "validation error owns message";
+            assert error.span().end.column > error.span().start.column: "validation error owns range";
             error.drop();
         },
-        Ok(_) => @panic("desugar failure accepted"),
+        Ok(_) => @panic("validation failure accepted"),
     }
 }
 fn unfinished_parser() {
@@ -113,16 +135,37 @@ fn unfinished_parser() {
     defer names.drop();
     let tokens = *Lexer.new("name", &names).run().unwrap();
     defer tokens.drop();
-    let parser = Parser.new(&tokens, &names, "name");
+    let parser = Parser.new(&tokens, &names, "name", "lifecycle.an");
     defer parser.drop();
     parser.identifier().unwrap();
     parser.error("owned error", tokens[0].span);
 }
 
-fn standalone_packages(entry: PathBuf) -> PackageMap {
-    match PackageMap.standalone(entry, Path.new("../../../")) {
+fn standalone_source_info(path: str, module: str) -> SourceInfo {
+    let packages = PackageMap.new("standalone");
+    let entry = String.from(module);
+    packages.add_package(PackageSpec(name=String.from("standalone"), kind=PackageKind.Bin,
+        entry=Option<String>.Some(entry), dependencies=Vec<String>.new(), allows_ffi=false,
+        allows_restricted=false, native_llvm=Option<NativeLLVM>.None, native_c=Option<NativeC>.None));
+    packages.declare_module("standalone", module, ModuleLocation.Local(PathBuf.from(path)));
+    let libraries = Libraries.new();
+    match SourceInfo.new(packages, libraries) {
         Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not load the resource package graph"); },
+        Err(error) => { error.drop(); @panic("could not build fixture package graph"); },
+    }
+}
+
+fn two_source_info(first: str, second: str) -> SourceInfo {
+    let packages = PackageMap.new("standalone");
+    packages.add_package(PackageSpec(name=String.from("standalone"), kind=PackageKind.Bin,
+        entry=Option<String>.Some(String.from("first")), dependencies=Vec<String>.new(), allows_ffi=false,
+        allows_restricted=false, native_llvm=Option<NativeLLVM>.None, native_c=Option<NativeC>.None));
+    packages.declare_module("standalone", "first", ModuleLocation.Local(PathBuf.from(first)));
+    packages.declare_module("standalone", "second", ModuleLocation.Local(PathBuf.from(second)));
+    let libraries = Libraries.new();
+    match SourceInfo.new(packages, libraries) {
+        Ok(value) => value,
+        Err(error) => { error.drop(); @panic("could not build fixture package graph"); },
     }
 }
 
@@ -137,7 +180,6 @@ fn load_source(text: str, names: TextPool&) -> SourceTable {
     let paths = [path];
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
-
 
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
@@ -162,8 +204,7 @@ fn check_strict_lifecycle(raw: bool) {
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(entry));
-    let source_info = SourceInfo.new(packages);
+    let source_info = standalone_source_info(entry, "case");
     defer source_info.drop();
     let config = analysis_config(raw);
     defer config.drop();
@@ -204,8 +245,7 @@ fn strict_analysis_reports_first_error() {
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(entry));
-    let source_info = SourceInfo.new(packages);
+    let source_info = standalone_source_info(entry, "case");
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
@@ -253,9 +293,9 @@ fn unit_table_contract() {
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(entry));
-    let source_info = SourceInfo.new(packages);
+    let first_entry = sources.file(UnitId(0)).path().as_str();
+    let second_entry = sources.file(UnitId(1)).path().as_str();
+    let source_info = two_source_info(first_entry, second_entry);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
@@ -273,13 +313,359 @@ fn unit_table_contract() {
     assert table.file(second).text() == "fn second() {}\n": "the table serves the second source";
 }
 
+fn file_exists(path: Path) -> bool {
+    match path.is_file() {
+        Ok(value) => value,
+        Err(error) => { error.drop(); false },
+    }
+}
+
+fn dir_exists(path: Path) -> bool {
+    match path.is_dir() {
+        Ok(value) => value,
+        Err(error) => { error.drop(); false },
+    }
+}
+
+fn cleanup_file(path: Path) {
+    if file_exists(path) { remove_file(path).unwrap(); }
+}
+
+fn cleanup_empty_dir(path: Path) {
+    if dir_exists(path) { remove_dir(path).unwrap(); }
+}
+
+fn cleanup_dump(directory: Path) {
+    let tokens = directory.join("tokens.txt");
+    cleanup_file(tokens.as_path());
+    tokens.drop();
+    let types = directory.join("types.tsv");
+    cleanup_file(types.as_path());
+    types.drop();
+    let symbols = directory.join("symbols.tsv");
+    cleanup_file(symbols.as_path());
+    symbols.drop();
+    let ast = directory.join("ast.txt");
+    if dir_exists(ast.as_path()) { remove_dir(ast.as_path()).unwrap(); } else { cleanup_file(ast.as_path()); }
+    ast.drop();
+    let hir = directory.join("hir.txt");
+    if dir_exists(hir.as_path()) { remove_dir(hir.as_path()).unwrap(); } else { cleanup_file(hir.as_path()); }
+    hir.drop();
+    cleanup_empty_dir(directory);
+}
+
+// Writer input is Region-built so depth checks stay independent of parser recursion limits.
+fn ast_units(names: TextPool&, terms: u64) -> UnitTable {
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+    let path = directory.join("dump_case.an");
+    defer path.drop();
+    write_string(path.as_path(), "fn main() {}\n").unwrap();
+    defer cleanup_file(path.as_path());
+    let paths = [PathBuf.from(path.as_str())];
+    let sources = *SourceTable.from_paths(paths.as_slice(), names).unwrap();
+    defer sources.drop();
+
+    let region = Region.new();
+    let span = Span(start=Position(row=0u64, column=0u64), end=Position(row=0u64, column=0u64));
+    let name = region.alloc(Identifier(data=IdentifierData(name=names.intern_text("deep"), synthetic=false), span=span));
+    let leaf = region.alloc(Expr(data=ExprData.Identifier(name=name), span=span));
+    let current = leaf;
+    let index = 0u64;
+    while index < terms {
+        current = region.alloc(Expr(data=ExprData.Binary(op=BinaryOperator.Add, left=current, right=leaf), span=span));
+        index += 1u64;
+    }
+    let statements = Vec<Expr>.new();
+    statements.push(Expr(data=ExprData.Semi(expr=current), span=span));
+    let stmts = region.alloc_slice(statements.as_slice());
+    statements.drop();
+    let body = region.alloc(Block(data=BlockData(stmts=stmts, end=Option<Position>.None), span=span));
+    let attrs = Vec<Attr>.new();
+    let attrs_slice = region.alloc_slice(attrs.as_slice());
+    attrs.drop();
+    let generics = Vec<GenericParam>.new();
+    let generics_slice = region.alloc_slice(generics.as_slice());
+    generics.drop();
+    let params = Vec<Parameter>.new();
+    let params_slice = region.alloc_slice(params.as_slice());
+    params.drop();
+    let function_name = region.alloc(Identifier(data=IdentifierData(name=names.intern_text("main"), synthetic=false), span=span));
+    let function = Item(data=ItemData.FuncDef(attrs=attrs_slice, name=function_name, generics=generics_slice,
+        params=params_slice, ret_type=Option<TypeSyntax&>.None, body=body), span=span);
+    let items_vec = Vec<Item>.new();
+    items_vec.push(function);
+    let items = region.alloc_slice(items_vec.as_slice());
+    items_vec.drop();
+    let root = region.alloc(Program(data=ProgramData(items=items), span=span));
+    let table = UnitTable.new();
+    table.add(UnitId(0), *sources.file(UnitId(0)), AstTree(region=region, root=root));
+    table
+}
+
+fn analyzed_table(source: str, names: TextPool&) -> ProcTable {
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+    let path = directory.join("analyzed.an");
+    defer path.drop();
+    write_string(path.as_path(), source).unwrap();
+    defer cleanup_file(path.as_path());
+    let paths = [PathBuf.from(path.as_str())];
+    let sources = *SourceTable.from_paths(paths.as_slice(), names).unwrap();
+    defer sources.drop();
+    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "analyzed");
+    defer source_info.drop();
+    let config = analysis_config(false);
+    defer config.drop();
+    let reporter = DiagnosticCounter(0);
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, names, &source_info, &config, &reporter);
+    defer compilation.drop();
+    let units = prepare_units(&sources, &compilation);
+    let types = TypeSpace.new();
+    let symbols = SymbolSpace.new();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
+    let codegen = CodegenSession.new(&types, &compilation, &target);
+    let driver = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &compilation);
+    let result = driver.run();
+    driver.drop();
+    units.drop();
+    codegen.drop();
+    target.drop();
+    symbols.drop();
+    types.drop();
+    match result {
+        Ok(table) => table,
+        Err(error) => { error.drop(); @panic("analysis fixture failed"); },
+    }
+}
+
+// A parse failure writes tokens but never an AST or HIR file.
+fn dump_parse_failure_stage() {
+    let names = TextPool.new();
+    defer names.drop();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+    let path = directory.join("parse.an");
+    defer path.drop();
+    write_string(path.as_path(), "fn main( {\n").unwrap();
+    defer cleanup_file(path.as_path());
+    let paths = [PathBuf.from(path.as_str())];
+    let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
+    defer sources.drop();
+    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "parse");
+    defer source_info.drop();
+    let reporter = DiagnosticCounter(0);
+    let config = analysis_config(false);
+    config.debug.dump = Option<PathBuf>.Some(directory.join("dump"));
+    defer config.drop();
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
+    defer compilation.drop();
+    let frontend = FrontendDriver.new(&sources, &compilation);
+    let result = frontend.run();
+    match result {
+        Ok(units) => { units.drop(); @panic("parse failure was accepted"); },
+        Err(error) => error.drop(),
+    }
+    let dump = directory.join("dump");
+    defer dump.drop();
+    assert file_exists(dump.join("tokens.txt").as_path()): "parse failure keeps token dump";
+    assert !file_exists(dump.join("ast.txt").as_path()): "parse failure writes no AST dump";
+    assert !file_exists(dump.join("hir.txt").as_path()): "parse failure writes no HIR dump";
+    cleanup_dump(dump.as_path());
+}
+
+// Validation failure happens after parsing and before the AST stage dump.
+fn dump_validation_failure_stage() {
+    let names = TextPool.new();
+    defer names.drop();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+    let path = directory.join("validate.an");
+    defer path.drop();
+    write_string(path.as_path(), "const VALUE: i32 = source()?;\n").unwrap();
+    defer cleanup_file(path.as_path());
+    let paths = [PathBuf.from(path.as_str())];
+    let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
+    defer sources.drop();
+    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "validate");
+    defer source_info.drop();
+    let reporter = DiagnosticCounter(0);
+    let config = analysis_config(false);
+    config.debug.dump = Option<PathBuf>.Some(directory.join("dump"));
+    defer config.drop();
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
+    defer compilation.drop();
+    let frontend = FrontendDriver.new(&sources, &compilation);
+    let result = frontend.run();
+    match result {
+        Ok(units) => { units.drop(); @panic("validation failure was accepted"); },
+        Err(error) => error.drop(),
+    }
+    let dump = directory.join("dump");
+    defer dump.drop();
+    assert file_exists(dump.join("tokens.txt").as_path()): "validation failure keeps token dump";
+    assert !file_exists(dump.join("ast.txt").as_path()): "validation failure writes no AST dump";
+    assert !file_exists(dump.join("hir.txt").as_path()): "validation failure writes no HIR dump";
+    cleanup_dump(dump.as_path());
+}
+
+// A later analysis failure keeps the successful token and AST stages and writes no HIR.
+fn dump_analysis_failure_stage() {
+    let names = TextPool.new();
+    defer names.drop();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+    let path = directory.join("analysis.an");
+    defer path.drop();
+    write_string(path.as_path(), "fn main() { let value: i32 = true; }\n").unwrap();
+    defer cleanup_file(path.as_path());
+    let paths = [PathBuf.from(path.as_str())];
+    let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
+    defer sources.drop();
+    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "analysis");
+    defer source_info.drop();
+    let reporter = DiagnosticCounter(0);
+    let config = analysis_config(false);
+    config.debug.dump = Option<PathBuf>.Some(directory.join("dump"));
+    defer config.drop();
+    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
+    defer compilation.drop();
+    let frontend = FrontendDriver.new(&sources, &compilation);
+    let units = match frontend.run() {
+        Ok(value) => value,
+        Err(error) => { error.drop(); @panic("analysis fixture did not pass the frontend"); },
+    };
+    defer units.drop();
+    let dump = directory.join("dump");
+    defer dump.drop();
+    assert file_exists(dump.join("tokens.txt").as_path()): "frontend stage keeps token dump";
+    assert file_exists(dump.join("ast.txt").as_path()): "frontend stage writes AST dump";
+    let types = TypeSpace.new();
+    defer types.drop();
+    let symbols = SymbolSpace.new();
+    defer symbols.drop();
+    let target = *NativeTarget.new(compilation.config.opt.level).unwrap();
+    defer target.drop();
+    let codegen = CodegenSession.new(&types, &compilation, &target);
+    defer codegen.drop();
+    let driver = MiddleEndDriver.new(&units, &types, &symbols, &codegen, &compilation);
+    defer driver.drop();
+    match driver.run() {
+        Ok(output) => { output.drop(); @panic("invalid fixture passed analysis"); },
+        Err(error) => error.drop(),
+    }
+    assert !file_exists(dump.join("hir.txt").as_path()): "analysis failure writes no HIR dump";
+    cleanup_dump(dump.as_path());
+}
+
+fn dump_ast_io_and_depth() {
+    let names = TextPool.new();
+    defer names.drop();
+    let units = ast_units(&names, 0u64);
+    defer units.drop();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+
+    let ok = directory.join("ok");
+    create_dir_all(ok.as_path()).unwrap();
+    match dump_ast(&units, ok.as_path()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); @panic("legal AST dump failed"); },
+    }
+    assert file_exists(ok.join("ast.txt").as_path()): "legal AST dump writes ast.txt";
+    cleanup_file(ok.join("ast.txt").as_path());
+    cleanup_empty_dir(ok.as_path());
+    ok.drop();
+
+    let blocked = directory.join("blocked");
+    create_dir_all(blocked.as_path()).unwrap();
+    let slot = blocked.join("ast.txt");
+    create_dir_all(slot.as_path()).unwrap();
+    match dump_ast(&units, blocked.as_path()) {
+        Ok(_) => @panic("blocked AST dump succeeded"),
+        Err(problem) => match problem {
+            Json(_) => @panic("blocked AST dump reported a JSON error"),
+            Io(error) => { assert !error.msg().is_empty(): "blocked AST dump reports I/O"; error.drop(); },
+        },
+    }
+    assert dir_exists(slot.as_path()): "blocked AST target directory is preserved";
+    cleanup_empty_dir(slot.as_path());
+    cleanup_empty_dir(blocked.as_path());
+    slot.drop();
+    blocked.drop();
+
+    let deep_units = ast_units(&names, 180u64);
+    defer deep_units.drop();
+    let limited = directory.join("limited");
+    create_dir_all(limited.as_path()).unwrap();
+    match dump_ast(&deep_units, limited.as_path()) {
+        Ok(_) => @panic("deep AST dump exceeded the writer limit"),
+        Err(problem) => match problem {
+            Json(_) => {},
+            Io(error) => { error.drop(); @panic("deep AST dump reported I/O"); },
+        },
+    }
+    assert !file_exists(limited.join("ast.txt").as_path()): "deep AST dump writes no truncated file";
+    cleanup_empty_dir(limited.as_path());
+    limited.drop();
+}
+
+fn dump_hir_io() {
+    let names = TextPool.new();
+    defer names.drop();
+    let table = analyzed_table("fn main() {}\n", &names);
+    defer table.drop();
+    let directory = *temporary_directory(Path.new("/tmp")).unwrap();
+    defer directory.drop();
+    defer cleanup_empty_dir(directory.as_path());
+
+    let ok = directory.join("ok");
+    create_dir_all(ok.as_path()).unwrap();
+    match hir_dump(&table, ok.as_path()) {
+        Ok(_) => {},
+        Err(problem) => { problem.drop(); @panic("legal HIR dump failed"); },
+    }
+    assert file_exists(ok.join("hir.txt").as_path()): "legal HIR dump writes hir.txt";
+    cleanup_file(ok.join("hir.txt").as_path());
+    cleanup_empty_dir(ok.as_path());
+    ok.drop();
+
+    let blocked = directory.join("blocked");
+    create_dir_all(blocked.as_path()).unwrap();
+    let slot = blocked.join("hir.txt");
+    create_dir_all(slot.as_path()).unwrap();
+    match hir_dump(&table, blocked.as_path()) {
+        Ok(_) => @panic("blocked HIR dump succeeded"),
+        Err(problem) => match problem {
+            Json(_) => @panic("blocked HIR dump reported a JSON error"),
+            Io(error) => { assert !error.msg().is_empty(): "blocked HIR dump reports I/O"; error.drop(); },
+        },
+    }
+    assert dir_exists(slot.as_path()): "blocked HIR target directory is preserved";
+    cleanup_empty_dir(slot.as_path());
+    cleanup_empty_dir(blocked.as_path());
+    slot.drop();
+    blocked.drop();
+}
+
 fn main() {
     success();
     lex_failure();
     parse_failure();
-    desugar_failure();
+    propagation_validation_failure();
     unfinished_parser();
     strict_analysis_lifecycle();
     strict_analysis_reports_first_error();
     unit_table_contract();
+    dump_parse_failure_stage();
+    dump_validation_failure_stage();
+    dump_analysis_failure_stage();
+    dump_ast_io_and_depth();
+    dump_hir_io();
 }

@@ -3,7 +3,7 @@ from yianc.common.location import SourceSpan;
 from yianc.session import Session;
 from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.prepare import DesugarDiagnostic, FrontendStageError, LexDiagnostic, ParseDiagnostic;
-from yianc.frontend.desugar import desugar;
+from yianc.frontend.desugar.propagation import validate_propagation;
 from yianc.frontend.diagnostics import lex_code, parse_code;
 from yianc.frontend.dump import dump_ast;
 from yianc.frontend.lex.lexer import Lexer;
@@ -123,7 +123,8 @@ impl FrontendDriver {
         for i in 0u64..count {
             parsed_count += 1;
             let file = self.sources.file(UnitId(i));
-            let result = parse_source(scanned[i], names, file.text());
+            let source_path = file.path();
+            let result = parse_source(scanned[i], names, file.text(), source_path.as_str());
             match result {
                 Ok(tree) => parsed.push(tree),
                 Err(problem) => {
@@ -146,8 +147,7 @@ impl FrontendDriver {
 
         for i in 0u64..count {
             let id = UnitId(i);
-            let file = self.sources.file(id);
-            let result = desugar(&units[id].tree, file.path().as_str(), names);
+            let result = validate_propagation(units[id].tree.root);
             match result {
                 Ok(_) => {},
                 Err(problem) => {
@@ -160,7 +160,18 @@ impl FrontendDriver {
         }
 
         commit;
-        if let Some(directory) = dump { dump_ast(&units, directory); }
+        if let Some(directory) = dump {
+            match dump_ast(&units, directory) {
+                Ok(_) => {},
+                Err(problem) => match problem {
+                    Json(_) => @panic("stage dump exceeds JSON writer limits"),
+                    Io(error) => {
+                        let path = directory.join("ast.txt");
+                        @panic(f"write ast dump {path.as_str()}: {error.msg()}");
+                    },
+                },
+            }
+        }
         Result<UnitTable, FrontendStageError>.Ok(units)
     }
 }

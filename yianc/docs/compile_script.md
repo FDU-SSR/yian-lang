@@ -63,8 +63,8 @@ Standalone 的唯一位置参数必须是以 `.an` 结尾的普通文件。位�
 
 动作与目标必须匹配：
 
-- `-t lib` 只能与 `--unit` 一起使用，且单包描述的 `kind` 必须是 `lib` 或 `hybrid`。库构建把本包去糖模块树、可重定位 YIAN 对象、C/LLVM shim 对象和静态归档写入一个 `.ylib`；纯库入口为 `None`；hybrid 依赖产物保留入口身份以维持入口模块的导入限制。库内普通 `pub fn main` 不生成 `__yian_main`。
-- `--check -t lib` 写一个接口产物（约定扩展名 `.yli`），内容为模块树、定义、源码位置、权限和依赖身份，不含对象、实例或原生成员。它要求 `-o PATH`。
+- `-t lib` 只能与 `--unit` 一起使用，且单包描述的 `kind` 必须是 `lib` 或 `hybrid`。库构建把本包源语法模块树（YAST 7）、可重定位 YIAN 对象、C/LLVM shim 对象和静态归档写入一个 `.ylib`；纯库入口为 `None`；hybrid 依赖产物保留入口身份以维持入口模块的导入限制。库内普通 `pub fn main` 不生成 `__yian_main`。
+- `--check -t lib` 写一个接口产物（约定扩展名 `.yli`），内容为 YAST 7 模块树、定义、源码位置、权限和依赖身份，不含对象、实例或原生成员。它要求 `-o PATH`。
 - `-t obj` 只能与 `--unit` 一起使用，且描述的 `kind` 必须是 `bin` 或 `hybrid`。它只生成一个含 YIAN 代码的可重定位程序对象；本包的 C/LLVM 原生输入推迟到 `--link`。
 - `-t ll` 与 `-t bc` 用于 Standalone，或在 `--unit`（`bin`/`hybrid`）下输出多文件程序的中间产物。它们不生成可执行文件。
 - 单包描述不提供程序可执行文件目标：`--unit -t exe` 是命令形状错误。程序对象由 `-t obj` 生成，最终由 `--link` 链接（见 2.7）。
@@ -158,7 +158,7 @@ yianc --unit app.unit.json -t ll -o app.ll src
 - 所有相对路径按描述文件所在目录解析。未知字段被拒绝。
 - 描述文件中的模块路径、`libraries` 和 `nativeRoot` 在规范化失败时以 panic 终止，消息包含路径。
 
-编译器读取每个产物容器的格式、成员摘要、兼容记录、依赖闭包、模块树和实例索引；不完整、不匹配、混搭或不可达的依赖在输入阶段报 `E399` 并指出文件或包名。产物单元的诊断路径为 `<包名>/<原始相对源文件>`，不读取生产者源码。
+编译器读取每个产物容器的格式、成员摘要、兼容记录、依赖闭包、模块树和实例索引；不完整、不匹配、混搭或不可达的依赖在输入阶段报 `E399` 并指出文件或包名。模块树使用 YAST 7 编码；旧协议或不同编译器生成的产物由兼容记录在解码前拒绝。含默认断言消息的模块在解析时把固定消息（包含生产模块源码路径与 `assert` 关键字位置）写入断言节点并随模块树保留，消费者直接使用解码后的文本；逻辑模块路径、诊断路径和源码位置保持不变。产物单元的诊断路径为 `<包名>/<原始相对源文件>`，不读取生产者源码。库与接口模块树在发布前按与读取相同的深度和分配预算编码；超限模块报 `E399`，不写出无法读取的产物。
 
 各动作的产物与包种类限制见 2.2。库构建（`-t lib`）和库检查（`--check -t lib`）接受 `lib`/`hybrid`；程序对象与 IR/bitcode 接受 `bin`/`hybrid`。普通 `--check` 接受三种种类，且可以消费 `.yli` 接口产物或 `.ylib` 库产物。代码生成与链接只接受带 YIAN 对象的库产物；仅接口产物用于代码生成时报 `E399`。
 
@@ -199,7 +199,11 @@ yianc --dump tests/basic/array/assign.an
 
 各阶段驱动在写出转储前创建转储目录。创建目录或写出转储失败时以 panic 终止。
 
-编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`types.tsv`、`symbols.tsv`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`types.tsv` 逐行给出每个定义的编号、种类、所属模块、声明行和名字，`symbols.tsv` 给出每个符号的编号、种类、单元、可见性和名字，用于把内部编号反查回源码。`tokens.txt` 在词法阶段成功后写出源码 token，`ast.txt` 在前端成功后写出脱糖后的 AST，其中保留派生标注和配方。派生方法在语义分析时生成，`hir.txt` 在中端成功后写出，`cfg.txt` 在 CFG 生成后写出，`ir.ll` 在生成编译产物后写出；未完成阶段的文件不写，后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`、`types.tsv`、`symbols.tsv`。默认关闭。
+编译模式把 `tokens.txt`、`ast.txt`、`hir.txt`、`types.tsv`、`symbols.tsv`、`cfg.txt` 写到输出根下的 `dump/`，运行代码生成时另写 `ir.ll`。`types.tsv` 逐行给出每个定义的编号、种类、所属模块、声明行和名字，`symbols.tsv` 给出每个符号的编号、种类、单元、可见性和名字，用于把内部编号反查回源码。各文件只在对应阶段成功后写出：`tokens.txt` 在词法阶段全部成功后写出源码 token；`ast.txt` 在语法解析、产物追加和传播校验成功后写出源语法 AST，保留派生标注、配方和合成标记；`hir.txt` 在中端成功后写出已展开的控制流；`cfg.txt` 在 CFG 生成后写出；`ir.ll` 在生成编译产物后写出。解析或传播校验失败时只保留 `tokens.txt`；中端分析失败时保留 `tokens.txt` 和 `ast.txt`，不写 `hir.txt`；后续阶段失败时已写出的文件保留。`ir.ll` 从生成编译产物后的同一 LLVM 模块序列化，启用优化时反映优化后的 IR。所有请求的转储成功后，编译器才写出最终产物。`--check --dump` 只写 `tokens.txt`、`ast.txt` 和成功分析时的 `hir.txt`、`types.tsv`、`symbols.tsv`。默认关闭。
+
+`ast.txt` 是 JSON 数组，每个单元写成 `{"path": <源码路径>, "ast": <Program>}`。节点包装写成 `{"data": ..., "span": {"start": [row, column], "end": [row, column]}}`；结构体写成字段对象；枚举写成 `{"variant": "变体名", "fields": {...}}`，无载荷变体的 `fields` 为空对象；切片写成数组；`Option` 写成值或 `null`；`CText` 写成字符串。浮点字面量写出 `raw`、十进制位型 `bits` 字符串和 `suffix`；派生配方保留 `shape`、`signature`、`body`、`signature_span` 和 `body_span`；合成标记保留在对应字段中。`hir.txt` 的过程与节点写出 `kind`、类型、位置、place 和 `children` 等字段，直接反映展开后的 `Loop`、`Match`、`If`、`Defer` 等控制流。
+
+观察 JSON 使用 512 的嵌套深度上限。序列化超限时 panic `stage dump exceeds JSON writer limits`；写入失败时按观察文件 panic `write token dump <path>: ...`、`write ast dump <path>: ...`、`write HIR dump <path>: ...`、`write CFG dump <path>: ...` 或 `write IR dump <path>: ...`。深度超限不写出截断文件；目标路径被目录等对象占用时保留该目标并报告失败。`types.tsv` 与 `symbols.tsv` 的逐行追加失败被忽略。
 
 `cfg.txt` 的顶层数组和既有字段保持不变；每个函数额外写出 `safety_stage`（`neutral`/`prepared`/`optimized`）、`scopes`（id、parent、callable、needs_lock）和 `representations`（type、representation）。每条指令额外写出 `guards`（kind、site）和 `live_proofs`（address、witness）；`scope-enter`/`scope-exit` 写出 `scope` 整数。
 
@@ -228,7 +232,7 @@ yianc --raw-pointers main.an
 yianc --check main.an
 ```
 
-运行前端与中端：词法、语法、desugar、名称与类型解析、类型检查、编译期分支选择、模式覆盖与
+运行前端与中端：词法、语法与传播校验、名称与类型解析、类型检查、编译期分支选择、模式覆盖与
 definite-assignment 检查；不进入 CFG/LLVM，不生成编译器产物。诊断以文本写到 stderr；退出码
 `0` 表示成功，`1` 表示有错误；只有警告时仍返回 `0`。第一个错误立即终止分析并由 `main`
 写出，warning 在发现时立即写出且不中断编译。`--check` 与普通编译执行相同的前端和中端流程。

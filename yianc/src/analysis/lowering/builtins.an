@@ -1,7 +1,7 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.resolution.types import resolve_type;
+from yianc.analysis.resolution.types import resolve_type, resolve_trait_use;
 from yianc.analysis.hir.node import HirKind, Builtin;
-from yianc.types.model import TypeData;
+from yianc.types.model import TypeData, NominalKind;
 from yianc.common.ids import TypeId, HirId;
 from yianc.frontend.ast.node import TypeSyntax, Argument, Literal;
 from yianc.frontend.ast.atoms import BuiltinKind;
@@ -9,14 +9,16 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_value;
 from yianc.analysis.ty.relations import default_type, is_u64_range;
+from yianc.analysis.ty.method_lookup import implements;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from std.core.fmt import ToString;
-from yianc.types.space import I32_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
+from yianc.types.space import BOOL_TYPE_ID, I32_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
 
 fn arity(kind: BuiltinKind) -> (u64, u64) {
     match &kind {
-        SizeOf => (1u64, 0u64), Undef => (1u64, 0u64), Dangling => (1u64, 0u64),
+        SizeOf => (1u64, 0u64), AlignOf => (1u64, 0u64), Implements => (2u64, 0u64),
+        Undef => (1u64, 0u64), Dangling => (1u64, 0u64),
         BitCast => (1u64, 1u64), Alloc => (1u64, 1u64), Realloc => (1u64, 2u64),
         Panic => (0u64, 1u64), RuntimeFail => (0u64, 1u64), AssumeInit => (0u64, 1u64),
         MemCopy => (0u64, 3u64), SliceFromParts => (0u64, 2u64), SliceRange => (0u64, 2u64),
@@ -52,7 +54,7 @@ impl ExprChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    pub fn builtin(span: Span, kind: BuiltinKind, type_args: Vec<TypeSyntax&>&, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
+    pub fn builtin(span: Span, kind: BuiltinKind, type_args: TypeSyntax[], args: Argument[]) -> Result<HirId, AnalysisError> {
         if kind == BuiltinKind.SizeOf {
             let type_form = type_args.len() == 1 && args.len() == 0;
             let value_form = type_args.len() == 0 && args.len() == 1;
@@ -84,6 +86,21 @@ impl ExprChecker {
             }
         }
 
+        if kind == BuiltinKind.Implements {
+            let target = self.local_type(&type_args[0])?;
+            let trait_type = resolve_trait_use(self.ctx, self.unit, self.scope, &type_args[1], target)?;
+            let is_trait = match self.ctx.types.require(trait_type)? {
+                Nominal(definition, _) => self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait,
+                _ => false,
+            };
+            if !is_trait {
+                return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, type_args[1].span, DiagnosticCode.Type,
+                    "'@implements' second type argument must be a trait"));
+            }
+            let present = implements(self.ctx, target, trait_type, self.ctx.span(self.unit, span))?;
+            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(present)));
+        }
+
         if kind == BuiltinKind.Append || kind == BuiltinKind.Write || kind == BuiltinKind.Print || kind == BuiltinKind.Println || kind == BuiltinKind.Eprint || kind == BuiltinKind.Eprintln || kind == BuiltinKind.Panic {
             return self.format_builtin(span, kind, args);
         }
@@ -104,8 +121,8 @@ impl ExprChecker {
             }
         };
 
-        for syntax in *type_args {
-            let type_id = self.local_type(*syntax)?;
+        for syntax in type_args {
+            let type_id = self.local_type(syntax)?;
 
             if kind != BuiltinKind.FfiNull && kind != BuiltinKind.FfiPtrCast {
                 validate_value(self.ctx, type_id, self.ctx.span(self.unit, syntax.span))?;
@@ -115,7 +132,7 @@ impl ExprChecker {
         }
 
         for index in 0u64..args.len() {
-            let arg = args[index];
+            let arg = &args[index];
             if arg.data.name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "builtin arguments cannot be named"));
             }
@@ -163,6 +180,8 @@ impl ExprChecker {
         let unsigned = TypeId(U64_TYPE_ID);
         let result = match &kind {
             SizeOf => unsigned,
+            AlignOf => unsigned,
+            Implements => @panic("implements is lowered before builtin typing"),
             Undef => types[0],
             Dangling => self.ctx.types.pointer(types[0]),
             Alloc => {
@@ -191,8 +210,8 @@ impl ExprChecker {
             },
             RuntimeFail => {
                 let code = match &args[0].data.value.data {
-                    Literal(literal) => match literal {
-                        StringLiteral(value) => value.data.value.as_str(), _ => ""
+                    Literal(literal = literal, ..) => match literal {
+                        StringLiteral(value = value, ..) => value.data.value.as_str(), _ => ""
                     },
                     _ => "",
                 };

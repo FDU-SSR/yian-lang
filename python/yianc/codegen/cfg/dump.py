@@ -243,6 +243,13 @@ def __dump_stmt(stmt: IR.Stmt) -> str:
                 f"  [{__type_str(result.type_id)}]"
             )
 
+        case IR.AlignOf(result=result, type_id=type_id):
+            return (
+                f"%{result.name} = alignof"
+                f" {__type_str(type_id)}"
+                f"  [{__type_str(result.type_id)}]"
+            )
+
         case IR.AggregateConstruct(
             result=result, type_id=type_id, fields=fields
         ):

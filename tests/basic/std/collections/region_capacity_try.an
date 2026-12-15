@@ -1,0 +1,17 @@
+// An overflowing fallible slice byte size fails before any initializer runs.
+
+from std.collections.region import Region;
+
+fn main() {
+    let region = Region.new();
+    let calls = 0u64;
+    let values = region.try_alloc_slice_with<u64, str>(0x2000_0000_0000_0000u64, |counter = &calls| (index: u64) -> Result<u64, str> {
+        *counter += 1u64;
+        @eprint("initializer must not run before the capacity check\n");
+        Result<u64, str>.Ok(val=index)
+    });
+    match values {
+        Ok(_) => assert false: "unreachable",
+        Err(_) => assert false: "unreachable",
+    }
+}

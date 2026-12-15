@@ -345,6 +345,10 @@ class ValueLowerer:
         result = IR.Reg(name=self.__state.emitter.new_name(), type_id=TypeCtx.u64_id)
         return self.__state.emitter.emit(IR.SizeOf(result=result, type_id=type_id)).result
 
+    def build_align_of(self, type_id: int) -> IR.Value:
+        result = IR.Reg(name=self.__state.emitter.new_name(), type_id=TypeCtx.u64_id)
+        return self.__state.emitter.emit(IR.AlignOf(result=result, type_id=type_id)).result
+
     def build_aggregate_construct(self, type_id: int, fields: list[IR.Value]) -> IR.Value:
         result = IR.Reg(name=self.__state.emitter.new_name(), type_id=type_id)
         return self.__state.emitter.emit(IR.AggregateConstruct(result=result, type_id=type_id, fields=fields)).result
@@ -418,3 +422,6 @@ class ValueLowerer:
 
     def resolve_size_of(self, expr: HIR.Builtin) -> IR.Value:
         return self.build_size_of(expr.type_args[0])
+
+    def resolve_align_of(self, expr: HIR.Builtin) -> IR.Value:
+        return self.build_align_of(expr.type_args[0])

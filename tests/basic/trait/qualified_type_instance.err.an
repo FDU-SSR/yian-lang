@@ -1,0 +1,14 @@
+struct Item {
+    number: i32,
+}
+
+impl Item {
+    fn value() -> i32 {
+        self.number
+    }
+}
+
+fn main() {
+    let item = Item(number=1);
+    Item.value<Item>(&item);
+}

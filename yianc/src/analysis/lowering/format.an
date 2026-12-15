@@ -3,10 +3,11 @@ from yianc.types.substitution import substitute;
 from yianc.analysis.ty.display import type_text;
 from yianc.types.model import EnumVariant;
 from yianc.analysis.ty.callable import instance_substitutions;
-from yianc.analysis.hir.node import HirKind, Block as HirBlock, Let as HirLet, Match as HirMatch, MatchArm as HirMatchArm, Unary as HirUnary, VariantConstruct, Builtin as HirBuiltin, Tuple as HirTuple, Binary as HirBinary;
+from yianc.analysis.hir.node import HirKind, Block as HirBlock, Let as HirLet, Match as HirMatch, MatchArm as HirMatchArm, MatchArmOrigin, Unary as HirUnary, VariantConstruct, Builtin as HirBuiltin, Tuple as HirTuple, Binary as HirBinary;
+from yianc.analysis.hir.pattern import PatternKind;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.frontend.ast.node import Expr, ExprData, FormatPart, FormatSpec, FormatAlignment, FormatCount, IdentifierData, PatternData, PatternArguments, Pattern, TypeSyntax, Argument, Literal;
-from yianc.frontend.ast.atoms import BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.common.ids import UnitId, HirId, TypeId, SymbolId, PatternId, ScopeId, NameId, DefId;
@@ -482,8 +483,8 @@ fn u64_literal(checker: ExprChecker&, span: Span, value: u64) -> HirId {
 
 fn alignment_code(alignment: FormatAlignment) -> u64 {
     return match alignment {
-        Left => 1u64,
-        Right => 2u64,
+        Left(..) => 1u64,
+        Right(..) => 2u64,
         _ => 0u64,
     };
 }
@@ -493,8 +494,8 @@ fn static_precision(spec: FormatSpec&) -> u64 {
     match &(*spec).precision {
         Some(count) => {
             match count {
-                Literal(value, span) => return *value,
-                Dynamic(expr, span) => {},
+                Literal(value = value, span = span, ..) => return *value,
+                Dynamic(expr = expr, span = span, ..) => {},
             }
         },
         None => {},
@@ -507,8 +508,8 @@ fn static_width(spec: FormatSpec&) -> u64 {
     match &(*spec).width {
         Some(count) => {
             match count {
-                Literal(value, count_span) => return *value,
-                Dynamic(expr, count_span) => {},
+                Literal(value = value, span = count_span, ..) => return *value,
+                Dynamic(expr = expr, span = count_span, ..) => {},
             }
         },
         None => {},
@@ -580,14 +581,14 @@ fn field_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, recei
     match &(*spec).precision {
         Some(count) => {
             match count {
-                Dynamic(expr, count_span) => {
+                Dynamic(expr = expr, span = count_span, ..) => {
                     let expression = checker.expression(*expr)?;
                     let (signed, checked) = checked_parameter(checker, *count_span, expression)?;
                     let symbol = if signed { library.set_precision_signed } else { library.set_precision_unsigned };
                     let check = set_spec_parameter(checker, *count_span, symbol, spec_symbol, signed, checked)?;
                     chain = match_write(checker, *count_span, library, check, chain, tail_type, failure)?;
                 },
-                Literal(value, count_span) => {},
+                Literal(value = value, span = count_span, ..) => {},
             }
         },
         None => {},
@@ -596,14 +597,14 @@ fn field_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, recei
     match &(*spec).width {
         Some(count) => {
             match count {
-                Dynamic(expr, count_span) => {
+                Dynamic(expr = expr, span = count_span, ..) => {
                     let expression = checker.expression(*expr)?;
                     let (signed, checked) = checked_parameter(checker, *count_span, expression)?;
                     let symbol = if signed { library.set_width_signed } else { library.set_width_unsigned };
                     let check = set_spec_parameter(checker, *count_span, symbol, spec_symbol, signed, checked)?;
                     chain = match_write(checker, *count_span, library, check, chain, tail_type, failure)?;
                 },
-                Literal(value, count_span) => {},
+                Literal(value = value, span = count_span, ..) => {},
             }
         },
         None => {},
@@ -613,28 +614,28 @@ fn field_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, recei
     Result<HirId, AnalysisError>.Ok(block(checker, span, statements, tail_type))
 }
 
-// The synthetic pattern nodes live in the current unit's arena for the duration of the analysis.
 fn ok_pattern(checker: ExprChecker&, span: Span, expected: TypeId) -> Result<PatternId, AnalysisError> {
-    let unit = *checker.ctx.units.get(checker.unit).unwrap();
-    let tree = &unit.tree;
-    let name = tree.arena.alloc_identifier(IdentifierData(name=checker.ctx.names.intern_text("Ok"), synthetic=true), span);
-    let values = Vec<Pattern&>.new();
-    values.push(tree.arena.alloc_pattern(PatternData.WildcardPattern, span));
-    let syntax = tree.arena.alloc_pattern(PatternData.ConstructPattern(name=name,
-        qualifier=Option<TypeSyntax&>.None, arguments=PatternArguments.Positional(values), rest=false), span);
-    checker.test_pattern(syntax, expected)
+    let (variant, field_types) = checker.enum_variant_info(span, expected, "Ok")?;
+    defer field_types.drop();
+    if field_types.len() != 1u64 {
+        @panic("format Ok pattern has an unexpected payload");
+    }
+    let wildcard = checker.pattern_node(span, field_types[0], PatternKind.WildcardPattern);
+    let children = Vec<PatternId>.new();
+    children.push(wildcard);
+    Result<PatternId, AnalysisError>.Ok(checker.enum_pattern_node(span, expected, variant, Option<Vec<PatternId>>.Some(children)))
 }
 
 fn error_pattern(checker: ExprChecker&, span: Span, expected: TypeId, symbol_name: str) -> Result<PatternId, AnalysisError> {
-    let unit = *checker.ctx.units.get(checker.unit).unwrap();
-    let tree = &unit.tree;
-    let variant = tree.arena.alloc_identifier(IdentifierData(name=checker.ctx.names.intern_text("Err"), synthetic=true), span);
-    let binding = tree.arena.alloc_identifier(IdentifierData(name=checker.ctx.names.intern_text(symbol_name), synthetic=true), span);
-    let values = Vec<Pattern&>.new();
-    values.push(tree.arena.alloc_pattern(PatternData.NamePattern(name=binding), span));
-    let syntax = tree.arena.alloc_pattern(PatternData.ConstructPattern(name=variant,
-        qualifier=Option<TypeSyntax&>.None, arguments=PatternArguments.Positional(values), rest=false), span);
-    checker.test_pattern(syntax, expected)
+    let (variant, field_types) = checker.enum_variant_info(span, expected, "Err")?;
+    defer field_types.drop();
+    if field_types.len() != 1u64 {
+        @panic("format Err pattern has an unexpected payload");
+    }
+    let (binding, _) = checker.fresh_bind_pattern(span, field_types[0], symbol_name)?;
+    let children = Vec<PatternId>.new();
+    children.push(binding);
+    Result<PatternId, AnalysisError>.Ok(checker.enum_pattern_node(span, expected, variant, Option<Vec<PatternId>>.Some(children)))
 }
 
 fn result_variant(checker: ExprChecker&, span: Span, library: FormatLibrary&, variant_name: str, value: HirId) -> Result<HirId, AnalysisError> {
@@ -719,19 +720,19 @@ fn match_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, write
     Result<HirId, AnalysisError>.Ok(checker.node(span, result_type, false, HirKind.Match(HirMatch(write, arms, false))))
 }
 
-fn chain(checker: ExprChecker&, library: FormatLibrary&, receiver: HirId, parts: Vec<FormatPart>&,
+fn chain(checker: ExprChecker&, library: FormatLibrary&, receiver: HirId, parts: FormatPart[],
     index: u64, tail: HirId, tail_type: TypeId, failure: FormatFailure) -> Result<HirId, AnalysisError> {
     if index >= parts.len() {
         return Result<HirId, AnalysisError>.Ok(tail);
     }
 
-    match &(*parts)[index] {
-        Literal(text, span) => {
+    match &parts[index] {
+        Literal(text = text, span = span, ..) => {
             let write = write_str_call(checker, *span, *span, receiver, library.formatter_type, text.as_str())?;
             let next = chain(checker, library, receiver, parts, index + 1u64, tail, tail_type, failure)?;
             match_write(checker, *span, library, write, next, tail_type, failure)
         },
-        Value(expr, span, spec) => {
+        Value(expr = expr, span = span, spec = spec, ..) => {
             let value = checker.expression(*expr)?;
 
             if checker.type_of(value) == TypeId(NEVER_TYPE_ID) {
@@ -763,7 +764,7 @@ fn single_write(checker: ExprChecker&, span: Span, library: FormatLibrary&, writ
     match_write(checker, span, library, write, next, TypeId(UNIT_TYPE_ID), failure)
 }
 
-fn owned_string(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
+fn owned_string(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: FormatPart[]) -> Result<HirId, AnalysisError> {
     let statements = Vec<HirId>.new();
     let outer = enter_hidden_scope(checker)?;
     defer checker.scope = outer;
@@ -791,7 +792,7 @@ fn owned_string(checker: ExprChecker&, span: Span, library: FormatLibrary&, part
     Result<HirId, AnalysisError>.Ok(block(checker, span, statements, library.string_type))
 }
 
-fn append_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, target: Expr&, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
+fn append_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, target: Expr&, parts: FormatPart[]) -> Result<HirId, AnalysisError> {
     let target_span = target.span;
     let value = checker.expression(target)?;
     let target_type = checker.type_of(value);
@@ -823,7 +824,7 @@ fn append_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, tar
     Result<HirId, AnalysisError>.Ok(block(checker, span, statements, TypeId(UNIT_TYPE_ID)))
 }
 
-fn writer_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, target: Expr&, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
+fn writer_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, target: Expr&, parts: FormatPart[]) -> Result<HirId, AnalysisError> {
     let target_span = target.span;
     let value = checker.expression(target)?;
     let target_type = checker.type_of(value);
@@ -856,7 +857,7 @@ fn writer_target(checker: ExprChecker&, span: Span, library: FormatLibrary&, tar
     Result<HirId, AnalysisError>.Ok(block(checker, span, statements, library.result_instance))
 }
 
-fn printer(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: Vec<FormatPart>&, standard_output: bool, newline: bool) -> Result<HirId, AnalysisError> {
+fn printer(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: FormatPart[], standard_output: bool, newline: bool) -> Result<HirId, AnalysisError> {
     let statements = Vec<HirId>.new();
     let outer = enter_hidden_scope(checker)?;
     defer checker.scope = outer;
@@ -892,47 +893,71 @@ fn printer(checker: ExprChecker&, span: Span, library: FormatLibrary&, parts: Ve
 impl ExprChecker {
     // Formatting builtins share template parsing and ordered evaluation. Declarations reach this
     // entry only after their arity is checked.
-    pub fn format_builtin(span: Span, kind: BuiltinKind, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
-        for argument in *args {
+    pub fn format_builtin(span: Span, kind: BuiltinKind, args: Argument[]) -> Result<HirId, AnalysisError> {
+        for argument in args {
             if argument.data.name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(argument.span, "formatting arguments cannot be named"));
             }
         }
 
         if kind == BuiltinKind.Panic {
-            return panic_argument(self, span, args[0]);
+            return panic_argument(self, span, &args[0]);
         }
 
         let print_entry = kind.is_print_entry();
+        let first = &args[0];
         let destination = match &kind {
-            Append => FormatDestination.Append(target=args[0].data.value),
-            Write => FormatDestination.Writer(target=args[0].data.value),
+            Append => FormatDestination.Append(target=first.data.value),
+            Write => FormatDestination.Writer(target=first.data.value),
             Print => FormatDestination.Stdout(newline=false),
             Println => FormatDestination.Stdout(newline=true),
             Eprint => FormatDestination.Stderr(newline=false),
             Eprintln => FormatDestination.Stderr(newline=true),
             _ => @panic("not a formatting builtin"),
         };
-        let template = if print_entry { args[0] } else { args[1] };
-
-        return match &template.data.value.data {
-            FormatTemplate(parts) => lower_format(self, span, destination, parts),
-            Literal(value) => match value {
-                StringLiteral(text) => {
-                    let temporary = Vec<FormatPart>.new();
-                    temporary.push(FormatPart.Literal(text=text.data.value, span=template.span));
-                    let result = lower_format(self, span, destination, &temporary);
-                    temporary.drop();
-                    result
-                },
-                _ => Result<HirId, AnalysisError>.Err(self.error(template.span, "format template must be an f-string or string literal")),
-            },
-            _ => Result<HirId, AnalysisError>.Err(self.error(template.span, "format template must be an f-string or string literal")),
-        };
+        let template = if print_entry { first } else { &args[1] };
+        return lower_template(self, span, destination, template, print_entry);
     }
 }
 
-pub fn lower_format(checker: ExprChecker&, span: Span, destination: FormatDestination, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
+// Print entries format an ordinary expression as one default interpolation; append/write keep their template forms.
+fn lower_template(checker: ExprChecker&, span: Span, destination: FormatDestination, template: Argument&, allow_value: bool) -> Result<HirId, AnalysisError> {
+    let value = template.data.value;
+    match &value.data {
+        FormatTemplate(parts = parts, ..) => lower_format(checker, span, destination, *parts),
+        Literal(literal = literal, ..) => match literal {
+            StringLiteral(value = text, ..) => {
+                let temporary = Vec<FormatPart>.new();
+                temporary.push(FormatPart.Literal(text=text.data.value, span=template.span));
+                let result = lower_format(checker, span, destination, temporary.as_slice());
+                temporary.drop();
+                result
+            },
+            _ => {
+                if !allow_value {
+                    return Result<HirId, AnalysisError>.Err(checker.error(template.span, "format template must be an f-string or string literal"));
+                }
+                plain_value(checker, span, destination, value)
+            },
+        },
+        _ => {
+            if !allow_value {
+                return Result<HirId, AnalysisError>.Err(checker.error(template.span, "format template must be an f-string or string literal"));
+            }
+            plain_value(checker, span, destination, value)
+        },
+    }
+}
+
+fn plain_value(checker: ExprChecker&, span: Span, destination: FormatDestination, value: Expr&) -> Result<HirId, AnalysisError> {
+    let temporary = Vec<FormatPart>.new();
+    temporary.push(FormatPart.Value(expr=value, span=value.span, spec=Option<FormatSpec>.None));
+    let result = lower_format(checker, span, destination, temporary.as_slice());
+    temporary.drop();
+    result
+}
+
+pub fn lower_format(checker: ExprChecker&, span: Span, destination: FormatDestination, parts: FormatPart[]) -> Result<HirId, AnalysisError> {
     let library = load_library(checker)?;
     match &destination {
         OwnedString => owned_string(checker, span, &library, parts),
@@ -944,7 +969,7 @@ pub fn lower_format(checker: ExprChecker&, span: Span, destination: FormatDestin
 }
 
 // A panic message stays owned by its local; the terminating call consumes a borrowed text view.
-fn panic_template(checker: ExprChecker&, span: Span, parts: Vec<FormatPart>&) -> Result<HirId, AnalysisError> {
+fn panic_template(checker: ExprChecker&, span: Span, parts: FormatPart[]) -> Result<HirId, AnalysisError> {
     let library = load_library(checker)?;
     let outer = enter_hidden_scope(checker)?;
     defer checker.scope = outer;
@@ -974,9 +999,9 @@ fn panic_argument(checker: ExprChecker&, span: Span, argument: Argument&) -> Res
     let value = argument.data.value;
 
     match &value.data {
-        FormatTemplate(parts) => panic_template(checker, span, parts),
-        Literal(literal) => match literal {
-            StringLiteral(text) => {
+        FormatTemplate(parts = parts, ..) => panic_template(checker, span, *parts),
+        Literal(literal = literal, ..) => match literal {
+            StringLiteral(value = text, ..) => {
                 let interned = checker.ctx.names.intern(text.data.value.as_str());
                 Result<HirId, AnalysisError>.Ok(panic_call(checker, span,
                     checker.node(value.span, TypeId(STR_TYPE_ID), false, HirKind.StrLiteral(interned))))
@@ -990,7 +1015,7 @@ fn panic_argument(checker: ExprChecker&, span: Span, argument: Argument&) -> Res
 fn panic_value(checker: ExprChecker&, span: Span, value: Expr&) -> Result<HirId, AnalysisError> {
     let parts = Vec<FormatPart>.new();
     parts.push(FormatPart.Value(expr=value, span=value.span, spec=Option<FormatSpec>.None));
-    let result = panic_template(checker, span, &parts);
+    let result = panic_template(checker, span, parts.as_slice());
     parts.drop();
     result
 }

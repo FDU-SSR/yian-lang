@@ -1,127 +1,756 @@
-from yianc.common.text_pool import TextPool;
+from yianc.common.text_pool import CText, TextPool;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.entry import parse_source;
-from yianc.frontend.desugar import desugar;
 from yianc.frontend.ast.arena import AstTree;
-from yianc.frontend.ast.format import AstFormatter;
-from yianc.frontend.artifact import decode_module, encode_module;
-from yianc.frontend.artifact.format import ByteReader, HEADER_BYTES, MIN_RECORD_BODY_BYTES, NODE_ATTR;
-from yianc.frontend.ast.atoms import AttrKind, BuiltinKind, MatchArmOrigin;
-from yianc.frontend.ast.node import FormatAlignment;
+from yianc.frontend.ast.atoms import AttrKind, BuiltinKind;
+from yianc.frontend.ast.node import Expr, Literal;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.lex.token import IntSuffix, FloatSuffix;
-from std.core.ordinal import Ordinal;
-from json.write import JsonWriter;
+from yianc.frontend.artifact import decode_module, encode_module;
+from yianc.frontend.artifact.format import ByteWriter, HEADER_BYTES, FORMAT_VERSION;
+from yianc.frontend.artifact.yast import ALLOC_BUDGET_FACTOR, Decode, Decoder, MAX_DEPTH, write_header;
+from std.num.f64 import to_bits;
 
-fn render(tree: AstTree&) -> String {
-    let writer = JsonWriter.with_max_depth(512u64);
-    defer writer.drop();
-    let formatter = AstFormatter.new(&writer);
-    formatter.append_program(tree.root);
-    match writer.finish() {
+const SOURCE: str = "trait Marker { fn code() -> u64; derive enum fn code() -> u64 { match self { $($variant() => $index),* } } } derive(Marker) enum Choice { tag(7) One, Two } struct Pair<T, U = T> { pub left: T, right: U } struct Flagged { pub flag: bool, data: u8[-1 + 2] } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; let negative = -1i32; let ratio = 1.5f64; let text = f\"{ratio:>4}\"; let size = @sizeof<u64>(); if let Some(v) = load(x)? { return v; } return x + y; }";
+
+fn parse_tree(source: str, names: TextPool&) -> AstTree {
+    let tokens = match Lexer.new(source, names).run() {
         Ok(value) => value,
-        Err(_) => @panic("could not serialize the module AST"),
+        Err(_) => @panic("artifact fixture failed to lex"),
+    };
+    match parse_source(tokens, names, source, "fixture.an") {
+        Ok(value) => value,
+        Err(_) => @panic("artifact fixture failed to parse"),
     }
-}
-
-fn check_ordinals<T>(first: T, last: T, last_index: u64) {
-    assert first.ordinal() == 0u64;
-    assert last.ordinal() == last_index;
-    assert T.from_ordinal(0u64).unwrap().ordinal() == 0u64;
-    assert T.from_ordinal(last_index).unwrap().ordinal() == last_index;
-    assert T.from_ordinal(last_index + 1u64).is_none();
 }
 
 fn check_decode_error(bytes: u8[], names: TextPool&, expected: str) {
     match decode_module(bytes, names) {
-        Ok(tree) => { tree.drop(); @panic("invalid artifact was accepted"); },
+        Ok(tree) => { tree.drop(); @panic("invalid module tree was accepted"); },
         Err(problem) => {
             defer problem.drop();
-            assert problem.message.as_str() == expected;
+            assert problem.message.as_str() == expected: "decode diagnostic message";
         },
     }
 }
 
-// Attribute records have one payload byte immediately after the common record header.
-fn attribute_payload(bytes: u8[]) -> u64 {
-    let reader = ByteReader.new(bytes, HEADER_BYTES, bytes.len());
-    while reader.remaining() != 0u64 {
-        let length = *reader.word64().unwrap();
-        let start = reader.offset();
-        if *reader.byte().unwrap() == NODE_ATTR { return start + MIN_RECORD_BODY_BYTES; }
-        reader.skip(length - 1u64);
+// Semicolon-terminated statements keep their Semi wrapper; inspect the inner expression.
+fn statement_expr(statement: Expr&) -> Expr& {
+    match &statement.data {
+        Semi(expr = inner, ..) => *inner,
+        _ => statement,
     }
-    @panic("encoded tree has no attribute");
+}
+
+fn test_roundtrip() {
+    let names = TextPool.new();
+    defer names.drop();
+    let tree = parse_tree(SOURCE, &names);
+    defer tree.drop();
+
+    let bytes = match encode_module(&tree) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("fixture could not be encoded"); },
+    };
+    defer bytes.drop();
+    assert bytes.len() > HEADER_BYTES: "encoded section has a body";
+    assert bytes[4] == 7u8: "YAST 7 version byte";
+    assert bytes[5] == 0u8 && bytes[6] == 0u8 && bytes[7] == 0u8: "little-endian version";
+
+    let decoded_names = TextPool.new();
+    defer decoded_names.drop();
+    let decoded = match decode_module(bytes.as_slice(), &decoded_names) {
+        Ok(value) => value,
+        Err(problem) => {
+            @println(f"decode failed: {problem.message.as_str()}");
+            problem.drop();
+            @panic("valid module tree was rejected");
+        },
+    };
+    defer decoded.drop();
+
+    let again = match encode_module(&decoded) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("decoded fixture could not be re-encoded"); },
+    };
+    defer again.drop();
+    assert again.as_slice() == bytes.as_slice(): "re-encoding is byte-identical";
+
+    assert decoded.root.span.start.row == tree.root.span.start.row: "root start row";
+    assert decoded.root.span.start.column == tree.root.span.start.column: "root start column";
+    assert decoded.root.span.end.row == tree.root.span.end.row: "root end row";
+    assert decoded.root.span.end.column == tree.root.span.end.column: "root end column";
+    assert decoded.root.data.items.len() == 6u64: "source item count";
+
+    // Trait definition: declaration plus retained derivation recipe text.
+    match &decoded.root.data.items[0u64].data {
+        TraitDef(name = name, items = members, ..) => {
+            assert name.data.name.as_str() == "Marker": "trait name";
+            assert members.len() == 2u64: "trait member count";
+            match &members[0u64] {
+                Declaration(value = decl, ..) => {
+                    assert decl.data.name.data.name.as_str() == "code": "method declaration name";
+                    match decl.data.ret_type {
+                        Some(type_syntax) => match &type_syntax.data {
+                            IntType(signed = signed, width = width, ..) => {
+                                assert !signed: "u64 is unsigned";
+                                assert *width == 8u64: "u64 width";
+                            },
+                            _ => @panic("declaration return type is not an integer type"),
+                        },
+                        None => @panic("declaration return type is missing"),
+                    }
+                },
+                _ => @panic("first trait member is not a declaration"),
+            }
+            match &members[1u64] {
+                Derivation(value = recipe, ..) => {
+                    match recipe.shape {
+                        Enum(..) => {},
+                        _ => @panic("derivation shape is not enum"),
+                    }
+                    assert recipe.body.as_str().contains("match self"): "derivation recipe body";
+                },
+                _ => @panic("second trait member is not a derivation"),
+            }
+        },
+        _ => @panic("first item is not a trait definition"),
+    }
+
+    // Enum with explicit tags and derives.
+    match &decoded.root.data.items[1u64].data {
+        EnumDef(derives = derives, name = name, variants = variants, ..) => {
+            assert name.data.name.as_str() == "Choice": "enum name";
+            assert derives.len() == 1u64: "enum derive count";
+            assert derives[0u64].name.data.name.as_str() == "Marker": "enum derive name";
+            assert variants.len() == 2u64: "enum variant count";
+            assert variants[0u64].data.name.data.name.as_str() == "One": "tagged variant name";
+            match variants[0u64].data.tag {
+                Some(tag) => { assert tag == 7u64: "explicit tag"; },
+                None => @panic("explicit tag is missing"),
+            }
+            assert variants[0u64].data.tag_span.is_some(): "explicit tag span is retained";
+            assert variants[1u64].data.name.data.name.as_str() == "Two": "untagged variant name";
+            assert variants[1u64].data.tag.is_none(): "untagged variant has no tag";
+        },
+        _ => @panic("second item is not an enum definition"),
+    }
+
+    // Generic struct with a default type argument and a public field.
+    match &decoded.root.data.items[2u64].data {
+        StructDef(name = name, generics = generics, fields = fields, ..) => {
+            assert name.data.name.as_str() == "Pair": "generic struct name";
+            assert generics.len() == 2u64: "generic parameter count";
+            match &generics[0u64] {
+                Type(value = value, ..) => {
+                    assert value.data.name.data.name.as_str() == "T": "first generic parameter";
+                    assert value.data.default_type.is_none(): "first generic has no default";
+                },
+                _ => @panic("first generic parameter is not a type"),
+            }
+            match &generics[1u64] {
+                Type(value = value, ..) => {
+                    assert value.data.name.data.name.as_str() == "U": "second generic parameter";
+                    match value.data.default_type {
+                        Some(default_type) => match &default_type.data {
+                            NamedType(name = default_name, ..) => { assert default_name.data.name.as_str() == "T": "default type argument"; },
+                            _ => @panic("default type argument is not named"),
+                        },
+                        None => @panic("second generic default type is missing"),
+                    }
+                },
+                _ => @panic("second generic parameter is not a type"),
+            }
+            assert fields.len() == 2u64: "struct field count";
+            assert fields[0u64].data.name.data.name.as_str() == "left": "public field name";
+            assert fields[0u64].data.attrs.len() == 1u64: "public field attr count";
+            assert fields[0u64].data.attrs[0u64].data.kind == AttrKind.Pub: "public field attribute";
+            assert fields[1u64].data.name.data.name.as_str() == "right": "plain field name";
+            assert fields[1u64].data.attrs.len() == 0u64: "plain field has no attrs";
+        },
+        _ => @panic("third item is not a struct definition"),
+    }
+
+    // Array type with a constant-expression length.
+    match &decoded.root.data.items[3u64].data {
+        StructDef(name = name, fields = fields, ..) => {
+            assert name.data.name.as_str() == "Flagged": "array struct name";
+            match &fields[1u64].data.field_type.data {
+                ArrayType(element_type = element_type, size = size, ..) => {
+                    match &element_type.data {
+                        IntType(signed = signed, width = width, ..) => {
+                            assert !signed: "u8 is unsigned";
+                            assert *width == 1u64: "u8 width";
+                        },
+                        _ => @panic("array element is not an integer type"),
+                    }
+                    match &size.data {
+                        BinaryConstExpr(op = op, left = left, right = right, ..) => {
+                            assert *op == BinaryOperator.Add: "const expression operator";
+                            match &left.data {
+                                UnaryConstExpr(op = neg, operand = operand, ..) => {
+                                    assert *neg == UnaryOperator.Neg: "const unary operator";
+                                    match &operand.data {
+                                        LiteralConstExpr(literal = literal, ..) => { assert literal.data.value == 1u64: "negative const literal"; },
+                                        _ => @panic("const unary operand is not a literal"),
+                                    }
+                                },
+                                _ => @panic("const binary left is not unary"),
+                            }
+                            match &right.data {
+                                LiteralConstExpr(literal = literal, ..) => { assert literal.data.value == 2u64: "const right literal"; },
+                                _ => @panic("const binary right is not a literal"),
+                            }
+                        },
+                        _ => @panic("array length is not a binary const expression"),
+                    }
+                },
+                _ => @panic("field type is not an array type"),
+            }
+        },
+        _ => @panic("fourth item is not a struct definition"),
+    }
+
+    // Enum variant fields.
+    match &decoded.root.data.items[4u64].data {
+        EnumDef(name = name, variants = variants, ..) => {
+            assert name.data.name.as_str() == "Maybe": "option enum name";
+            assert variants.len() == 2u64: "option enum variant count";
+            assert variants[0u64].data.name.data.name.as_str() == "None": "unit variant name";
+            assert variants[0u64].data.fields.len() == 0u64: "unit variant has no fields";
+            assert variants[1u64].data.name.data.name.as_str() == "Some": "payload variant name";
+            assert variants[1u64].data.fields.len() == 1u64: "payload variant field count";
+            assert variants[1u64].data.fields[0u64].data.name.data.name.as_str() == "value": "payload field name";
+        },
+        _ => @panic("fifth item is not an enum definition"),
+    }
+
+    // Function with destructured parameters, literals, format spec, builtin, try, let pattern, and return.
+    match &decoded.root.data.items[5u64].data {
+        FuncDef(name=name, params=params, ret_type=ret_type, body=body, ..) => {
+            assert name.data.name.as_str() == "pick": "function name";
+            match ret_type {
+                Some(type_syntax) => match &type_syntax.data {
+                    IntType(signed = signed, width = width, ..) => {
+                        assert !signed: "function return type is unsigned";
+                        assert *width == 8u64: "function return type width";
+                    },
+                    _ => @panic("function return type is not an integer"),
+                },
+                None => @panic("function return type is missing"),
+            }
+            assert params.len() == 1u64: "function parameter count";
+            match &params[0u64] {
+                Pattern(value = value, ..) => {
+                    match value.data.var_type.data {
+                        TupleType(element_types = element_types, ..) => {
+                            assert element_types.len() == 2u64: "destructured tuple parameter elements";
+                        },
+                        _ => @panic("destructured parameter type is not a tuple"),
+                    }
+                    match &value.data.pattern.data {
+                        TuplePattern(elements = elements, ..) => {
+                            assert elements.len() == 2u64: "tuple pattern element count";
+                            match &elements[0u64].data {
+                                NamePattern(name = x, ..) => { assert x.data.name.as_str() == "x": "first tuple pattern"; },
+                                _ => @panic("first tuple pattern is not a name"),
+                            }
+                            match &elements[1u64].data {
+                                NamePattern(name = y, ..) => { assert y.data.name.as_str() == "y": "second tuple pattern"; },
+                                _ => @panic("second tuple pattern is not a name"),
+                            }
+                        },
+                        _ => @panic("parameter pattern is not a tuple pattern"),
+                    }
+                },
+                _ => @panic("parameter is not a pattern"),
+            }
+            assert body.data.stmts.len() == 7u64: "function statement count";
+
+            // let label = "中😀";
+            match &statement_expr(&body.data.stmts[0u64]).data {
+                VarDecl(name = binding, var_type = binding_type, init_expr = init_expr, ..) => {
+                    assert binding.data.name.as_str() == "label": "string binding name";
+                    match &binding_type.data { DeducedType(..) => {}, _ => @panic("binding type is not deduced"), }
+                    match init_expr {
+                        Some(initializer) => match &initializer.data {
+                            Literal(literal = literal, ..) => match literal {
+                                StringLiteral(value = text, ..) => { assert text.data.value.as_str() == "中😀": "UTF-8 string literal value"; },
+                                _ => @panic("label initializer is not a string literal"),
+                            },
+                            _ => @panic("label initializer is not a literal"),
+                        },
+                        None => @panic("label initializer is missing"),
+                    }
+                },
+                _ => @panic("first statement is not a variable declaration"),
+            }
+
+            // let negative = -1i32;
+            match &statement_expr(&body.data.stmts[1u64]).data {
+                VarDecl(name = binding, init_expr = init_expr, ..) => {
+                    assert binding.data.name.as_str() == "negative": "negative binding name";
+                    match init_expr {
+                        Some(initializer) => match &initializer.data {
+                            Unary(op = op, operand = operand, ..) => {
+                                assert *op == UnaryOperator.Neg: "negative literal operator";
+                                match &operand.data {
+                                    Literal(literal = literal, ..) => match literal {
+                                        Integer(value = value, ..) => {
+                                            assert value.data.value == 1u64: "negative literal magnitude";
+                                            assert !value.data.negative: "unary minus keeps magnitude positive";
+                                            assert value.data.suffix == IntSuffix.I32: "negative literal suffix";
+                                        },
+                                        _ => @panic("negative operand is not an integer literal"),
+                                    },
+                                    _ => @panic("negative operand is not a literal"),
+                                }
+                            },
+                            _ => @panic("negative initializer is not unary"),
+                        },
+                        None => @panic("negative initializer is missing"),
+                    }
+                },
+                _ => @panic("second statement is not a variable declaration"),
+            }
+
+            // let ratio = 1.5f64;
+            match &statement_expr(&body.data.stmts[2u64]).data {
+                VarDecl(name = binding, init_expr = init_expr, ..) => {
+                    assert binding.data.name.as_str() == "ratio": "float binding name";
+                    match init_expr {
+                        Some(initializer) => match &initializer.data {
+                            Literal(literal = literal, ..) => match literal {
+                                Float(value = value, ..) => {
+                                    assert to_bits(value.data.value) == to_bits(1.5f64): "float literal bits";
+                                    assert value.data.suffix == FloatSuffix.F64: "float literal suffix";
+                                    assert value.data.raw.as_str() == "1.5f64": "float literal raw text";
+                                },
+                                _ => @panic("ratio initializer is not a float literal"),
+                            },
+                            _ => @panic("ratio initializer is not a literal"),
+                        },
+                        None => @panic("ratio initializer is missing"),
+                    }
+                },
+                _ => @panic("third statement is not a variable declaration"),
+            }
+
+            // let text = f"{ratio:>4}";
+            match &statement_expr(&body.data.stmts[3u64]).data {
+                VarDecl(name = binding, init_expr = init_expr, ..) => {
+                    assert binding.data.name.as_str() == "text": "format binding name";
+                    match init_expr {
+                        Some(initializer) => match &initializer.data {
+                            FormatTemplate(parts = parts, ..) => {
+                                assert parts.len() == 1u64: "format template part count";
+                                match &parts[0u64] {
+                                    Value(expr = expr, spec = spec, ..) => {
+                                        match &expr.data {
+                                            Identifier(name = identifier, ..) => { assert identifier.data.name.as_str() == "ratio": "format expression identifier"; },
+                                            _ => @panic("format expression is not an identifier"),
+                                        }
+                                        match spec {
+                                            Some(format_spec) => {
+                                                match &format_spec.alignment {
+                                                    Right(..) => {},
+                                                    _ => @panic("unexpected format alignment"),
+                                                }
+                                                assert !format_spec.zero_pad: "format zero padding";
+                                                assert !format_spec.fixed: "format fixed flag";
+                                                assert format_spec.precision.is_none(): "format precision";
+                                                match &format_spec.width {
+                                                    Some(width) => match width {
+                                                        Literal(value = width_value, ..) => { assert *width_value == 4u64: "format literal width"; },
+                                                        _ => @panic("format width is dynamic"),
+                                                    },
+                                                    None => @panic("format width is missing"),
+                                                }
+                                            },
+                                            None => @panic("format spec is missing"),
+                                        }
+                                    },
+                                    _ => @panic("format template part is not a value"),
+                                }
+                            },
+                            _ => @panic("text initializer is not a format template"),
+                        },
+                        None => @panic("text initializer is missing"),
+                    }
+                },
+                _ => @panic("fourth statement is not a variable declaration"),
+            }
+
+            // let size = @sizeof<u64>();
+            match &statement_expr(&body.data.stmts[4u64]).data {
+                VarDecl(name = binding, init_expr = init_expr, ..) => {
+                    assert binding.data.name.as_str() == "size": "builtin binding name";
+                    match init_expr {
+                        Some(initializer) => match &initializer.data {
+                            Builtin(kind = kind, type_args = type_args, args = args, ..) => {
+                                assert *kind == BuiltinKind.SizeOf: "builtin kind";
+                                assert type_args.len() == 1u64: "builtin type argument count";
+                                assert args.len() == 0u64: "builtin argument count";
+                            },
+                            _ => @panic("size initializer is not a builtin call"),
+                        },
+                        None => @panic("size initializer is missing"),
+                    }
+                },
+                _ => @panic("fifth statement is not a variable declaration"),
+            }
+
+            // if let Some(v) = load(x)? { return v; }
+            match &body.data.stmts[5u64].data {
+                If(condition = condition, then_branch = then_branch, elif_branches = elif_branches, else_branch = else_branch, ..) => {
+                    assert elif_branches.len() == 0u64: "if has no elif branch";
+                    assert else_branch.is_none(): "if has no else branch";
+                    match condition {
+                        Let(value = let_condition, ..) => {
+                            match &let_condition.data.value.data {
+                                TryExpr(operand = operand, ..) => match &operand.data {
+                                    Call(callee = callee, args = args, ..) => {
+                                        match &callee.data {
+                                            Identifier(name = callee_name, ..) => { assert callee_name.data.name.as_str() == "load": "try call callee"; },
+                                            _ => @panic("try call callee is not an identifier"),
+                                        }
+                                        assert args.len() == 1u64: "try call argument count";
+                                        match &args[0u64].data.value.data {
+                                            Identifier(name = argument, ..) => { assert argument.data.name.as_str() == "x": "try call argument"; },
+                                            _ => @panic("try call argument is not an identifier"),
+                                        }
+                                    },
+                                    _ => @panic("try operand is not a call"),
+                                },
+                                _ => @panic("let condition value is not a try expression"),
+                            }
+                            match &let_condition.data.pattern.data {
+                                ConstructPattern(name = pattern_name, arguments = arguments, rest = rest, ..) => {
+                                    assert pattern_name.data.name.as_str() == "Some": "let pattern constructor";
+                                    assert !rest: "let pattern has no rest";
+                                    match arguments {
+                                        Positional(values = values, ..) => {
+                                            assert values.len() == 1u64: "let pattern argument count";
+                                            match &values[0u64].data {
+                                                NamePattern(name = binding_name, ..) => { assert binding_name.data.name.as_str() == "v": "let pattern binding"; },
+                                                _ => @panic("let pattern argument is not a name"),
+                                            }
+                                        },
+                                        _ => @panic("let pattern arguments are not positional"),
+                                    }
+                                },
+                                _ => @panic("let condition pattern is not a constructor pattern"),
+                            }
+                        },
+                        _ => @panic("if condition is not a let condition"),
+                    }
+                    assert then_branch.data.stmts.len() == 1u64: "if branch statement count";
+                    match &statement_expr(&then_branch.data.stmts[0u64]).data {
+                        Return(expr = value, ..) => match value {
+                            Some(returned) => match &returned.data {
+                                Identifier(name = returned_name, ..) => { assert returned_name.data.name.as_str() == "v": "returned binding"; },
+                                _ => @panic("returned value is not an identifier"),
+                            },
+                            None => @panic("returned value is missing"),
+                        },
+                        _ => @panic("if branch statement is not a return"),
+                    }
+                },
+                _ => @panic("sixth statement is not an if expression"),
+            }
+
+            // return x + y;
+            match &statement_expr(&body.data.stmts[6u64]).data {
+                Return(expr = value, ..) => match value {
+                    Some(returned) => match &returned.data {
+                        Binary(op = op, left = left, right = right, ..) => {
+                            assert *op == BinaryOperator.Add: "return expression operator";
+                            match &left.data {
+                                Identifier(name = left_name, ..) => { assert left_name.data.name.as_str() == "x": "left operand"; },
+                                _ => @panic("left operand is not an identifier"),
+                            }
+                            match &right.data {
+                                Identifier(name = right_name, ..) => { assert right_name.data.name.as_str() == "y": "right operand"; },
+                                _ => @panic("right operand is not an identifier"),
+                            }
+                        },
+                        _ => @panic("returned value is not a binary expression"),
+                    },
+                    None => @panic("returned value is missing"),
+                },
+                _ => @panic("seventh statement is not a return"),
+            }
+        },
+        _ => @panic("sixth item is not a function definition"),
+    }
+    @println(f"roundtrip ok bytes={bytes.len()} items=6");
+}
+
+fn check_decode_failure(bytes: u8[], names: TextPool&) {
+    match decode_module(bytes, names) {
+        Ok(tree) => { tree.drop(); @panic("invalid module tree was accepted"); },
+        Err(problem) => {
+            assert problem.message.as_str().starts_with("artifact:"): "decode diagnostic prefix";
+            problem.drop();
+        },
+    }
+}
+
+// Protocol-level guards are independent of AST field order and variant counts.
+fn test_protocol_guards() {
+    let names = TextPool.new();
+    defer names.drop();
+
+    let bool_writer = ByteWriter.new();
+    write_header(&bool_writer);
+    bool_writer.byte(2u8);
+    let bool_bytes = bool_writer.take();
+    defer bool_bytes.drop();
+    let bool_decoder = match Decoder.open(bool_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer bool_decoder.drop();
+    match bool.decode(&bool_decoder) {
+        Ok(_) => @panic("invalid boolean was accepted"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: invalid boolean field": "boolean guard";
+            problem.drop();
+        },
+    }
+
+    let option_writer = ByteWriter.new();
+    write_header(&option_writer);
+    option_writer.byte(2u8);
+    let option_bytes = option_writer.take();
+    defer option_bytes.drop();
+    let option_decoder = match Decoder.open(option_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer option_decoder.drop();
+    match Option<u64>.decode(&option_decoder) {
+        Ok(_) => @panic("invalid option tag was accepted"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: invalid option tag": "option guard";
+            problem.drop();
+        },
+    }
+
+    let ordinal_writer = ByteWriter.new();
+    write_header(&ordinal_writer);
+    ordinal_writer.word32(999u32);
+    let ordinal_bytes = ordinal_writer.take();
+    defer ordinal_bytes.drop();
+    let ordinal_decoder = match Decoder.open(ordinal_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer ordinal_decoder.drop();
+    match Literal.decode(&ordinal_decoder) {
+        Ok(_) => @panic("invalid variant ordinal was accepted"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: invalid variant ordinal": "ordinal guard";
+            problem.drop();
+        },
+    }
+
+    let utf8_writer = ByteWriter.new();
+    write_header(&utf8_writer);
+    utf8_writer.word64(2u64);
+    utf8_writer.byte(0xffu8);
+    utf8_writer.byte(0x80u8);
+    let utf8_bytes = utf8_writer.take();
+    defer utf8_bytes.drop();
+    let utf8_decoder = match Decoder.open(utf8_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer utf8_decoder.drop();
+    match CText.decode(&utf8_decoder) {
+        Ok(_) => @panic("invalid UTF-8 text was accepted"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: invalid UTF-8 text": "text guard";
+            problem.drop();
+        },
+    }
+
+    let length_writer = ByteWriter.new();
+    write_header(&length_writer);
+    length_writer.word64(10u64);
+    length_writer.byte(0u8);
+    let length_bytes = length_writer.take();
+    defer length_bytes.drop();
+    let length_decoder = match Decoder.open(length_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer length_decoder.drop();
+    match CText.decode(&length_decoder) {
+        Ok(_) => @panic("malformed text length was accepted"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: malformed text length": "text length guard";
+            problem.drop();
+        },
+    }
+
+    let budget_writer = ByteWriter.new();
+    write_header(&budget_writer);
+    let budget_bytes = budget_writer.take();
+    defer budget_bytes.drop();
+    let budget_decoder = match Decoder.open(budget_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer budget_decoder.drop();
+    let budget = HEADER_BYTES * ALLOC_BUDGET_FACTOR;
+    let slots = budget / @sizeof<u64>();
+    let slot = 0u64;
+    while slot < slots {
+        budget_decoder.alloc_root(u64(0)).unwrap();
+        slot += 1u64;
+    }
+    match budget_decoder.alloc_root(u64(0)) {
+        Ok(_) => @panic("allocation budget was not enforced"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: allocation budget exceeded": "budget guard";
+            problem.drop();
+        },
+    }
+
+    let depth_writer = ByteWriter.new();
+    write_header(&depth_writer);
+    let depth_bytes = depth_writer.take();
+    defer depth_bytes.drop();
+    let depth_decoder = match Decoder.open(depth_bytes.as_slice(), &names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("protocol decoder did not open"); },
+    };
+    defer depth_decoder.drop();
+    let entered = 0u64;
+    while entered < MAX_DEPTH {
+        depth_decoder.enter().unwrap();
+        entered += 1u64;
+    }
+    match depth_decoder.enter() {
+        Ok(_) => @panic("decoder depth limit was not enforced"),
+        Err(problem) => {
+            assert problem.message.as_str() == "artifact: module tree nesting exceeds the depth limit": "depth guard";
+            problem.drop();
+        },
+    }
+    let left = 0u64;
+    while left < MAX_DEPTH {
+        depth_decoder.leave();
+        left += 1u64;
+    }
+}
+
+fn test_corruption() {
+    let names = TextPool.new();
+    defer names.drop();
+    let source_names = TextPool.new();
+    defer source_names.drop();
+    let tree = parse_tree(SOURCE, &source_names);
+    defer tree.drop();
+    let bytes = match encode_module(&tree) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("fixture could not be encoded"); },
+    };
+    defer bytes.drop();
+
+    let original_version = bytes[4];
+    bytes[4] = 6u8;
+    check_decode_error(bytes.as_slice(), &names, "artifact: unsupported format version");
+    bytes[4] = original_version;
+    assert bytes[4] == 7u8: "restored version";
+
+    let original_magic = bytes[0];
+    bytes[0] = 0u8;
+    check_decode_error(bytes.as_slice(), &names, "artifact: bad magic");
+    bytes[0] = original_magic;
+    assert bytes[0] == b'Y': "restored magic";
+
+    let short: u8[3] = [b'Y', b'A', b'S'];
+    check_decode_error(short.as_slice(), &names, "artifact: section is shorter than the header");
+
+    let header_only = bytes.as_slice()[0u64..HEADER_BYTES];
+    check_decode_failure(header_only, &names);
+
+    let shortened = bytes.as_slice()[0u64..(bytes.len() - 1u64)];
+    check_decode_failure(shortened, &names);
+
+    let half = bytes.len() / 2u64;
+    let partial = bytes.as_slice()[0u64..half];
+    check_decode_failure(partial, &names);
+
+    let trailing = Vec<u8>.with_capacity(bytes.len() + 1u64);
+    defer trailing.drop();
+    trailing.extend_from_slice(bytes.as_slice());
+    trailing.push(0u8);
+    check_decode_error(trailing.as_slice(), &names, "artifact: trailing bytes after the module tree");
+
+    test_protocol_guards();
+    @println("corruption ok");
+}
+
+fn binary_source(terms: u64) -> String {
+    let text = String.from("fn f() -> u64 { return 1");
+    let index = 1u64;
+    while index < terms {
+        text.push_str(" + 1");
+        index += 1u64;
+    }
+    text.push_str("; }");
+    text
+}
+
+// The exact nesting boundary depends on AST shape; legal trees stay well below the
+// limit and the over-limit source is deep enough for any ordinary field addition.
+const LEGAL_DEPTH_TERMS: u64 = 12;
+const OVER_DEPTH_TERMS: u64 = 500;
+
+fn check_depth_terms(terms: u64, expected_ok: bool) {
+    let source = binary_source(terms);
+    defer source.drop();
+    let names = TextPool.new();
+    defer names.drop();
+    let tree = parse_tree(source.as_str(), &names);
+    defer tree.drop();
+    let encoded = encode_module(&tree);
+    let bytes = match encoded {
+        Ok(value) => value,
+        Err(problem) => {
+            if expected_ok {
+                problem.drop();
+                @panic("legal boundary tree was rejected by the encoder");
+            }
+            assert problem.message.as_str() == "artifact: module tree nesting exceeds the depth limit": "encode depth diagnostic";
+            problem.drop();
+            return;
+        },
+    };
+    defer bytes.drop();
+    if !expected_ok { @panic("too-deep tree was encoded"); }
+    let decoded_names = TextPool.new();
+    defer decoded_names.drop();
+    let decoded = match decode_module(bytes.as_slice(), &decoded_names) {
+        Ok(value) => value,
+        Err(problem) => { problem.drop(); @panic("legal boundary tree was rejected by the decoder"); },
+    };
+    decoded.drop();
+}
+
+fn test_depth() {
+    check_depth_terms(LEGAL_DEPTH_TERMS, true);
+    check_depth_terms(OVER_DEPTH_TERMS, false);
+    @println(f"depth ok legal={LEGAL_DEPTH_TERMS} over={OVER_DEPTH_TERMS} limit={MAX_DEPTH}");
 }
 
 fn main() {
-    check_ordinals(AttrKind.Pub, AttrKind.Static, 3);
-    check_ordinals(MatchArmOrigin.User, MatchArmOrigin.Synthetic, 3);
-    check_ordinals(BuiltinKind.SizeOf, BuiltinKind.Eprintln, 27);
-    check_ordinals(BinaryOperator.Add, BinaryOperator.Range, 31);
-    check_ordinals(UnaryOperator.Neg, UnaryOperator.AddrOf, 4);
-    check_ordinals(IntSuffix.Unsuffixed, IntSuffix.Uint, 10);
-    check_ordinals(FloatSuffix.Unsuffixed, FloatSuffix.Float, 4);
-    check_ordinals(FormatAlignment.Default, FormatAlignment.Right, 2);
-
-    let names = TextPool.new();
-    defer names.drop();
-    let source = "trait Marker { fn code() -> u64; derive enum fn code() -> u64 { match self { $($variant() => $index),* } } } derive(Marker) enum Choice { tag(7) One, Two } struct Pair<T, U = T> { pub left: T, right: U } struct Flagged { pub flag: bool, data: u8[-1 + 2] } enum Maybe { None, Some { value: u64 } } fn pick((x, y): (u64, u64)) -> u64 { let label = \"中😀\"; let negative = -1i32; let ratio = 1.5f64; let text = f\"{ratio:>4}\"; let size = @sizeof(u64); if let Some(v) = load(x)? { return v; } return x + y; }";
-    let tokens = *Lexer.new(source, &names).run().unwrap();
-    let tree = *parse_source(tokens, &names, source).unwrap();
-    defer tree.drop();
-    desugar(&tree, "artifact.an", &names).unwrap();
-
-    let bytes = encode_module(&tree);
-    defer bytes.drop();
-    let decoded_names = TextPool.new();
-    defer decoded_names.drop();
-    let decoded = *decode_module(bytes.as_slice(), &decoded_names).unwrap();
-    defer decoded.drop();
-
-    let expected = render(&tree);
-    defer expected.drop();
-    let actual = render(&decoded);
-    defer actual.drop();
-    assert expected.as_str() == actual.as_str(): "decoded AST matches source AST";
-
-    let again = encode_module(&decoded);
-    defer again.drop();
-    assert again.as_slice() == bytes.as_slice(): "encoding is stable";
-
-    // The module tree accepts only the current format version.
-    bytes[4u64] = 2u8;
-    let old_names = TextPool.new();
-    defer old_names.drop();
-    check_decode_error(bytes.as_slice(), &old_names, "artifact: unsupported format version");
-    bytes[4u64] = 3u8;
-    let previous_names = TextPool.new();
-    defer previous_names.drop();
-    check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
-    bytes[4u64] = 4u8;
-    check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
-    bytes[4u64] = 5u8;
-    check_decode_error(bytes.as_slice(), &previous_names, "artifact: unsupported format version");
-    bytes[4u64] = 6u8;
-
-    let tag_offset = attribute_payload(bytes.as_slice());
-    let tag = bytes[tag_offset];
-    let bad_tag_names = TextPool.new();
-    defer bad_tag_names.drop();
-    bytes[tag_offset] = 99u8;
-    check_decode_error(bytes.as_slice(), &bad_tag_names, "artifact: unknown attribute tag");
-    bytes[tag_offset] = tag;
-
-    let shortened = bytes.as_slice()[0u64..(bytes.len() - 1u64)];
-    let truncated_names = TextPool.new();
-    defer truncated_names.drop();
-    check_decode_error(shortened, &truncated_names, "artifact: record length exceeds the section");
-
-    bytes[0u64] = 0u8;
-    let broken_names = TextPool.new();
-    defer broken_names.drop();
-    match decode_module(bytes.as_slice(), &broken_names) {
-        Ok(_) => @panic("corrupt section was accepted"),
-        Err(problem) => problem.drop(),
-    }
+    test_roundtrip();
+    test_corruption();
+    test_depth();
+    assert FORMAT_VERSION == 7u32: "module format version";
+    @println("artifact probes ok");
 }

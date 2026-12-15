@@ -1,0 +1,197 @@
+from std.core.vec import Vec;
+from std.core.drop import Drop;
+from std.core.result import Result;
+
+// Allocated slots keep their addresses until the region is dropped. The region
+// owns storage only; callers release any resources held by elements. The owner
+// must not be shallow-copied and independently dropped.
+// Storage is allocated in 64 KiB blocks; a request larger than a block receives
+// its own block. Slots are aligned to the requested type, and capacity or
+// padding overflow terminates with R001 before allocation or any initializer.
+// The block directory is updated before an initializer callback runs, so
+// callbacks may allocate from the same region.
+const BLOCK_BYTES: u64 = 64 * 1024;
+
+pub struct Region {
+    blocks: Vec<Block>,
+}
+
+impl Region {
+    // Create an empty region with no storage blocks.
+    static pub fn new() -> Self {
+        Self(blocks=Vec<Block>.new())
+    }
+
+    // Allocate one value and return the slot address.
+    pub fn alloc<T>(value: T) -> T& {
+        comptime if @sizeof<T>() == 0u64 {
+            let slot = @dangling<T>();
+            *slot = value;
+            slot
+        } else {
+            let (root, offset) = self.reserve(@sizeof<T>(), @alignof<T>());
+            let slot = @bitcast<T*>(root + offset);
+            *slot = value;
+            slot
+        }
+    }
+
+    // Copies the slice bytes; elements that reference other allocations keep
+    // those references. The result is independent of the source buffer.
+    pub fn alloc_slice<T>(values: T[]) -> T[] {
+        comptime if @sizeof<T>() == 0u64 {
+            return @slice_from_parts(@dangling<T>(), values.len());
+        } else {
+            let bytes = checked_bytes(values.len(), @sizeof<T>());
+            if values.len() == 0u64 {
+                return @slice_from_parts(@dangling<T>(), 0u64);
+            }
+
+            let (root, offset) = self.reserve(bytes, @alignof<T>());
+            let data = @bitcast<T*>(root + offset);
+            @memcpy(@bitcast<u8*>(data), @bitcast<u8*>(values.ptr()), bytes);
+            @slice_from_parts(data, values.len())
+        }
+    }
+
+    // The initializer runs for indices 0..count in order after the slice space
+    // is reserved. Callbacks may allocate from this same region; the returned
+    // slice remains valid until the region is dropped.
+    pub fn alloc_slice_with<F, T>(count: u64, init: F) -> T[] {
+        comptime if @sizeof<T>() == 0u64 {
+            let slot = @dangling<T>();
+            let index = 0u64;
+            while index < count {
+                *slot = init(index);
+                index += 1u64;
+            }
+            return @slice_from_parts(slot, count);
+        } else {
+            let bytes = checked_bytes(count, @sizeof<T>());
+            if count == 0u64 {
+                return @slice_from_parts(@dangling<T>(), 0u64);
+            }
+
+            let data = self.reserve_slice<T>(bytes, @alignof<T>());
+            let index = 0u64;
+            while index < count {
+                *(data + index) = init(index);
+                index += 1u64;
+            }
+            @slice_from_parts(data, count)
+        }
+    }
+
+    // Stops at the first error and returns it unchanged without exposing a
+    // partial slice. The reserved space and callback sub-allocations stay in
+    // place until the region is dropped; callers release any external
+    // resources created before the failure.
+    pub fn try_alloc_slice_with<F, T, E>(count: u64, init: F) -> Result<T[], E> {
+        comptime if @sizeof<T>() == 0u64 {
+            let slot = @dangling<T>();
+            let index = 0u64;
+            while index < count {
+                match init(index) {
+                    Ok(value) => { *slot = value; },
+                    Err(problem) => { return Result<T[], E>.Err(msg=problem); },
+                }
+                index += 1u64;
+            }
+            return Result<T[], E>.Ok(val=@slice_from_parts(slot, count));
+        } else {
+            let bytes = checked_bytes(count, @sizeof<T>());
+            if count == 0u64 {
+                return Result<T[], E>.Ok(val=@slice_from_parts(@dangling<T>(), 0u64));
+            }
+
+            let data = self.reserve_slice<T>(bytes, @alignof<T>());
+            let index = 0u64;
+            while index < count {
+                match init(index) {
+                    Ok(value) => { *(data + index) = value; },
+                    Err(problem) => { return Result<T[], E>.Err(msg=problem); },
+                }
+                index += 1u64;
+            }
+            Result<T[], E>.Ok(val=@slice_from_parts(data, count))
+        }
+    }
+
+    // Returns a target-aligned pointer into reserved space. Blocks keep their
+    // addresses when the directory grows, so the pointer stays valid while
+    // callbacks allocate.
+    fn reserve_slice<T>(bytes: u64, alignment: u64) -> T* {
+        let (root, offset) = self.reserve(bytes, alignment);
+        @bitcast<T*>(root + offset)
+    }
+
+    // Reserves space in the current block or opens a fixed-address block. Block
+    // payload roots are at least 8-byte aligned in both pointer modes, so
+    // offsets aligned to @alignof<T>() align every current target alignment.
+    // The directory entry is updated before returning so callers may run
+    // callbacks without holding a descriptor reference. `bytes` is nonzero.
+    fn reserve(bytes: u64, alignment: u64) -> (u8*, u64) {
+        if self.blocks.len() != 0u64 {
+            let index = self.blocks.len() - 1u64;
+            let capacity = self.blocks[index].capacity;
+            let used = self.blocks[index].used;
+            let offset = aligned_offset(used, alignment);
+            let end = checked_add(offset, bytes);
+            if end <= capacity {
+                self.blocks[index].used = end;
+                return (self.blocks[index].root, offset);
+            }
+        }
+
+        let capacity = if bytes > BLOCK_BYTES { bytes } else { BLOCK_BYTES };
+        let root = @alloc<u8>(capacity);
+        self.blocks.push(Block(root=root, capacity=capacity, used=bytes));
+        return (root, 0u64);
+    }
+}
+
+impl Drop for Region {
+    // Free every block and the block directory without running element drops.
+    fn drop() {
+        let index = 0u64;
+        while index < self.blocks.len() {
+            let root = self.blocks[index].root;
+            del root;
+            index += 1u64;
+        }
+        self.blocks.drop();
+    }
+}
+
+struct Block {
+    root: u8*,
+    capacity: u64,
+    used: u64,
+}
+
+fn checked_bytes(count: u64, stride: u64) -> u64 {
+    if stride != 0u64 && count > u64.max() / stride {
+        @runtime_fail("R001");
+    }
+    count * stride
+}
+
+// Rounds `value` up to a nonzero target alignment. Padding overflow is a
+// capacity error.
+fn aligned_offset(value: u64, alignment: u64) -> u64 {
+    if alignment <= 1u64 {
+        return value;
+    }
+    let padding = alignment - 1u64;
+    if value > u64.max() - padding {
+        @runtime_fail("R001");
+    }
+    return (value + padding) / alignment * alignment;
+}
+
+fn checked_add(left: u64, right: u64) -> u64 {
+    if right > u64.max() - left {
+        @runtime_fail("R001");
+    }
+    left + right
+}

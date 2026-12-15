@@ -1,0 +1,42 @@
+from std.core.convert import From;
+
+struct ErrWrap {
+    pub code: i32,
+}
+
+impl From<i32> for ErrWrap {
+    static fn from(value: i32) -> Self {
+        ErrWrap(value + 100)
+    }
+}
+
+fn source(ok: bool) -> Result<i32, i32> {
+    if ok { Result<i32, i32>.Ok(7) } else { Result<i32, i32>.Err(3) }
+}
+
+fn borrow_rvalue(ok: bool) -> Result<i32, i32> {
+    let value = (&source(ok))?;
+    Result<i32, i32>.Ok(*value + 10)
+}
+
+fn capture(ok: bool) -> Result<i32, ErrWrap> {
+    let run = |captured = source(ok)?| () -> i32 { captured + 1 };
+    Result<i32, ErrWrap>.Ok(run())
+}
+
+fn inner() -> Result<i32, ErrWrap> {
+    let run = || () -> Result<i32, i32> { Result<i32, i32>.Ok(source(false)?) };
+    match run() {
+        Ok(value) => Result<i32, ErrWrap>.Ok(value),
+        Err(error) => Result<i32, ErrWrap>.Ok(error),
+    }
+}
+
+fn main() {
+    assert *borrow_rvalue(true).unwrap() == 17;
+    assert *borrow_rvalue(false).unwrap_err() == 3;
+    assert *capture(true).unwrap() == 8;
+    assert capture(false).unwrap_err().code == 103;
+    assert *inner().unwrap() == 3;
+    @println("capture borrow ok");
+}

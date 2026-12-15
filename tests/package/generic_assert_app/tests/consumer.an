@@ -1,0 +1,15 @@
+from generic_assert_lib.lib import combine, require;
+from generic_assert_lib.plain import plain_value;
+
+fn main() {
+    match combine(Result<bool, i32>.Ok(true), Result<u64, i32>.Ok(8)) {
+        Ok(pair) => {
+            let (flag, number) = pair;
+            assert flag: "generic bool residual";
+            assert number == 8u64: "generic u64 residual";
+        },
+        Err(_) => @panic("generic propagation returned an error"),
+    }
+    assert require(1u64, true) == 1u64: "library default assertion passes";
+    assert plain_value() == 3u64: "plain module";
+}

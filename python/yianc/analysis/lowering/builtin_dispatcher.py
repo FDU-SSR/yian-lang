@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Callable
 from yianc.analysis.error import AnalysisError
 from yianc.analysis.lowering.expr_evaluator import ExprEvaluator
 from yianc.analysis.ty import ty as Type
+from yianc.analysis.ty.context import TypeCtx
 from yianc.analysis.unit import hir as HIR
 from yianc.builtins import BuiltinKind
 from yianc.error import CompilerError
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 class _BuiltinSpec:
     type_arg_count: int
     value_arg_count: int
-    lower: Callable[[AST.Builtin, list[int]], HIR.Builtin]
+    lower: Callable[[AST.Builtin, list[int]], HIR.Expr]
 
 
 # Built-in instruction names live exclusively in the ``@`` namespace.  The
@@ -35,6 +36,8 @@ class BuiltinDispatcher:
         self.__expr = expr
         self.__builtin_specs: dict[BuiltinKind, _BuiltinSpec] = {
             BuiltinKind.SizeOf: _BuiltinSpec(1, 0, self.__lower_size_of),
+            BuiltinKind.AlignOf: _BuiltinSpec(1, 0, self.__lower_align_of),
+            BuiltinKind.Implements: _BuiltinSpec(2, 0, self.__lower_implements),
             BuiltinKind.Undef: _BuiltinSpec(1, 0, self.__lower_undef),
             BuiltinKind.Dangling: _BuiltinSpec(1, 0, self.__lower_dangling),
             BuiltinKind.BitCast: _BuiltinSpec(1, 1, self.__lower_bit_cast),
@@ -56,7 +59,7 @@ class BuiltinDispatcher:
             BuiltinKind.FfiPtrCast: _BuiltinSpec(1, 1, self.__lower_ffi_ptr_cast),
         }
 
-    def handle(self, node: AST.Builtin) -> HIR.Builtin:
+    def handle(self, node: AST.Builtin) -> HIR.Expr:
         """Validate and lower a parsed instruction through the builtin registry."""
         spec = self.__builtin_specs.get(node.kind)
         if spec is None:
@@ -89,6 +92,8 @@ class BuiltinDispatcher:
                 )
         if self.__has_named_arg(node.args):
             raise AnalysisError(f"named arguments are not supported for '{node.kind.spelling}'", node.span)
+        if node.kind is BuiltinKind.Implements:
+            return self.__lower_implements(node, [])
         type_args = [self.__ctx.resolve_type(type_arg) for type_arg in node.type_args]
         return spec.lower(node, type_args)
 
@@ -155,6 +160,25 @@ class BuiltinDispatcher:
             raise AnalysisError("'@sizeof' takes a value here; use @sizeof<T>() for a type", node.span)
         represented = self.__ctx.type_ctx.default_literals(value.type_id)
         return self.__builtin(node, [represented], [], self.__ctx.type_ctx.u64_id)
+
+    def __lower_align_of(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
+        return self.__builtin(node, types, [], self.__ctx.type_ctx.u64_id)
+
+    def __lower_implements(self, node: AST.Builtin, _types: list[int]) -> HIR.Expr:
+        target = self.__ctx.resolve_type(node.type_args[0])
+        trait_type = self.__ctx.resolve_trait_use(node.type_args[1], target)
+        if not isinstance(self.__ctx.type_ctx[trait_type], Type.TraitType):
+            raise AnalysisError(
+                "'@implements' second type argument must be a trait",
+                node.type_args[1].span,
+            )
+        present = self.__ctx.type_ctx.get_trait_impl(target, trait_type) is not None
+        return HIR.BoolLiteral(
+            span=node.span,
+            value=present,
+            type_id=TypeCtx.bool_id,
+            is_place=False,
+        )
 
     def __lower_undef(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
         return self.__builtin(node, types, [], types[0])

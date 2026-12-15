@@ -4,9 +4,10 @@ from yianc.frontend.lex.token import Token;
 from yianc.frontend.parse.items import parse_program;
 from yianc.frontend.parse.state import ParseError, Parser;
 
-// Consume the source tokens and return the tree of ordinary declarations.
-pub fn parse_source(tokens: Vec<Token>, names: TextPool&, source: str) -> Result<AstTree, ParseError> {
-    let parser = Parser.new(&tokens, names, source);
+// Consume the source tokens and return the tree of ordinary declarations. The source path
+// becomes part of any default assertion message synthesized while building the tree.
+pub fn parse_source(tokens: Vec<Token>, names: TextPool&, source: str, source_path: str) -> Result<AstTree, ParseError> {
+    let parser = Parser.new(&tokens, names, source, source_path);
     defer parser.drop();
     parse_program(&parser)
 }

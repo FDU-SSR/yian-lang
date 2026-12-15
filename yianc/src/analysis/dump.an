@@ -5,6 +5,7 @@ from yianc.analysis.session.output import ProcTable;
 from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
+from json.error import WriteFileError;
 from json.write import JsonWriter, SerializeObject;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
@@ -114,7 +115,7 @@ fn check_walk(result: Result<(), AnalysisError>) {
     if result.is_err() { @panic("invalid HIR while dumping"); }
 }
 
-pub fn hir_dump(table: ProcTable&, directory: Path) {
+pub fn hir_dump(table: ProcTable&, directory: Path) -> Result<(), WriteFileError> {
     let path = directory.join("hir.txt");
     defer path.drop();
     let output = JsonWriter.with_max_depth(512u64);
@@ -125,10 +126,5 @@ pub fn hir_dump(table: ProcTable&, directory: Path) {
         output.write_object(&procedure);
     }
     output.end_array();
-    if let Err(problem) = output.finish_to_file(&path) {
-        match problem {
-            Json(_) => @panic("stage dump exceeds JSON writer limits"),
-            Io(error) => @panic(f"write HIR dump {path.as_str()}: {error.msg()}"),
-        }
-    }
+    output.finish_to_file(&path)
 }

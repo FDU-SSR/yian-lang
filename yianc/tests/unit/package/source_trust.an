@@ -1,31 +1,27 @@
-from yianc.package.model import NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageKind, PackageMap, PackageSpec;
+from yianc.package.libraries import Libraries;
 from yianc.package.source_info import SourceInfo;
 from std.core.path import Path, PathBuf;
 
-fn package(name: str, root: PathBuf, ffi: bool, restricted: bool, dependencies: Vec<String>) -> PackageSpec {
-    return PackageSpec(String.from(name), root, String.from("lib"), Option<PathBuf>.None,
-        dependencies, ffi, restricted, Option<NativeLLVM>.None, Option<NativeC>.None);
-}
-
 fn main() {
-    let std_root = Path.new("../../../../lib/src").canonicalize().unwrap();
-    defer std_root.drop();
     let std_source = Path.new("../../../../lib/src/core/slice.an").canonicalize().unwrap();
-    defer std_source.drop();
     let fixture = Path.new("../../../../tests/basic/std/core/slice_prim.an").canonicalize().unwrap();
-    defer fixture.drop();
-    let app_root = match fixture.as_path().parent() {
-        Some(value) => PathBuf.from(value.as_str()),
-        None => @panic("fixture path has no parent directory"),
-    };
 
-    let map = PackageMap.new();
-    map.root = String.from("app");
+    let map = PackageMap.new("app");
     let app_dependencies = Vec<String>.new();
     app_dependencies.push(String.from("std"));
-    map.packages.push(package("app", app_root, false, false, app_dependencies));
-    map.packages.push(package("std", PathBuf.from(std_root.as_str()), true, true, Vec<String>.new()));
-    let sources = SourceInfo.new(map);
+    map.add_package(PackageSpec(String.from("app"), PackageKind.Bin,
+        Option<String>.Some(String.from("main")), app_dependencies, false, false,
+        Option<NativeLLVM>.None, Option<NativeC>.None));
+    map.add_package(PackageSpec(String.from("std"), PackageKind.Lib,
+        Option<String>.None, Vec<String>.new(), true, true,
+        Option<NativeLLVM>.None, Option<NativeC>.None));
+    map.declare_module("app", "main", ModuleLocation.Local(fixture));
+    map.declare_module("std", "core/slice", ModuleLocation.Local(std_source));
+    let sources = match SourceInfo.new(map, Libraries.new()) {
+        Ok(value) => value,
+        Err(error) => { error.drop(); @panic("could not load source trust fixture"); },
+    };
     defer sources.drop();
 
     match sources.owner(std_source.as_str()) {

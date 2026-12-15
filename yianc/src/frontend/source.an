@@ -7,12 +7,21 @@ from std.core.fs import Directory, DirectoryWalk;
 from std.core.io import IoError, IoErrorKind;
 from std.core.ops import Add, AddAssign, Index, PartialEq, PartialOrd, min, max;
 from std.core.iter import Iterator, IntoIterator;
-from json.write import JsonWriter, SerializeObject;
+from json.write import JsonWriter, SerializeObject, SerializeValue;
 
 derive(PartialEq)
 pub struct Position {
     pub row: u64,
     pub column: u64,
+}
+
+impl SerializeValue for Position {
+    fn write_json_value(output: JsonWriter&) {
+        output.begin_array();
+        output.write_u64(self.row);
+        output.write_u64(self.column);
+        output.end_array();
+    }
 }
 
 impl PartialOrd<Position> for Position {

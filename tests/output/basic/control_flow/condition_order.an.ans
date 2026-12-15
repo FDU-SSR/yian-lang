@@ -1,0 +1,2 @@
+c:i1;c:i2;c:i3;b:e3;
+if=3;c:w;b:wb;c:w;b:wb;c:w; while=3;n:1;b:wl1;n:2;b:wl2;n:3; while-let=3;c:a; assert=1;

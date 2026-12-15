@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import struct
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import NoReturn, TypeAlias
 
 from yianc.analysis.error import AnalysisError
@@ -18,17 +19,25 @@ from yianc.frontend.parse.operator import BinaryOperator, UnaryOperator
 ConstantValue: TypeAlias = int | bool | float | str | tuple["ConstantValue", ...]
 
 
+@dataclass(frozen=True)
+class TargetLayout:
+    """Target ABI size and alignment queries used by compile-time evaluation."""
+
+    size_of: Callable[[int], int]
+    align_of: Callable[[int], int]
+
+
 class ConstantExpressionEvaluator:
     """Evaluate typed HIR for scalar and fixed-array constants."""
 
     def __init__(
         self,
         type_ctx: TypeCtx,
-        type_size: Callable[[int], int],
+        layout: TargetLayout,
         error_context: str,
     ) -> None:
         self.__type_ctx = type_ctx
-        self.__type_size = type_size
+        self.__layout = layout
         self.__error_context = error_context
 
     def evaluate(self, expr: HIR.Expr) -> tuple[ConstantValue, int]:
@@ -63,7 +72,9 @@ class ConstantExpressionEvaluator:
                     return ty.value, ty.value_type
                 self.__not_evaluable(expr, "constant generic is not instantiated")
             case HIR.Builtin(kind=BuiltinKind.SizeOf):
-                return self.__type_size(expr.type_args[0]), expr.type_id
+                return self.__layout.size_of(expr.type_args[0]), expr.type_id
+            case HIR.Builtin(kind=BuiltinKind.AlignOf):
+                return self.__layout.align_of(expr.type_args[0]), expr.type_id
             case HIR.Builtin():
                 self.__not_evaluable(expr, f"'{expr.kind.spelling}' is not a compile-time value")
             case HIR.Cast():

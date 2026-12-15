@@ -1,4 +1,5 @@
 from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.resolution.types import fill_defaults;
 from yianc.analysis.ty.aggregate import payload_fields;
 from yianc.analysis.ty.relations import default_type, has_literal;
@@ -18,13 +19,20 @@ from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
-    pub fn construct(span: Span, type_id: TypeId, args: Vec<Argument&>&,
+    pub fn construct(span: Span, type_id: TypeId, args: Argument[],
+        name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.construct_arguments(span, type_id, &arguments, name_span)
+    }
+
+    pub fn construct_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
         if args.len() != 0 {
-            let named = args[0].data.name.is_some();
+            let named = args[0].name.is_some();
 
             for arg in *args {
-                if arg.data.name.is_some() != named {
+                if arg.name.is_some() != named {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "named and positional arguments cannot be mixed"));
                 }
             }
@@ -59,7 +67,7 @@ impl ExprChecker {
         while index < args.len() {
             let field_index = index;
 
-            match &args[index].data.name {
+            match &args[index].name {
                 Some(name) => {
                     let requested = self.ctx.names.intern(name.data.name.as_str());
                     let found = false;
@@ -89,9 +97,9 @@ impl ExprChecker {
             self.check_field_access(type_id, field, span)?;
             let expected = substitute(self.ctx.types, field.type_id, &substitutions)?;
             let value = if has_generic(self.ctx.types, expected) {
-                self.expression_argument(args[index].data.value)?
+                self.expression_argument(args[index].value)?
             } else {
-                self.expression_expected(args[index].data.value, expected)?
+                self.expression_expected(args[index].value, expected)?
             };
 
             let actual = coercion_argument_type(self.ctx, value)?;
@@ -100,7 +108,7 @@ impl ExprChecker {
             }
 
             values.push((field.name, value));
-            field_spans.push(match &args[index].data.name {
+            field_spans.push(match &args[index].name {
                 Some(name) => Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)),
                 None => Option<SourceSpan>.None,
             });
@@ -168,13 +176,20 @@ impl ExprChecker {
     }
 
     pub fn variant(span: Span, name_span: Option<Span>, type_id: TypeId, name: NameId,
-        args: Vec<Argument&>&) -> Result<Option<HirId>, AnalysisError> {
+        args: Argument[]) -> Result<Option<HirId>, AnalysisError> {
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.variant_arguments(span, name_span, type_id, name, &arguments)
+    }
+
+    pub fn variant_arguments(span: Span, name_span: Option<Span>, type_id: TypeId, name: NameId,
+        args: Vec<SourceArgument>&) -> Result<Option<HirId>, AnalysisError> {
         let error_span = match name_span { Some(value) => value, None => span };
         if args.len() != 0 {
-            let named = args[0].data.name.is_some();
+            let named = args[0].name.is_some();
 
             for arg in *args {
-                if arg.data.name.is_some() != named {
+                if arg.name.is_some() != named {
                     return Result<Option<HirId>, AnalysisError>.Err(self.error(arg.span, "variant arguments cannot mix named and positional fields"));
                 }
             }
@@ -217,7 +232,7 @@ impl ExprChecker {
             while index < args.len() {
                 let field = index;
 
-                match &args[index].data.name {
+                match &args[index].name {
                     Some(name) => {
                         let requested = self.ctx.names.intern(name.data.name.as_str());
                         let found = false;
@@ -244,17 +259,17 @@ impl ExprChecker {
 
                 let target = substitute(self.ctx.types, expected[field].type_id, &substitutions)?;
                 let value = if has_generic(self.ctx.types, target) {
-                    let value = self.expression_argument(args[index].data.value)?;
+                    let value = self.expression_argument(args[index].value)?;
                     let actual = coercion_argument_type(self.ctx, value)?;
                     self.match_argument(target, default_type(self.ctx, actual), &substitutions);
                     value
                 } else {
-                    self.expression_expected(args[index].data.value, target)?
+                    self.expression_expected(args[index].value, target)?
                 };
 
                 let name = expected[field].name;
                 values.push((name, value));
-                field_spans.push(match &args[index].data.name {
+                field_spans.push(match &args[index].name {
                     Some(field_name) => Option<SourceSpan>.Some(self.ctx.span(self.unit, field_name.span)),
                     None => Option<SourceSpan>.None,
                 });
@@ -365,10 +380,10 @@ impl ExprChecker {
                         return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, error_span, DiagnosticCode.NoSuchField, message.as_str()));
                     },
                     Enum(_) => {
-                        let empty = Vec<Argument&>.new();
-                        defer empty.drop();
+                        let empty: Argument[0];
+                        let empty_args: Argument[] = empty.as_slice();
 
-                        match self.variant(span, name_span, type_id, interned, &empty)? {
+                        match self.variant(span, name_span, type_id, interned, empty_args)? {
                             Some(id) => return Result<HirId, AnalysisError>.Ok(id),
                             None => {},
                         }

@@ -40,7 +40,7 @@ impl ConstantEvaluator {
         let location = node.span;
         let type_id = node.type_id;
         let value = match &node.kind {
-            Builtin(builtin) => self.sizeof_value(builtin, type_id, location)?,
+            Builtin(builtin) => self.layout_value(builtin, type_id, location)?,
             Cast(cast) => self.convert(self.evaluate(cast.value)?.value, cast.target_type, location)?,
             Block(block) => {
                 if block.stmts.len() != 1 {
@@ -181,13 +181,17 @@ impl ConstantEvaluator {
         }
     }
 
-    fn sizeof_value(builtin: Builtin&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
-        if builtin.kind != BuiltinKind.SizeOf || builtin.type_args.len() != 1 {
+    fn layout_value(builtin: Builtin&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+        if builtin.type_args.len() != 1 {
             return Result<ConstValue, AnalysisError>.Err(failed(ConstEvalError.NotConstant, location));
         }
 
-        let size = self.sizes.size_of(builtin.type_args[0])?;
-        self.convert(ConstValue.Integer(IntegerValue.untyped(size, false)), type_id, location)
+        let measured = match builtin.kind {
+            SizeOf => self.sizes.size_of(builtin.type_args[0])?,
+            AlignOf => self.sizes.align_of(builtin.type_args[0])?,
+            _ => return Result<ConstValue, AnalysisError>.Err(failed(ConstEvalError.NotConstant, location)),
+        };
+        self.convert(ConstValue.Integer(IntegerValue.untyped(measured, false)), type_id, location)
     }
 
     // Arithmetic entry points consume numeric payloads on both success and failure.

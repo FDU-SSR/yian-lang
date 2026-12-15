@@ -1,9 +1,10 @@
-from yianc.common.text_pool import TextPool;
-from yianc.frontend.ast.arena import AstArena, AstTree;
+from yianc.common.text_pool import TextPool, CText;
+from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.ast.node import Identifier, IdentifierData, Program, Expr;
 from yianc.frontend.lex.token import Token, KeywordKind, PunctuatorKind;
 from yianc.frontend.source import Position, Span;
 from yianc.frontend.text import SourceText;
+from std.collections.region import Region;
 from std.core.convert import From;
 from std.core.ops import Index;
 
@@ -23,22 +24,38 @@ impl Drop for ParseError {
 pub struct Parser {
     tokens: Vec<Token>&,
     index: u64,
-    pub arena: AstArena,
+    pub region: Region,
     pub names: TextPool&,
     text: SourceText,
+    source_path: CText,
     failed: bool,
     problem: ParseError,
 }
 
 impl Parser {
-    static pub fn new(tokens: Vec<Token>&, names: TextPool&, source: str) -> Self {
+    static pub fn new(tokens: Vec<Token>&, names: TextPool&, source: str, source_path: str) -> Self {
         let zero = Position(row=0, column=0);
-        Self(tokens=tokens, names=names, index=0, arena=AstArena.new(), text=SourceText.new(source), failed=false,
+        Self(tokens=tokens, names=names, index=0, region=Region.new(), text=SourceText.new(source),
+            source_path=names.intern_text(source_path), failed=false,
             problem=ParseError(message=String.new(), span=Span(start=zero, end=zero)))
+    }
+
+    // Single recursive positions and slice storage live in the parser's Region.
+    pub fn alloc<T>(value: T) -> T& { self.region.alloc(value) }
+
+    pub fn alloc_slice<T>(values: Vec<T>&) -> T[] { self.region.alloc_slice(values.as_slice()) }
+
+    pub fn optional<T>(value: Option<T>) -> Option<T&> {
+        match value {
+            Some(item) => Option<T&>.Some(val=self.region.alloc(item)),
+            None => Option<T&>.None,
+        }
     }
 
     // Extraction of derivation recipe text needs the original source slice.
     pub fn source_text(span: Span) -> str { self.text.slice(span) }
+
+    pub fn source_path() -> str { self.source_path.as_str() }
 
     pub fn peek() -> Token& { &self.tokens[self.index] }
 
@@ -136,36 +153,40 @@ impl Parser {
         return span;
     }
 
-    pub fn named_identifier(span: Span, name: str, synthetic: bool) -> Identifier& {
-        self.arena.alloc_identifier(IdentifierData(name=self.names.intern_text(name), synthetic=synthetic), span)
+    pub fn named_identifier_value(span: Span, name: str, synthetic: bool) -> Identifier {
+        Identifier(data=IdentifierData(name=self.names.intern_text(name), synthetic=synthetic), span=span)
     }
 
-    pub fn identifier() -> Option<Identifier&> {
+    pub fn named_identifier(span: Span, name: str, synthetic: bool) -> Identifier& {
+        self.alloc(self.named_identifier_value(span, name, synthetic))
+    }
+
+    pub fn identifier_value() -> Option<Identifier> {
         self.ready()?;
         let token = self.peek();
         if token.is_keyword(KeywordKind.IsRawMode) {
             self.error("'IS_RAW_MODE' is a reserved compile-time configuration", token.span);
-            return Option<Identifier&>.None;
+            return Option<Identifier>.None;
         }
 
         if token.is_keyword(KeywordKind.Defer) {
             self.error("'defer' is a reserved keyword", token.span);
-            return Option<Identifier&>.None;
+            return Option<Identifier>.None;
         }
 
         if token.is_keyword(KeywordKind.Rollback) {
             self.error("'rollback' is a reserved keyword", token.span);
-            return Option<Identifier&>.None;
+            return Option<Identifier>.None;
         }
 
         if token.is_keyword(KeywordKind.Commit) {
             self.error("'commit' is a reserved keyword", token.span);
-            return Option<Identifier&>.None;
+            return Option<Identifier>.None;
         }
 
         if token.is_keyword(KeywordKind.Matches) {
             self.error("'matches' is a reserved keyword", token.span);
-            return Option<Identifier&>.None;
+            return Option<Identifier>.None;
         }
 
         if !token.is_identifier() {
@@ -174,30 +195,38 @@ impl Parser {
             token.is_keyword(KeywordKind.U64);
             if !reserved && !self.keyword_token() {
                 self.error("Expected identifier or keyword", token.span);
-                return Option<Identifier&>.None;
+                return Option<Identifier>.None;
             }
         }
 
-        let node = self.named_identifier(token.span, token.value(), false);
+        let node = self.named_identifier_value(token.span, token.value(), false);
         self.advance();
-        return Option<Identifier&>.Some(val=node);
+        return Option<Identifier>.Some(val=node);
+    }
+
+    pub fn identifier() -> Option<Identifier&> {
+        match self.identifier_value() {
+            Some(value) => Option<Identifier&>.Some(val=self.alloc(value)),
+            None => Option<Identifier&>.None,
+        }
     }
 
     pub fn keyword_token() -> bool { self.peek().is_keyword_token() }
 
-    // Transfer the arena to the tree on success, or release nodes and transfer the diagnostic on failure; the parser relinquishes these resources.
-    pub fn finish(root: Option<Program&>) -> Result<AstTree, ParseError> {
-        match &root {
+    // Transfer the Region to the tree on success, or release it and transfer the diagnostic on failure; the parser relinquishes these resources.
+    pub fn finish(root: Option<Program>) -> Result<AstTree, ParseError> {
+        match root {
             Some(value) => {
-                let arena = self.arena;
-                self.arena = AstArena.new();
+                let root_ref = self.region.alloc(value);
+                let region = self.region;
+                self.region = Region.new();
                 self.problem.drop();
                 self.problem.message = String.new();
-                return Result<AstTree, ParseError>.Ok(val=AstTree(arena=arena, root=*value));
+                return Result<AstTree, ParseError>.Ok(val=AstTree(region=region, root=root_ref));
             },
             None => {
-                self.arena.drop();
-                self.arena = AstArena.new();
+                self.region.drop();
+                self.region = Region.new();
                 let problem = self.problem;
                 self.problem.message = String.new();
                 return Result<AstTree, ParseError>.Err(msg=problem);
@@ -209,7 +238,7 @@ impl Parser {
 // finish transfers or releases the arena; an unfinished parser still owns allocated nodes and the diagnostic message.
 impl Drop for Parser {
     fn drop() {
-        self.arena.drop();
+        self.region.drop();
         self.problem.drop();
         self.text.drop();
     }

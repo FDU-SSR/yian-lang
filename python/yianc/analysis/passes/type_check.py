@@ -10,6 +10,7 @@ from yianc.analysis.lowering.state import DefKind, DefinitionState
 from yianc.analysis.diagnostics import Diagnostic, Stage, diagnostic_from_error
 from yianc.analysis.error import AnalysisError, EditorIncomplete, MultipleMainError
 from yianc.analysis.lowering.expr_checker import ExprChecker
+from yianc.analysis.symbol.context import SymbolCtx
 from yianc.analysis.symbol.symbol import SymbolKind
 from yianc.analysis.ty import ty as Type
 from yianc.analysis.ty.context import TypeCtx
@@ -47,6 +48,10 @@ class TypeCheck:
         self.__current_type_id: int = -1
         self.__current_locals: list[int] = []
         self.__current_params: list[int] = []
+        # Lexical type bindings visible to nested closures: module scope plus
+        # the enclosing definition's generic parameters and Self, without its
+        # parameters or locals (closures capture values explicitly).
+        self.__current_type_scope: SymbolCtx | None = None
 
         self.__expr_helper = ExprChecker(self.__ctx)
 
@@ -64,7 +69,15 @@ class TypeCheck:
         body, unit_id = self.__ctx.procedures.get(type_id)
 
         unit = self.__ctx.unit_datas[unit_id]
-        dp = DefPoint(type_id=type_id, unit_id=unit_id, ast_body=body, symbol_ctx=unit.symbol_ctx)
+        ty = self.__ctx.type_ctx[type_id]
+        if isinstance(ty, Type.ClosureType) and self.__current_type_scope is not None:
+            # A closure body resolves enclosing generic parameters and Self,
+            # but not enclosing locals; captures and closure parameters are
+            # injected as the closure's own scope when it is checked.
+            symbol_ctx = self.__current_type_scope.clone()
+        else:
+            symbol_ctx = unit.symbol_ctx
+        dp = DefPoint(type_id=type_id, unit_id=unit_id, ast_body=body, symbol_ctx=symbol_ctx)
         self.__def_points[type_id] = dp
         self.__worklist.append(dp)
 
@@ -217,6 +230,7 @@ class TypeCheck:
     def __type_check_def(self, def_point: DefPoint) -> None:
         self.__current_type_id = def_point.type_id
         self.__current_locals = []
+        self.__current_type_scope = None
 
         ty = self.__ctx.type_ctx[self.__current_type_id]
         if isinstance(ty, Type.ClosureType):
@@ -257,6 +271,8 @@ class TypeCheck:
                 self.__ctx.symbol_ctx.add_symbol(generic_ty.name, SymbolKind.Type, generic_arg_id)
             elif isinstance(generic_ty, Type.ConstGenericType):
                 self.__ctx.symbol_ctx.add_symbol(generic_ty.name, SymbolKind.ConstGeneric, generic_arg_id)
+
+        self.__current_type_scope = self.__ctx.symbol_ctx.clone()
 
         for param in func_ty.parameters(self.__ctx.type_ctx):
             symbol_id = self.__ctx.symbol_ctx.add_symbol(param.name, SymbolKind.Variable, param.type_id, span=param.span)
@@ -299,6 +315,8 @@ class TypeCheck:
         self_type_id = method_ty.receiver_type(self.__ctx.type_ctx)
         self.__ctx.symbol_ctx.add_symbol("Self", SymbolKind.Type, self_type_id)
 
+        self.__current_type_scope = self.__ctx.symbol_ctx.clone()
+
         if not method_ty.custom_def.is_static:
             ref_type_id = self.__ctx.type_ctx.alloc_ref(self_type_id)
             symbol_id = self.__ctx.symbol_ctx.add_symbol("self", SymbolKind.Variable, ref_type_id)
@@ -321,6 +339,7 @@ class TypeCheck:
         """Type-check a closure body with captures and parameters as local variables."""
         closure_ty = self.__ctx.type_ctx[def_point.type_id]
         assert isinstance(closure_ty, Type.ClosureType)
+        self.__current_type_scope = def_point.symbol_ctx.clone()
 
         self.__ctx.begin_def(
             unit_id=def_point.unit_id,

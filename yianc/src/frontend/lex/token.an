@@ -2,6 +2,8 @@ from std.core.ordinal import Ordinal;
 from std.core.ops import PartialEq;
 from yianc.common.text_pool import CText;
 from yianc.frontend.source import Span;
+from yianc.frontend.artifact.yast import Decode, Encode;
+from json.write import SerializeValue;
 
 derive(PartialEq)
 pub enum KeywordKind {
@@ -424,6 +426,8 @@ impl PunctuatorKind {
 
 derive(PartialEq)
 derive(Ordinal)
+derive(Encode, Decode)
+derive(SerializeValue)
 pub enum IntSuffix {
     Unsuffixed,
     I8,
@@ -475,6 +479,8 @@ impl IntSuffix {
 
 derive(PartialEq)
 derive(Ordinal)
+derive(Encode, Decode)
+derive(SerializeValue)
 pub enum FloatSuffix {
     Unsuffixed,
     F16,

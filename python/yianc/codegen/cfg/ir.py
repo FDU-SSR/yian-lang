@@ -451,6 +451,13 @@ class SizeOf:
 
 
 @dataclass
+class AlignOf:
+    """Get the ABI alignment of a type in bytes"""
+    result: Reg
+    type_id: int
+
+
+@dataclass
 class Dangling:
     """Dangling pointer to type_id (address equals the type's alignment and is always nonzero)."""
     result: Reg
@@ -547,7 +554,7 @@ Stmt: TypeAlias = (
     | Load | Store
     | Binary | Unary | ExtractValue | EnumIsVariant | EnumPayloadFieldPtr | Delete
     | Call | Invoke | TraitObjectConstruct | TraitObjectInvoke
-    | Cast | SizeOf | Undef | Dangling | FuncPtr
+    | Cast | SizeOf | AlignOf | Undef | Dangling | FuncPtr
     | AggregateConstruct | ArrayConstruct | VariantConstruct
     | ArgBytes
     | MemCopy | MemSetPattern | FfiAddr | FfiParts | FfiNull | FfiPtrCast

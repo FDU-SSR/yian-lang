@@ -7,7 +7,7 @@ from yianc.frontend.ast.node import Argument, Block, CaptureItem, Condition, Con
 from yianc.frontend.ast.node import Expr, FieldPattern, Identifier, ImplCondition, Item, Literal;
 from yianc.frontend.ast.node import MatchArm, MethodDecl, MethodDef, ExternFuncDecl, Pattern, PatternLet, PatternParam, LetCondition;
 from yianc.frontend.ast.node import GenericParam, Program, TraitMember, TypeData, TypeGenericParam, TypeSyntax, VarInfo, VariantInfo;
-from yianc.frontend.ast.walk import TryAstVisitor, try_walk_program;
+from yianc.frontend.ast.walk import Visit, Walk;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.lex.token import KeywordKind, Token, TokenPayload;
 from yianc.frontend.parse.entry import parse_source;
@@ -206,7 +206,7 @@ fn module_stem(path: str) -> String {
 // `let v = ...` parses its missing annotation as DeducedType; any other type node is written.
 fn is_deduced_type(node: TypeSyntax&) -> bool {
     match &node.data {
-        DeducedType => true,
+        DeducedType(..) => true,
         _ => false,
     }
 }
@@ -354,7 +354,7 @@ impl Binder {
     // Variant construction lowers the receiver away, so retain the type name from the source.
     fn record_member_receiver(receiver: Expr&) {
         match &receiver.data {
-            Identifier(name) | TypeItem(name, _) => {
+            Identifier(name = name, ..) | TypeItem(name = name, ..) => {
                 if self.resolve_value(self.names.intern(name.data.name.as_str())).is_none() {
                     self.record_type_reference(*name);
                 }
@@ -395,67 +395,79 @@ impl Drop for Binder {
     }
 }
 
-impl TryAstVisitor<String> for Binder {
-    fn enter_identifier(node: Identifier&) -> Result<WalkControl, String> {
+impl Visit<Identifier> for Binder {
+    fn enter(node: Identifier&) -> WalkControl {
         let span = SourceSpan(self.source, node.span);
-        if self.index.is_declaration_span(span) { return Result<WalkControl, String>.Ok(WalkControl.Continue); }
-        if self.skip.contains(&span_key(self.source, span)) { return Result<WalkControl, String>.Ok(WalkControl.Continue); }
+        if self.index.is_declaration_span(span) { return WalkControl.Continue; }
+        if self.skip.contains(&span_key(self.source, span)) { return WalkControl.Continue; }
         if self.type_depth != 0u64 || self.const_depth != 0u64 {
             self.record_type_reference(node);
         } else {
             self.record_value_reference(node);
         }
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_type_syntax(node: TypeSyntax&) -> Result<WalkControl, String> {
+impl Visit<TypeSyntax> for Binder {
+    fn enter(node: TypeSyntax&) -> WalkControl {
         self.type_depth += 1u64;
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_type_syntax(node: TypeSyntax&) -> Result<(), String> {
+    fn leave(node: TypeSyntax&) {
         if self.type_depth != 0u64 { self.type_depth -= 1u64; }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_const_expr(node: ConstExpr&) -> Result<WalkControl, String> {
+impl Visit<ConstExpr> for Binder {
+    fn enter(node: ConstExpr&) -> WalkControl {
         self.const_depth += 1u64;
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_const_expr(node: ConstExpr&) -> Result<(), String> {
+    fn leave(node: ConstExpr&) {
         if self.const_depth != 0u64 { self.const_depth -= 1u64; }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_type_generic_param(node: TypeGenericParam&) -> Result<WalkControl, String> {
+impl Visit<TypeGenericParam> for Binder {
+    fn enter(node: TypeGenericParam&) -> WalkControl {
         self.bind_generic(node.data.name);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_const_generic_param(node: ConstGenericParam&) -> Result<WalkControl, String> {
+impl Visit<ConstGenericParam> for Binder {
+    fn enter(node: ConstGenericParam&) -> WalkControl {
         let target = self.ensure_decl(node.data.name.span, DeclKind.TypeParameter, node.data.name.data.name.as_str());
         let interned = self.names.intern(node.data.name.data.name.as_str());
         self.bind_type(interned, target);
         self.bind_value(interned, target);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_var_info(node: VarInfo&) -> Result<WalkControl, String> {
+impl Visit<VarInfo> for Binder {
+    fn enter(node: VarInfo&) -> WalkControl {
         if self.binding_params != 0u64 {
             let target = self.ensure_decl(node.data.name.span, DeclKind.Parameter, node.data.name.data.name.as_str());
             let interned = self.names.intern(node.data.name.data.name.as_str());
             self.bind_value(interned, target);
         }
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_impl_condition(node: ImplCondition&) -> Result<WalkControl, String> {
+impl Visit<ImplCondition> for Binder {
+    fn enter(node: ImplCondition&) -> WalkControl {
         self.bind_generic(node.data.name);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_capture_item(node: CaptureItem&) -> Result<WalkControl, String> {
+impl Visit<CaptureItem> for Binder {
+    fn enter(node: CaptureItem&) -> WalkControl {
         let target = self.ensure_decl(node.data.name.span, DeclKind.Parameter, node.data.name.data.name.as_str());
         let interned = self.names.intern(node.data.name.data.name.as_str());
         self.bind_value(interned, target);
@@ -463,146 +475,158 @@ impl TryAstVisitor<String> for Binder {
         self.index.decls[target].annotated = false;
         let key = span_key(self.source, SourceSpan(self.source, node.span));
         self.index.capture_spans.insert(key, target);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_field_pattern(node: FieldPattern&) -> Result<WalkControl, String> {
+impl Visit<FieldPattern> for Binder {
+    fn enter(node: FieldPattern&) -> WalkControl {
         self.skip_identifier(node.data.name.span);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_pattern(node: Pattern&) -> Result<WalkControl, String> {
+impl Visit<Pattern> for Binder {
+    fn enter(node: Pattern&) -> WalkControl {
         match &node.data {
-            NamePattern(name) => {
+            NamePattern(name = name, ..) => {
                 let kind = if self.binding_params != 0u64 { DeclKind.Parameter } else { DeclKind.Variable };
                 let target = self.bind_pattern_name(*name, kind);
                 self.mark_pattern_binding(target);
             },
-            BindPattern(name, inner) => {
+            BindPattern(name = name, inner = inner, ..) => {
                 let kind = if self.binding_params != 0u64 { DeclKind.Parameter } else { DeclKind.Variable };
                 let target = self.bind_pattern_name(*name, kind);
                 self.mark_pattern_binding(target);
             },
-            ConstructPattern(name, qualifier, arguments, rest) => {
+            ConstructPattern(name = name, qualifier = qualifier, arguments = arguments, rest = rest, ..) => {
                 self.skip_identifier(name.span);
             },
             _ => {},
         }
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
+}
 
-    fn enter_pattern_let(node: PatternLet&) -> Result<WalkControl, String> {
+impl Visit<PatternLet> for Binder {
+    fn enter(node: PatternLet&) -> WalkControl {
         let mode = if is_deduced_type(node.data.var_type) { 1u64 } else { 2u64 };
         self.pattern_modes.push(mode);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_pattern_let(node: PatternLet&) -> Result<(), String> {
+    fn leave(node: PatternLet&) {
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
         }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_pattern_param(node: PatternParam&) -> Result<WalkControl, String> {
+impl Visit<PatternParam> for Binder {
+    fn enter(node: PatternParam&) -> WalkControl {
         self.pattern_modes.push(0u64);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_pattern_param(node: PatternParam&) -> Result<(), String> {
+    fn leave(node: PatternParam&) {
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
         }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_let_condition(node: LetCondition&) -> Result<WalkControl, String> {
+impl Visit<LetCondition> for Binder {
+    fn enter(node: LetCondition&) -> WalkControl {
         self.pattern_modes.push(1u64);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_let_condition(node: LetCondition&) -> Result<(), String> {
+    fn leave(node: LetCondition&) {
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
         }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_match_arm(node: MatchArm&) -> Result<WalkControl, String> {
+impl Visit<MatchArm> for Binder {
+    fn enter(node: MatchArm&) -> WalkControl {
         self.push_scope();
         self.pattern_modes.push(1u64);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_match_arm(node: MatchArm&) -> Result<(), String> {
+    fn leave(node: MatchArm&) {
         self.pop_scope();
         match self.pattern_modes.pop() {
             Some(value) => {},
             None => {},
         }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_item(node: Item&) -> Result<WalkControl, String> {
+impl Visit<Item> for Binder {
+    fn enter(node: Item&) -> WalkControl {
         match &node.data {
-            Import(paths, target, alias, end) => {
+            Import(paths = paths, target = target, alias = alias, end = end, ..) => {
                 for path in *paths { self.skip_identifier(path.span); }
                 self.skip_identifier(target.span);
                 match alias { Some(value) => self.skip_identifier(value.span), None => {}, }
                 self.item_scopes.push(false);
             },
-            Alias(_, _, _, _) | StructDef(_, _, _, _, _) | EnumDef(_, _, _, _, _) | TraitDef(_, _, _, _) | Impl(_, _, _, _, _) => {
+            Alias(..) | StructDef(..) | EnumDef(..) | TraitDef(..) | Impl(..) => {
                 self.push_scope();
                 self.item_scopes.push(true);
             },
-            FuncDef(_, _, _, _, _, _) => {
+            FuncDef(..) => {
                 self.push_scope();
                 self.binding_params += 1u64;
                 self.item_scopes.push(true);
             },
             _ => self.item_scopes.push(false),
         }
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_item(node: Item&) -> Result<(), String> {
+    fn leave(node: Item&) {
         match self.item_scopes.pop() {
             Some(true) => {
                 self.pop_scope();
                 match &node.data {
-                    FuncDef(_, _, _, _, _, _) => { self.binding_params -= 1u64; },
+                    FuncDef(..) => { self.binding_params -= 1u64; },
                     _ => {},
                 }
             },
             _ => {},
         }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_method_def(node: MethodDef&) -> Result<WalkControl, String> {
+impl Visit<MethodDef> for Binder {
+    fn enter(node: MethodDef&) -> WalkControl {
         self.method_def_pending += 1u64;
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_method_def(node: MethodDef&) -> Result<(), String> {
+    fn leave(node: MethodDef&) {
         self.pop_scope();
         self.binding_params -= 1u64;
         if self.method_def_pending != 0u64 { self.method_def_pending -= 1u64; }
         self.method_modes.pop();
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_method_decl(node: MethodDecl&) -> Result<WalkControl, String> {
+impl Visit<MethodDecl> for Binder {
+    fn enter(node: MethodDecl&) -> WalkControl {
         self.push_scope();
         self.binding_params += 1u64;
         self.method_modes.push(self.method_def_pending != 0u64);
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_method_decl(node: MethodDecl&) -> Result<(), String> {
+    fn leave(node: MethodDecl&) {
         let keep = if self.method_modes.len() != 0u64 {
             self.method_modes[self.method_modes.len() - 1u64]
         } else {
@@ -613,66 +637,76 @@ impl TryAstVisitor<String> for Binder {
             self.binding_params -= 1u64;
             self.method_modes.pop();
         }
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_extern_func_decl(node: ExternFuncDecl&) -> Result<WalkControl, String> {
+impl Visit<ExternFuncDecl> for Binder {
+    fn enter(node: ExternFuncDecl&) -> WalkControl {
         self.push_scope();
         self.binding_params += 1u64;
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_extern_func_decl(node: ExternFuncDecl&) -> Result<(), String> {
+    fn leave(node: ExternFuncDecl&) {
         self.pop_scope();
         self.binding_params -= 1u64;
-        Result<(), String>.Ok(())
     }
+}
 
-    fn enter_expr(node: Expr&) -> Result<WalkControl, String> {
+impl Visit<Expr> for Binder {
+    fn enter(node: Expr&) -> WalkControl {
         match &node.data {
-            Block(_) => self.push_scope(),
-            VarDecl(name, var_type, _) => {
+            Block(..) => self.push_scope(),
+            VarDecl(name = name, var_type = var_type, ..) => {
                 let target = self.ensure_decl(name.span, DeclKind.Variable, name.data.name.as_str());
                 self.index.decls[target].binding = true;
                 self.index.decls[target].annotated = !is_deduced_type(*var_type);
             },
-            PatternLet(_) => {
+            PatternLet(..) => {
                 self.pattern_marks.push(self.pending_patterns.len());
                 self.deferred_patterns += 1u64;
             },
-            For(_, _, _) => {
+            For(pattern = pattern, iterable = iterable, body = body, ..) => {
                 self.push_scope();
                 self.pattern_modes.push(1u64);
+                iterable.walk(self);
+                pattern.walk(self);
+                body.walk(self);
+                match self.pattern_modes.pop() {
+                    Some(value) => {},
+                    None => {},
+                }
+                self.pop_scope();
+                return WalkControl.Skip;
             },
-            ClosureExpr(_, _, _, _) => self.push_scope(),
-            MethodCall(receiver, name, _, _) | FieldAccess(receiver, name) => {
+            ClosureExpr(..) => self.push_scope(),
+            MethodCall(receiver = receiver, method_name = name, ..) | FieldAccess(receiver = receiver, field_name = name, ..) => {
                 self.record_member_receiver(*receiver);
                 self.skip_identifier(name.span);
             },
-            TypeItem(name, _) => self.skip_identifier(name.span),
-            TraitCall(_, _, _, name, _) => self.skip_identifier(name.span),
-            If(condition, _, _, _) => match condition {
-                Let(_) => self.push_scope(),
+            TypeItem(name = name, ..) => self.skip_identifier(name.span),
+            If(condition = condition, ..) => match condition {
+                Let(..) => self.push_scope(),
                 _ => {},
             },
-            While(condition, _) => match condition {
-                Let(_) => self.push_scope(),
+            While(condition = condition, ..) => match condition {
+                Let(..) => self.push_scope(),
                 _ => {},
             },
             _ => {},
         }
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
+        WalkControl.Continue
     }
 
-    fn leave_expr(node: Expr&) -> Result<(), String> {
+    fn leave(node: Expr&) {
         match &node.data {
-            Block(_) => self.pop_scope(),
-            VarDecl(name, _, _) => {
+            Block(..) => self.pop_scope(),
+            VarDecl(name = name, ..) => {
                 let target = self.ensure_decl(name.span, DeclKind.Variable, name.data.name.as_str());
                 let interned = self.names.intern(name.data.name.as_str());
                 self.bind_value(interned, target);
             },
-            PatternLet(_) => {
+            PatternLet(..) => {
                 if self.deferred_patterns != 0u64 { self.deferred_patterns -= 1u64; }
                 let mark = match self.pattern_marks.pop() {
                     Some(value) => value,
@@ -680,33 +714,26 @@ impl TryAstVisitor<String> for Binder {
                 };
                 self.flush_from(mark);
             },
-            For(_, _, _) => {
-                self.pop_scope();
-                match self.pattern_modes.pop() {
-                    Some(value) => {},
-                    None => {},
-                }
-            },
-            ClosureExpr(_, _, _, _) => self.pop_scope(),
-            If(condition, _, _, _) => match condition {
-                Let(_) => self.pop_scope(),
+            ClosureExpr(..) => self.pop_scope(),
+            If(condition = condition, ..) => match condition {
+                Let(..) => self.pop_scope(),
                 _ => {},
             },
-            While(condition, _) => match condition {
-                Let(_) => self.pop_scope(),
+            While(condition = condition, ..) => match condition {
+                Let(..) => self.pop_scope(),
                 _ => {},
             },
             _ => {},
         }
-        Result<(), String>.Ok(())
-    }
-
-    fn enter_argument(node: Argument&) -> Result<WalkControl, String> {
-        match &node.data.name { Some(name) => self.skip_identifier(name.span), None => {}, }
-        Result<WalkControl, String>.Ok(WalkControl.Continue)
     }
 }
 
+impl Visit<Argument> for Binder {
+    fn enter(node: Argument&) -> WalkControl {
+        match &node.data.name { Some(name) => self.skip_identifier(name.span), None => {}, }
+        WalkControl.Continue
+    }
+}
 impl SourceIndex {
     static pub fn build(units: UnitTable&, source_info: SourceInfo&, names: TextPool&,
         stdlib: Vec<bool>&, std_root: str)
@@ -760,7 +787,7 @@ impl SourceIndex {
                     return Result<Self, String>.Err(String.from("could not lex an analyzed source"));
                 },
             };
-            let tree = match parse_source(scanned.clone(), names, file.text()) {
+            let tree = match parse_source(scanned.clone(), names, file.text(), path.as_str()) {
                 Ok(value) => value,
                 Err(error) => {
                     defer error.drop();
@@ -794,10 +821,7 @@ impl SourceIndex {
 
         source_index = 0u64;
         while source_index < units.len() {
-            match index.walk_source(UnitId(source_index), names) {
-                Ok(_) => {},
-                Err(message) => return Result<Self, String>.Err(message),
-            }
+            index.walk_source(UnitId(source_index), names);
             source_index += 1u64;
         }
 
@@ -816,21 +840,21 @@ impl SourceIndex {
         match &self.asts[source.id] {
             Some(tree) => {
                 for item in tree.root.data.items {
-                    self.collect_item(source, *item, names);
+                    self.collect_item(source, item, names);
                 }
             },
             None => {},
         }
     }
 
-    fn collect_generics(source: UnitId, generics: Vec<GenericParam>&) {
-        for generic in *generics {
+    fn collect_generics(source: UnitId, generics: GenericParam[]) {
+        for generic in generics {
             match generic {
-                Type(value) => {
+                Type(value = value, ..) => {
                     self.add_decl(source, SourceSpan(source, value.data.name.span),
                         DeclKind.TypeParameter, value.data.name.data.name.as_str(), Option<SourceSpan>.None);
                 },
-                Constant(value) => {
+                Constant(value = value, ..) => {
                     self.add_decl(source, SourceSpan(source, value.data.name.span),
                         DeclKind.TypeParameter, value.data.name.data.name.as_str(), Option<SourceSpan>.None);
                 },
@@ -841,21 +865,21 @@ impl SourceIndex {
     fn collect_method(source: UnitId, decl: MethodDecl&, owner: Option<SourceSpan>) {
         self.add_decl(source, SourceSpan(source, decl.data.name.span), DeclKind.Method,
             decl.data.name.data.name.as_str(), owner);
-        self.collect_generics(source, &decl.data.generics);
+        self.collect_generics(source, decl.data.generics);
     }
 
     fn collect_item(source: UnitId, item: Item&, names: TextPool&) {
         match &item.data {
-            Alias(_, name, generics, _) => {
+            Alias(name = name, generics = generics, ..) => {
                 let id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Alias,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.collect_generics(source, generics);
+                self.collect_generics(source, *generics);
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), id);
             },
-            StructDef(_, _, name, generics, fields) => {
+            StructDef(name = name, generics = generics, fields = fields, ..) => {
                 let struct_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Struct,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.collect_generics(source, generics);
+                self.collect_generics(source, *generics);
                 let owner = Option<SourceSpan>.Some(SourceSpan(source, name.span));
                 for field in *fields {
                     self.add_decl(source, SourceSpan(source, field.data.name.span), DeclKind.Field,
@@ -863,10 +887,10 @@ impl SourceIndex {
                 }
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), struct_id);
             },
-            EnumDef(_, _, name, generics, variants) => {
+            EnumDef(name = name, generics = generics, variants = variants, ..) => {
                 let enum_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Enum,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.collect_generics(source, generics);
+                self.collect_generics(source, *generics);
                 for variant in *variants {
                     let owner = Option<SourceSpan>.Some(SourceSpan(source, name.span));
                     self.add_decl(source, SourceSpan(source, variant.data.name.span), DeclKind.Variant,
@@ -879,51 +903,51 @@ impl SourceIndex {
                 }
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), enum_id);
             },
-            TraitDef(_, name, generics, members) => {
+            TraitDef(name = name, generics = generics, items = members, ..) => {
                 let trait_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Trait,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.collect_generics(source, generics);
+                self.collect_generics(source, *generics);
                 let owner = Option<SourceSpan>.Some(SourceSpan(source, name.span));
                 for member in *members {
                     match member {
-                        Declaration(value) => self.collect_method(source, *value, owner),
-                        Definition(value) => self.collect_method(source, value.data.decl, owner),
-                        Derivation(_) => {},
+                        Declaration(value = value, ..) => self.collect_method(source, *value, owner),
+                        Definition(value = value, ..) => self.collect_method(source, value.data.decl, owner),
+                        _ => {},
                     }
                 }
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), trait_id);
             },
-            FuncDef(_, name, generics, _, _, _) => {
+            FuncDef(name = name, generics = generics, ..) => {
                 let function_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Function,
                     name.data.name.as_str(), Option<SourceSpan>.None);
-                self.collect_generics(source, generics);
+                self.collect_generics(source, *generics);
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), function_id);
             },
-            ConstDef(_, name, _, _) => {
+            ConstDef(name = name, ..) => {
                 let constant_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Constant,
                     name.data.name.as_str(), Option<SourceSpan>.None);
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), constant_id);
             },
-            OpaqueTypeDef(_, name) => {
+            OpaqueTypeDef(name = name, ..) => {
                 let opaque_id = self.add_decl(source, SourceSpan(source, name.span), DeclKind.Type,
                     name.data.name.as_str(), Option<SourceSpan>.None);
                 self.module_names[source.id].insert(names.intern(name.data.name.as_str()), opaque_id);
             },
-            ExternBlock(_, _, functions) => {
+            ExternBlock(functions = functions, ..) => {
                 for function in *functions {
                     let extern_id = self.add_decl(source, SourceSpan(source, function.data.name.span), DeclKind.Function,
                         function.data.name.data.name.as_str(), Option<SourceSpan>.None);
                     self.module_names[source.id].insert(names.intern(function.data.name.data.name.as_str()), extern_id);
                 }
             },
-            Impl(_, _, _, methods, _) => {
+            Impl(items = methods, ..) => {
                 // Generated impls repeat their recipe's method names; the derive annotation owns them.
                 for method in *methods {
                     if method.data.decl.data.name.data.synthetic { continue; }
                     self.collect_method(source, method.data.decl, Option<SourceSpan>.None);
                 }
             },
-            Import(_, _, _, _) => {},
+            _ => {},
         }
     }
 
@@ -945,8 +969,8 @@ impl SourceIndex {
                 Some(tree) => {
                     for item in tree.root.data.items {
                         match &item.data {
-                            Import(paths, target, alias, _) => {
-                                let provider = match self.module_source(paths) {
+                            Import(paths = paths, target = target, alias = alias, ..) => {
+                                let provider = match self.module_source(*paths) {
                                     Some(value) => value,
                                     None => continue,
                                 };
@@ -1018,11 +1042,11 @@ impl SourceIndex {
                 Some(tree) => {
                     for item in tree.root.data.items {
                         match &item.data {
-                            Import(paths, _, _, _) => {
+                            Import(paths = paths, ..) => {
                                 let prefix = 0u64;
                                 while prefix < paths.len() {
                                     let count = prefix + 1u64;
-                                    match self.module_source_n(paths, count) {
+                                    match self.module_source_n(*paths, count) {
                                         Some(provider) => {
                                             let target = self.find_decl_exact(provider,
                                                 position_span(provider, 0u64, 0u64), DeclKind.Module);
@@ -1056,8 +1080,8 @@ impl SourceIndex {
                 Some(tree) => {
                     for item in tree.root.data.items {
                         match &item.data {
-                            Import(paths, target, alias, _) => {
-                                match self.module_source(paths) {
+                            Import(paths = paths, target = target, alias = alias, ..) => {
+                                match self.module_source(*paths) {
                                     Some(provider) => {
                                         match self.module_declaration(provider, target.data.name.as_str(), names) {
                                             Some(target_id) => {
@@ -1089,10 +1113,10 @@ impl SourceIndex {
         }
     }
 
-    fn walk_source(source: UnitId, names: TextPool&) -> Result<(), String> {
+    fn walk_source(source: UnitId, names: TextPool&) {
         let root = match &self.asts[source.id] {
             Some(tree) => tree.root,
-            None => return Result<(), String>.Ok(()),
+            None => { return; },
         };
         let binder = Binder(
             index=self, names=names, source=source, scopes=Vec<ScopeFrame>.new(),
@@ -1113,12 +1137,8 @@ impl SourceIndex {
                 _ => {},
             }
         }
-        match try_walk_program<String>(root, &binder) {
-            Ok(_) => {},
-            Err(message) => { binder.pop_scope(); return Result<(), String>.Err(message); },
-        }
+        root.walk(&binder);
         binder.pop_scope();
-        Result<(), String>.Ok(())
     }
 
     fn add_decl(source: UnitId, span: SourceSpan, kind: DeclKind, name: str,
@@ -1249,11 +1269,11 @@ impl SourceIndex {
         Option<String>.None
     }
 
-    fn module_source(paths: Vec<Identifier&>&) -> Option<UnitId> {
+    fn module_source(paths: Identifier[]) -> Option<UnitId> {
         self.module_source_n(paths, paths.len())
     }
 
-    fn module_source_n(paths: Vec<Identifier&>&, count: u64) -> Option<UnitId> {
+    fn module_source_n(paths: Identifier[], count: u64) -> Option<UnitId> {
         if paths.len() < 2u64 || count < 2u64 { return Option<UnitId>.None; }
         let package = paths[0].data.name.as_str();
         let name = String.new();

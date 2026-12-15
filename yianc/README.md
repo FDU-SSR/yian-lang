@@ -6,7 +6,7 @@ YIAN 编写，由原生 `anx` 构建为不依赖 Python 的 ELF 可执行文件�
 编译管线为：
 
 ```text
-.an → tokens → AST → desugared AST → HIR → address-storage normalization → CFG → LLVM IR → native output
+.an → tokens → AST → HIR → address-storage normalization → CFG → LLVM IR → native output
 ```
 
 原生 `yianc` 提供两类入口：`--check` 完成前端与中端检查，不生成产物；默认编译继续下降为
@@ -37,7 +37,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll`、`.bc`、程序对�
 | `src/config.an` | 命令行解析、编译器配置与资源根选择 |
 | `src/preprocess/driver.an` | 输入预处理驱动（Standalone、单包/链接描述、资源包与源码收集） |
 | `src/frontend/driver.an`、`src/analysis/driver.an`、`src/codegen/driver.an` | 各阶段的组合入口：pass 顺序、CFG/LLVM 与发布 |
-| `src/frontend/` | 源码/单元表、词法、宏展开、语法、AST、去糖、遍历和前端转储 |
+| `src/frontend/` | 源码/单元表、词法、语法、AST（Region 存储与派生遍历）、传播校验和前端转储 |
 | `src/types/` | 共享类型模型、结构驻留存储、替换、常量表达式、显示/属性查询和目标尺寸服务接口 |
 | `src/analysis/` | 权限分类、解析、类型登记与关系、符号、HIR、常量求值、lowering、检查 pass 和 HIR 转储 |
 | `src/codegen/` | CFG、LLVM lowering、指针安全检查、原生链接和阶段转储 |
@@ -48,7 +48,7 @@ CFG 和 LLVM IR，并按 `-t` 输出可执行文件、`.ll`、`.bc`、程序对�
 | `src/package/` | 单包/链接描述、库产物校验、包归属与 `SourceInfo` 输入聚合 |
 | `native/` | LLVM C shim 与 Unicode 字符表 |
 | `tests/` | 单元、集成测试与期望输出 |
-| `docs/dev/` | 编译器实现文档（01–21 章） |
+| `docs/dev/` | 编译器实现文档 |
 | `docs/coding_style.md`、`docs/compile_script.md` | 编码规范与编译器命令行参考 |
 
 ## 构建与使用
@@ -92,8 +92,8 @@ yian-fmt -w yianc/src/main.an
 
 ## 测试
 
-编译器测试位于 `yianc/tests/`：`unit/` 覆盖词法、语法、AST、去糖、类型空间、
-常量和 codegen；`integration/` 覆盖前端单元表、源码、生命周期和端到端行为。
+编译器测试位于 `yianc/tests/`：`unit/` 覆盖词法、语法、AST、类型空间、
+常量、降低与传播校验和 codegen；`integration/` 覆盖前端单元表、源码、产物、生命周期和端到端行为。
 
 包测试由原生 `anx` 驱动：
 
@@ -115,7 +115,7 @@ YIAN_ROOT="$PWD" anx test yianc
 
 | 主题 | 文档 |
 |------|------|
-| 编译管线与前端 | [01 编译管线概览](docs/dev/01.pipeline.md)、[02 前端](docs/dev/02.frontend.md)、[03 AST 去糖](docs/dev/03.desugar.md)、[04 全局符号解析](docs/dev/04.resolve.md) |
+| 编译管线与前端 | [01 编译管线概览](docs/dev/01.pipeline.md)、[02 前端](docs/dev/02.frontend.md)、[04 全局符号解析](docs/dev/04.resolve.md) |
 | 类型、Lowering 与 HIR | [05 类型系统](docs/dev/05.type_system.md)、[06 表达式 Lowering](docs/dev/06.lower_expr.md)、[07 调用 Lowering](docs/dev/07.lower_call.md)、[08 HIR](docs/dev/08.hir.md)、[09 类型检查](docs/dev/09.type_check.md) |
 | CFG 与 LLVM | [10 CFG IR](docs/dev/10.cfg_ir.md)、[11 CFG 构建](docs/dev/11.cfg_builder.md)、[12 LLVM 代码生成](docs/dev/12.llvm_codegen.md) |
 | 构建、语言约定与诊断 | [13 日志系统](docs/dev/13.log.md)、[14 CLI 与构建](docs/dev/14.cli_build.md)、[15 标准库架构](docs/dev/15.stdlib.md)、[16 赋值语义实现](docs/dev/16.assign_semantics.md)、[17 Impl 注册与查找](docs/dev/17.impl_registry.md)、[18 错误处理](docs/dev/18.error_handling.md) |

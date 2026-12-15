@@ -1,46 +1,207 @@
 from yianc.common.text_pool import TextPool;
-from yianc.frontend.ast.arena import AstArena;
-from yianc.frontend.ast.node import Identifier, IdentifierData, Expr, ExprData, PatternData, PatternLetData, TypeData, BlockData, PatternLet, Block;
+from yianc.common.traversal import WalkControl;
+from yianc.frontend.ast.node import Identifier, IdentifierData, Expr, ExprData, Pattern, PatternData, TypeSyntax, PatternLetData, LetConditionData, TypeData, BlockData, PatternLet, LetCondition, Block, Literal, IntLiteral, FloatLiteral, CharLiteral, StrLiteral, BoolLiteral, IntLiteralData, FloatLiteralData, CharLiteralData, StrLiteralData, BoolLiteralData;
 from yianc.frontend.ast.operator import BinaryOperator;
-from yianc.frontend.ast.traversal import AstVisitor, walk_expr, walk_block;
+from yianc.frontend.ast.walk import Visit, TryVisit, Walk;
+from yianc.frontend.lex.token import IntSuffix, FloatSuffix;
 from yianc.frontend.source import Span, Position;
+from std.collections.region import Region;
 
 struct Recorder { trace: String, prune: bool }
-impl AstVisitor for Recorder {
-    fn enter_expr(node: Expr&) -> bool {
+impl Visit<Expr> for Recorder {
+    fn enter(node: Expr&) -> WalkControl {
         self.trace.push('+');
-        match &node.data { Binary(_, _, _) if self.prune => false, _ => true }
+        match &node.data { Binary(..) if self.prune => WalkControl.Skip, _ => WalkControl.Continue }
     }
-    fn leave_expr(node: Expr&) { self.trace.push('-'); }
-    fn enter_identifier(node: Identifier&) -> bool { self.trace.push_str(node.data.name.as_str()); true }
+    fn leave(node: Expr&) { self.trace.push('-'); }
 }
+impl Visit<Identifier> for Recorder {
+    fn enter(node: Identifier&) -> WalkControl {
+        self.trace.push_str(node.data.name.as_str());
+        WalkControl.Continue
+    }
+}
+
+struct Order { trace: String }
+impl Visit<PatternLet> for Order {
+    fn enter(node: PatternLet&) -> WalkControl { self.trace.push('P'); WalkControl.Continue }
+    fn leave(node: PatternLet&) { self.trace.push('p'); }
+}
+impl Visit<LetCondition> for Order {
+    fn enter(node: LetCondition&) -> WalkControl { self.trace.push('L'); WalkControl.Continue }
+    fn leave(node: LetCondition&) { self.trace.push('l'); }
+}
+impl Visit<Expr> for Order {
+    fn enter(node: Expr&) -> WalkControl { self.trace.push('E'); WalkControl.Continue }
+    fn leave(node: Expr&) { self.trace.push('e'); }
+}
+impl Visit<TypeSyntax> for Order {
+    fn enter(node: TypeSyntax&) -> WalkControl { self.trace.push('T'); WalkControl.Continue }
+    fn leave(node: TypeSyntax&) { self.trace.push('t'); }
+}
+impl Visit<Pattern> for Order {
+    fn enter(node: Pattern&) -> WalkControl { self.trace.push('A'); WalkControl.Continue }
+    fn leave(node: Pattern&) { self.trace.push('a'); }
+}
+impl Visit<Block> for Order {
+    fn enter(node: Block&) -> WalkControl { self.trace.push('B'); WalkControl.Continue }
+    fn leave(node: Block&) { self.trace.push('b'); }
+}
+
+struct Failure { trace: String, identifiers: u64 }
+impl TryVisit<Expr, str> for Failure {
+    fn enter(node: Expr&) -> Result<WalkControl, str> {
+        self.trace.push('E');
+        Result<WalkControl, str>.Ok(WalkControl.Continue)
+    }
+    fn leave(node: Expr&) -> Result<(), str> {
+        self.trace.push('e');
+        Result<(), str>.Ok(())
+    }
+}
+impl TryVisit<Identifier, str> for Failure {
+    fn enter(node: Identifier&) -> Result<WalkControl, str> {
+        self.trace.push('I');
+        self.identifiers += 1;
+        if self.identifiers == 2u64 {
+            return Result<WalkControl, str>.Err("second identifier");
+        }
+        Result<WalkControl, str>.Ok(WalkControl.Continue)
+    }
+    fn leave(node: Identifier&) -> Result<(), str> {
+        self.trace.push('i');
+        Result<(), str>.Ok(())
+    }
+}
+
+struct MyErr { pub stage: u64 }
+
+struct OtherFailure { trace: String }
+impl TryVisit<Expr, MyErr> for OtherFailure {
+    fn enter(node: Expr&) -> Result<WalkControl, MyErr> {
+        self.trace.push('X');
+        Result<WalkControl, MyErr>.Err(MyErr(stage=7u64))
+    }
+    fn leave(node: Expr&) -> Result<(), MyErr> {
+        self.trace.push('x');
+        Result<(), MyErr>.Ok(())
+    }
+}
+
+struct Silent { pub marker: u64 }
+
+fn identifier(region: Region&, names: TextPool&, text: str, span: Span) -> Identifier& {
+    region.alloc(Identifier(data=IdentifierData(name=names.intern_text(text), synthetic=false), span=span))
+}
+
+fn expr_identifier(region: Region&, names: TextPool&, text: str, span: Span) -> Expr& {
+    let name = identifier(region, names, text, span);
+    region.alloc(Expr(data=ExprData.Identifier(name=name), span=span))
+}
+
+fn traversal_rules(names: TextPool&, region: Region&, span: Span) {
+    let left_name = identifier(region, names, "same", span);
+    let right_name = identifier(region, names, "same", span);
+    let left = region.alloc(Expr(data=ExprData.Identifier(name=left_name), span=span));
+    let right = region.alloc(Expr(data=ExprData.Identifier(name=right_name), span=span));
+    let root = region.alloc(Expr(data=ExprData.Binary(op=BinaryOperator.Add, left=left, right=right), span=span));
+    let visitor = Recorder(String.new(), false);
+    defer visitor.trace.drop();
+    root.walk(&visitor);
+    assert visitor.trace.as_str() == "++same-+same--": "same value at different addresses visits both children";
+    visitor.trace.clear();
+    visitor.prune = true;
+    root.walk(&visitor);
+    assert visitor.trace.as_str() == "+": "skip excludes descendants and leave";
+    visitor.trace.clear();
+    visitor.prune = false;
+    let try_node = region.alloc(Expr(data=ExprData.TryExpr(operand=left), span=span));
+    try_node.walk(&visitor);
+    assert visitor.trace.as_str() == "++same--": "try operand traversal";
+    let silent = Silent(marker=0u64);
+    root.walk(&silent);
+}
+
+fn ordering_rules(names: TextPool&, region: Region&, span: Span) {
+    let bound = identifier(region, names, "bound", span);
+    let pattern = region.alloc(Pattern(data=PatternData.NamePattern(name=bound), span=span));
+    let ty = region.alloc(TypeSyntax(data=TypeData.DeducedType, span=span));
+    let leaf = expr_identifier(region, names, "bound", span);
+    let statements = Vec<Expr>.new();
+    defer statements.drop();
+    let block = region.alloc(Block(data=BlockData(stmts=region.alloc_slice(statements.as_slice()), end=Option<Position>.None), span=span));
+    let binding = region.alloc(PatternLet(data=PatternLetData(init_expr=leaf, var_type=ty, pattern=pattern,
+        else_branch=Option<Block&>.Some(val=block)), span=span));
+    let order = Order(String.new());
+    defer order.trace.drop();
+    binding.walk(&order);
+    assert order.trace.as_str() == "PEeTtAaBbp": "pattern let visits input, type, pattern, else branch";
+    order.trace.clear();
+    let condition_leaf = expr_identifier(region, names, "bound", span);
+    let condition = region.alloc(LetCondition(data=LetConditionData(value=condition_leaf, pattern=pattern), span=span));
+    condition.walk(&order);
+    assert order.trace.as_str() == "LEeAal": "let condition visits value before pattern";
+}
+
+fn error_rules(names: TextPool&, region: Region&, span: Span) {
+    let left_name = identifier(region, names, "left", span);
+    let right_name = identifier(region, names, "right", span);
+    let left = region.alloc(Expr(data=ExprData.Identifier(name=left_name), span=span));
+    let right = region.alloc(Expr(data=ExprData.Identifier(name=right_name), span=span));
+    let root = region.alloc(Expr(data=ExprData.Binary(op=BinaryOperator.Add, left=left, right=right), span=span));
+    let failure = Failure(String.new(), 0u64);
+    defer failure.trace.drop();
+    match root.try_walk<str>(&failure) {
+        Ok(_) => @panic("first error accepted"),
+        Err(message) => assert message == "second identifier": "string error",
+    };
+    assert failure.trace.as_str() == "EEIieEI": "first error stops siblings and suppresses leaves";
+    let other = OtherFailure(String.new());
+    defer other.trace.drop();
+    match root.try_walk<MyErr>(&other) {
+        Ok(_) => @panic("custom error accepted"),
+        Err(problem) => {
+            assert problem.stage == 7u64: "custom error payload";
+        },
+    };
+    assert other.trace.as_str() == "X": "custom error stops before children";
+}
+
+fn literal_category_rules(names: TextPool&, region: Region&, span: Span) {
+    let one_node = region.alloc(IntLiteral(data=IntLiteralData(value=1u64, negative=false,
+        suffix=IntSuffix.Unsuffixed, raw=names.intern_text("1")), span=span));
+    let two_node = region.alloc(IntLiteral(data=IntLiteralData(value=2u64, negative=false,
+        suffix=IntSuffix.Unsuffixed, raw=names.intern_text("2")), span=span));
+    let negative_node = region.alloc(IntLiteral(data=IntLiteralData(value=1u64, negative=true,
+        suffix=IntSuffix.Unsuffixed, raw=names.intern_text("-1")), span=span));
+    let float_node = region.alloc(FloatLiteral(data=FloatLiteralData(value=1.5,
+        suffix=FloatSuffix.Unsuffixed, raw=names.intern_text("1.5")), span=span));
+    let str_node = region.alloc(StrLiteral(data=StrLiteralData(value=names.intern_text("a"),
+        raw=names.intern_text("\"a\"")), span=span));
+    let char_node = region.alloc(CharLiteral(data=CharLiteralData(value=names.intern_text("a"),
+        raw=names.intern_text("'a'")), span=span));
+    let bool_node = region.alloc(BoolLiteral(data=BoolLiteralData(value=true), span=span));
+    let one = Literal.Integer(value=one_node);
+    let two = Literal.Integer(value=two_node);
+    let negative = Literal.Integer(value=negative_node);
+    let flt = Literal.Float(value=float_node);
+    let text = Literal.StringLiteral(value=str_node);
+    let character = Literal.Character(value=char_node);
+    let truth = Literal.Boolean(value=bool_node);
+    assert one.same_variant(&two) && one.same_variant(&negative): "integer variants match regardless of value";
+    assert !one.same_variant(&flt) && !text.same_variant(&character): "different literal categories differ";
+    assert flt.same_variant(&flt) && text.same_variant(&text) && character.same_variant(&character): "same category matches";
+    assert truth.same_variant(&truth): "boolean category matches";
+}
+
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let arena = AstArena.new(); defer arena.drop();
-    let span = Span(Position(0, 0), Position(0, 0));
-    let name = arena.alloc_identifier(IdentifierData(names.intern_text("leaf"), false), span);
-    let leaf = arena.alloc_expr(ExprData.Identifier(name), span);
-    let root = arena.alloc_expr(ExprData.Binary(BinaryOperator.Add, leaf, leaf), span);
-    let visitor = Recorder(String.new(), false); defer visitor.trace.drop();
-    walk_expr(root, &visitor);
-    assert visitor.trace.as_str() == "++leaf-+leaf--": "enter/leave and shared edges";
-    visitor.trace.clear(); visitor.prune = true;
-    walk_expr(root, &visitor);
-    assert visitor.trace.as_str() == "+": "pruning excludes descendants and leave";
-    visitor.trace.clear(); visitor.prune = false;
-    let try_node = arena.alloc_expr(ExprData.TryExpr(leaf), span);
-    walk_expr(try_node, &visitor);
-    assert visitor.trace.as_str() == "++leaf--": "try operand traversal";
-    visitor.trace.clear();
-    let bound = arena.alloc_identifier(IdentifierData(names.intern_text("bound"), false), span);
-    let pattern = arena.alloc_pattern(PatternData.NamePattern(bound), span);
-    let ty = arena.alloc_type_syntax(TypeData.DeducedType, span);
-    let binding = arena.alloc_pattern_let(PatternLetData(pattern, ty, leaf, Option<Block&>.None, true), span);
-    let bindings = Vec<PatternLet&>.new(); bindings.push(binding);
-    let body = arena.alloc_expr(ExprData.Identifier(arena.alloc_identifier(IdentifierData(names.intern_text("body"), false), span)), span);
-    let statements = Vec<Expr&>.new(); statements.push(body);
-    let block = arena.alloc_block(BlockData(statements, Option<Position>.None, bindings), span);
-    walk_block(block, &visitor);
-    assert visitor.trace.as_str() == "+leaf-bound+body-": "input before binding, parameter binding before statements";
+    let region = Region.new();
+    defer region.drop();
+    let span = Span(Position(0u64, 0u64), Position(0u64, 0u64));
+    traversal_rules(&names, &region, span);
+    ordering_rules(&names, &region, span);
+    error_rules(&names, &region, span);
+    literal_category_rules(&names, &region, span);
 }

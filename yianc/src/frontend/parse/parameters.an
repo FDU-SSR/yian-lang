@@ -1,16 +1,16 @@
-from yianc.frontend.ast.node import VarInfo, VarInfoData, Parameter, PatternParamData, GenericParam, TypeGenericParamData, ConstGenericParamData, TypeSyntax;
+from yianc.frontend.ast.node import VarInfo, VarInfoData, Parameter, PatternParam, PatternParamData, GenericParam, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, TypeSyntax;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.pattern import parse_binding_pattern;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.type import parse_type;
 
-pub fn parse_var_info(parser: Parser&) -> Option<VarInfo&> {
+pub fn parse_var_info(parser: Parser&) -> Option<VarInfo> {
     let name = parser.identifier()?;
     parser.take_punct(PunctuatorKind.Colon);
     parser.ready()?;
 
     let ty = parse_type(parser)?;
-    Option<VarInfo&>.Some(val=parser.arena.alloc_var_info(VarInfoData(name=name, var_type=ty), name.span))
+    Option<VarInfo>.Some(val=VarInfo(data=VarInfoData(name=name, var_type=ty), span=name.span))
 }
 
 // Name patterns become named parameters directly; other patterns retain type information for parameter lowering.
@@ -21,16 +21,14 @@ pub fn parse_parameter(parser: Parser&) -> Option<Parameter> {
 
     let ty = parse_type(parser)?;
     let parameter = match &pattern.data {
-        NamePattern(name) => Parameter.Named(value=parser.arena.alloc_var_info(
-            VarInfoData(name=*name, var_type=ty), pattern.span)),
-        _ => Parameter.Pattern(value=parser.arena.alloc_pattern_param(
-            PatternParamData(pattern=pattern, var_type=ty), pattern.span)),
+        NamePattern(name = name, ..) => Parameter.Named(value=parser.alloc(VarInfo(data=VarInfoData(name=*name, var_type=ty), span=pattern.span))),
+        _ => Parameter.Pattern(value=parser.alloc(PatternParam(data=PatternParamData(pattern=pattern, var_type=ty), span=pattern.span))),
     };
 
     Option<Parameter>.Some(val=parameter)
 }
 
-pub fn parse_parameters(parser: Parser&) -> Option<Vec<Parameter>> {
+pub fn parse_parameters(parser: Parser&) -> Option<Parameter[]> {
     parser.take_punct(PunctuatorKind.LParen);
     parser.ready()?;
 
@@ -49,14 +47,14 @@ pub fn parse_parameters(parser: Parser&) -> Option<Vec<Parameter>> {
     parser.take_punct(PunctuatorKind.RParen);
     parser.ready()?;
 
-    Option<Vec<Parameter>>.Some(val=values.take())
+    Option<Parameter[]>.Some(val=parser.alloc_slice(&values))
 }
 
-pub fn parse_named_parameters(parser: Parser&) -> Option<Vec<VarInfo&>> {
+pub fn parse_named_parameters(parser: Parser&) -> Option<VarInfo[]> {
     parser.take_punct(PunctuatorKind.LParen);
     parser.ready()?;
 
-    let values = Vec<VarInfo&>.new();
+    let values = Vec<VarInfo>.new();
     defer values.drop();
 
     while !parser.at_punct(PunctuatorKind.RParen) {
@@ -70,10 +68,10 @@ pub fn parse_named_parameters(parser: Parser&) -> Option<Vec<VarInfo&>> {
     parser.take_punct(PunctuatorKind.RParen);
     parser.ready()?;
 
-    Option<Vec<VarInfo&>>.Some(val=values.take())
+    Option<VarInfo[]>.Some(val=parser.alloc_slice(&values))
 }
 
-pub fn parse_generics(parser: Parser&) -> Option<Vec<GenericParam>> {
+pub fn parse_generics(parser: Parser&) -> Option<GenericParam[]> {
     let values = Vec<GenericParam>.new();
     defer values.drop();
     if parser.at_punct(PunctuatorKind.LAngle) {
@@ -91,14 +89,14 @@ pub fn parse_generics(parser: Parser&) -> Option<Vec<GenericParam>> {
                 let ty = parse_type(parser)?;
                 if parser.at_punct(PunctuatorKind.Equal) {
                     parser.error("A constant type parameter cannot have a default", name.span);
-                    return Option<Vec<GenericParam>>.None;
+                    return Option<GenericParam[]>.None;
                 }
                 if defaulted {
                     parser.error("A constant type parameter cannot follow a defaulted type parameter", name.span);
-                    return Option<Vec<GenericParam>>.None;
+                    return Option<GenericParam[]>.None;
                 }
-                values.push(GenericParam.Constant(value=parser.arena.alloc_const_generic_param(
-                    ConstGenericParamData(name=name, const_type=ty), start + ty.span)));
+                values.push(GenericParam.Constant(value=parser.alloc(ConstGenericParam(
+                    data=ConstGenericParamData(name=name, const_type=ty), span=start + ty.span))));
             } else {
                 let name = parser.identifier()?;
                 let default_type = Option<TypeSyntax&>.None;
@@ -109,10 +107,10 @@ pub fn parse_generics(parser: Parser&) -> Option<Vec<GenericParam>> {
                     defaulted = true;
                 } elif defaulted {
                     parser.error("Type parameters after a defaulted parameter must also have a default", name.span);
-                    return Option<Vec<GenericParam>>.None;
+                    return Option<GenericParam[]>.None;
                 }
-                values.push(GenericParam.Type(value=parser.arena.alloc_type_generic_param(
-                    TypeGenericParamData(name=name, default_type=default_type), name.span)));
+                values.push(GenericParam.Type(value=parser.alloc(TypeGenericParam(
+                    data=TypeGenericParamData(name=name, default_type=default_type), span=name.span))));
             }
 
             if !parser.at_punct(PunctuatorKind.Comma) {
@@ -125,7 +123,7 @@ pub fn parse_generics(parser: Parser&) -> Option<Vec<GenericParam>> {
         parser.ready()?;
     }
 
-    Option<Vec<GenericParam>>.Some(val=values.take())
+    Option<GenericParam[]>.Some(val=parser.alloc_slice(&values))
 }
 
 // Return None without an arrow; callers use parser.ready to distinguish omission from parse failure.

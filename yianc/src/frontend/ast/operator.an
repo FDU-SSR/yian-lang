@@ -1,9 +1,13 @@
 from std.core.ordinal import Ordinal;
 from std.core.ops import PartialEq;
 from yianc.frontend.lex.token import Token, PunctuatorKind;
+from yianc.frontend.artifact.yast import Decode, Encode;
+from json.write import SerializeValue;
 
 derive(PartialEq)
 derive(Ordinal)
+derive(Encode, Decode)
+derive(SerializeValue)
 pub enum BinaryOperator {
     Add,
     Sub,
@@ -203,6 +207,8 @@ impl BinaryOperator {
 
 derive(PartialEq)
 derive(Ordinal)
+derive(Encode, Decode)
+derive(SerializeValue)
 pub enum UnaryOperator {
     Neg,
     BitNot,

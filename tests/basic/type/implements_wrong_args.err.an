@@ -1,0 +1,9 @@
+trait One<T> {
+    static fn mark() -> u64;
+}
+
+struct Item {}
+
+fn main() {
+    let present = comptime if @implements<Item, One>() { true } else { false };
+}

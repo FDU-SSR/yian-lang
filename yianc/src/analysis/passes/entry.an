@@ -16,7 +16,7 @@ fn main_in(ctx: ResolutionContext&, unit: UnitId) -> Option<Declaration&> {
         let declaration = ctx.declaration(index);
         if declaration.unit == unit {
             match &declaration.item.data {
-                FuncDef(_, name, _, _, _, _) => {
+                FuncDef(name = name, ..) => {
                     if name.data.name.as_str() == "main" { return Option<Declaration&>.Some(declaration); }
                 },
                 _ => {},
@@ -29,7 +29,7 @@ fn main_in(ctx: ResolutionContext&, unit: UnitId) -> Option<Declaration&> {
 
 fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<TypeId, AnalysisError> {
     match &declaration.item.data {
-        FuncDef(_, _, generics, _, _, _) => {
+        FuncDef(generics = generics, ..) => {
             if generics.len() != 0 {
                 return Result<TypeId, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "The 'main' function cannot have generics"));
             }

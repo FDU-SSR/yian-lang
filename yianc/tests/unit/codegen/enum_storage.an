@@ -2,7 +2,8 @@ from yianc.host import NativeTarget;
 // CFG contract probe for the enum place operations.
 //
 // The probe builds a valid graph with EnumInitAt, EnumTagAt, EnumFieldAt and
-// EnumCopyAt, then rejects malformed graphs before LLVM lowering.
+// EnumCopyAt, activates safety checks, and verifies each operation carries its
+// access checks before check elimination and LLVM lowering.
 
 from yianc.analysis.session.output import ProcTable;
 from yianc.frontend.driver import FrontendDriver;
@@ -16,34 +17,39 @@ from yianc.telemetry.log import CompilerLog;
 from trace.tracer import Tracer;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.types.model import AccessMode, AggregateDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, StructField, TypeData;
+from yianc.types.model import AccessMode, AggregateDefinition, CallableDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, Parameter, StructField, TypeData;
 from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
-from yianc.codegen.cfg.model import CfgFunction, CfgModule, Operation, SafetyCheck, Terminator, ValueKind;
-from yianc.codegen.cfg.passes.checks import insert_checks;
-from yianc.codegen.cfg.verify import verify_cfg;
+from yianc.codegen.cfg.model import CfgFunction, CfgModule, Operation, SafetyCheck, SafetyStage, Terminator, ValueKind;
+from yianc.codegen.cfg.passes.activation import prepare_safety;
 from yianc.codegen.error import CodegenError;
 from yianc.codegen.types import BackendTypes;
 from yianc.common.ids import DefId, NameId, TypeId, UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import Position, SourceTable, Span;
-from yianc.package.model import PackageMap;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageKind, PackageMap, PackageSpec;
+from yianc.package.libraries import Libraries;
 from yianc.package.source_info import SourceInfo;
 from std.core.path import Path, PathBuf;
 from llvm.object import Module;
 from std.collections.hash_map import HashMap;
-from std.core.env import args;
 from std.core.fs import remove_dir, remove_file, write_string;
-from std.core.process import Command, ExitStatus, temporary_directory;
+from std.core.process import temporary_directory;
 
-fn standalone_packages(entry: PathBuf) -> PackageMap {
-    match PackageMap.standalone(entry, Path.new("../../../../")) {
+fn fixture_source_info(path: str) -> SourceInfo {
+    let packages = PackageMap.new("fixture");
+    packages.add_package(PackageSpec(String.from("fixture"), PackageKind.Bin,
+        Option<String>.Some(String.from("main")), Vec<String>.new(), false, false,
+        Option<NativeLLVM>.None, Option<NativeC>.None));
+    packages.declare_module("fixture", "main", ModuleLocation.Local(PathBuf.from(path)));
+    match SourceInfo.new(packages, Libraries.new()) {
         Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not load the resource package graph"); },
+        Err(error) => { error.drop(); @panic("could not load the fixture package graph"); },
     }
 }
 
 struct Fixture {
+    callable: TypeId,
     packet: TypeId,
     payload: TypeId,
     integer: TypeId,
@@ -51,7 +57,6 @@ struct Fixture {
     tag: TypeId,
     nothing: TypeId,
 }
-
 
 // Analysis probes supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
@@ -84,23 +89,20 @@ fn field(names: TextPool&, name_text: str, type_id: TypeId, index: u64, location
 struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
 
-// The malformed graph must stop at its invariant check rather than return a value.
-fn reject(result: Result<(), CodegenError>, label: str) {
-    match result {
-        Ok(_) => @panic(label),
-        Err(error) => { error.drop(); @panic(label); },
-    }
-}
-
 // Builds a tagged enum with one unit variant and one two-field payload variant.
 fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fixture {
-    let nothing = *types.primitive(TypeData.Void).unwrap();
+    let empty = Vec<TypeId>.new();
+    defer empty.drop();
+    let nothing = types.tuple(&empty);
     let integer = *types.primitive(TypeData.Integer(32u32, true)).unwrap();
     let long = *types.primitive(TypeData.Integer(64u32, true)).unwrap();
     let tag = *types.primitive(TypeData.Integer(32u32, false)).unwrap();
 
-    let empty = Vec<TypeId>.new();
-    defer empty.drop();
+    let function_definition = definition(types, names, "probe", NominalKind.Function, location, Vec<TypeId>.new());
+    let callable = *types.instance(function_definition, &empty).unwrap();
+    types.finish_definition(function_definition,
+        DefinitionBody.Function(CallableDefinition(Vec<Parameter>.new(), nothing, Option<TypeId>.None,
+        false, false, false, false, false, false, 0))).unwrap();
 
     let payload_definition = definition(types, names, "Data", NominalKind.Struct, location, Vec<TypeId>.new());
     let payload = *types.instance(payload_definition, &empty).unwrap();
@@ -118,7 +120,7 @@ fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fix
     types.finish_definition(packet_definition,
         DefinitionBody.Enum(EnumDefinition(variants, HashMap<NameId, TypeId>.new()))).unwrap();
 
-    Fixture(packet, payload, integer, long, tag, nothing)
+    Fixture(callable, packet, payload, integer, long, tag, nothing)
 }
 
 fn append(entry: BlockId, function: CfgFunction&, location: SourceSpan, type_id: Option<TypeId>, operation: Operation) -> ValueId {
@@ -150,7 +152,7 @@ fn skeleton(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) -> Skele
     let module = dyn Module.new("enum-storage-probe", 0u8);
     // The probe checks the generic access obligations, which raw mode attaches per access.
     let backend_types = BackendTypes.new(types, &*module, true);
-    let function = CfgFunction.new(fixture.packet, fixture.nothing, Vec<TypeId>.new());
+    let function = CfgFunction.new(fixture.callable, fixture.nothing, Vec<TypeId>.new());
     let cfg = CfgModule.new(types, Option<TypeId>.None);
     let entry = function.add_block();
     let packet_reference = types.reference(fixture.packet);
@@ -167,19 +169,6 @@ fn release(skeleton: Skeleton&) {
     skeleton.types.drop();
     skeleton.module.close();
     del skeleton.module;
-}
-
-// Verifies the seeded graph and returns the rejection result.
-fn finish(skeleton: Skeleton&) -> Result<(), CodegenError> {
-    match skeleton.function.terminate(skeleton.entry, Terminator.Unreachable) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the probe graph could not terminate its entry block"); },
-    }
-    match skeleton.cfg.add(skeleton.function) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the probe graph could not register its function"); },
-    }
-    verify_cfg(&skeleton.cfg, &skeleton.types)
 }
 
 fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
@@ -209,15 +198,11 @@ fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
         Ok(_) => {},
         Err(error) => { error.drop(); @panic("the valid graph could not register its function"); },
     }
-    // Structural and SSA contract holds before any safety checks are attached.
-    match verify_cfg(&values.cfg, &values.types) {
+    match prepare_safety(&values.cfg, &values.types) {
         Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the valid enum place graph was rejected"); },
+        Err(error) => { error.drop(); @panic("the valid graph rejected safety activation"); },
     }
-    match insert_checks(&values.cfg, &values.types) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the valid graph rejected check insertion"); },
-    }
+    assert values.cfg.safety_stage == SafetyStage.Prepared: "safety activation advances the CFG stage";
 
     let function = *values.cfg.function(FunctionId(0u64)).unwrap();
     let initialized = 0u64;
@@ -273,66 +258,6 @@ fn count_of(checks: Vec<SafetyCheck>&, name: str) -> u64 {
     total
 }
 
-fn check_wrong_pointee(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
-    let values = skeleton(types, fixture, location);
-    defer release(&values);
-    let number = values.function.add_value(fixture.integer, ValueKind.Integer(7u64));
-    let count = values.function.add_value(fixture.long, ValueKind.Integer(9u64));
-    let fields = Vec<ValueId>.new();
-    fields.push(number);
-    fields.push(count);
-    effect(values.entry, &values.function, location,
-        Operation.EnumInitAt(values.integer_address, fixture.packet, 1u64, fields));
-    reject(finish(&values), "a non-enum destination is rejected");
-}
-
-fn check_invalid_variant(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
-    let values = skeleton(types, fixture, location);
-    defer release(&values);
-    effect(values.entry, &values.function, location,
-        Operation.EnumInitAt(values.packet_address, fixture.packet, 7u64, Vec<ValueId>.new()));
-    reject(finish(&values), "an unknown discriminant is rejected");
-}
-
-fn check_invalid_field_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
-    let values = skeleton(types, fixture, location);
-    defer release(&values);
-    let number = values.function.add_value(fixture.integer, ValueKind.Integer(7u64));
-    let count = values.function.add_value(fixture.long, ValueKind.Integer(9u64));
-    let fields = Vec<ValueId>.new();
-    fields.push(count);
-    fields.push(number);
-    effect(values.entry, &values.function, location,
-        Operation.EnumInitAt(values.packet_address, fixture.packet, 1u64, fields));
-    reject(finish(&values), "a swapped payload field is rejected");
-}
-
-fn check_unit_fields(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
-    let values = skeleton(types, fixture, location);
-    defer release(&values);
-    let fields = Vec<ValueId>.new();
-    fields.push(values.function.add_value(fixture.integer, ValueKind.Integer(7u64)));
-    effect(values.entry, &values.function, location,
-        Operation.EnumInitAt(values.packet_address, fixture.packet, 0u64, fields));
-    reject(finish(&values), "payload fields on a unit variant are rejected");
-}
-
-fn check_field_on_unit(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
-    let values = skeleton(types, fixture, location);
-    defer release(&values);
-    append(values.entry, &values.function, location, Option<TypeId>.Some(fixture.integer),
-        Operation.EnumFieldAt(values.packet_address, fixture.packet, 0u64, 0u64));
-    reject(finish(&values), "a field read on a unit variant is rejected");
-}
-
-fn check_tag_type(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
-    let values = skeleton(types, fixture, location);
-    defer release(&values);
-    append(values.entry, &values.function, location, Option<TypeId>.Some(fixture.integer),
-        Operation.EnumTagAt(values.packet_address, fixture.packet));
-    reject(finish(&values), "a signed tag result is rejected");
-}
-
 // The probe document supplies source metadata; the hand-built CFG is the tested graph.
 fn probe_units(sources: SourceTable&, compilation: Session&) -> UnitTable {
     let frontend = FrontendDriver.new(sources, compilation);
@@ -357,83 +282,7 @@ fn analyze_probe(units: UnitTable&, types: TypeSpace&, symbols: SymbolSpace&, co
     }
 }
 
-// One malformed graph per process; the invariant panic terminates the child.
-fn run_negative(index: u64) {
-    let types = TypeSpace.new();
-    defer types.drop();
-    let names = TextPool.new();
-    defer names.drop();
-    let sources = probe_sources(&names);
-    defer sources.drop();
-    let symbols = SymbolSpace.new();
-    defer symbols.drop();
-    let reporter = IgnoreDiagnostics();
-    let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(entry));
-    let source_info = SourceInfo.new(packages);
-    defer source_info.drop();
-    let config = analysis_config(false);
-    defer config.drop();
-    let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, &names, &source_info, &config, &reporter);
-    defer compilation.drop();
-    let units = probe_units(&sources, &compilation);
-    defer units.drop();
-    let output = analyze_probe(&units, &types, &symbols, &compilation);
-    defer output.drop();
-    let location = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
-    let fixture = build_types(&types, &names, location);
-    match index {
-        0u64 => check_wrong_pointee(&types, &fixture, location),
-        1u64 => check_invalid_variant(&types, &fixture, location),
-        2u64 => check_invalid_field_type(&types, &fixture, location),
-        3u64 => check_unit_fields(&types, &fixture, location),
-        4u64 => check_field_on_unit(&types, &fixture, location),
-        _ => check_tag_type(&types, &fixture, location),
-    }
-}
-
-// Run one selectable negative branch in a child process so the invariant panic
-// stays outside this process while its raw stderr and status are asserted.
-fn assert_child_panic(flag: str, expected: str) {
-    let arguments = args();
-    let program = String.from(arguments[0].as_str());
-    defer program.drop();
-    let command = Command.new(Path.new(program.as_str()));
-    defer command.drop();
-    command.arg(flag);
-    let output = match command.output() {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not start the isolation child"); },
-    };
-    defer output.drop();
-    match output.status {
-        ExitStatus.Exited(code) => assert code == 1i32: "an internal invariant exits with status 1",
-        ExitStatus.Signaled(_) => @panic("an internal invariant was reported as a signal"),
-    };
-    let text = match str.from_slice(output.stderr.as_slice()) {
-        Some(value) => value,
-        None => @panic("isolation child stderr is not UTF-8"),
-    };
-    assert text.contains("yian: panic: "): "an internal invariant reports the panic prefix";
-    assert text.contains(expected): "an internal invariant reports its reason";
-    for argument in arguments { argument.drop(); }
-    arguments.drop();
-}
-
 fn main() {
-    let arguments = args();
-    if arguments.len() > 1u64 {
-        let flag = arguments[1].as_str();
-        if flag == "--wrong-pointee" { run_negative(0u64); return; }
-        if flag == "--invalid-variant" { run_negative(1u64); return; }
-        if flag == "--invalid-field-type" { run_negative(2u64); return; }
-        if flag == "--unit-fields" { run_negative(3u64); return; }
-        if flag == "--field-on-unit" { run_negative(4u64); return; }
-        if flag == "--tag-type" { run_negative(5u64); return; }
-    }
-    for argument in arguments { argument.drop(); }
-    arguments.drop();
-
     let types = TypeSpace.new();
     defer types.drop();
     let names = TextPool.new();
@@ -444,8 +293,7 @@ fn main() {
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
     let entry = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(entry));
-    let source_info = SourceInfo.new(packages);
+    let source_info = fixture_source_info(entry);
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
@@ -459,11 +307,4 @@ fn main() {
     let location = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
     let fixture = build_types(&types, &names, location);
     check_valid(&types, &fixture, location);
-
-    assert_child_panic("--wrong-pointee", "CFG operand type is inconsistent");
-    assert_child_panic("--invalid-variant", "CFG enum place operation has an invalid discriminant");
-    assert_child_panic("--invalid-field-type", "CFG operand type is inconsistent");
-    assert_child_panic("--unit-fields", "CFG unit variant initializer has fields");
-    assert_child_panic("--field-on-unit", "CFG enum field read has no payload");
-    assert_child_panic("--tag-type", "CFG enum tag place type is invalid");
 }

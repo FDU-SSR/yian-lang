@@ -1,0 +1,90 @@
+from json.write import JsonWriter, SerializeObject, SerializeValue;
+
+derive(SerializeValue)
+pub enum Inner {
+    Empty,
+    Value { number: u64, label: String },
+}
+
+derive(SerializeValue)
+pub enum Outer {
+    Unit,
+    Multi { inner: Inner, items: Inner[], maybe: Option<Inner>, fields: u64, variant: u64 },
+}
+
+derive(SerializeObject)
+pub struct Holder { pub inner: Inner, pub items: Inner[], pub maybe: Option<Inner> }
+
+derive(SerializeObject)
+pub struct RefHolder { pub item: Inner&, pub maybe: Option<Inner&> }
+
+derive(SerializeObject)
+pub struct Odd { pub fields: u64, pub variant: u64 }
+
+fn render_value(value: SerializeValue&) -> String {
+    let writer = JsonWriter.new();
+    defer writer.drop();
+    value.write_json_value(&writer);
+    match writer.finish() {
+        Ok(text) => text,
+        Err(_) => @panic("SerializeValue rendering failed"),
+    }
+}
+
+fn main() {
+    let unit = Inner.Empty;
+    let unit_text = render_value(&unit);
+    defer unit_text.drop();
+    assert unit_text.as_str() == "{\"variant\":\"Empty\",\"fields\":{}}": "unit variant";
+
+    let value = Inner.Value(number=7u64, label=String.from("x"));
+    let value_text = render_value(&value);
+    defer value_text.drop();
+    assert value_text.as_str() == "{\"variant\":\"Value\",\"fields\":{\"number\":7,\"label\":\"x\"}}": "variant fields";
+
+    let items: Inner[2] = [Inner.Empty, Inner.Value(number=3u64, label=String.from("y"))];
+    let multi = Outer.Multi(
+        inner=Inner.Value(number=5u64, label=String.from("q")),
+        items=items.as_slice(),
+        maybe=Option<Inner>.Some(val=Inner.Value(number=4u64, label=String.from("z"))),
+        fields=9u64,
+        variant=10u64,
+    );
+    let multi_text = render_value(&multi);
+    defer multi_text.drop();
+    assert multi_text.as_str() == "{\"variant\":\"Multi\",\"fields\":{\"inner\":{\"variant\":\"Value\",\"fields\":{\"number\":5,\"label\":\"q\"}},\"items\":[{\"variant\":\"Empty\",\"fields\":{}},{\"variant\":\"Value\",\"fields\":{\"number\":3,\"label\":\"y\"}}],\"maybe\":{\"variant\":\"Value\",\"fields\":{\"number\":4,\"label\":\"z\"}},\"fields\":9,\"variant\":10}}": "nested enum, slice, option and reserved field names";
+
+    let empty_items = Vec<Inner>.new();
+    defer empty_items.drop();
+    let none_multi = Outer.Multi(
+        inner=Inner.Empty,
+        items=empty_items.as_slice(),
+        maybe=Option<Inner>.None,
+        fields=1u64,
+        variant=2u64,
+    );
+    let none_text = render_value(&none_multi);
+    defer none_text.drop();
+    assert none_text.as_str() == "{\"variant\":\"Multi\",\"fields\":{\"inner\":{\"variant\":\"Empty\",\"fields\":{}},\"items\":[],\"maybe\":null,\"fields\":1,\"variant\":2}}": "empty slice and null option";
+
+    let unit_outer = Outer.Unit;
+    let unit_outer_text = render_value(&unit_outer);
+    defer unit_outer_text.drop();
+    assert unit_outer_text.as_str() == "{\"variant\":\"Unit\",\"fields\":{}}": "no-payload enum";
+
+    let inner = Inner.Value(number=8u64, label=String.from("r"));
+    let ref_holder = RefHolder(item=&inner, maybe=Option<Inner&>.Some(val=&inner));
+    let ref_text = render_value(&ref_holder);
+    defer ref_text.drop();
+    assert ref_text.as_str() == "{\"item\":{\"variant\":\"Value\",\"fields\":{\"number\":8,\"label\":\"r\"}},\"maybe\":{\"variant\":\"Value\",\"fields\":{\"number\":8,\"label\":\"r\"}}}": "reference field and option reference";
+
+    let holder = Holder(inner=Inner.Empty, items=items.as_slice(), maybe=Option<Inner>.None);
+    let holder_text = render_value(&holder);
+    defer holder_text.drop();
+    assert holder_text.as_str() == "{\"inner\":{\"variant\":\"Empty\",\"fields\":{}},\"items\":[{\"variant\":\"Empty\",\"fields\":{}},{\"variant\":\"Value\",\"fields\":{\"number\":3,\"label\":\"y\"}}],\"maybe\":null}": "struct blanket containing enum, slice and option";
+
+    let odd = Odd(fields=5u64, variant=6u64);
+    let odd_text = render_value(&odd);
+    defer odd_text.drop();
+    assert odd_text.as_str() == "{\"fields\":5,\"variant\":6}": "struct fields named fields and variant";
+}

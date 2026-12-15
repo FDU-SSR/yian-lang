@@ -1,5 +1,5 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration;
-from yianc.analysis.resolution.imports import resolve_import;
+from yianc.analysis.resolution.imports import resolve_import, validate_propagation_imports;
 from yianc.analysis.resolution.methods import resolve_methods;
 from yianc.analysis.resolution.types import resolve_argument, fill_defaults;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
@@ -10,7 +10,7 @@ from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.frontend.ast.node import DeriveSpec;
 from yianc.frontend.derive import expand_methods, validate_tags, field_type_name;
-from yianc.frontend.desugar import desugar;
+from yianc.frontend.desugar.propagation import validate_propagation;
 from yianc.frontend.prepare import DeriveDiagnostic;
 from yianc.types.model import StructField;
 from std.collections.hash_map import HashMap;
@@ -74,7 +74,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         None => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
     };
     let members = match &origin.item.data {
-        TraitDef(_, _, _, values) => values,
+        TraitDef(items = values, ..) => values,
         _ => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
     };
     let id = *origin.definition.unwrap();
@@ -91,7 +91,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     let explicit = Vec<TypeId>.new();
     defer explicit.drop();
     for index in 0u64..spec.arguments.len() {
-        explicit.push(resolve_argument(ctx, unit, site, spec.arguments[index])?);
+        explicit.push(resolve_argument(ctx, unit, site, &spec.arguments[index])?);
     }
 
     // The derived instance uses the receiver as the trait's Self and fills remaining parameters.
@@ -135,23 +135,25 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         bind_type(ctx, unit, scope, parameter, normalized[index])?;
     }
     bind_shape(ctx, target, scope)?;
-    let tree = match expand_methods(ctx.names, unit, target.item, spec, origin.unit, members) {
+    let source_path = ctx.units.file(unit).path();
+    let tree = match expand_methods(ctx.names, unit, target.item, spec, origin.unit, members, source_path.as_str()) {
         Ok(value) => value,
         Err(problem) => return Result<(), AnalysisError>.Err(diagnostic(problem)),
     };
     let generated_impl = tree.root.data.items[0];
-    if let Err(problem) = desugar(&tree, ctx.units.file(unit).path().as_str(), ctx.names) {
+    if let Err(problem) = validate_propagation(tree.root) {
         defer problem.drop();
         tree.drop();
         return Result<(), AnalysisError>.Err(ctx.error(unit, problem.span(), DiagnosticCode.Syntax, problem.message()));
     }
     ctx.generated.push(tree);
     check_program(unit, tree.root, ctx.permissions.get(unit.id).unwrap())?;
+    validate_propagation_imports(ctx, unit, tree.root)?;
     for item in tree.root.data.items {
-        resolve_import(ctx, unit, imports, *item)?;
+        resolve_import(ctx, unit, imports, item)?;
     }
     let items = match &generated_impl.data {
-        Impl(_, _, _, methods, _) => methods,
+        Impl(items = methods, ..) => methods,
         _ => @panic("invalid generated methods"),
     };
     let generics = match ctx.types.require(receiver)? {
@@ -161,10 +163,13 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     rollback generics.drop();
     let methods = HashMap<NameId, TypeId>.new();
     rollback methods.drop();
-    resolve_methods(ctx, unit, scope, receiver, &generics, items, true, &methods)?;
+    resolve_methods(ctx, unit, scope, receiver, &generics, *items, true, &methods)?;
     for method in methods.values() {
         match ctx.types.require(*method)? {
-            Nominal(definition, _) => ctx.recipe_scopes.insert(*definition, scope),
+            Nominal(definition, _) => {
+                ctx.recipe_scopes.insert(*definition, scope);
+                ctx.types.bind_method_trait(*definition, trait_id);
+            },
             _ => @panic("invalid derived method"),
         }
     }
@@ -177,8 +182,8 @@ pub fn resolve_derives(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     for index in 0u64..ctx.len() {
         let target = ctx.declaration(index);
         let specs = match &target.item.data {
-            StructDef(_, values, _, _, _) => values,
-            EnumDef(_, values, _, _, _) => {
+            StructDef(derives = values, ..) => values,
+            EnumDef(derives = values, ..) => {
                 if let Err(problem) = validate_tags(target.unit, target.item) {
                     return Result<(), AnalysisError>.Err(diagnostic(problem));
                 }

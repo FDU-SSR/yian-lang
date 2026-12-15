@@ -1,0 +1,18 @@
+trait Instance {
+    fn value() -> i32;
+}
+
+struct Item {
+    number: i32,
+}
+
+impl Instance for Item {
+    fn value() -> i32 {
+        self.number
+    }
+}
+
+fn main() {
+    let item = Item(number=1);
+    Instance.value(&item);
+}

@@ -4,12 +4,12 @@ from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.artifact.encoder import encode_module as encode_impl;
 from yianc.frontend.artifact.decoder import decode_module as decode_impl;
 
-// Serialize every node reachable from the tree root into a versioned section.
-pub fn encode_module(tree: AstTree&) -> Vec<u8> {
+// Serialize every node reachable from the tree root into a YAST 7 section.
+pub fn encode_module(tree: AstTree&) -> Result<Vec<u8>, Diagnostic> {
     return encode_impl(tree);
 }
 
-// Rebuild an independent tree from section bytes, interning text into the supplied pool.
+// Rebuild an independent tree from YAST 7 section bytes, interning text into the supplied pool.
 pub fn decode_module(bytes: u8[], names: TextPool&) -> Result<AstTree, Diagnostic> {
     return decode_impl(bytes, names);
 }

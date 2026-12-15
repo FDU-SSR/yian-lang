@@ -43,7 +43,7 @@ from yianc.codegen.llvm.base.module import LLModule
 from yianc.codegen.llvm.pipeline.translator import LLTranslator
 from yianc.runtime_lib import RuntimeBuildError, ensure_archive, ensure_object
 from yianc.cli import parse_arguments
-from yianc.target_layout import type_size_provider
+from yianc.target_layout import target_layout_provider
 from yianc.error import CompilerError
 from yianc.native_link import NativeLink
 
@@ -249,7 +249,7 @@ def __analyze(args: argparse.Namespace) -> int:
         compiler_root=compiler_root,
         packages=packages,
         raw_pointers=args.raw_pointers,
-        type_size_factory=type_size_provider,
+        type_layout_factory=target_layout_provider,
     )
     paths = list(args.paths)
     if packages is None:
@@ -544,7 +544,7 @@ def __run(argv: list[str] | None = None) -> int:
             return 1
     session = AnalysisSession(
         compiler_root=compiler_root, packages=packages, raw_pointers=args.raw_pointers,
-        type_size_factory=type_size_provider,
+        type_layout_factory=target_layout_provider,
     )
     trust_root = session.std_root
     if not trust_root.is_dir():

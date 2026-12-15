@@ -1,0 +1,60 @@
+from std.core.iter import Iterator, IntoIterator;
+
+struct Counted {
+    pub remaining: i32,
+    pub next_calls: i32&,
+}
+
+impl Iterator<i32> for Counted {
+    fn next() -> Option<i32> {
+        *self.next_calls += 1;
+        @print(f"next{*self.next_calls};");
+        if self.remaining > 0 {
+            let value = self.remaining;
+            self.remaining -= 1;
+            Option<i32>.Some(value)
+        } else {
+            Option<i32>.None
+        }
+    }
+}
+
+struct Source {
+    pub remaining: i32,
+    pub next_calls: i32&,
+    pub into_calls: i32&,
+    pub make_calls: i32&,
+}
+
+impl IntoIterator<Counted> for Source {
+    fn into_iter() -> Counted {
+        *self.into_calls += 1;
+        @print(f"into{*self.into_calls};");
+        Counted(remaining=self.remaining, next_calls=self.next_calls)
+    }
+}
+
+fn make_source(remaining: i32, next_calls: i32&, into_calls: i32&, make_calls: i32&) -> Source {
+    *make_calls += 1;
+    @print("make;");
+    Source(remaining=remaining, next_calls=next_calls, into_calls=into_calls, make_calls=make_calls)
+}
+
+fn main() {
+    let next_calls: i32 = 0;
+    let into_calls: i32 = 0;
+    let make_calls: i32 = 0;
+    for value in make_source(2, &next_calls, &into_calls, &make_calls) {
+        @print(f"body{value};");
+    }
+    @print(f" totals=next{next_calls},into{into_calls},make{make_calls};\n");
+
+    let break_next: i32 = 0;
+    let break_into: i32 = 0;
+    let break_make: i32 = 0;
+    for value in make_source(3, &break_next, &break_into, &break_make) {
+        @print(f"break-body{value};");
+        if value == 2 { break; }
+    }
+    @print(f" break-totals=next{break_next},into{break_into},make{break_make};\n");
+}

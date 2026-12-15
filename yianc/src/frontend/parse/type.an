@@ -27,7 +27,7 @@ fn primitive(name: KeywordKind) -> Option<TypeData> {
     }
 }
 
-fn type_base(parser: Parser&) -> Option<TypeSyntax&> {
+fn type_base(parser: Parser&) -> Option<TypeSyntax> {
     parser.ready()?;
 
     let token = parser.peek();
@@ -36,7 +36,7 @@ fn type_base(parser: Parser&) -> Option<TypeSyntax&> {
         Keyword(kind) => match primitive(*kind) {
             Some(data) => {
                 parser.advance();
-                return Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(data, span));
+                return Option<TypeSyntax>.Some(val=TypeSyntax(data=data, span=span));
             },
             None => {},
         },
@@ -45,7 +45,7 @@ fn type_base(parser: Parser&) -> Option<TypeSyntax&> {
 
     if parser.at_punct(PunctuatorKind.Exclamation) {
         parser.advance();
-        return Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(TypeData.NeverType, span));
+        return Option<TypeSyntax>.Some(val=TypeSyntax(data=TypeData.NeverType, span=span));
     }
 
     if parser.at_keyword(KeywordKind.Fn) {
@@ -58,26 +58,26 @@ fn type_base(parser: Parser&) -> Option<TypeSyntax&> {
         let data = if spelling == "c_int" || spelling == "c_uint" || spelling == "c_size" || spelling == "c_char" {
             TypeData.CScalarType(name=parser.names.intern_text(spelling))
         } else { TypeData.NamedType(name=name) };
-        return Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(data, span));
+        return Option<TypeSyntax>.Some(val=TypeSyntax(data=data, span=span));
     }
 
     if parser.at_punct(PunctuatorKind.LParen) {
         return parenthesized_type(parser);
     }
     parser.error("Expected type", span);
-    Option<TypeSyntax&>.None
+    Option<TypeSyntax>.None
 }
 
 // Function types without an explicit return type return the unit type.
-fn function_type(parser: Parser&) -> Option<TypeSyntax&> {
+fn function_type(parser: Parser&) -> Option<TypeSyntax> {
     let span = parser.peek().span;
     parser.advance();
     parser.take_punct(PunctuatorKind.LParen);
-    let params = Vec<TypeSyntax&>.new();
+    let params = Vec<TypeSyntax>.new();
     defer params.drop();
 
     while !parser.failed() && !parser.at_punct(PunctuatorKind.RParen) {
-        params.push(parse_type(parser)?);
+        params.push(parse_type_value(parser)?);
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
@@ -86,31 +86,35 @@ fn function_type(parser: Parser&) -> Option<TypeSyntax&> {
 
     parser.take_punct(PunctuatorKind.RParen);
     parser.ready()?;
+    let param_types = parser.alloc_slice(&params);
 
     let result = if parser.at_punct(PunctuatorKind.Arrow) {
         parser.advance();
         parse_type(parser)?
-    } else { parser.arena.alloc_type_syntax(TypeData.TupleType(element_types=Vec<TypeSyntax&>.new()), span) };
+    } else {
+        let empty = Vec<TypeSyntax>.new();
+        defer empty.drop();
+        parser.alloc(TypeSyntax(data=TypeData.TupleType(element_types=parser.alloc_slice(&empty)), span=span))
+    };
 
-    Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(
-        TypeData.FunctionType(param_types=params.take(), return_type=result), span))
+    Option<TypeSyntax>.Some(val=TypeSyntax(data=TypeData.FunctionType(param_types=param_types, return_type=result), span=span))
 }
 
 // A closing parenthesis after one type denotes grouping; empty parentheses or comma-separated types denote a tuple.
-fn parenthesized_type(parser: Parser&) -> Option<TypeSyntax&> {
+fn parenthesized_type(parser: Parser&) -> Option<TypeSyntax> {
     let span = parser.peek().span;
     parser.advance();
-    let members = Vec<TypeSyntax&>.new();
+    let members = Vec<TypeSyntax>.new();
     defer members.drop();
     if parser.at_punct(PunctuatorKind.RParen) {
         parser.advance();
-        return Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(TypeData.TupleType(element_types=members.take()), span));
+        return Option<TypeSyntax>.Some(val=TypeSyntax(data=TypeData.TupleType(element_types=parser.alloc_slice(&members)), span=span));
     }
 
-    let first = parse_type(parser)?;
+    let first = parse_type_value(parser)?;
     if parser.at_punct(PunctuatorKind.RParen) {
         parser.advance();
-        return Option<TypeSyntax&>.Some(val=first);
+        return Option<TypeSyntax>.Some(val=first);
     }
 
     parser.take_punct(PunctuatorKind.Comma);
@@ -118,7 +122,7 @@ fn parenthesized_type(parser: Parser&) -> Option<TypeSyntax&> {
     members.push(first);
 
     while !parser.failed() && !parser.at_punct(PunctuatorKind.RParen) {
-        members.push(parse_type(parser)?);
+        members.push(parse_type_value(parser)?);
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
@@ -128,11 +132,11 @@ fn parenthesized_type(parser: Parser&) -> Option<TypeSyntax&> {
     parser.take_punct(PunctuatorKind.RParen);
     parser.ready()?;
 
-    Option<TypeSyntax&>.Some(val=parser.arena.alloc_type_syntax(TypeData.TupleType(element_types=members.take()), span))
+    Option<TypeSyntax>.Some(val=TypeSyntax(data=TypeData.TupleType(element_types=parser.alloc_slice(&members)), span=span))
 }
 
 // Wrap generic, pointer, reference, and array suffixes in source order.
-pub fn parse_type(parser: Parser&) -> Option<TypeSyntax&> {
+pub fn parse_type_value(parser: Parser&) -> Option<TypeSyntax> {
     let base = type_base(parser)?;
 
     loop {
@@ -154,51 +158,58 @@ pub fn parse_type(parser: Parser&) -> Option<TypeSyntax&> {
             parser.ready()?;
             let full = span + parser.previous_span();
 
-            let cptr = match &base.data { NamedType(name) => name.data.name.as_str() == "cptr", _ => false };
+            let cptr = match &base.data { NamedType(name = name, ..) => name.data.name.as_str() == "cptr", _ => false };
             if cptr {
                 if args.len() != 1 {
                     parser.error("cptr requires exactly one type argument", span);
-                    return Option<TypeSyntax&>.None;
+                    return Option<TypeSyntax>.None;
                 }
 
                 let pointee = match &args[0u64] {
-                    Type(value) => *value,
-                    Constant(_) => {
+                    Type(value = value, ..) => value,
+                    Constant(..) => {
                         parser.error("cptr requires exactly one type argument", span);
-                        return Option<TypeSyntax&>.None;
+                        return Option<TypeSyntax>.None;
                     },
                 };
-                base = parser.arena.alloc_type_syntax(TypeData.CPtrType(pointee_type=pointee), full);
+                base = TypeSyntax(data=TypeData.CPtrType(pointee_type=pointee), span=full);
             } else {
-                base = parser.arena.alloc_type_syntax(TypeData.InstanceType(base=base, generic_args=args.take()), full);
+                base = TypeSyntax(data=TypeData.InstanceType(base=parser.alloc(base), generic_args=parser.alloc_slice(&args)), span=full);
             }
         } elif parser.at_punct(PunctuatorKind.Star) {
             parser.advance();
             let full = span + parser.previous_span();
-            base = parser.arena.alloc_type_syntax(TypeData.PointerType(pointee_type=base), full);
+            base = TypeSyntax(data=TypeData.PointerType(pointee_type=parser.alloc(base)), span=full);
         } elif parser.at_punct(PunctuatorKind.Ampersand) {
             parser.advance();
             let full = span + parser.previous_span();
-            base = parser.arena.alloc_type_syntax(TypeData.RefType(pointee_type=base), full);
+            base = TypeSyntax(data=TypeData.RefType(pointee_type=parser.alloc(base)), span=full);
         } elif parser.at_punct(PunctuatorKind.LBracket) {
             parser.advance();
             if parser.at_punct(PunctuatorKind.RBracket) {
                 parser.advance();
                 let full = span + parser.previous_span();
-                base = parser.arena.alloc_type_syntax(TypeData.SliceType(element_type=base), full);
+                base = TypeSyntax(data=TypeData.SliceType(element_type=parser.alloc(base)), span=full);
             } else {
                 let size = parse_const_expr(parser)?;
                 parser.take_punct(PunctuatorKind.RBracket);
                 parser.ready()?;
                 let full = span + parser.previous_span();
-                base = parser.arena.alloc_type_syntax(TypeData.ArrayType(element_type=base, size=size), full);
+                base = TypeSyntax(data=TypeData.ArrayType(element_type=parser.alloc(base), size=size), span=full);
             }
         } else {
             break;
         }
     }
 
-    Option<TypeSyntax&>.Some(val=base)
+    Option<TypeSyntax>.Some(val=base)
+}
+
+pub fn parse_type(parser: Parser&) -> Option<TypeSyntax&> {
+    match parse_type_value(parser) {
+        Some(value) => Option<TypeSyntax&>.Some(val=parser.alloc(value)),
+        None => Option<TypeSyntax&>.None,
+    }
 }
 
 fn const_binding(op: BinaryOperator) -> i32 {
@@ -213,7 +224,7 @@ fn const_expr_bp(parser: Parser&, min_bp: i32) -> Option<ConstExpr&> {
         let op = *UnaryOperator.from_token(parser.peek()).unwrap();
         parser.advance();
         let operand = const_expr_bp(parser, 13)?;
-        parser.arena.alloc_const_expr(ConstExprData.UnaryConstExpr(op=op, operand=operand), span + operand.span)
+        parser.alloc(ConstExpr(data=ConstExprData.UnaryConstExpr(op=op, operand=operand), span=span + operand.span))
     } elif parser.at_punct(PunctuatorKind.LParen) {
         parser.advance();
         let inner = const_expr_bp(parser, 1)?;
@@ -222,11 +233,11 @@ fn const_expr_bp(parser: Parser&, min_bp: i32) -> Option<ConstExpr&> {
         inner
     } elif parser.peek().is_integer() {
         let literal = parse_literal(parser)?;
-        let integer = match literal { Integer(value) => value, _ => return Option<ConstExpr&>.None };
-        parser.arena.alloc_const_expr(ConstExprData.LiteralConstExpr(literal=integer), span)
+        let integer = match literal { Integer(value = value, ..) => value, _ => return Option<ConstExpr&>.None };
+        parser.alloc(ConstExpr(data=ConstExprData.LiteralConstExpr(literal=integer), span=span))
     } elif parser.peek().is_identifier() || parser.keyword_token() {
         let name = parser.identifier()?;
-        parser.arena.alloc_const_expr(ConstExprData.GenericConstExpr(name=name), span)
+        parser.alloc(ConstExpr(data=ConstExprData.GenericConstExpr(name=name), span=span))
     } else {
         parser.error("Expected integer constant expression", span);
         return Option<ConstExpr&>.None;
@@ -242,7 +253,7 @@ fn const_expr_bp(parser: Parser&, min_bp: i32) -> Option<ConstExpr&> {
         let op = *candidate.unwrap();
         parser.advance();
         let rhs = const_expr_bp(parser, lbp + 1)?;
-        lhs = parser.arena.alloc_const_expr(ConstExprData.BinaryConstExpr(op=op, left=lhs, right=rhs), lhs.span + rhs.span);
+        lhs = parser.alloc(ConstExpr(data=ConstExprData.BinaryConstExpr(op=op, left=lhs, right=rhs), span=lhs.span + rhs.span));
     }
 
     Option<ConstExpr&>.Some(val=lhs)
@@ -258,12 +269,14 @@ pub fn parse_generic_arg(parser: Parser&) -> Option<GenericArgument> {
     }
 
     let mark = parser.mark();
-    let ty = parse_type(parser);
-    if ty.is_some() {
-        let candidate = BinaryOperator.from_token(parser.peek());
-        if candidate.is_none() || const_binding(*candidate.unwrap()) == 0 {
-            return Option<GenericArgument>.Some(val=GenericArgument.Type(value=*ty.unwrap()));
-        }
+    match parse_type_value(parser) {
+        Some(value) => {
+            let candidate = BinaryOperator.from_token(parser.peek());
+            if candidate.is_none() || const_binding(*candidate.unwrap()) == 0 {
+                return Option<GenericArgument>.Some(val=GenericArgument.Type(value=parser.alloc(value)));
+            }
+        },
+        None => {},
     }
     parser.clear_error();
     parser.reset(mark);

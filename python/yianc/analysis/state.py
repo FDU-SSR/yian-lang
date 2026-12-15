@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
-from yianc.analysis.const_eval import ConstantExpressionEvaluator, ConstantValue
+from yianc.analysis.const_eval import ConstantExpressionEvaluator, ConstantValue, TargetLayout
 from yianc.analysis.error import AnalysisError, ComptimeConditionError
 from yianc.analysis.facts.names import NameReferences
 from yianc.analysis.package_map import PackageMap
@@ -18,7 +18,7 @@ from yianc.analysis.unit.unit_data import UnitData
 from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolKind
 from yianc.analysis.ty import ty as Type
 from yianc.analysis.unit import hir as HIR
-from yianc.frontend.parse.ast_type import ASTType, ConstExpr
+from yianc.frontend.parse.ast_type import ASTType, ConstExpr, InstanceType, NamedType
 from yianc.frontend.parse import ast as AST
 from yianc.frontend.lex.position import SrcSpan
 
@@ -31,14 +31,14 @@ class SemanticState:
         unit_datas: dict[int, UnitData],
         packages: PackageMap | None = None,
         stdlib_root: Path | None = None,
-        type_size: Callable[[int], int] | None = None,
+        layout: TargetLayout | None = None,
     ) -> None:
         self.type_ctx = type_ctx
         self.raw_pointers = raw_pointers
         self.unit_datas = unit_datas
         self.packages = packages
         self.stdlib_root = stdlib_root
-        self.__type_size = type_size
+        self.__layout = layout
         self.__constant_defs: dict[tuple[int, int], AST.ConstDef] = {}
         self.__constant_values: dict[tuple[int, int], tuple[ConstantValue, int]] = {}
         self.__constant_stack: list[tuple[int, int]] = []
@@ -57,6 +57,31 @@ class SemanticState:
 
     def resolve_generic_argument(self, argument: ASTType | ConstExpr, symbol_ctx: SymbolCtx) -> int:
         return self.__type_resolver.resolve_generic_argument(argument, symbol_ctx)
+
+    def resolve_trait_use_in(self, syntax: ASTType, symbol_ctx: SymbolCtx, receiver_type_id: int) -> int:
+        """Complete a trait named in an impl header, condition, or builtin with its receiver as Self."""
+        base: ASTType | None = None
+        arguments: list[ASTType | ConstExpr] = []
+        match syntax:
+            case NamedType():
+                base = syntax
+            case InstanceType(base=NamedType() as named, generic_args=generic_args):
+                base = named
+                arguments = list(generic_args)
+            case _:
+                pass
+
+        if base is None:
+            return self.resolve_type_in(syntax, symbol_ctx)
+        symbol = symbol_ctx.lookup_typed(base.name.name)
+        if symbol is None or symbol.kind != SymbolKind.Type:
+            return self.resolve_type_in(syntax, symbol_ctx)
+        ty = self.type_ctx[symbol.type_id]
+        if not isinstance(ty, Type.TraitType):
+            return self.resolve_type_in(syntax, symbol_ctx)
+
+        explicit = [self.resolve_generic_argument(arg, symbol_ctx) for arg in arguments]
+        return self.complete_instance(symbol.type_id, explicit, receiver_type_id, syntax.span)
 
     def ensure_default_types(self, type_id: int) -> tuple[int | None, ...]:
         """Resolve a declaration's default types once, in its own generic scope."""
@@ -144,10 +169,10 @@ class SemanticState:
 
     def evaluate_comptime_condition(self, expr: HIR.Expr) -> bool:
         """Evaluate one typed condition before checking either branch body."""
-        if self.__type_size is None:
+        if self.__layout is None:
             raise ComptimeConditionError("comptime if condition evaluation failed: target layout unavailable", expr.span)
         evaluator = ConstantExpressionEvaluator(
-            self.type_ctx, self.__type_size, "comptime if condition"
+            self.type_ctx, self.__layout, "comptime if condition"
         )
         try:
             value, _ = evaluator.evaluate(expr)
@@ -219,11 +244,11 @@ class SemanticState:
             state.set_def_reporter(lambda _type_id: None)
             checker = ExprChecker(state)
             initializer = checker.coerce(checker.value(definition.value), type_id)
-            if self.__type_size is None:
+            if self.__layout is None:
                 raise AnalysisError("constant evaluation has no target layout", definition.value.span)
             evaluator = ConstantExpressionEvaluator(
                 self.type_ctx,
-                self.__type_size,
+                self.__layout,
                 "constant initializer",
             )
             value, _ = evaluator.evaluate(initializer)

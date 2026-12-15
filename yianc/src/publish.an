@@ -194,7 +194,7 @@ fn artifact_source(module: str) -> String {
     text
 }
 
-fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Vec<PendingModule> {
+fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Result<Vec<PendingModule>, Diagnostic> {
     let modules = Vec<PendingModule>.new();
     let root = info.root_name();
     let index: u64 = 0;
@@ -208,7 +208,16 @@ fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Vec<PendingModule> {
                     None => @panic("root package module has no logical name"),
                 };
                 let source = artifact_source(module_path.as_str());
-                let bytes = encode_module(&units[unit].tree);
+                let bytes = match encode_module(&units[unit].tree) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        module_path.drop();
+                        source.drop();
+                        for module in modules { module.drop(); }
+                        modules.drop();
+                        return Result<Vec<PendingModule>, Diagnostic>.Err(problem);
+                    },
+                };
                 modules.push(PendingModule(module_path, source, bytes, unit));
             },
             None => {},
@@ -218,7 +227,7 @@ fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Vec<PendingModule> {
     modules.sort_unstable_by(|| (left: PendingModule&, right: PendingModule&) -> bool {
         left.path.as_str() < right.path.as_str()
     });
-    modules
+    Result<Vec<PendingModule>, Diagnostic>.Ok(modules)
 }
 
 fn publish_package(
@@ -246,7 +255,7 @@ fn write_package(
     let config = session.config;
     let info = session.source_info;
     let root_package = info.root_package();
-    let modules = collect_modules(info, units);
+    let modules = collect_modules(info, units)?;
     defer {
         for module in modules { module.drop(); }
         modules.drop();

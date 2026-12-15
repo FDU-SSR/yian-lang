@@ -1,0 +1,54 @@
+fn cond(counter: i32&, label: str, result: bool) -> bool {
+    *counter += 1;
+    @print(f"c:{label};");
+    result
+}
+
+fn body(label: str) {
+    @print(f"b:{label};");
+}
+
+fn next_item(calls: i32&, limit: i32) -> Option<i32> {
+    *calls += 1;
+    @print(f"n:{*calls};");
+    if *calls <= limit {
+        Option<i32>.Some(*calls)
+    } else {
+        Option<i32>.None
+    }
+}
+
+fn message(calls: i32&) -> str {
+    *calls += 1;
+    "unused"
+}
+
+fn main() {
+    let conditions: i32 = 0;
+    if cond(&conditions, "i1", false) {
+        body("t1");
+    } elif cond(&conditions, "i2", false) {
+        body("t2");
+    } elif cond(&conditions, "i3", true) {
+        body("e3");
+    } else {
+        body("else");
+    }
+    @print(f"\nif={conditions};");
+
+    let loops: i32 = 0;
+    while cond(&loops, "w", loops < 2) {
+        body("wb");
+    }
+    @print(f" while={loops};");
+
+    let next_calls: i32 = 0;
+    while let Some(value) = next_item(&next_calls, 2) {
+        @print(f"b:wl{value};");
+    }
+    @print(f" while-let={next_calls};");
+
+    let assert_calls: i32 = 0;
+    assert cond(&assert_calls, "a", true): message(&assert_calls);
+    @print(f" assert={assert_calls};\n");
+}

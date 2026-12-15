@@ -1,0 +1,17 @@
+// A slice byte size that fits u64 still fails before initialization when the
+// current block's aligned end overflows.
+
+from std.collections.region import Region;
+
+fn main() {
+    let region = Region.new();
+    let anchor = region.alloc(1u64);
+    assert *anchor == 1u64: "anchor";
+    let calls = 0u64;
+    let values = region.alloc_slice_with<u64>(0x1FFF_FFFF_FFFF_FFFFu64, |counter = &calls| (index: u64) -> u64 {
+        *counter += 1u64;
+        @eprint("initializer must not run before the capacity check\n");
+        index
+    });
+    assert values.len() == 0u64: "unreachable";
+}

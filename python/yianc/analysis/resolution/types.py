@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from yianc.analysis.const_eval import ConstantExpressionEvaluator, ConstantValue
+from yianc.analysis.const_eval import ConstantExpressionEvaluator, ConstantValue, TargetLayout
 from yianc.analysis.error import AnalysisError, unresolved_name
 from yianc.analysis.facts.names import NameReferences
 from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolKind
@@ -35,7 +35,9 @@ class TypeResolver:
         self.__constant_value = constant_value
         self.__aliases = aliases
         self.__const_eval = ConstantExpressionEvaluator(
-            type_ctx, lambda _type_id: 0, "type-level constant expression"
+            type_ctx,
+            TargetLayout(lambda _type_id: 0, lambda _type_id: 0),
+            "type-level constant expression",
         )
 
     INT_MAPPING = {

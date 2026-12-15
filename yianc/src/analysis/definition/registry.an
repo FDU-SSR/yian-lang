@@ -1,7 +1,7 @@
 from std.core.ops import PartialEq;
 from yianc.common.ids import TypeId, UnitId, DefId;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.frontend.ast.node import Block;
+from yianc.frontend.ast.node import Block, Parameter as SyntaxParameter;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 
@@ -17,7 +17,8 @@ pub struct Procedure {
     pub type_id: TypeId,
     pub unit: UnitId,
     pub body: Block&,
-    pub kind: DefinitionKind
+    pub kind: DefinitionKind,
+    pub params: SyntaxParameter[]
 }
 
 // Procedures borrow AST bodies owned by their compilation units.

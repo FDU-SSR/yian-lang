@@ -1,0 +1,7 @@
+trait Marker {
+    fn code() -> u64;
+}
+
+fn main() {
+    let alignment: u64 = @alignof<Marker>();
+}

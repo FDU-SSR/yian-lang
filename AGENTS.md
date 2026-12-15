@@ -72,7 +72,7 @@ setup, refresh and uninstall are documented in the
 ## Source map
 
 Native pipeline:
-`.an → tokens → AST → desugared AST → HIR → address-storage normalization → CFG → LLVM IR → native output`.
+`.an → tokens → AST → HIR → address-storage normalization → CFG → LLVM IR → native output`.
 
 | Path                                                        | Responsibility                                                            |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------- |

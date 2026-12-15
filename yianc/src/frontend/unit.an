@@ -4,16 +4,14 @@ from yianc.frontend.ast.arena import AstTree;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
-// A completed compilation unit holds its source record and owns its desugared AST.
+// A completed compilation unit holds its source record and owns its AST Region.
 pub struct UnitData {
     pub source: SourceFile,
     pub tree: AstTree,
 }
 
 impl Drop for UnitData {
-    fn drop() {
-        self.tree.drop();
-    }
+    fn drop() { self.tree.drop(); }
 }
 
 // UnitId is the storage key; the frontend appends every completed unit once, in input order.
@@ -28,8 +26,12 @@ impl UnitTable {
 
     // The next index must equal the ID; only the frontend builds the table.
     pub fn add(id: UnitId, source: SourceFile, tree: AstTree) {
+        self.push_unit(id, source, tree);
+    }
+
+    fn push_unit(id: UnitId, source: SourceFile, tree: AstTree) {
         if id.id != self.units.len() { @panic("invalid unit table order"); }
-        self.units.push(UnitData(source, tree));
+        self.units.push(UnitData(source=source, tree=tree));
     }
 
     pub fn get(id: UnitId) -> Option<UnitData&> {

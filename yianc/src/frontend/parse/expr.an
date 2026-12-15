@@ -1,18 +1,18 @@
-from yianc.frontend.ast.node import Expr, ExprData, Block, BlockData, Argument, ArgumentData, Identifier, IdentifierData, GenericArgument, TypeSyntax, TypeData, Condition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, PatternLet, PatternLetData, CaptureItem, CaptureItemData, Literal, StrLiteralData, Parameter, FormatPart, FormatAlignment, FormatCount, FormatSpec;
-from yianc.frontend.ast.atoms import BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.node import Expr, ExprData, Block, BlockData, Argument, ArgumentData, Identifier, IdentifierData, GenericArgument, TypeSyntax, TypeData, Condition, LetCondition, LetConditionData, ElifBranch, ElifBranchData, MatchArm, MatchArmData, PatternLet, PatternLetData, CaptureItem, CaptureItemData, Literal, StrLiteral, StrLiteralData, Parameter, FormatPart, FormatAlignment, FormatCount, FormatSpec;
+from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.literal import parse_literal;
 from yianc.frontend.parse.parameters import parse_parameters, parse_return_type;
 from yianc.frontend.parse.pattern import parse_binding_pattern, parse_match_pattern;
 from yianc.frontend.parse.state import Parser;
-from yianc.frontend.parse.type import parse_generic_arg, parse_type;
+from yianc.frontend.parse.type import parse_generic_arg, parse_type, parse_type_value;
 from yianc.frontend.source import Position, Span;
 from std.core.convert import From;
 from std.core.ops import Index, PartialEq;
 
-// Consume only operators whose left binding power meets min_bp; right binding power sets the recursive boundary.
-fn expr_bp(parser: Parser&, min_bp: i32) -> Option<Expr&> {
+// Single recursive expression positions allocate in the Region; expression lists collect values.
+fn expr_bp_value(parser: Parser&, min_bp: i32) -> Option<Expr> {
     parser.ready()?;
     let start = parser.peek().span.start;
 
@@ -26,7 +26,8 @@ fn expr_bp(parser: Parser&, min_bp: i32) -> Option<Expr&> {
 
             parser.advance();
             let pattern = parse_binding_pattern(parser)?;
-            lhs = parser.arena.alloc_expr(ExprData.Matches(value=lhs, pattern=pattern), lhs.span + pattern.span);
+            let span = lhs.span + pattern.span;
+            lhs = Expr(data=ExprData.Matches(value=parser.alloc(lhs), pattern=pattern), span=span);
             continue;
         }
 
@@ -39,23 +40,32 @@ fn expr_bp(parser: Parser&, min_bp: i32) -> Option<Expr&> {
         let op = *candidate.unwrap();
         parser.advance();
         let rhs = expr_bp(parser, op.rbp())?;
-        lhs = parser.arena.alloc_expr(ExprData.Binary(op=op, left=lhs, right=rhs), lhs.span + rhs.span);
+        let span = lhs.span + rhs.span;
+        lhs = Expr(data=ExprData.Binary(op=op, left=parser.alloc(lhs), right=rhs), span=span);
     }
 
-    Option<Expr&>.Some(val=lhs)
+    Option<Expr>.Some(val=lhs)
 }
+
+fn expr_bp(parser: Parser&, min_bp: i32) -> Option<Expr&> {
+    match expr_bp_value(parser, min_bp) {
+        Some(value) => Option<Expr&>.Some(val=parser.alloc(value)),
+        None => Option<Expr&>.None,
+    }
+}
+
+fn parse_expr_value(parser: Parser&) -> Option<Expr> { expr_bp_value(parser, 1) }
 
 pub fn parse_expr(parser: Parser&) -> Option<Expr&> { expr_bp(parser, 1) }
 
-fn prefix(parser: Parser&) -> Option<Expr&> {
+fn prefix(parser: Parser&) -> Option<Expr> {
     if parser.at_punct(PunctuatorKind.AmpersandAmpersand) {
         let start = parser.peek().span.start;
         let inner_start = Position(start.row, start.column + 1u64);
         parser.advance();
         let operand = expr_bp(parser, 14)?;
-        let inner = parser.arena.alloc_expr(ExprData.Unary(UnaryOperator.AddrOf, operand), Span(inner_start, operand.span.end));
-        let outer = parser.arena.alloc_expr(ExprData.Unary(UnaryOperator.AddrOf, inner), Span(start, operand.span.end));
-        return Option<Expr&>.Some(outer);
+        let inner = parser.alloc(Expr(data=ExprData.Unary(UnaryOperator.AddrOf, operand), span=Span(inner_start, operand.span.end)));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Unary(UnaryOperator.AddrOf, inner), span=Span(start, operand.span.end)));
     }
 
     let candidate = UnaryOperator.from_token(parser.peek());
@@ -65,7 +75,7 @@ fn prefix(parser: Parser&) -> Option<Expr&> {
         // Dereference and address-of operands exclude expressions below the ordinary unary-operator precedence level.
         let rbp = if op == UnaryOperator.Deref || op == UnaryOperator.AddrOf { 14 } else { 13 };
         let operand = expr_bp(parser, rbp)?;
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Unary(op=op, operand=operand), operand.span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Unary(op=op, operand=operand), span=operand.span));
     }
 
     if parser.at_keyword(KeywordKind.Dyn) {
@@ -95,12 +105,12 @@ fn diagnose_dyn_initializer(parser: Parser&, mark: u64, span: Span) {
     parse_expr(parser);
 }
 
-fn dyn_expr(parser: Parser&) -> Option<Expr&> {
+fn dyn_expr(parser: Parser&) -> Option<Expr> {
     parser.take_keyword(KeywordKind.Dyn);
     let span = parser.peek().span;
     if !parser.at_punct(PunctuatorKind.LBracket) {
         let value = parse_expr(parser)?;
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.DynValue(value=value), span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.DynValue(value=value), span=span));
     }
 
     parser.advance();
@@ -113,21 +123,21 @@ fn dyn_expr(parser: Parser&) -> Option<Expr&> {
     let value = parse_expr(parser);
     if value.is_none() {
         diagnose_dyn_initializer(parser, mark, initializer_span);
-        return Option<Expr&>.None;
+        return Option<Expr>.None;
     }
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.DynBuffer(size=size, element=*value.unwrap()), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.DynBuffer(size=size, element=*value.unwrap()), span=span))
 }
 
 // Dispatch primary expressions by the starting token; postfix handles calls, members, and indexing.
-fn primary(parser: Parser&) -> Option<Expr&> {
+fn primary(parser: Parser&) -> Option<Expr> {
     parser.ready()?;
 
     let token = parser.peek();
     let span = token.span;
     if parser.at_punct(PunctuatorKind.LBrace) {
         let body = parse_block(parser)?;
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Block(block=body), body.span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Block(block=body), span=body.span));
     }
 
     if parser.at_keyword(KeywordKind.Return) {
@@ -144,7 +154,7 @@ fn primary(parser: Parser&) -> Option<Expr&> {
 
     if parser.at_keyword(KeywordKind.IsRawMode) {
         parser.advance();
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.CompileConfig(name=parser.names.intern_text("IS_RAW_MODE")), span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.CompileConfig(name=parser.names.intern_text("IS_RAW_MODE")), span=span));
     }
 
     if parser.at_keyword(KeywordKind.For) {
@@ -169,7 +179,7 @@ fn primary(parser: Parser&) -> Option<Expr&> {
 
     if parser.at_keyword(KeywordKind.Continue) {
         parser.advance();
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Continue, span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Continue, span=span));
     }
 
     if parser.at_keyword(KeywordKind.Assert) {
@@ -179,7 +189,7 @@ fn primary(parser: Parser&) -> Option<Expr&> {
     if parser.at_keyword(KeywordKind.Del) {
         parser.advance();
         let target = parse_expr(parser)?;
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Delete(target=target), span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Delete(target=target), span=span));
     }
 
     if parser.at_keyword(KeywordKind.Let) {
@@ -203,7 +213,7 @@ fn primary(parser: Parser&) -> Option<Expr&> {
 
     if is_literal {
         let literal = parse_literal(parser)?;
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Literal(literal=literal), span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Literal(literal=literal), span=span));
     }
 
     if token.is_identifier() || parser.keyword_token() {
@@ -226,13 +236,13 @@ fn primary(parser: Parser&) -> Option<Expr&> {
         message.push_str("' while parsing expression");
         parser.error(message.as_str(), span);
     }
-    Option<Expr&>.None
+    Option<Expr>.None
 }
 
-fn identifier_expr(parser: Parser&) -> Option<Expr&> {
+fn identifier_expr(parser: Parser&) -> Option<Expr> {
     let name = parser.identifier()?;
     if !parser.at_punct(PunctuatorKind.LAngle) {
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Identifier(name=name), name.span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Identifier(name=name), span=name.span));
     }
 
     parser.advance();
@@ -250,33 +260,35 @@ fn identifier_expr(parser: Parser&) -> Option<Expr&> {
     parser.take_punct(PunctuatorKind.RAngle);
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.TypeItem(name=name, generics=generics.take()), name.span))
+    Option<Expr>.Some(val=Expr(data=ExprData.TypeItem(name=name, generics=parser.alloc_slice(&generics)), span=name.span))
 }
 
 // Empty parentheses denote a unit value; commas distinguish tuples from grouping that preserves the original node.
-fn parenthesized_expr(parser: Parser&) -> Option<Expr&> {
+fn parenthesized_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.peek().span;
     parser.advance();
     if parser.at_punct(PunctuatorKind.RParen) {
         parser.advance();
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Tuple(elements=Vec<Expr&>.new()), span));
+        let empty = Vec<Expr>.new();
+        defer empty.drop();
+        return Option<Expr>.Some(val=Expr(data=ExprData.Tuple(elements=parser.alloc_slice(&empty)), span=span));
     }
 
-    let first = parse_expr(parser)?;
+    let first = parse_expr_value(parser)?;
     if !parser.at_punct(PunctuatorKind.Comma) {
         parser.take_punct(PunctuatorKind.RParen);
         parser.ready()?;
 
-        return Option<Expr&>.Some(val=first);
+        return Option<Expr>.Some(val=first);
     }
 
     parser.advance();
-    let members = Vec<Expr&>.new();
+    let members = Vec<Expr>.new();
     defer members.drop();
     members.push(first);
 
     while !parser.at_punct(PunctuatorKind.RParen) {
-        members.push(parse_expr(parser)?);
+        members.push(parse_expr_value(parser)?);
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
@@ -286,29 +298,29 @@ fn parenthesized_expr(parser: Parser&) -> Option<Expr&> {
     parser.take_punct(PunctuatorKind.RParen);
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Tuple(elements=members.take()), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Tuple(elements=parser.alloc_slice(&members)), span=span))
 }
 
 // A semicolon after the first element denotes repeated construction; commas denote explicit elements.
-fn array_expr(parser: Parser&) -> Option<Expr&> {
+fn array_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_punct(PunctuatorKind.LBracket);
-    let members = Vec<Expr&>.new();
+    let members = Vec<Expr>.new();
     defer members.drop();
     if parser.at_punct(PunctuatorKind.RBracket) {
         parser.take_punct(PunctuatorKind.RBracket);
         parser.ready()?;
 
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Array(elements=members.take()), span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.Array(elements=parser.alloc_slice(&members)), span=span));
     }
 
-    let first = parse_expr(parser)?;
+    let first = parse_expr_value(parser)?;
     if parser.at_punct(PunctuatorKind.Semicolon) {
         parser.advance();
         let count = parse_expr(parser)?;
         parser.take_punct(PunctuatorKind.RBracket);
         parser.ready()?;
 
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.ArrayRepeat(element=first, count=count), span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.ArrayRepeat(element=parser.alloc(first), count=count), span=span));
     }
 
     members.push(first);
@@ -316,7 +328,7 @@ fn array_expr(parser: Parser&) -> Option<Expr&> {
         parser.advance();
 
         while !parser.at_punct(PunctuatorKind.RBracket) {
-            members.push(parse_expr(parser)?);
+            members.push(parse_expr_value(parser)?);
             if !parser.at_punct(PunctuatorKind.Comma) {
                 break;
             }
@@ -327,10 +339,10 @@ fn array_expr(parser: Parser&) -> Option<Expr&> {
     parser.take_punct(PunctuatorKind.RBracket);
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Array(elements=members.take()), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Array(elements=parser.alloc_slice(&members)), span=span))
 }
 
-fn argument(parser: Parser&) -> Option<Argument&> {
+fn argument(parser: Parser&) -> Option<Argument> {
     let name = Option<Identifier&>.None;
     if parser.peek().is_identifier() && parser.peek_at(1).is_punct(PunctuatorKind.Equal) {
         name = parser.identifier();
@@ -339,14 +351,14 @@ fn argument(parser: Parser&) -> Option<Argument&> {
 
     let value = parse_expr(parser)?;
     let span = match name { Some(ident) => ident.span + value.span, None => value.span };
-    Option<Argument&>.Some(val=parser.arena.alloc_argument(ArgumentData(name=name, value=value), span))
+    Option<Argument>.Some(val=Argument(data=ArgumentData(name=name, value=value), span=span))
 }
 
-fn arguments(parser: Parser&) -> Option<Vec<Argument&>> {
+fn arguments(parser: Parser&) -> Option<Argument[]> {
     parser.take_punct(PunctuatorKind.LParen);
     parser.ready()?;
 
-    let args = Vec<Argument&>.new();
+    let args = Vec<Argument>.new();
     defer args.drop();
 
     while !parser.at_punct(PunctuatorKind.RParen) {
@@ -360,21 +372,21 @@ fn arguments(parser: Parser&) -> Option<Vec<Argument&>> {
     parser.take_punct(PunctuatorKind.RParen);
     parser.ready()?;
 
-    Option<Vec<Argument&>>.Some(val=args.take())
+    Option<Argument[]>.Some(val=parser.alloc_slice(&args))
 }
 
 // Generic arguments after a dot require a method call; without generics or an argument list, produce field access.
-fn member_expr(parser: Parser&, receiver: Expr&) -> Option<Expr&> {
+fn member_expr(parser: Parser&, receiver: Expr&) -> Option<Expr> {
     parser.advance();
     let name = parser.identifier()?;
-    let generics = Vec<TypeSyntax&>.new();
+    let generics = Vec<TypeSyntax>.new();
     defer generics.drop();
     let generic_call = parser.at_punct(PunctuatorKind.LAngle);
     if generic_call {
         parser.advance();
 
         while !parser.at_punct(PunctuatorKind.RAngle) {
-            generics.push(parse_type(parser)?);
+            generics.push(parse_type_value(parser)?);
             if !parser.at_punct(PunctuatorKind.Comma) {
                 break;
             }
@@ -386,41 +398,42 @@ fn member_expr(parser: Parser&, receiver: Expr&) -> Option<Expr&> {
     }
 
     if !generic_call && !parser.at_punct(PunctuatorKind.LParen) {
-        return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.FieldAccess(receiver=receiver, field_name=name), receiver.span));
+        return Option<Expr>.Some(val=Expr(data=ExprData.FieldAccess(receiver=receiver, field_name=name), span=receiver.span));
     }
 
     let args = arguments(parser)?;
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.MethodCall(receiver=receiver, method_name=name, generics=generics.take(), args=args), receiver.span))
+    Option<Expr>.Some(val=Expr(data=ExprData.MethodCall(receiver=receiver, method_name=name, generics=parser.alloc_slice(&generics), args=args), span=receiver.span))
 }
 
-fn postfix(parser: Parser&, initial: Expr&) -> Option<Expr&> {
+fn postfix(parser: Parser&, initial: Expr) -> Option<Expr> {
     let expr = initial;
 
     loop {
         if parser.at_punct(PunctuatorKind.Question) {
             let span = expr.span + parser.take_punct(PunctuatorKind.Question);
-            expr = parser.arena.alloc_expr(ExprData.TryExpr(operand=expr), span);
+            expr = Expr(data=ExprData.TryExpr(operand=parser.alloc(expr)), span=span);
         } elif parser.at_punct(PunctuatorKind.LParen) {
             let span = expr.span + parser.peek().span;
             let args = arguments(parser)?;
-            expr = parser.arena.alloc_expr(ExprData.Call(callee=expr, args=args), span);
+            expr = Expr(data=ExprData.Call(callee=parser.alloc(expr), args=args), span=span);
         } elif parser.at_punct(PunctuatorKind.Dot) {
-            expr = member_expr(parser, expr)?;
+            expr = member_expr(parser, parser.alloc(expr))?;
         } elif parser.at_punct(PunctuatorKind.LBracket) {
             parser.advance();
             let index = parse_expr(parser)?;
             parser.take_punct(PunctuatorKind.RBracket);
             parser.ready()?;
-            expr = parser.arena.alloc_expr(ExprData.Binary(op=BinaryOperator.Index, left=expr, right=index), expr.span);
+            let span = expr.span;
+            expr = Expr(data=ExprData.Binary(op=BinaryOperator.Index, left=parser.alloc(expr), right=index), span=span);
         } else {
             break;
         }
     }
 
-    Option<Expr&>.Some(val=expr)
+    Option<Expr>.Some(val=expr)
 }
 
-fn builtin_expr(parser: Parser&) -> Option<Expr&> {
+fn builtin_expr(parser: Parser&) -> Option<Expr> {
     let start = parser.take_punct(PunctuatorKind.At);
     let name = parser.identifier()?;
     let spelling = name.data.name.as_str();
@@ -431,17 +444,17 @@ fn builtin_expr(parser: Parser&) -> Option<Expr&> {
         message.push_str(spelling);
         message.push_str("' (expected '@name')");
         parser.error(message.as_str(), name.span);
-        return Option<Expr&>.None;
+        return Option<Expr>.None;
     }
 
-    let types = Vec<TypeSyntax&>.new();
+    let types = Vec<TypeSyntax>.new();
     defer types.drop();
     let end = name.span;
     if parser.at_punct(PunctuatorKind.LAngle) {
         parser.advance();
 
         while !parser.at_punct(PunctuatorKind.RAngle) {
-            types.push(parse_type(parser)?);
+            types.push(parse_type_value(parser)?);
             if !parser.at_punct(PunctuatorKind.Comma) {
                 break;
             }
@@ -452,10 +465,9 @@ fn builtin_expr(parser: Parser&) -> Option<Expr&> {
     }
 
     let args = arguments(parser)?;
-    defer args.drop();
     end = parser.previous_span();
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Builtin(kind=*kind.unwrap(), type_args=types.take(), args=args.take()), start + end))
+    Option<Expr>.Some(val=Expr(data=ExprData.Builtin(kind=*kind.unwrap(), type_args=parser.alloc_slice(&types), args=args), span=start + end))
 }
 
 // Retain semicolon and defer syntax nodes and record the closing-brace position.
@@ -463,7 +475,7 @@ pub fn parse_block(parser: Parser&) -> Option<Block&> {
     let open = parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
-    let stmts = Vec<Expr&>.new();
+    let stmts = Vec<Expr>.new();
     defer stmts.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
@@ -473,43 +485,45 @@ pub fn parse_block(parser: Parser&) -> Option<Block&> {
     let close = parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Block&>.Some(val=parser.arena.alloc_block(BlockData(stmts=stmts.take(), end=Option<Position>.Some(val=close.end), parameter_bindings=Vec<PatternLet&>.new()), open))
+    Option<Block&>.Some(val=parser.alloc(Block(data=BlockData(stmts=parser.alloc_slice(&stmts), end=Option<Position>.Some(val=close.end)), span=open)))
 }
 
-fn block_statement(parser: Parser&) -> Option<Expr&> {
-    let statement = if parser.at_keyword(KeywordKind.Defer) {
+fn block_statement(parser: Parser&) -> Option<Expr> {
+    if parser.at_keyword(KeywordKind.Defer) {
         let span = parser.take_keyword(KeywordKind.Defer);
         let action = parse_expr(parser)?;
         parser.take_punct(PunctuatorKind.Semicolon);
         parser.ready()?;
-        parser.arena.alloc_expr(ExprData.Defer(action=action), span)
-    } elif parser.at_keyword(KeywordKind.Rollback) {
+        return Option<Expr>.Some(val=Expr(data=ExprData.Defer(action=action), span=span));
+    }
+    if parser.at_keyword(KeywordKind.Rollback) {
         let span = parser.take_keyword(KeywordKind.Rollback);
         let action = parse_expr(parser)?;
         parser.take_punct(PunctuatorKind.Semicolon);
         parser.ready()?;
-        parser.arena.alloc_expr(ExprData.Rollback(action=action), span)
-    } elif parser.at_keyword(KeywordKind.Commit) {
+        return Option<Expr>.Some(val=Expr(data=ExprData.Rollback(action=action), span=span));
+    }
+    if parser.at_keyword(KeywordKind.Commit) {
         let span = parser.take_keyword(KeywordKind.Commit);
         parser.take_punct(PunctuatorKind.Semicolon);
         parser.ready()?;
-        parser.arena.alloc_expr(ExprData.Commit, span)
-    } else {
-        let expr = parse_expr(parser)?;
-        if parser.at_punct(PunctuatorKind.Semicolon) {
-            parser.advance();
-            parser.arena.alloc_expr(ExprData.Semi(expr=expr), expr.span)
-        } else { expr }
-    };
-    Option<Expr&>.Some(statement)
+        return Option<Expr>.Some(val=Expr(data=ExprData.Commit, span=span));
+    }
+    let expr = parse_expr_value(parser)?;
+    if parser.at_punct(PunctuatorKind.Semicolon) {
+        parser.advance();
+        let span = expr.span;
+        return Option<Expr>.Some(val=Expr(data=ExprData.Semi(expr=parser.alloc(expr)), span=span));
+    }
+    Option<Expr>.Some(val=expr)
 }
 
-fn return_expr(parser: Parser&) -> Option<Expr&> {
+fn return_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Return);
     let value = if parser.at_punct(PunctuatorKind.Semicolon) { Option<Expr&>.None } else { parse_expr(parser) };
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Return(expr=value), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Return(expr=value), span=span))
 }
 
 fn condition(parser: Parser&) -> Option<Condition> {
@@ -523,21 +537,21 @@ fn condition(parser: Parser&) -> Option<Condition> {
     parser.ready()?;
 
     let value = parse_expr(parser)?;
-    Option<Condition>.Some(val=Condition.Let(value=parser.arena.alloc_let_condition(LetConditionData(pattern=pattern, value=value), span)))
+    Option<Condition>.Some(val=Condition.Let(value=parser.alloc(LetCondition(data=LetConditionData(value=value, pattern=pattern), span=span))))
 }
 
-fn if_expr(parser: Parser&) -> Option<Expr&> {
+fn if_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.If);
     let cond = condition(parser)?;
     let yes = parse_block(parser)?;
-    let branches = Vec<ElifBranch&>.new();
+    let branches = Vec<ElifBranch>.new();
     defer branches.drop();
 
     while parser.at_keyword(KeywordKind.Elif) {
-        let span = parser.take_keyword(KeywordKind.Elif);
-        let cond = condition(parser)?;
+        let branch_span = parser.take_keyword(KeywordKind.Elif);
+        let branch_cond = condition(parser)?;
         let body = parse_block(parser)?;
-        branches.push(parser.arena.alloc_elif_branch(ElifBranchData(condition=cond, body=body), span));
+        branches.push(ElifBranch(data=ElifBranchData(condition=branch_cond, body=body), span=branch_span));
     }
 
     let no = Option<Block&>.None;
@@ -547,10 +561,10 @@ fn if_expr(parser: Parser&) -> Option<Expr&> {
     }
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.If(condition=cond, then_branch=yes, elif_branches=branches.take(), else_branch=no), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.If(condition=cond, then_branch=yes, elif_branches=parser.alloc_slice(&branches), else_branch=no), span=span))
 }
 
-fn comptime_if(parser: Parser&) -> Option<Expr&> {
+fn comptime_if(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Comptime);
     parser.take_keyword(KeywordKind.If);
     parser.ready()?;
@@ -561,10 +575,10 @@ fn comptime_if(parser: Parser&) -> Option<Expr&> {
     parser.ready()?;
 
     let no = parse_block(parser)?;
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.ComptimeIf(condition=cond, then_branch=yes, else_branch=no), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.ComptimeIf(condition=cond, then_branch=yes, else_branch=no), span=span))
 }
 
-fn for_expr(parser: Parser&) -> Option<Expr&> {
+fn for_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.For);
     let pattern = parse_binding_pattern(parser)?;
     parser.take_keyword(KeywordKind.In);
@@ -572,23 +586,23 @@ fn for_expr(parser: Parser&) -> Option<Expr&> {
 
     let iterable = parse_expr(parser)?;
     let body = parse_block(parser)?;
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.For(pattern=pattern, iterable=iterable, body=body), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.For(pattern=pattern, iterable=iterable, body=body), span=span))
 }
 
-fn while_expr(parser: Parser&) -> Option<Expr&> {
+fn while_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.While);
     let cond = condition(parser)?;
     let body = parse_block(parser)?;
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.While(condition=cond, body=body), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.While(condition=cond, body=body), span=span))
 }
 
-fn loop_expr(parser: Parser&) -> Option<Expr&> {
+fn loop_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Loop);
     let body = parse_block(parser)?;
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Loop(body=body), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Loop(body=body), span=span))
 }
 
-fn match_arm(parser: Parser&) -> Option<MatchArm&> {
+fn match_arm(parser: Parser&) -> Option<MatchArm> {
     if parser.at_punct(PunctuatorKind.Comma) {
         parser.advance();
     }
@@ -603,27 +617,29 @@ fn match_arm(parser: Parser&) -> Option<MatchArm&> {
     parser.take_punct(PunctuatorKind.FatArrow);
     parser.ready()?;
 
-    let body = if parser.at_punct(PunctuatorKind.LBrace) { parse_block(parser)? } else {
-        let value = parse_expr(parser)?;
-        let stmts = Vec<Expr&>.new();
+    let body: Block& = if parser.at_punct(PunctuatorKind.LBrace) { parse_block(parser)? } else {
+        let value = parse_expr_value(parser)?;
+        let value_span = value.span;
+        let stmts = Vec<Expr>.new();
+        defer stmts.drop();
         stmts.push(value);
-        parser.arena.alloc_block(BlockData(stmts=stmts, end=Option<Position>.None, parameter_bindings=Vec<PatternLet&>.new()), value.span)
+        parser.alloc(Block(data=BlockData(stmts=parser.alloc_slice(&stmts), end=Option<Position>.None), span=value_span))
     };
 
     if parser.at_punct(PunctuatorKind.Comma) {
         parser.advance();
     }
 
-    Option<MatchArm&>.Some(val=parser.arena.alloc_match_arm(MatchArmData(pattern=pattern, guard=guard, body=body, origin=MatchArmOrigin.User), pattern.span))
+    Option<MatchArm>.Some(val=MatchArm(data=MatchArmData(pattern=pattern, guard=guard, body=body), span=pattern.span))
 }
 
-fn match_expr(parser: Parser&) -> Option<Expr&> {
+fn match_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Match);
     let value = parse_expr(parser)?;
     parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
-    let arms = Vec<MatchArm&>.new();
+    let arms = Vec<MatchArm>.new();
     defer arms.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
@@ -633,39 +649,66 @@ fn match_expr(parser: Parser&) -> Option<Expr&> {
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Match(expr=value, arms=arms.take()), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Match(expr=value, arms=parser.alloc_slice(&arms)), span=span))
 }
 
-fn break_expr(parser: Parser&) -> Option<Expr&> {
+fn break_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Break);
     let value = if parser.at_punct(PunctuatorKind.Semicolon) || parser.at_punct(PunctuatorKind.RBrace) { Option<Expr&>.None } else { parse_expr(parser) };
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Break(expr=value), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Break(expr=value), span=span))
 }
 
-fn assert_expr(parser: Parser&) -> Option<Expr&> {
+fn append_decimal(output: String&, value: u64) {
+    let digits = value.to_string_radix(10);
+    defer digits.drop();
+    output.push_str(digits.as_str());
+}
+
+// A default assertion message is fixed text for the assert keyword and its producer source,
+// so it is materialized as a literal message while the assertion node is constructed.
+fn default_assert_message(parser: Parser&, span: Span) -> Expr& {
+    let message = String.from("assertion failed at ");
+    defer message.drop();
+    message.push_str(parser.source_path());
+    message.push('(');
+    append_decimal(&message, span.start.row);
+    message.push(':');
+    append_decimal(&message, span.start.column);
+    message.push_str(" - ");
+    append_decimal(&message, span.end.row);
+    message.push(':');
+    append_decimal(&message, span.end.column);
+    message.push(')');
+    let interned = parser.names.intern_text(message.as_str());
+    let literal = parser.alloc(StrLiteral(data=StrLiteralData(value=interned, raw=interned), span=span));
+    parser.alloc(Expr(data=ExprData.Literal(literal=Literal.StringLiteral(value=literal)), span=span))
+}
+
+fn assert_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Assert);
     let cond = parse_expr(parser)?;
-    let message = Option<Expr&>.None;
-    if parser.at_punct(PunctuatorKind.Colon) {
+    let message = if parser.at_punct(PunctuatorKind.Colon) {
         parser.advance();
-        message = parse_expr(parser);
-    }
+        parse_expr(parser)?
+    } else {
+        default_assert_message(parser, span)
+    };
     parser.ready()?;
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.Assert(condition=cond, message=message), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.Assert(condition=cond, message=message), span=span))
 }
 
-fn let_expr(parser: Parser&) -> Option<Expr&> {
+fn let_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Let);
     let pattern = parse_binding_pattern(parser)?;
     let ty = if parser.at_punct(PunctuatorKind.Colon) {
         parser.advance();
         parse_type(parser)?
-    } elif parser.at_punct(PunctuatorKind.Equal) { parser.arena.alloc_type_syntax(TypeData.DeducedType, pattern.span) } else {
+    } elif parser.at_punct(PunctuatorKind.Equal) { parser.alloc(TypeSyntax(data=TypeData.DeducedType, span=pattern.span)) } else {
         parser.error("Expected ':' or '=' after let pattern", parser.peek().span);
-        return Option<Expr&>.None;
+        return Option<Expr>.None;
     };
 
     let init = Option<Expr&>.None;
@@ -684,23 +727,18 @@ fn let_expr(parser: Parser&) -> Option<Expr&> {
 
     if no.is_none() {
         match &pattern.data {
-            NamePattern(name) => return Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.VarDecl(name=*name, var_type=ty, init_expr=init), pattern.span)),
+            NamePattern(name = name, ..) => return Option<Expr>.Some(val=Expr(data=ExprData.VarDecl(name=*name, var_type=ty, init_expr=init), span=pattern.span)),
             _ => {},
         }
     }
 
     if init.is_none() {
         parser.error("A destructuring let requires an initializer", pattern.span);
-        return Option<Expr&>.None;
+        return Option<Expr>.None;
     }
 
-    let binding = parser.arena.alloc_pattern_let(PatternLetData(pattern=pattern, var_type=ty, init_expr=*init.unwrap(), else_branch=no, is_parameter=false), span);
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.PatternLet(binding=binding), span))
-}
-
-fn method(parser: Parser&, receiver: Expr&, name: str) -> Expr& {
-    let ident = parser.named_identifier(receiver.span, name, false);
-    parser.arena.alloc_expr(ExprData.MethodCall(receiver=receiver, method_name=ident, generics=Vec<TypeSyntax&>.new(), args=Vec<Argument&>.new()), receiver.span)
+    let binding = parser.alloc(PatternLet(data=PatternLetData(init_expr=*init.unwrap(), var_type=ty, pattern=pattern, else_branch=no), span=span));
+    Option<Expr>.Some(val=Expr(data=ExprData.PatternLet(binding=binding), span=span))
 }
 
 // Specification bounds are inclusive; literals outside them never reach analysis.
@@ -900,7 +938,7 @@ fn parse_format_spec(parser: Parser&, colon: Span) -> Option<FormatSpec> {
         precision=precision, fixed=fixed, span=Span(start=first.start, end=cursor.expected)));
 }
 
-fn fstring(parser: Parser&) -> Option<Expr&> {
+fn fstring(parser: Parser&) -> Option<Expr> {
     let span = parser.peek().span;
     parser.advance();
     let parts = Vec<FormatPart>.new();
@@ -928,7 +966,7 @@ fn fstring(parser: Parser&) -> Option<Expr&> {
                     FStrExprEnd => parser.advance(),
                     _ => {
                         parser.error("Expected '}' after a formatted expression", parser.peek().span);
-                        return Option<Expr&>.None;
+                        return Option<Expr>.None;
                     },
                 }
                 parts.push(FormatPart.Value(expr=value, span=value.span, spec=spec));
@@ -939,28 +977,28 @@ fn fstring(parser: Parser&) -> Option<Expr&> {
             },
             _ => {
                 parser.error("Unexpected token in f-string", token.span);
-                return Option<Expr&>.None;
+                return Option<Expr>.None;
             },
         }
     }
 
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.FormatTemplate(parts=parts.take()), span))
+    Option<Expr>.Some(val=Expr(data=ExprData.FormatTemplate(parts=parser.alloc_slice(&parts)), span=span))
 }
 
 // Capture initializers use binding power above bitwise OR to avoid consuming the closing capture-list pipe.
-fn closure_captures(parser: Parser&) -> Option<Vec<CaptureItem&>> {
-    let captures = Vec<CaptureItem&>.new();
+fn closure_captures(parser: Parser&) -> Option<CaptureItem[]> {
+    let captures = Vec<CaptureItem>.new();
     defer captures.drop();
     if parser.at_punct(PunctuatorKind.PipePipe) {
         parser.advance();
-        return Option<Vec<CaptureItem&>>.Some(val=captures.take());
+        return Option<CaptureItem[]>.Some(val=parser.alloc_slice(&captures));
     }
 
     parser.take_punct(PunctuatorKind.Pipe);
     parser.ready()?;
     if parser.at_punct(PunctuatorKind.Pipe) {
         parser.advance();
-        return Option<Vec<CaptureItem&>>.Some(val=captures.take());
+        return Option<CaptureItem[]>.Some(val=parser.alloc_slice(&captures));
     }
 
     loop {
@@ -969,7 +1007,7 @@ fn closure_captures(parser: Parser&) -> Option<Vec<CaptureItem&>> {
         parser.ready()?;
 
         let value = expr_bp(parser, 5)?;
-        captures.push(parser.arena.alloc_capture_item(CaptureItemData(name=name, expr=value), name.span + value.span));
+        captures.push(CaptureItem(data=CaptureItemData(name=name, expr=value), span=name.span + value.span));
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
@@ -979,19 +1017,17 @@ fn closure_captures(parser: Parser&) -> Option<Vec<CaptureItem&>> {
     parser.take_punct(PunctuatorKind.Pipe);
     parser.ready()?;
 
-    Option<Vec<CaptureItem&>>.Some(val=captures.take())
+    Option<CaptureItem[]>.Some(val=parser.alloc_slice(&captures))
 }
 
-fn closure_expr(parser: Parser&) -> Option<Expr&> {
+fn closure_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.peek().span;
     let captures = closure_captures(parser)?;
-    defer captures.drop();
 
     let params = parse_parameters(parser)?;
-    defer params.drop();
     let ret = parse_return_type(parser);
     parser.ready()?;
 
     let body = parse_block(parser)?;
-    Option<Expr&>.Some(val=parser.arena.alloc_expr(ExprData.ClosureExpr(captures=captures.take(), params=params.take(), return_type=ret, body=body), span + body.span))
+    Option<Expr>.Some(val=Expr(data=ExprData.ClosureExpr(captures=captures, params=params, return_type=ret, body=body), span=span + body.span))
 }

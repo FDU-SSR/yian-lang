@@ -2,8 +2,30 @@ from yianc.common.ids import HirId, PatternId, TypeId, SymbolId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.common.integer_value import IntegerValue;
 from yianc.types.model import EnumVariant, StructField;
-from yianc.frontend.ast.atoms import BuiltinKind, MatchArmOrigin;
+from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
+from std.core.ops import PartialEq;
+from std.core.ordinal import Ordinal;
+
+derive(PartialEq)
+derive(Ordinal)
+pub enum MatchArmOrigin {
+    User,
+    Condition,
+    ForItem,
+    Synthetic,
+}
+
+impl MatchArmOrigin {
+    pub fn spelling() -> str {
+        match self {
+            User => "user",
+            Condition => "condition",
+            ForItem => "for_item",
+            Synthetic => "synthetic",
+        }
+    }
+}
 
 pub struct Block {
     pub stmts: Vec<HirId>,

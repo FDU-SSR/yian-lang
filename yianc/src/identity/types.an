@@ -175,6 +175,14 @@ pub fn definition_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, n
     append_tagged(&output, "kind", kind_name(header.kind));
     append_tagged(&output, "name", names.text(header.name));
     if header.kind == NominalKind.Method {
+        match types.method_trait(definition) {
+            Some(trait_type) => {
+                let key = type_key(types, units, info, names, trait_type);
+                defer key.drop();
+                append_tagged(&output, "trait", key.as_str());
+            },
+            None => {},
+        }
         match record.body() {
             Ok(Method(value)) => append_callable_identity(&output, types, units, info, names, &value),
             Ok(_) => @panic("method definition has a non-method body"),

@@ -1,0 +1,640 @@
+from std.collections.region import Region;
+from std.num.f64 import from_bits, to_bits;
+from yianc.common.text_pool import TextPool, CText;
+from yianc.diagnostics.model import Diagnostic;
+from yianc.frontend.artifact.format import ByteWriter, ByteReader, invalid, MAGIC, FORMAT_VERSION, HEADER_BYTES;
+from yianc.frontend.source import Position, Span;
+
+// YAST 7 module-tree protocol.
+//   4 bytes magic 'YAST', 4 bytes little-endian version, then one encoded Program.
+// Struct fields follow declaration order with no count; enum values write a u32
+// declaration ordinal followed by the active payload fields; slices write a u64
+// element count followed by the elements; Option writes a one-byte presence marker
+// followed by the value; references write their target value; text writes a u64
+// UTF-8 byte length followed by the bytes; fixed-width integers and floats keep
+// their little-endian bit patterns. Decode allocates every reference and slice in
+// the Decoder's Region, which is transferred to the tree only after the root and
+// trailing-byte check succeed.
+// Depth counts active composite decoded values: derived structs/enums, references,
+// slices and options. Leaves do not count. The limit is checked before descending
+// and before allocating.
+// Measured with actual ExprData/ItemData, a nested binary expression (3 active
+// depth units per level, peak 3N+20) decoded at N=69 (peak 227) and collapsed the
+// stack at N=70 (peak 230) when compiled at O0 fat, the bootstrap test build mode;
+// at O2 it decoded at N=503 (peak 1529) and collapsed at N=504 (peak 1532). The
+// compiler, standard library and LSP sources measured at most 118 active depth
+// units, and this limit permits N=46 (peak 158), leaving headroom under the O0
+// test-build collapse while covering the corpus; release O2 builds have much larger
+// margin.
+pub const MAX_DEPTH: u64 = 160;
+
+// The cumulative allocation budget is a multiple of the encoded input length,
+// capped for large inputs. In-memory nodes hold inline spans, slice descriptors,
+// options and references. The mixed fixture tree encoded 5702 bytes and allocated
+// 9312 bytes (1.63x); a minimal 36-byte Expr node occupied 88 bytes (2.44x), and
+// the widest AST-shaped arms occupied 128 bytes (3.56x). A factor of 8 covers the
+// legal expansion while rejecting amplification from small damaged inputs; the cap
+// bounds allocations from large inputs.
+pub const ALLOC_BUDGET_FACTOR: u64 = 8;
+pub const ALLOC_BUDGET_CAP: u64 = 64 * 1024 * 1024;
+
+// Write the fixed YAST 7 header before the root Program encoding.
+pub fn write_header(writer: ByteWriter&) {
+    let index = 0u64;
+    while index < 4u64 {
+        writer.byte(MAGIC[index]);
+        index += 1u64;
+    }
+    writer.word32(FORMAT_VERSION);
+}
+
+// Encoder mirrors the decoder's depth and allocation accounting so a module tree
+// accepted for publication can be decoded by the same compiler.
+pub struct Encoder {
+    writer: ByteWriter,
+    depth: u64,
+    allocated: u64,
+}
+
+impl Encoder {
+    static pub fn new() -> Self {
+        let writer = ByteWriter.new();
+        write_header(&writer);
+        Self(writer=writer, depth=0u64, allocated=0u64)
+    }
+
+    pub fn enter() -> Result<(), Diagnostic> {
+        if self.depth >= MAX_DEPTH {
+            return Result<(), Diagnostic>.Err(invalid("module tree nesting exceeds the depth limit"));
+        }
+        self.depth += 1u64;
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    pub fn leave() {
+        if self.depth == 0u64 {
+            @panic("encode depth underflow");
+        }
+        self.depth -= 1u64;
+    }
+
+    pub fn charge_root<T>() -> Result<(), Diagnostic> {
+        self.charge<T>()
+    }
+
+    pub fn charge_ref<T>() -> Result<(), Diagnostic> {
+        self.charge<T>()
+    }
+
+    fn charge<T>() -> Result<(), Diagnostic> {
+        let size = @sizeof<T>();
+        if size > ALLOC_BUDGET_CAP || self.allocated > ALLOC_BUDGET_CAP - size {
+            return Result<(), Diagnostic>.Err(invalid("allocation budget exceeded"));
+        }
+        self.allocated += size;
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    pub fn charge_slice<T>(count: u64) -> Result<(), Diagnostic> {
+        let stride = @sizeof<T>();
+        if stride == 0u64 {
+            return Result<(), Diagnostic>.Ok(());
+        }
+        if count > u64.max() / stride {
+            return Result<(), Diagnostic>.Err(invalid("allocation budget exceeded"));
+        }
+        let bytes = count * stride;
+        if bytes > ALLOC_BUDGET_CAP || self.allocated > ALLOC_BUDGET_CAP - bytes {
+            return Result<(), Diagnostic>.Err(invalid("allocation budget exceeded"));
+        }
+        self.allocated += bytes;
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    pub fn byte(value: u8) { self.writer.byte(value); }
+    pub fn word32(value: u32) { self.writer.word32(value); }
+    pub fn word64(value: u64) { self.writer.word64(value); }
+    pub fn boolean(value: bool) { self.writer.boolean(value); }
+    pub fn position(value: Position) { self.writer.position(value); }
+    pub fn span(value: Span) { self.writer.span(value); }
+    pub fn text(value: str) { self.writer.text(value); }
+
+    // Compute the same input-length budget as Decoder.open and reject a tree whose
+    // accounted allocation exceeds it before the bytes escape the encoder.
+    pub fn finish() -> Result<Vec<u8>, Diagnostic> {
+        let bytes = self.writer.take();
+        let length = bytes.len();
+        if length > u64.max() / ALLOC_BUDGET_FACTOR {
+            bytes.drop();
+            return Result<Vec<u8>, Diagnostic>.Err(invalid("input length overflows allocation budget"));
+        }
+        let scaled = length * ALLOC_BUDGET_FACTOR;
+        let budget = if scaled < ALLOC_BUDGET_CAP { scaled } else { ALLOC_BUDGET_CAP };
+        if self.allocated > budget {
+            bytes.drop();
+            return Result<Vec<u8>, Diagnostic>.Err(invalid("allocation budget exceeded"));
+        }
+        Result<Vec<u8>, Diagnostic>.Ok(bytes)
+    }
+}
+
+impl Drop for Encoder {
+    fn drop() {
+        let bytes = self.writer.take();
+        bytes.drop();
+    }
+}
+
+// The decoder owns a fresh Region for one module tree. Input bytes and `names`
+// must outlive it. Decode failures leave a partial region that is released by
+// Decoder.drop; on success the caller takes the region and then drops the decoder.
+pub struct Decoder {
+    reader: ByteReader,
+    region: Region,
+    names: TextPool&,
+    depth: u64,
+    remaining_bytes: u64,
+}
+
+impl Decoder {
+    // Validate the YAST 7 header and position the reader at the root Program.
+    static pub fn open(bytes: u8[], names: TextPool&) -> Result<Self, Diagnostic> {
+        if bytes.len() < HEADER_BYTES {
+            return Result<Self, Diagnostic>.Err(invalid("section is shorter than the header"));
+        }
+        let index = 0u64;
+        while index < 4u64 {
+            if bytes[index] != MAGIC[index] {
+                return Result<Self, Diagnostic>.Err(invalid("bad magic"));
+            }
+            index += 1u64;
+        }
+        let version = u32(bytes[4u64]) | (u32(bytes[5u64]) << 8u32) | (u32(bytes[6u64]) << 16u32) | (u32(bytes[7u64]) << 24u32);
+        if version != FORMAT_VERSION {
+            return Result<Self, Diagnostic>.Err(invalid("unsupported format version"));
+        }
+        let length = bytes.len();
+        if length > u64.max() / ALLOC_BUDGET_FACTOR {
+            return Result<Self, Diagnostic>.Err(invalid("input length overflows allocation budget"));
+        }
+        let scaled = length * ALLOC_BUDGET_FACTOR;
+        let budget = if scaled < ALLOC_BUDGET_CAP { scaled } else { ALLOC_BUDGET_CAP };
+        Result<Self, Diagnostic>.Ok(Self(
+            reader=ByteReader.new(bytes, HEADER_BYTES, length),
+            region=Region.new(),
+            names=names,
+            depth=0u64,
+            remaining_bytes=budget,
+            ))
+    }
+
+    // Transfer the accumulated Region to the caller. Block addresses do not move,
+    // so references into the region stay valid; the decoder keeps an empty region
+    // and must be dropped afterwards.
+    pub fn take_region() -> Region {
+        let region = self.region;
+        self.region = Region.new();
+        region
+    }
+
+    // Allocate the root Program in the Region after charging its inline size.
+    pub fn alloc_root<T>(value: T) -> Result<T&, Diagnostic> {
+        self.charge<T>()?;
+        Result<T&, Diagnostic>.Ok(self.region.alloc(value))
+    }
+
+    // Guard one composite value against excessive recursion. Callers pair this
+    // with `defer input.leave()` after the entering call succeeds.
+    pub fn enter() -> Result<(), Diagnostic> {
+        if self.depth >= MAX_DEPTH {
+            return Result<(), Diagnostic>.Err(invalid("module tree nesting exceeds the depth limit"));
+        }
+        self.depth += 1u64;
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    pub fn leave() {
+        if self.depth == 0u64 {
+            @panic("decode depth underflow");
+        }
+        self.depth -= 1u64;
+    }
+
+    pub fn remaining() -> u64 { self.reader.remaining() }
+
+    pub fn check_trailing() -> Result<(), Diagnostic> {
+        if self.reader.remaining() != 0u64 {
+            return Result<(), Diagnostic>.Err(invalid("trailing bytes after the module tree"));
+        }
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    // Read the u32 enum ordinal used by derived Decode recipes.
+    pub fn word32() -> Result<u32, Diagnostic> { self.read_word32() }
+
+    fn charge<T>() -> Result<(), Diagnostic> {
+        let size = @sizeof<T>();
+        if size > self.remaining_bytes {
+            return Result<(), Diagnostic>.Err(invalid("allocation budget exceeded"));
+        }
+        self.remaining_bytes -= size;
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    fn alloc_ref<T>(value: T) -> Result<T&, Diagnostic> {
+        self.charge<T>()?;
+        Result<T&, Diagnostic>.Ok(self.region.alloc(value))
+    }
+
+    // Check the element count against remaining input and charge the slice storage
+    // before the Region reserves it. Every supported encoded value consumes at
+    // least one byte, so a count above the remaining input is already invalid.
+    fn validate_slice<T>(count: u64) -> Result<(), Diagnostic> {
+        if count > self.reader.remaining() {
+            return Result<(), Diagnostic>.Err(invalid("slice length exceeds remaining input"));
+        }
+        let stride = @sizeof<T>();
+        if stride != 0u64 {
+            if count > self.remaining_bytes / stride {
+                return Result<(), Diagnostic>.Err(invalid("allocation budget exceeded"));
+            }
+            self.remaining_bytes -= count * stride;
+        }
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    fn intern_text(text: str) -> CText {
+        self.names.intern_text(text)
+    }
+
+    fn read_byte() -> Result<u8, Diagnostic> {
+        if self.reader.remaining() == 0u64 {
+            return Result<u8, Diagnostic>.Err(invalid("truncated module tree"));
+        }
+        self.reader.byte()
+    }
+
+    fn read_word32() -> Result<u32, Diagnostic> {
+        if self.reader.remaining() < 4u64 {
+            return Result<u32, Diagnostic>.Err(invalid("truncated module tree"));
+        }
+        self.reader.word32()
+    }
+
+    fn read_word64() -> Result<u64, Diagnostic> {
+        if self.reader.remaining() < 8u64 {
+            return Result<u64, Diagnostic>.Err(invalid("truncated module tree"));
+        }
+        self.reader.word64()
+    }
+
+    // ByteReader.text reads the length word and validates UTF-8; its internal
+    // length error remains "malformed text length" for short content.
+    fn read_text() -> Result<str, Diagnostic> {
+        if self.reader.remaining() < 8u64 {
+            return Result<str, Diagnostic>.Err(invalid("truncated module tree"));
+        }
+        self.reader.text()
+    }
+
+    fn read_position() -> Result<Position, Diagnostic> {
+        if self.reader.remaining() < 16u64 {
+            return Result<Position, Diagnostic>.Err(invalid("truncated module tree"));
+        }
+        self.reader.position()
+    }
+
+    fn read_span() -> Result<Span, Diagnostic> {
+        if self.reader.remaining() < 32u64 {
+            return Result<Span, Diagnostic>.Err(invalid("truncated module tree"));
+        }
+        self.reader.span()
+    }
+}
+
+impl Drop for Decoder {
+    fn drop() {
+        self.region.drop();
+    }
+}
+
+// Binary codec traits for module-tree values.
+pub trait Encode {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic>;
+
+    derive struct fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.enter()?;
+        defer writer.leave();
+        $(self.$field.encode(writer)?;)*
+        Result<(), Diagnostic>.Ok(())
+    }
+
+    derive enum fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.enter()?;
+        defer writer.leave();
+        match self {
+            $(
+                $variant($($fresh(value)),*) => {
+                    writer.word32(u32($index));
+                    $((*$fresh(value)).encode(writer)?;)*
+                    Result<(), Diagnostic>.Ok(())
+                },
+            )*
+        }
+    }
+}
+
+pub trait Decode {
+    static fn decode(input: Decoder&) -> Result<Self, Diagnostic>;
+
+    derive struct static fn decode(input: Decoder&) -> Result<Self, Diagnostic> {
+        input.enter()?;
+        defer input.leave();
+        $(
+            let $fresh(value) = $type.decode(input)?;
+        )*
+        Result<Self, Diagnostic>.Ok(Self($($fresh(value)),*))
+    }
+
+    derive enum static fn decode(input: Decoder&) -> Result<Self, Diagnostic> {
+        input.enter()?;
+        defer input.leave();
+        let tag = u64(input.word32()?);
+        match tag {
+            $(
+                $index => {
+                    $(
+                        let $fresh(value) = $type.decode(input)?;
+                    )*
+                    Result<Self, Diagnostic>.Ok(Self.$variant($($fresh(value)),*))
+                },
+            )*
+            _ => Result<Self, Diagnostic>.Err(invalid("invalid variant ordinal")),
+        }
+    }
+}
+
+impl Encode for bool {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.boolean(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for bool {
+    static fn decode(input: Decoder&) -> Result<bool, Diagnostic> {
+        let value = input.read_byte()?;
+        if value == 0u8 { return Result<bool, Diagnostic>.Ok(false); }
+        if value == 1u8 { return Result<bool, Diagnostic>.Ok(true); }
+        Result<bool, Diagnostic>.Err(invalid("invalid boolean field"))
+    }
+}
+
+impl Encode for u8 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.byte(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for u8 {
+    static fn decode(input: Decoder&) -> Result<u8, Diagnostic> { input.read_byte() }
+}
+
+impl Encode for u16 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        let value = u32(*self);
+        writer.byte(u8(value & 255u32));
+        writer.byte(u8(value >> 8u32));
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for u16 {
+    static fn decode(input: Decoder&) -> Result<u16, Diagnostic> {
+        let low = u32(input.read_byte()?);
+        let high = u32(input.read_byte()?);
+        Result<u16, Diagnostic>.Ok(u16(low | (high << 8u32)))
+    }
+}
+
+impl Encode for u32 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.word32(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for u32 {
+    static fn decode(input: Decoder&) -> Result<u32, Diagnostic> { input.read_word32() }
+}
+
+impl Encode for u64 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.word64(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for u64 {
+    static fn decode(input: Decoder&) -> Result<u64, Diagnostic> { input.read_word64() }
+}
+
+impl Encode for i8 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.byte(u8(*self));
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for i8 {
+    static fn decode(input: Decoder&) -> Result<i8, Diagnostic> {
+        Result<i8, Diagnostic>.Ok(i8(input.read_byte()?))
+    }
+}
+
+impl Encode for i16 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        let value = u32(u16(*self));
+        writer.byte(u8(value & 255u32));
+        writer.byte(u8(value >> 8u32));
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for i16 {
+    static fn decode(input: Decoder&) -> Result<i16, Diagnostic> {
+        let low = u32(input.read_byte()?);
+        let high = u32(input.read_byte()?);
+        Result<i16, Diagnostic>.Ok(i16(u16(low | (high << 8u32))))
+    }
+}
+
+impl Encode for i32 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.word32(u32(*self));
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for i32 {
+    static fn decode(input: Decoder&) -> Result<i32, Diagnostic> {
+        Result<i32, Diagnostic>.Ok(i32(input.read_word32()?))
+    }
+}
+
+impl Encode for i64 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.word64(u64(*self));
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for i64 {
+    static fn decode(input: Decoder&) -> Result<i64, Diagnostic> {
+        Result<i64, Diagnostic>.Ok(i64(input.read_word64()?))
+    }
+}
+
+impl Encode for f64 {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.word64(to_bits(*self));
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for f64 {
+    static fn decode(input: Decoder&) -> Result<f64, Diagnostic> {
+        Result<f64, Diagnostic>.Ok(from_bits(input.read_word64()?))
+    }
+}
+
+impl Encode for Position {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.position(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for Position {
+    static fn decode(input: Decoder&) -> Result<Position, Diagnostic> { input.read_position() }
+}
+
+impl Encode for Span {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.span(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for Span {
+    static fn decode(input: Decoder&) -> Result<Span, Diagnostic> { input.read_span() }
+}
+
+impl Encode for str {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.text(*self);
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for str {
+    static fn decode(input: Decoder&) -> Result<str, Diagnostic> { input.read_text() }
+}
+
+impl Encode for CText {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.text(self.as_str());
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl Decode for CText {
+    static fn decode(input: Decoder&) -> Result<CText, Diagnostic> {
+        let text = input.read_text()?;
+        Result<CText, Diagnostic>.Ok(input.intern_text(text))
+    }
+}
+
+// References write their target value and decode into the Region. The double
+// dereference in Encode selects the target's own implementation; calling
+// `self.encode` on a reference would resolve back to this implementation.
+impl<T> Encode for T & if T: Encode {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.enter()?;
+        defer writer.leave();
+        writer.charge_ref<T>()?;
+        (**self).encode(writer)?;
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl<T> Decode for T & if T: Decode {
+    static fn decode(input: Decoder&) -> Result<T&, Diagnostic> {
+        input.enter()?;
+        defer input.leave();
+        let value = T.decode(input)?;
+        input.alloc_ref(value)
+    }
+}
+
+impl<T> Encode for T[] if T: Encode {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.enter()?;
+        defer writer.leave();
+        writer.charge_slice<T>(self.len())?;
+        writer.word64(self.len());
+        let index = 0u64;
+        while index < self.len() {
+            let item = (*self)[index];
+            item.encode(writer)?;
+            index += 1u64;
+        }
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+// The element count and storage are validated before the callback runs; the first
+// element error propagates unchanged and the partial region stays owned by Decoder.
+impl<T> Decode for T[] if T: Decode {
+    static fn decode(input: Decoder&) -> Result<T[], Diagnostic> {
+        input.enter()?;
+        defer input.leave();
+        let count = input.read_word64()?;
+        input.validate_slice<T>(count)?;
+        let values = input.region.try_alloc_slice_with<T, Diagnostic>(count,
+            |input = input| (index: u64) -> Result<T, Diagnostic> { T.decode(input) })?;
+        Result<T[], Diagnostic>.Ok(values)
+    }
+}
+
+impl<T> Encode for Option<T> if T: Encode {
+    fn encode(writer: Encoder&) -> Result<(), Diagnostic> {
+        writer.enter()?;
+        defer writer.leave();
+        match self {
+            Some(value) => {
+                writer.byte(1u8);
+                (*value).encode(writer)?;
+            },
+            None => { writer.byte(0u8); },
+        }
+        Result<(), Diagnostic>.Ok(())
+    }
+}
+
+impl<T> Decode for Option<T> if T: Decode {
+    static fn decode(input: Decoder&) -> Result<Option<T>, Diagnostic> {
+        input.enter()?;
+        defer input.leave();
+        let tag = input.read_byte()?;
+        if tag == 0u8 {
+            return Result<Option<T>, Diagnostic>.Ok(Option<T>.None);
+        }
+        if tag == 1u8 {
+            let value = T.decode(input)?;
+            return Result<Option<T>, Diagnostic>.Ok(Option<T>.Some(val=value));
+        }
+        Result<Option<T>, Diagnostic>.Err(invalid("invalid option tag"))
+    }
+}

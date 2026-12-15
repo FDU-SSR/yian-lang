@@ -23,6 +23,24 @@ pub trait SerializeObject {
 // One value written directly into the current array slot, key, or root.
 pub trait SerializeValue {
     fn write_json_value(output: JsonWriter&);
+
+    // An enum writes its variant name and payload fields as one object.
+    derive enum fn write_json_value(output: JsonWriter&) {
+        match self {
+            $(
+                $variant($($fresh(value)),*) => {
+                    output.begin_object();
+                    output.key("variant");
+                    output.write_string($stringify($variant));
+                    output.key("fields");
+                    output.begin_object();
+                    $(output.key($stringify($field)); (*$fresh(value)).write_json_value(output);)*
+                    output.end_object();
+                    output.end_object();
+                },
+            )*
+        }
+    }
 }
 
 impl SerializeValue for u64 {
@@ -51,6 +69,38 @@ impl SerializeValue for Value {
 
 impl<T> SerializeValue for T if T: SerializeObject {
     fn write_json_value(output: JsonWriter&) { output.write_object(self); }
+}
+
+impl<T> SerializeValue for T& if T: SerializeValue {
+    fn write_json_value(output: JsonWriter&) {
+        let object: SerializeValue& = &(**self);
+        object.write_json_value(output);
+    }
+}
+
+impl<T> SerializeValue for T[] if T: SerializeValue {
+    fn write_json_value(output: JsonWriter&) {
+        output.begin_array();
+        let index: u64 = 0;
+        while index < self.len() {
+            let item: SerializeValue& = &self[index];
+            item.write_json_value(output);
+            index += 1;
+        }
+        output.end_array();
+    }
+}
+
+impl<T> SerializeValue for Option<T> if T: SerializeValue {
+    fn write_json_value(output: JsonWriter&) {
+        match self {
+            None => output.write_null(),
+            Some(val) => {
+                let item: SerializeValue& = val;
+                item.write_json_value(output);
+            },
+        }
+    }
 }
 
 // JsonWriter owns its buffer. The first error is sticky; finish consumes the output.

@@ -13,7 +13,6 @@ LLVM 代码生成和原生链接。
 |----|------|-----------|
 | [01](dev/01.pipeline.md) | 编译管线概览 | `yianc/src/main.an`、`yianc/src/{frontend,analysis,codegen}/driver.an` |
 | [02](dev/02.frontend.md) | 前端 | `yianc/src/frontend/`（含 `driver.an`、`dump.an`） |
-| [03](dev/03.desugar.md) | AST 去糖 | `yianc/src/frontend/desugar.an` |
 | [04](dev/04.resolve.md) | 全局符号解析 | `yianc/src/analysis/resolution/` |
 
 ## 类型、Lowering 与 HIR

@@ -980,7 +980,7 @@ class TypeCtx(IntrinsicIds):
         self, self_type_id: int, trait_type_id: int, trait_args: list[int | None],
         method_name: str, generic_args: list[int], arg_type_ids: list[int], span: SrcSpan,
     ) -> LookupResult:
-        """Select a static method by trait identity and exact Self type.
+        """Select a trait method by trait identity and exact Self type.
 
         Missing trait arguments are inferred from the selected implementation,
         independently of the expected result type of the surrounding expression.
@@ -995,8 +995,6 @@ class TypeCtx(IntrinsicIds):
             raise AnalysisError(f"Unknown trait method '{method_name}'", span)
         declared = self[declared_id]
         assert isinstance(declared, Type.MethodType)
-        if not declared.is_static:
-            raise AnalysisError("trait-qualified calls require a static method", span)
 
         candidates: list[LookupResult] = []
         incomplete = False

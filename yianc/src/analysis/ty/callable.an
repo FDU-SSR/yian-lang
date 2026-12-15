@@ -79,7 +79,7 @@ pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), Analysis
             Some(value) => value,
             None => @panic("callable template has no body"),
         };
-        ctx.definitions.register(Procedure(definition, type_id, template.unit, template.body, template.kind))?;
+        ctx.definitions.register(Procedure(definition, type_id, template.unit, template.body, template.kind, template.params))?;
     }
 
     ctx.worklist.enqueue(type_id);

@@ -1,0 +1,9 @@
+fn Range(a: i32, b: i32) -> i32 {
+    a * 10 + b
+}
+
+fn main() {
+    let range = 1..2;
+    assert range == 12: "local Range call";
+    @print(f"shadow={range};\n");
+}

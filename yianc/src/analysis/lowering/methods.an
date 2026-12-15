@@ -1,11 +1,12 @@
 from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.resolution.types import fill_defaults;
 from yianc.analysis.ty.callable import signature;
 from yianc.analysis.hir.node import HirKind, Unary;
 from yianc.types.model import NominalKind;
 from yianc.types.substitution import substitute;
 from yianc.common.ids import HirId, TypeId, NameId;
-from yianc.frontend.ast.node import Expr, TypeSyntax, Argument;
+from yianc.frontend.ast.node import Expr, ExprData, TypeSyntax, Argument, Identifier;
 from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
@@ -18,9 +19,35 @@ from std.core.convert import From;
 
 impl ExprChecker {
     pub fn method(span: Span, name_span: Option<Span>, receiver: Expr&, spelling: str,
-        generics: Vec<TypeSyntax&>&, args: Vec<Argument&>&) -> Result<HirId, AnalysisError> {
-        let error_span = match name_span { Some(value) => value, None => span };
+        generics: TypeSyntax[], args: Argument[]) -> Result<HirId, AnalysisError> {
+        let arguments = borrow_arguments(args);
+        defer arguments.drop();
+        self.method_arguments(span, name_span, receiver, spelling, generics, &arguments)
+    }
+
+    // Membership uses the right operand as receiver and the left operand as the single argument.
+    pub fn membership(span: Span, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+        let arguments = Vec<SourceArgument>.new();
+        defer arguments.drop();
+        arguments.push(SourceArgument(name=Option<Identifier&>.None, value=left, span=left.span));
+        let generics: TypeSyntax[0];
+        let empty_generics: TypeSyntax[] = generics.as_slice();
+        self.method_arguments(span, Option<Span>.None, right, "contains", empty_generics, &arguments)
+    }
+
+    pub fn method_arguments(span: Span, name_span: Option<Span>, receiver: Expr&, spelling: str,
+        generics: TypeSyntax[], args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
         let receiver_id = self.expression(receiver)?;
+        let open_prefix = match &receiver.data {
+            Identifier(..) => true,
+            _ => false,
+        };
+        self.method_receiver(span, name_span, receiver_id, open_prefix, spelling, generics, args)
+    }
+
+    pub fn method_receiver(span: Span, name_span: Option<Span>, receiver_id: HirId, open_prefix: bool,
+        spelling: str, generics: TypeSyntax[], args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
+        let error_span = match name_span { Some(value) => value, None => span };
         let receiver_type = self.type_of(receiver_id);
         let static_call = match &self.ctx.hir.require(receiver_id)?.kind {
             Ty => true,
@@ -29,9 +56,18 @@ impl ExprChecker {
         let name = self.ctx.names.intern(spelling);
 
         if static_call {
-            match self.variant(span, name_span, receiver_type, name, args)? {
+            match self.variant_arguments(span, name_span, receiver_type, name, args)? {
                 Some(value) => return Result<HirId, AnalysisError>.Ok(value),
                 None => {},
+            }
+
+            match self.ctx.types.require(receiver_type)? {
+                Nominal(definition, _) => {
+                    if self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait {
+                        return self.trait_qualified_call(span, error_span, name_span, receiver_type, open_prefix, name, generics, args);
+                    }
+                },
+                _ => {},
             }
         }
 
@@ -39,11 +75,11 @@ impl ExprChecker {
         defer values.drop();
 
         for arg in *args {
-            if arg.data.name.is_some() {
+            if arg.name.is_some() {
                 return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
             }
 
-            values.push(self.expression_argument(arg.data.value)?);
+            values.push(self.expression_argument(arg.value)?);
         }
 
         let required = Option<TypeId>.None;
@@ -54,46 +90,7 @@ impl ExprChecker {
                 Nominal(id, _) => {
                     let kind = self.ctx.types.definition(*id).unwrap().header().kind;
 
-                    if kind == NominalKind.Trait {
-                        match self.ctx.types.complete_definition(*id)? {
-                            Trait(methods) => {
-                                if generics.len() == 0 {
-                                    return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified static call requires an explicit Self type"));
-                                }
-
-                                let declared = match methods.get(&name) {
-                                    Some(value) => *value,
-                                    None => return Result<HirId, AnalysisError>.Err(self.error(span, "Unknown trait method")),
-                                };
-                                let declared_signature = signature(self.ctx, declared)?;
-                                defer declared_signature.drop();
-                                if !declared_signature.is_static {
-                                    return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified calls require a static method"));
-                                }
-
-                                let target = self.local_type(generics[0])?;
-                                let header = *self.ctx.types.definition(*id).unwrap();
-                                let formals = Vec<TypeId>.new();
-                                defer formals.drop();
-                                let substitutions = HashMap<TypeId, TypeId>.new();
-                                defer substitutions.drop();
-                                let index = 0u64;
-
-                                while index < header.generic_count() {
-                                    formals.push(*header.generic(index).unwrap());
-                                    index += 1;
-                                }
-
-                                // The prefix kept this trait's open Self; the explicit target replaces it.
-                                let open = self.ctx.types.instance(*id, &formals)?;
-                                substitutions.insert(self.ctx.types.self_type(open), target);
-                                required = Option<TypeId>.Some(substitute(self.ctx.types, receiver_type, &substitutions)?);
-                                receiver_type = target;
-                                generic_start = 1;
-                            },
-                            _ => {},
-                        }
-                    } elif kind == NominalKind.Struct || kind == NominalKind.Enum {
+                    if kind == NominalKind.Struct || kind == NominalKind.Enum {
                         let values = match self.ctx.types.require(receiver_type)? {
                             Nominal(_, values) => values,
                             _ => @panic("static receiver is not nominal"),
@@ -140,7 +137,7 @@ impl ExprChecker {
         let argument_index = generic_start;
 
         while argument_index < generics.len() {
-            explicit.push(self.local_type(generics[argument_index])?);
+            explicit.push(self.local_type(&generics[argument_index])?);
             argument_index += 1;
         }
 
@@ -296,5 +293,142 @@ impl ExprChecker {
         let adapted = self.apply_deref_path(span, receiver_id, steps.as_slice()[0u64..receiver_count])?;
         let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, adapted)));
         self.call_values(span, method_type, &values, Option<HirId>.Some(borrowed), name_span)
+    }
+
+    // Trait-qualified calls select only the named trait instance. The first type
+    // argument is Self; instance methods take their receiver as the first
+    // positional value argument.
+    fn trait_qualified_call(span: Span, error_span: Span, name_span: Option<Span>, receiver_type: TypeId,
+        open_prefix: bool, name: NameId, generics: TypeSyntax[], args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
+        let definition = match self.ctx.types.require(receiver_type)? {
+            Nominal(id, _) => *id,
+            _ => @panic("trait-qualified call requires a nominal trait"),
+        };
+        let methods = match self.ctx.types.complete_definition(definition)? {
+            Trait(value) => value,
+            _ => @panic("trait-qualified call requires a trait"),
+        };
+        let declared = match methods.get(&name) {
+            Some(value) => *value,
+            None => return Result<HirId, AnalysisError>.Err(self.error(error_span, "Unknown trait method")),
+        };
+        let declared_signature = signature(self.ctx, declared)?;
+        defer declared_signature.drop();
+
+        if generics.len() == 0 {
+            return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified call requires an explicit Self type"));
+        }
+
+        let target = self.local_type(&generics[0])?;
+        let header = *self.ctx.types.definition(definition).unwrap();
+        let formals = Vec<TypeId>.new();
+        defer formals.drop();
+        let substitutions = HashMap<TypeId, TypeId>.new();
+        defer substitutions.drop();
+        let formals_index = 0u64;
+
+        while formals_index < header.generic_count() {
+            formals.push(*header.generic(formals_index).unwrap());
+            formals_index += 1;
+        }
+
+        // The prefix kept this trait's open Self; the explicit target replaces it.
+        let open = self.ctx.types.instance(definition, &formals)?;
+        substitutions.insert(self.ctx.types.self_type(open), target);
+        let required = if open_prefix {
+            fill_defaults(self.ctx, &formals, &substitutions, self.ctx.span(self.unit, span))?;
+            let arguments = Vec<TypeId>.new();
+            defer arguments.drop();
+            let argument_index = 0u64;
+
+            while argument_index < formals.len() {
+                match substitutions.get(&formals[argument_index]) {
+                    Some(value) => arguments.push(*value),
+                    None => return Result<HirId, AnalysisError>.Err(self.error(span,
+                        "trait-qualified call requires every trait generic argument")),
+                }
+
+                argument_index += 1;
+            }
+
+            self.ctx.types.instance(definition, &arguments)?
+        } else {
+            substitute(self.ctx.types, receiver_type, &substitutions)?
+        };
+        let is_static = declared_signature.is_static;
+        let values = Vec<HirId>.new();
+        defer values.drop();
+        let receiver = Option<HirId>.None;
+
+        if is_static {
+            for arg in *args {
+                if arg.name.is_some() {
+                    return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
+                }
+
+                values.push(self.expression_argument(arg.value)?);
+            }
+        } else {
+            if args.len() == 0 {
+                return Result<HirId, AnalysisError>.Err(self.error(span,
+                    "trait-qualified instance method call requires a receiver argument"));
+            }
+
+            if args[0].name.is_some() {
+                return Result<HirId, AnalysisError>.Err(self.error(args[0].span,
+                    "trait-qualified instance method call requires a positional receiver argument"));
+            }
+
+            let reference = self.ctx.types.reference(target);
+            let first = self.expression_expected(args[0].value, reference)?;
+            receiver = Option<HirId>.Some(first);
+            let index = 1u64;
+
+            while index < args.len() {
+                let arg = args[index];
+
+                if arg.name.is_some() {
+                    return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
+                }
+
+                values.push(self.expression_argument(arg.value)?);
+                index += 1;
+            }
+        }
+
+        let explicit = Vec<TypeId>.new();
+        defer explicit.drop();
+        let generic_index = 1u64;
+
+        while generic_index < generics.len() {
+            explicit.push(self.local_type(&generics[generic_index])?);
+            generic_index += 1;
+        }
+
+        let provided = if explicit.len() == 0 {
+            Option<Vec<TypeId>&>.None
+        } else {
+            Option<Vec<TypeId>&>.Some(&explicit)
+        };
+        let method_type = lookup_method_with_generics(self.ctx, target, name, Option<TypeId>.Some(required), &values,
+            provided, self.ctx.span(self.unit, error_span), true)?;
+        let callable = signature(self.ctx, method_type)?;
+        defer callable.drop();
+
+        if is_static {
+            if !callable.is_static {
+                return Result<HirId, AnalysisError>.Err(self.error(span,
+                    "trait-qualified static method resolved to an instance implementation"));
+            }
+
+            return self.call_values(span, method_type, &values, Option<HirId>.None, name_span);
+        }
+
+        if callable.is_static {
+            return Result<HirId, AnalysisError>.Err(self.error(span,
+                "trait-qualified instance method resolved to a static implementation"));
+        }
+
+        self.call_values(span, method_type, &values, receiver, name_span)
     }
 }

@@ -1,0 +1,22 @@
+from generic_assert_lib.lib import combine, require;
+from generic_assert_lib.plain import plain_value;
+
+fn main() {
+    let ok = combine(Result<u64, i32>.Ok(4), Result<u64, i32>.Ok(5));
+    match ok {
+        Ok(pair) => {
+            let (first, second) = pair;
+            assert first == 4u64: "first residual value";
+            assert second == 5u64: "second residual value";
+        },
+        Err(_) => @panic("generic propagation returned an error"),
+    }
+    let failed = combine(Result<u64, i32>.Err(9), Result<u64, i32>.Ok(5));
+    match failed {
+        Err(code) => { assert code == 9i32: "residual error value"; },
+        Ok(_) => @panic("generic propagation lost the residual error"),
+    }
+    let kept = require(7u64, true);
+    assert kept == 7u64: "require returns its value";
+    assert plain_value() == 3u64: "plain module value";
+}

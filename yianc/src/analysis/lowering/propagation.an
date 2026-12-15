@@ -1,0 +1,199 @@
+from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.lowering.match_support import MatchBuilder;
+from yianc.analysis.hir.node import HirKind, Block as HirBlock, MatchArmOrigin;
+from yianc.analysis.ty.callable import signature;
+from yianc.analysis.ty.method_lookup import lookup_method_with_generics;
+from yianc.analysis.ty.relations import default_type;
+from yianc.frontend.ast.node import Expr, ExprData;
+from yianc.frontend.ast.operator import UnaryOperator;
+from yianc.frontend.source import Span;
+from yianc.diagnostics.model import AnalysisError;
+from yianc.common.ids import HirId, TypeId, PatternId, SymbolId, ScopeId;
+from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID;
+
+fn hidden_name(prefix: str, index: u64) -> String {
+    let name = String.from(prefix);
+    let digits = index.to_string_radix(10);
+    name.push_str(digits.as_str());
+    digits.drop();
+    name
+}
+
+impl ExprChecker {
+    // Select a static trait method by trait definition identity with the same rules as qualified calls.
+    fn trait_static_method(span: Span, trait_type: TypeId, trait_args: Vec<TypeId>&, target: TypeId,
+        method_name: str, values: Vec<HirId>&) -> Result<TypeId, AnalysisError> {
+        let definition = match self.ctx.types.require(trait_type)? {
+            Nominal(id, _) => *id,
+            _ => return Result<TypeId, AnalysisError>.Err(self.error(span, "qualified call requires a trait")),
+        };
+
+        match self.ctx.types.complete_definition(definition)? {
+            Trait(methods) => {
+                let name = self.ctx.names.intern(method_name);
+                let declared = match methods.get(&name) {
+                    Some(value) => *value,
+                    None => return Result<TypeId, AnalysisError>.Err(self.error(span, "Unknown trait method")),
+                };
+                let declared_signature = signature(self.ctx, declared)?;
+                defer declared_signature.drop();
+                if !declared_signature.is_static {
+                    return Result<TypeId, AnalysisError>.Err(self.error(span, "trait-qualified calls require a static method"));
+                }
+            },
+            _ => return Result<TypeId, AnalysisError>.Err(self.error(span, "qualified call requires a trait")),
+        }
+
+        let required = self.ctx.types.instance(definition, trait_args)?;
+        let name = self.ctx.names.intern(method_name);
+        let method = lookup_method_with_generics(self.ctx, target, name, Option<TypeId>.Some(required), values,
+            Option<Vec<TypeId>&>.None, self.ctx.span(self.unit, span), true)?;
+        let callable = signature(self.ctx, method)?;
+        defer callable.drop();
+        if !callable.is_static {
+            return Result<TypeId, AnalysisError>.Err(self.error(span, "qualified trait call requires a static method"));
+        }
+        Result<TypeId, AnalysisError>.Ok(method)
+    }
+
+    fn try_branch_call(span: Span, operand: HirId) -> Result<HirId, AnalysisError> {
+        let trait_type = match self.ctx.std_trait("core/try", "Try") {
+            Some(value) => value,
+            None => return Result<HirId, AnalysisError>.Err(self.error(span, "standard library trait 'Try' is not available")),
+        };
+        let definition = match self.ctx.types.require(trait_type)? {
+            Nominal(id, _) => *id,
+            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "qualified call requires a trait")),
+        };
+        let header = *self.ctx.types.definition(definition).unwrap();
+        let trait_args = Vec<TypeId>.new();
+        defer trait_args.drop();
+        let index = 0u64;
+        while index < header.generic_count() {
+            trait_args.push(*header.generic(index).unwrap());
+            index += 1;
+        }
+        let target = default_type(self.ctx, self.type_of(operand));
+        let values = Vec<HirId>.new();
+        defer values.drop();
+        values.push(operand);
+        let method = self.trait_static_method(span, trait_type, &trait_args, target, "branch", &values)?;
+        self.call_values(span, method, &values, Option<HirId>.None, Option<Span>.None)
+    }
+
+    fn from_residual_call(span: Span, residual: HirId, return_type: TypeId) -> Result<HirId, AnalysisError> {
+        let trait_type = match self.ctx.std_trait("core/try", "FromResidual") {
+            Some(value) => value,
+            None => return Result<HirId, AnalysisError>.Err(self.error(span, "standard library trait 'FromResidual' is not available")),
+        };
+        let residual_type = default_type(self.ctx, self.type_of(residual));
+        let trait_args = Vec<TypeId>.new();
+        defer trait_args.drop();
+        trait_args.push(residual_type);
+        let values = Vec<HirId>.new();
+        defer values.drop();
+        values.push(residual);
+        let method = self.trait_static_method(span, trait_type, &trait_args, return_type, "from_residual", &values)?;
+        self.call_values(span, method, &values, Option<HirId>.None, Option<Span>.None)
+    }
+
+    fn propagation_match(span: Span, operand: HirId, expected: Option<TypeId>, index: u64) -> Result<HirId, AnalysisError> {
+        let branch = self.try_branch_call(span, operand)?;
+        let (target, target_type) = self.match_target_hir(span, branch)?;
+        let builder = MatchBuilder.begin(self, span, target, target_type, expected);
+        let previous = self.scope;
+        defer self.scope = previous;
+
+        let value_name = hidden_name("%try_value_", index);
+        defer value_name.drop();
+        let residual_name = hidden_name("%try_residual_", index);
+        defer residual_name.drop();
+
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        let (continue_variant, continue_types) = self.enum_variant_info(span, target_type, "Continue")?;
+        defer continue_types.drop();
+        if continue_types.len() != 1 {
+            return Result<HirId, AnalysisError>.Err(self.error(span, "TryBranch Continue payload has an unexpected shape"));
+        }
+        let output = continue_types[0];
+        let (value_child, value_symbol) = self.fresh_bind_pattern(span, output, value_name.as_str())?;
+        let continue_children = Vec<PatternId>.new();
+        continue_children.push(value_child);
+        let continue_pattern = self.enum_pattern_node(span, target_type, continue_variant, Option<Vec<PatternId>>.Some(continue_children));
+        let continue_scope = self.scope;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(continue_scope))?;
+        let value_var = self.node(span, output, true, HirKind.Var(value_symbol));
+        let value_converted = self.expect_optional(value_var, expected)?;
+        let continue_statements = Vec<HirId>.new();
+        continue_statements.push(value_converted);
+        let continue_body = self.node(span, self.type_of(value_converted), false, HirKind.Block(HirBlock(continue_statements)));
+        self.scope = continue_scope;
+        builder.arm(MatchArmOrigin.Synthetic, span, continue_pattern, Option<HirId>.None, continue_body)?;
+
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        let (break_variant, break_types) = self.enum_variant_info(span, target_type, "Break")?;
+        defer break_types.drop();
+        if break_types.len() != 1 {
+            return Result<HirId, AnalysisError>.Err(self.error(span, "TryBranch Break payload has an unexpected shape"));
+        }
+        let residual_type = break_types[0];
+        let (residual_child, residual_symbol) = self.fresh_bind_pattern(span, residual_type, residual_name.as_str())?;
+        let break_children = Vec<PatternId>.new();
+        break_children.push(residual_child);
+        let break_pattern = self.enum_pattern_node(span, target_type, break_variant, Option<Vec<PatternId>>.Some(break_children));
+        let break_scope = self.scope;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(break_scope))?;
+
+        if self.defer_loop_base.is_some() {
+            return Result<HirId, AnalysisError>.Err(self.error(span, "'return' is not allowed inside a deferred action"));
+        }
+
+        let return_type = self.required_return_type(span)?;
+        let residual_var = self.node(span, residual_type, true, HirKind.Var(residual_symbol));
+        let conversion = self.from_residual_call(span, residual_var, return_type)?;
+        let returned = self.coerce(conversion, return_type)?;
+        let return_node = self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Return(Option<HirId>.Some(returned)));
+        let break_statements = Vec<HirId>.new();
+        break_statements.push(return_node);
+        let break_body = self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Block(HirBlock(break_statements)));
+        self.scope = break_scope;
+        builder.arm(MatchArmOrigin.Synthetic, span, break_pattern, Option<HirId>.None, break_body)?;
+        builder.finish()
+    }
+
+    pub fn propagation(span: Span, operand: Expr&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+        let borrowed = match &operand.data {
+            Unary(op = op, ..) => *op == UnaryOperator.AddrOf,
+            _ => false,
+        };
+
+        if borrowed {
+            let (target, target_type) = self.match_target(operand)?;
+            let index = self.next_try;
+            self.next_try += 1;
+            let builder = MatchBuilder.begin(self, span, target, target_type, expected);
+            let previous = self.scope;
+            defer self.scope = previous;
+            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+            let reference_name = hidden_name("%try_reference_", index);
+            defer reference_name.drop();
+            let (pattern, reference_symbol) = self.borrowed_bind_pattern(span, target_type, reference_name.as_str())?;
+            let arm_scope = self.scope;
+            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(arm_scope))?;
+            let reference = self.node(span, target_type, true, HirKind.Var(reference_symbol));
+            let inner = self.propagation_match(span, reference, expected, index)?;
+            let converted = self.expect_optional(inner, expected)?;
+            let statements = Vec<HirId>.new();
+            statements.push(converted);
+            let body = self.node(span, self.type_of(converted), false, HirKind.Block(HirBlock(statements)));
+            self.scope = arm_scope;
+            builder.arm(MatchArmOrigin.Synthetic, span, pattern, Option<HirId>.None, body)?;
+            return builder.finish();
+        }
+
+        let operand_value = self.expression_argument(operand)?;
+        let index = self.next_try;
+        self.next_try += 1;
+        self.propagation_match(span, operand_value, expected, index)
+    }
+}

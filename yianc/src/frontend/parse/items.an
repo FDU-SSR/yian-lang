@@ -5,7 +5,7 @@ from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.expr import parse_block, parse_expr;
 from yianc.frontend.parse.parameters import parse_generics, parse_parameters, parse_named_parameters, parse_return_type, parse_var_info;
 from yianc.frontend.parse.state import Parser, ParseError;
-from yianc.frontend.parse.type import parse_type;
+from yianc.frontend.parse.type import parse_type, parse_type_value;
 from yianc.frontend.source import Span, Position;
 from std.core.convert import From;
 from std.core.ops import Index;
@@ -32,14 +32,14 @@ fn derive_specs(parser: Parser&, values: Vec<DeriveSpec>&) -> Option<bool> {
 
     loop {
         let name = parser.identifier()?;
-        let arguments = Vec<TypeSyntax&>.new();
+        let arguments = Vec<TypeSyntax>.new();
         defer arguments.drop();
 
         if parser.at_punct(PunctuatorKind.LAngle) {
             parser.advance();
 
             while !parser.failed() && !parser.at_punct(PunctuatorKind.RAngle) {
-                arguments.push(parse_type(parser)?);
+                arguments.push(parse_type_value(parser)?);
                 if !parser.at_punct(PunctuatorKind.Comma) {
                     break;
                 }
@@ -49,7 +49,7 @@ fn derive_specs(parser: Parser&, values: Vec<DeriveSpec>&) -> Option<bool> {
             parser.take_punct(PunctuatorKind.RAngle);
             parser.ready()?;
         }
-        values.push(DeriveSpec(name=name, arguments=arguments.take()));
+        values.push(DeriveSpec(name=name, arguments=parser.alloc_slice(&arguments)));
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
@@ -62,8 +62,8 @@ fn derive_specs(parser: Parser&, values: Vec<DeriveSpec>&) -> Option<bool> {
     Option<bool>.Some(val=true)
 }
 
-fn attributes(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<Vec<Attr&>> {
-    let values = Vec<Attr&>.new();
+fn attributes(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<Vec<Attr>> {
+    let values = Vec<Attr>.new();
     defer values.drop();
 
     loop {
@@ -91,10 +91,10 @@ fn attributes(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<Vec<Attr&>> 
         } else {
             break;
         };
-        values.push(parser.arena.alloc_attr(AttrData(kind=kind), span));
+        values.push(Attr(data=AttrData(kind=kind), span=span));
     }
 
-    Option<Vec<Attr&>>.Some(val=values.take())
+    Option<Vec<Attr>>.Some(val=values.take())
 }
 
 // Modifiers other than struct and enum declarations do not accept derive.
@@ -103,17 +103,15 @@ fn reject_derives(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<bool> {
         return Option<bool>.Some(val=true);
     }
     parser.error("Unexpected 'derive' on a declaration other than struct or enum", derives[0u64].name.span);
-    for spec in derives { spec.drop(); }
-    derives.drop();
     Option<bool>.None
 }
 
 // Only struct, enum, trait and typedef declarations accept default type parameters.
-fn reject_generic_defaults(parser: Parser&, generics: Vec<GenericParam>&) -> Option<bool> {
+fn reject_generic_defaults(parser: Parser&, generics: GenericParam[]) -> Option<bool> {
     let index: u64 = 0;
     while index < generics.len() {
         match &generics[index] {
-            Type(value) => {
+            Type(value = value, ..) => {
                 match &(value.data.default_type) {
                     Some(_) => {
                         parser.error("Default type parameters are only allowed on struct, enum, trait and typedef declarations", value.span);
@@ -122,7 +120,7 @@ fn reject_generic_defaults(parser: Parser&, generics: Vec<GenericParam>&) -> Opt
                     None => {},
                 }
             },
-            Constant(_) => {},
+            Constant(..) => {},
         }
         index += 1;
     }
@@ -131,21 +129,22 @@ fn reject_generic_defaults(parser: Parser&, generics: Vec<GenericParam>&) -> Opt
 }
 
 // Expand both import forms into per-target declarations; targets of one from import share an end position.
-fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
+fn imports(parser: Parser&, items: Vec<Item>&) -> Option<bool> {
     let span = parser.peek().span;
     let direct = parser.at_keyword(KeywordKind.Import);
     parser.advance();
-    let paths = Vec<Identifier&>.new();
+    let paths = Vec<Identifier>.new();
     defer paths.drop();
-    paths.push(parser.identifier()?);
+    paths.push(parser.identifier_value()?);
 
     while parser.at_punct(PunctuatorKind.Dot) {
         parser.advance();
-        paths.push(parser.identifier()?);
+        paths.push(parser.identifier_value()?);
     }
 
     if direct {
-        let target = *paths.pop().unwrap();
+        let target_value: Identifier = paths.pop().unwrap();
+        let target = parser.alloc(target_value);
         let alias = Option<Identifier&>.None;
         if parser.at_keyword(KeywordKind.As) {
             parser.advance();
@@ -155,7 +154,7 @@ fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
 
         let end = parser.take_punct(PunctuatorKind.Semicolon);
         parser.ready()?;
-        items.push(parser.arena.alloc_item(ItemData.Import(paths=paths.take(), target=target, alias=alias, end=Option<Position>.Some(val=end.end)), span));
+        items.push(Item(data=ItemData.Import(paths=parser.alloc_slice(&paths), target=target, alias=alias, end=Option<Position>.Some(val=end.end)), span=span));
     } else {
         parser.take_keyword(KeywordKind.Import);
         parser.ready()?;
@@ -186,9 +185,14 @@ fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
         let i: u64 = 0;
 
         while i < targets.len() {
-            let copied = Vec<Identifier&>.new();
-            copied.extend_from_slice(paths.as_slice());
-            items.push(parser.arena.alloc_item(ItemData.Import(paths=copied, target=targets[i], alias=aliases[i], end=Option<Position>.Some(val=end.end)), span));
+            let copied = Vec<Identifier>.new();
+            let j: u64 = 0;
+            while j < paths.len() {
+                copied.push(paths[j]);
+                j += 1;
+            }
+            items.push(Item(data=ItemData.Import(paths=parser.alloc_slice(&copied), target=targets[i], alias=aliases[i], end=Option<Position>.Some(val=end.end)), span=span));
+            copied.drop();
             i += 1;
         }
     }
@@ -196,8 +200,8 @@ fn imports(parser: Parser&, items: Vec<Item&>&) -> Option<bool> {
     Option<bool>.Some(val=true)
 }
 
-fn program(parser: Parser&) -> Option<Program&> {
-    let items = Vec<Item&>.new();
+fn program(parser: Parser&) -> Option<Program> {
+    let items = Vec<Item>.new();
     defer items.drop();
 
     while !parser.at_end() {
@@ -209,7 +213,7 @@ fn program(parser: Parser&) -> Option<Program&> {
             if attrs.len() != 0 {
                 parser.error("Attributes are not allowed on import statements", attrs[0u64].span);
                 reject_derives(parser, &derives)?;
-                return Option<Program&>.None;
+                return Option<Program>.None;
             }
             reject_derives(parser, &derives)?;
             imports(parser, &items)?;
@@ -230,14 +234,14 @@ fn program(parser: Parser&) -> Option<Program&> {
         }
     }
 
-    Option<Program&>.Some(val=parser.arena.alloc_program(ProgramData(items=items.take()), span))
+    Option<Program>.Some(val=Program(data=ProgramData(items=parser.alloc_slice(&items)), span=span))
 }
 
 // Finish declaration parsing and transfer node ownership or the first error from the parser to the caller.
 pub fn parse_program(parser: Parser&) -> Result<AstTree, ParseError> { parser.finish(program(parser)) }
 
 // Individual declarations receive attributes; impl declarations do not accept them.
-fn declaration(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> Option<Item&> {
+fn declaration(parser: Parser&, attrs: Vec<Attr>&, derives: Vec<DeriveSpec>&) -> Option<Item> {
     if parser.at_keyword(KeywordKind.Typedef) {
         reject_derives(parser, derives)?;
         return alias_item(parser, attrs);
@@ -279,7 +283,7 @@ fn declaration(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -
     if parser.at_keyword(KeywordKind.Impl) {
         if attrs.len() != 0 {
             parser.error("Attributes are not allowed on impl blocks", attrs[0u64].span);
-            return Option<Item&>.None;
+            return Option<Item>.None;
         }
         reject_derives(parser, derives)?;
 
@@ -292,14 +296,13 @@ fn declaration(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -
     message.push_str(parser.peek().value());
     message.push('\'');
     parser.error(message.as_str(), parser.peek().span);
-    Option<Item&>.None
+    Option<Item>.None
 }
 
-fn alias_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn alias_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
-    defer generics.drop();
     parser.take_punct(PunctuatorKind.Equal);
     parser.ready()?;
 
@@ -307,10 +310,10 @@ fn alias_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.Semicolon);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.Alias(attrs=attrs.take(), name=name, generics=generics.take(), target=target), name.span))
+    Option<Item>.Some(val=Item(data=ItemData.Alias(attrs=parser.alloc_slice(attrs), name=name, generics=generics, target=target), span=name.span))
 }
 
-fn opaque_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn opaque_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     let span = parser.take_keyword(KeywordKind.Opaque);
     parser.take_keyword(KeywordKind.Type);
     parser.ready()?;
@@ -319,38 +322,36 @@ fn opaque_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.Semicolon);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.OpaqueTypeDef(attrs=attrs.take(), name=name), span))
+    Option<Item>.Some(val=Item(data=ItemData.OpaqueTypeDef(attrs=parser.alloc_slice(attrs), name=name), span=span))
 }
 
-fn extern_function(parser: Parser&) -> Option<ExternFuncDecl&> {
+fn extern_function(parser: Parser&) -> Option<ExternFuncDecl> {
     parser.take_keyword(KeywordKind.Fn);
     parser.ready()?;
 
     let name = parser.identifier()?;
     let params = parse_named_parameters(parser)?;
-    defer params.drop();
     let ret = parse_return_type(parser);
     parser.ready()?;
     parser.take_punct(PunctuatorKind.Semicolon);
     parser.ready()?;
 
-    let declaration = parser.arena.alloc_extern_func_decl(ExternFuncDeclData(name=name, params=params.take(), ret_type=ret), name.span);
-    Option<ExternFuncDecl&>.Some(declaration)
+    Option<ExternFuncDecl>.Some(val=ExternFuncDecl(data=ExternFuncDeclData(name=name, params=params, ret_type=ret), span=name.span))
 }
 
-fn extern_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn extern_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     let span = parser.take_keyword(KeywordKind.Extern);
     let token = parser.peek();
     let accepted = match token.kind() { StringLiteral => token.value() == "C", _ => false };
     if !accepted {
         parser.error("Only extern C is supported", token.span);
-        return Option<Item&>.None;
+        return Option<Item>.None;
     }
     parser.advance();
     parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
-    let functions = Vec<ExternFuncDecl&>.new();
+    let functions = Vec<ExternFuncDecl>.new();
     defer functions.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
@@ -360,10 +361,10 @@ fn extern_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.ExternBlock(attrs=attrs.take(), abi=parser.names.intern_text("C"), functions=functions.take()), span))
+    Option<Item>.Some(val=Item(data=ItemData.ExternBlock(attrs=parser.alloc_slice(attrs), abi=parser.names.intern_text("C"), functions=parser.alloc_slice(&functions)), span=span))
 }
 
-fn const_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn const_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     let span = parser.take_keyword(KeywordKind.Const);
     let name = parser.identifier()?;
     parser.take_punct(PunctuatorKind.Colon);
@@ -377,10 +378,10 @@ fn const_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     let end = parser.take_punct(PunctuatorKind.Semicolon);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.ConstDef(attrs=attrs.take(), name=name, const_type=ty, value=value), span + end))
+    Option<Item>.Some(val=Item(data=ItemData.ConstDef(attrs=parser.alloc_slice(attrs), name=name, const_type=ty, value=value), span=span + end))
 }
 
-fn field_info(parser: Parser&) -> Option<FieldInfo&> {
+fn field_info(parser: Parser&) -> Option<FieldInfo> {
     let derives = Vec<DeriveSpec>.new();
     defer derives.drop();
     let attrs = attributes(parser, &derives)?;
@@ -391,18 +392,17 @@ fn field_info(parser: Parser&) -> Option<FieldInfo&> {
     parser.ready()?;
 
     let ty = parse_type(parser)?;
-    Option<FieldInfo&>.Some(val=parser.arena.alloc_field_info(FieldInfoData(attrs=attrs.take(), name=name, field_type=ty), name.span))
+    Option<FieldInfo>.Some(val=FieldInfo(data=FieldInfoData(attrs=parser.alloc_slice(&attrs), name=name, field_type=ty), span=name.span))
 }
 
-fn struct_item(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> Option<Item&> {
+fn struct_item(parser: Parser&, attrs: Vec<Attr>&, derives: Vec<DeriveSpec>&) -> Option<Item> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
-    defer generics.drop();
     parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
-    let fields = Vec<FieldInfo&>.new();
+    let fields = Vec<FieldInfo>.new();
     defer fields.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
@@ -416,10 +416,10 @@ fn struct_item(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.StructDef(attrs=attrs.take(), derives=derives.take(), name=name, generics=generics.take(), fields=fields.take()), name.span))
+    Option<Item>.Some(val=Item(data=ItemData.StructDef(attrs=parser.alloc_slice(attrs), derives=parser.alloc_slice(derives), name=name, generics=generics, fields=parser.alloc_slice(&fields)), span=name.span))
 }
 
-fn variant_info(parser: Parser&) -> Option<VariantInfo&> {
+fn variant_info(parser: Parser&) -> Option<VariantInfo> {
     let tag = Option<u64>.None;
     let tag_span = Option<Span>.None;
     if at_tag(parser) {
@@ -431,7 +431,7 @@ fn variant_info(parser: Parser&) -> Option<VariantInfo&> {
         let token = parser.peek();
         if !token.is_integer() {
             parser.error("tag requires an unsigned integer literal", token.span);
-            return Option<VariantInfo&>.None;
+            return Option<VariantInfo>.None;
         }
         let value = token.integer_value();
         parser.advance();
@@ -442,7 +442,7 @@ fn variant_info(parser: Parser&) -> Option<VariantInfo&> {
     }
 
     let name = parser.identifier()?;
-    let fields = Vec<VarInfo&>.new();
+    let fields = Vec<VarInfo>.new();
     defer fields.drop();
     if parser.at_punct(PunctuatorKind.LBrace) {
         parser.advance();
@@ -459,18 +459,17 @@ fn variant_info(parser: Parser&) -> Option<VariantInfo&> {
         parser.ready()?;
     }
 
-    Option<VariantInfo&>.Some(val=parser.arena.alloc_variant_info(VariantInfoData(name=name, fields=fields.take(), tag=tag, tag_span=tag_span), name.span))
+    Option<VariantInfo>.Some(val=VariantInfo(data=VariantInfoData(name=name, fields=parser.alloc_slice(&fields), tag=tag, tag_span=tag_span), span=name.span))
 }
 
-fn enum_item(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> Option<Item&> {
+fn enum_item(parser: Parser&, attrs: Vec<Attr>&, derives: Vec<DeriveSpec>&) -> Option<Item> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
-    defer generics.drop();
     parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
-    let variants = Vec<VariantInfo&>.new();
+    let variants = Vec<VariantInfo>.new();
     defer variants.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
@@ -484,7 +483,7 @@ fn enum_item(parser: Parser&, attrs: Vec<Attr&>&, derives: Vec<DeriveSpec>&) -> 
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.EnumDef(attrs=attrs.take(), derives=derives.take(), name=name, generics=generics.take(), variants=variants.take()), name.span))
+    Option<Item>.Some(val=Item(data=ItemData.EnumDef(attrs=parser.alloc_slice(attrs), derives=parser.alloc_slice(derives), name=name, generics=generics, variants=parser.alloc_slice(&variants)), span=name.span))
 }
 
 fn method_decl(parser: Parser&) -> Option<MethodDecl&> {
@@ -498,20 +497,18 @@ fn method_decl(parser: Parser&) -> Option<MethodDecl&> {
 
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
-    defer generics.drop();
-    reject_generic_defaults(parser, &generics)?;
+    reject_generic_defaults(parser, generics)?;
     let params = parse_parameters(parser)?;
-    defer params.drop();
     let ret = parse_return_type(parser);
     parser.ready()?;
 
-    let declaration = parser.arena.alloc_method_decl(MethodDeclData(attrs=attrs.take(), name=name, generics=generics.take(), params=params.take(), ret_type=ret), name.span);
-    Option<MethodDecl&>.Some(declaration)
+    let declaration = MethodDecl(data=MethodDeclData(attrs=parser.alloc_slice(&attrs), name=name, generics=generics, params=params, ret_type=ret), span=name.span);
+    Option<MethodDecl&>.Some(val=parser.alloc(declaration))
 }
 
-fn method_def(parser: Parser&, decl: MethodDecl&) -> Option<MethodDef&> {
+fn method_def(parser: Parser&, decl: MethodDecl&) -> Option<MethodDef> {
     let body = parse_block(parser)?;
-    Option<MethodDef&>.Some(val=parser.arena.alloc_method_def(MethodDefData(decl=decl, body=body), decl.span))
+    Option<MethodDef>.Some(val=MethodDef(data=MethodDefData(decl=decl, body=body), span=decl.span))
 }
 
 // A recipe stores its signature and body text; instantiation re-lexes that text.
@@ -568,18 +565,19 @@ fn trait_member(parser: Parser&) -> Option<TraitMember> {
 
     let decl = method_decl(parser)?;
     if parser.at_punct(PunctuatorKind.LBrace) {
-        return Option<TraitMember>.Some(val=TraitMember.Definition(value=method_def(parser, decl)?));
+        let definition = method_def(parser, decl)?;
+        return Option<TraitMember>.Some(val=TraitMember.Definition(value=parser.alloc(definition)));
     }
 
     let i: u64 = 0;
 
     while i < decl.data.params.len() {
         match &decl.data.params[i] {
-            Pattern(value) => {
+            Pattern(value = value, ..) => {
                 parser.error("Parameter patterns require a method body", value.span);
                 return Option<TraitMember>.None;
             },
-            Named(_) => {},
+            Named(..) => {},
         }
         i += 1;
     }
@@ -589,11 +587,10 @@ fn trait_member(parser: Parser&) -> Option<TraitMember> {
     Option<TraitMember>.Some(val=TraitMember.Declaration(value=decl))
 }
 
-fn trait_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn trait_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
-    defer generics.drop();
     parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
@@ -607,11 +604,11 @@ fn trait_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.TraitDef(attrs=attrs.take(), name=name, generics=generics.take(), items=members.take()), name.span))
+    Option<Item>.Some(val=Item(data=ItemData.TraitDef(attrs=parser.alloc_slice(attrs), name=name, generics=generics, items=parser.alloc_slice(&members)), span=name.span))
 }
 
-fn impl_conditions(parser: Parser&) -> Option<Vec<ImplCondition&>> {
-    let conditions = Vec<ImplCondition&>.new();
+fn impl_conditions(parser: Parser&) -> Option<ImplCondition[]> {
+    let conditions = Vec<ImplCondition>.new();
     defer conditions.drop();
 
     loop {
@@ -619,29 +616,28 @@ fn impl_conditions(parser: Parser&) -> Option<Vec<ImplCondition&>> {
         parser.take_punct(PunctuatorKind.Colon);
         parser.ready()?;
 
-        let traits = Vec<TypeSyntax&>.new();
+        let traits = Vec<TypeSyntax>.new();
         defer traits.drop();
-        traits.push(parse_type(parser)?);
+        traits.push(parse_type_value(parser)?);
 
         while parser.at_punct(PunctuatorKind.Plus) {
             parser.advance();
-            traits.push(parse_type(parser)?);
+            traits.push(parse_type_value(parser)?);
         }
-        conditions.push(parser.arena.alloc_impl_condition(ImplConditionData(name=name, traits=traits.take()), name.span));
+        conditions.push(ImplCondition(data=ImplConditionData(name=name, traits=parser.alloc_slice(&traits)), span=name.span));
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
         parser.advance();
     }
 
-    Option<Vec<ImplCondition&>>.Some(val=conditions.take())
+    Option<ImplCondition[]>.Some(val=parser.alloc_slice(&conditions))
 }
 
-fn impl_item(parser: Parser&) -> Option<Item&> {
+fn impl_item(parser: Parser&) -> Option<Item> {
     let span = parser.take_keyword(KeywordKind.Impl);
     let generics = parse_generics(parser)?;
-    defer generics.drop();
-    reject_generic_defaults(parser, &generics)?;
+    reject_generic_defaults(parser, generics)?;
     let target = parse_type(parser)?;
     let trait = Option<TypeSyntax&>.None;
     if parser.at_keyword(KeywordKind.For) {
@@ -650,16 +646,18 @@ fn impl_item(parser: Parser&) -> Option<Item&> {
         target = parse_type(parser)?;
     }
 
-    let conditions = Vec<ImplCondition&>.new();
-    defer conditions.drop();
-    if parser.at_keyword(KeywordKind.If) {
+    let conditions: ImplCondition[] = if parser.at_keyword(KeywordKind.If) {
         parser.advance();
-        conditions = impl_conditions(parser)?;
-    }
+        impl_conditions(parser)?
+    } else {
+        let empty = Vec<ImplCondition>.new();
+        defer empty.drop();
+        parser.alloc_slice(&empty)
+    };
     parser.take_punct(PunctuatorKind.LBrace);
     parser.ready()?;
 
-    let methods = Vec<MethodDef&>.new();
+    let methods = Vec<MethodDef>.new();
     defer methods.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
@@ -669,20 +667,18 @@ fn impl_item(parser: Parser&) -> Option<Item&> {
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.Impl(generics=generics.take(), target=target, trait_type=trait, items=methods.take(), conditions=conditions.take()), span))
+    Option<Item>.Some(val=Item(data=ItemData.Impl(generics=generics, target=target, trait_type=trait, items=parser.alloc_slice(&methods), conditions=conditions), span=span))
 }
 
-fn function_item(parser: Parser&, attrs: Vec<Attr&>&) -> Option<Item&> {
+fn function_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     parser.advance();
     let name = parser.identifier()?;
     let generics = parse_generics(parser)?;
-    defer generics.drop();
-    reject_generic_defaults(parser, &generics)?;
+    reject_generic_defaults(parser, generics)?;
     let params = parse_parameters(parser)?;
-    defer params.drop();
     let ret = parse_return_type(parser);
     parser.ready()?;
 
     let body = parse_block(parser)?;
-    Option<Item&>.Some(val=parser.arena.alloc_item(ItemData.FuncDef(attrs=attrs.take(), name=name, generics=generics.take(), params=params.take(), ret_type=ret, body=body), name.span))
+    Option<Item>.Some(val=Item(data=ItemData.FuncDef(attrs=parser.alloc_slice(attrs), name=name, generics=generics, params=params, ret_type=ret, body=body), span=name.span))
 }

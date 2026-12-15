@@ -144,7 +144,7 @@ class CallDispatcher:
             raise AnalysisError("named arguments are not supported for callable values", span)
         if len(param_types) != len(args):
             raise AnalysisError(f"callable expects {len(param_types)} arguments, got {len(args)}", span)
-        coerced_args = [self.__expr.coerce(self.__expr.value(arg.value), pt) for arg, pt in zip(args, param_types)]
+        coerced_args = [self.__expr.coerce(self.__expr.argument_value(arg.value), pt) for arg, pt in zip(args, param_types)]
         if report_id is not None:
             self.__ctx.report_def(report_id)
         return HIR.Invoke(span=span, callable=callee, args=coerced_args, type_id=return_type, is_place=False)
@@ -293,14 +293,7 @@ class CallDispatcher:
         ty = self.__ctx.type_ctx[receiver.type_id]
 
         if isinstance(ty, Type.TraitType):
-            if not node.generics:
-                raise AnalysisError("trait-qualified static call requires an explicit Self type", node.span)
-            args = self.__resolve_positional_args(node.args, "trait-qualified call")
-            return self.__build_trait_call(
-                node.span, receiver.type_id, self.__ctx.resolve_type(node.generics[0]),
-                list(ty.generic_args), node.method_name.name,
-                [self.__ctx.resolve_type(generic) for generic in node.generics[1:]], args,
-            )
+            return self.__handle_trait_qualified_call(node, ty)
 
         if isinstance(ty, Type.EnumType):
             variant = ty.get_variant_by_name(node.method_name.name, self.__ctx.type_ctx)
@@ -316,6 +309,71 @@ class CallDispatcher:
             args,
             "static method call",
         )
+
+    def __handle_trait_qualified_call(self, node: AST.MethodCall, trait_ty: Type.TraitType) -> HIR.Expr:
+        if not node.generics:
+            raise AnalysisError("trait-qualified call requires an explicit Self type", node.span)
+        method_name = node.method_name.name
+        declared_id = self.__ctx.type_ctx.get_trait_methods(trait_ty.type_id).get(method_name)
+        if declared_id is None:
+            raise AnalysisError(f"Unknown trait method '{method_name}'", node.span)
+        declared_ty = self.__ctx.type_ctx[declared_id]
+        assert isinstance(declared_ty, Type.MethodType)
+        self_type_id = self.__ctx.resolve_type(node.generics[0])
+        trait_type_id = self.__complete_qualified_trait(node, trait_ty, self_type_id)
+        trait_args = list(self.__ctx.type_ctx[trait_type_id].generic_args)
+        method_generics = [self.__ctx.resolve_type(generic) for generic in node.generics[1:]]
+
+        if declared_ty.is_static:
+            args = self.__resolve_positional_args(node.args, "trait-qualified call")
+            return self.__build_trait_call(
+                node.span, trait_type_id, self_type_id, trait_args, method_name, method_generics, args,
+            )
+
+        return self.__handle_qualified_instance_call(
+            node, trait_type_id, trait_args, self_type_id, method_name, method_generics,
+        )
+
+    def __complete_qualified_trait(self, node: AST.MethodCall, trait_ty: Type.TraitType, self_type_id: int) -> int:
+        if isinstance(node.receiver, AST.Identifier):
+            return self.__ctx.type_ctx.complete_instance(trait_ty.type_id, [], self_type_id, node.span)
+        return trait_ty.type_id
+
+    def __handle_qualified_instance_call(
+        self, node: AST.MethodCall, trait_type_id: int, trait_args: list[int], self_type_id: int,
+        method_name: str, method_generics: list[int],
+    ) -> HIR.Expr:
+        if not node.args:
+            raise AnalysisError("trait-qualified instance method call requires a receiver argument", node.span)
+        if node.args[0].name is not None:
+            raise AnalysisError(
+                "trait-qualified instance method call requires a positional receiver argument",
+                node.args[0].span,
+            )
+        receiver_value = self.__expr.value(node.args[0].value)
+        receiver_value = self.__expr.coerce(receiver_value, self.__ctx.type_ctx.alloc_ref(self_type_id))
+        receiver = HIR.Unary(
+            span=receiver_value.span,
+            op=UnaryOperator.Deref,
+            operand=receiver_value,
+            type_id=self_type_id,
+            is_place=True,
+        )
+        args: list[HIR.Expr] = []
+        for arg in node.args[1:]:
+            if arg.name is not None:
+                raise AnalysisError("named arguments are not supported for trait-qualified call", arg.name.span)
+            args.append(self.__expr.argument_value(arg.value))
+
+        lookup = self.__ctx.type_ctx.trait_method_lookup(
+            self_type_id, trait_type_id, trait_args, method_name, method_generics,
+            [arg.type_id for arg in args], node.span,
+        )
+        method_ty = self.__ctx.type_ctx[lookup.method_id]
+        assert isinstance(method_ty, Type.MethodType)
+        if method_ty.custom_def.is_static:
+            raise AnalysisError("trait-qualified instance method resolved to a static implementation", node.span)
+        return self.build_method_call(node.span, receiver, lookup, args, "trait-qualified call")
 
     def build_method_call(self, span: SrcSpan, receiver: HIR.Expr, lookup: LookupResult, args: list[HIR.Expr], context_name: str) -> HIR.MethodCall:
         """Construct HIR.MethodCall from a successful `method_lookup` result.
@@ -378,7 +436,7 @@ class CallDispatcher:
         if len(args) != len(fields):
             raise AnalysisError(f"variant '{variant.name}' expects {len(fields)} arguments, got {len(args)}", span)
 
-        arg_values = [self.__expr.value(arg.value) for arg in args]
+        arg_values = [self.__expr.argument_value(arg.value) for arg in args]
         field_type_ids = [field.type_id for field in fields]
 
         inference = GenericInference(self.__ctx.type_ctx, span)
@@ -410,14 +468,14 @@ class CallDispatcher:
     def __resolve_positional_args(self, args: list[AST.Arg], context_name: str) -> list[HIR.Expr]:
         if self.__has_named_arg(args):
             raise AnalysisError(f"named arguments are not supported for {context_name}", args[0].span)
-        return [self.__expr.value(arg.value) for arg in args]
+        return [self.__expr.argument_value(arg.value) for arg in args]
 
     def __infer_arguments(self, span: SrcSpan, expected_type_ids: list[int], args: list[AST.Arg], context_name: str) -> tuple[list[HIR.Expr], GenericInference]:
         if len(expected_type_ids) != len(args):
             raise AnalysisError(f"{context_name} expects {len(expected_type_ids)} arguments, got {len(args)}", span)
 
         inference = GenericInference(self.__ctx.type_ctx, span)
-        values = [self.__expr.value(arg.value) for arg in args]
+        values = [self.__expr.argument_value(arg.value) for arg in args]
         inference.constrain_arguments(
             (expected, self.__decayed_type_for_inference(expected, value.type_id))
             for expected, value in zip(expected_type_ids, values)
@@ -480,7 +538,7 @@ class CallDispatcher:
                     raise AnalysisError(f"unknown field '{arg.name.name}' in struct constructor", arg.name.span)
                 if field.name in resolved_values:
                     raise AnalysisError(f"duplicate field '{field.name}' in struct constructor", arg.name.span)
-                resolved_values[field.name] = self.__expr.value(arg.value)
+                resolved_values[field.name] = self.__expr.argument_value(arg.value)
 
             if len(resolved_values) != len(fields):
                 missing = [field.name for field in fields if field.name not in resolved_values]
@@ -504,7 +562,7 @@ class CallDispatcher:
             )
 
         inference = GenericInference(self.__ctx.type_ctx, span)
-        values = [self.__expr.value(arg.value) for arg in args]
+        values = [self.__expr.argument_value(arg.value) for arg in args]
         inference.constrain_arguments((field.type_id, value.type_id) for field, value in zip(fields, values))
 
         return (
@@ -534,7 +592,7 @@ class CallDispatcher:
                 raise AnalysisError(f"unknown field '{arg.name.name}' in variant '{variant.name}'", arg.name.span)
             if field.name in resolved_values:
                 raise AnalysisError(f"duplicate field '{field.name}' in variant '{variant.name}'", arg.name.span)
-            resolved_values[field.name] = self.__expr.value(arg.value)
+            resolved_values[field.name] = self.__expr.argument_value(arg.value)
 
         if len(resolved_values) != len(fields):
             missing = [field.name for field in fields if field.name not in resolved_values]

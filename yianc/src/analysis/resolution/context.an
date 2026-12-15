@@ -202,11 +202,16 @@ impl ResolutionContext {
 
     // Language-level traits are ordinary declarations in fixed standard-library modules.
     pub fn intrinsic(name: str) -> Option<TypeId> {
+        self.std_trait("core/ops", name)
+    }
+
+    // Standard-library traits resolve by definition identity rather than user-visible names.
+    pub fn std_trait(module: str, name: str) -> Option<TypeId> {
         let package = match self.source_info.package("std") {
             Some(value) => value,
             None => return Option<TypeId>.None,
         };
-        let (_, found) = match self.find_module(package, "core/ops") {
+        let (_, found) = match self.find_module(package, module) {
             Some(value) => value,
             None => return Option<TypeId>.None,
         };

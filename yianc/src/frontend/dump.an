@@ -1,8 +1,30 @@
 from yianc.common.ids import UnitId;
-from yianc.frontend.ast.format import AstFormatter;
+from yianc.common.text_pool import CText;
+from yianc.frontend.ast.node import FloatLiteralData;
 from yianc.frontend.unit import UnitData, UnitTable;
-from json.write import JsonWriter, SerializeObject;
+from json.error import WriteFileError;
+from json.write import JsonWriter, SerializeObject, SerializeValue;
+from std.core.fmt import ToString;
+from std.num.f64 import to_bits;
 from std.core.path import Path;
+
+impl SerializeValue for CText {
+    fn write_json_value(output: JsonWriter&) { output.write_string(self.as_str()); }
+}
+
+// Float literal JSON keeps the raw spelling, suffix and exact decimal bit pattern so non-finite values stay readable.
+impl SerializeObject for FloatLiteralData {
+    fn write_json_fields(output: JsonWriter&) {
+        output.key("raw");
+        output.write_string(self.raw.as_str());
+        output.key("bits");
+        let bits = to_bits(self.value).to_string();
+        defer bits.drop();
+        output.write_string(bits.as_str());
+        output.key("suffix");
+        self.suffix.write_json_value(output);
+    }
+}
 
 struct AstFile { unit: UnitData& }
 
@@ -11,11 +33,12 @@ impl SerializeObject for AstFile {
         output.key("path");
         output.write_string(self.unit.source.path().as_str());
         output.key("ast");
-        AstFormatter.new(output).append_program(self.unit.tree.root);
+        let root = self.unit.tree.root;
+        root.write_json_value(output);
     }
 }
 
-pub fn dump_ast(units: UnitTable&, directory: Path) {
+pub fn dump_ast(units: UnitTable&, directory: Path) -> Result<(), WriteFileError> {
     let path = directory.join("ast.txt");
     defer path.drop();
     let ast = JsonWriter.with_max_depth(512u64);
@@ -29,10 +52,5 @@ pub fn dump_ast(units: UnitTable&, directory: Path) {
         index += 1u64;
     }
     ast.end_array();
-    if let Err(problem) = ast.finish_to_file(&path) {
-        match problem {
-            Json(_) => @panic("stage dump exceeds JSON writer limits"),
-            Io(error) => @panic(f"write ast dump {path.as_str()}: {error.msg()}"),
-        }
-    }
+    ast.finish_to_file(&path)
 }

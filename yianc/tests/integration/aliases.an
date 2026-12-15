@@ -25,17 +25,23 @@ from yianc.common.ids import UnitId, TypeId;
 from yianc.diagnostics.model import AnalysisError, DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
-from yianc.package.model import PackageMap;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageKind, PackageMap, PackageSpec;
+from yianc.package.libraries import Libraries;
 from std.core.path import Path, PathBuf;
 from yianc.package.source_info import SourceInfo;
 
 struct IgnoreDiagnostics {}
 impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagnostic&) {} }
 
-fn standalone_packages(entry: PathBuf) -> PackageMap {
-    match PackageMap.standalone(entry, Path.new("../../../")) {
+fn fixture_source_info(path: str) -> SourceInfo {
+    let packages = PackageMap.new("fixture");
+    packages.add_package(PackageSpec(String.from("fixture"), PackageKind.Bin,
+        Option<String>.Some(String.from("main")), Vec<String>.new(), false, false,
+        Option<NativeLLVM>.None, Option<NativeC>.None));
+    packages.declare_module("fixture", "main", ModuleLocation.Local(PathBuf.from(path)));
+    match SourceInfo.new(packages, Libraries.new()) {
         Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not load the resource package graph"); },
+        Err(error) => { error.drop(); @panic("could not load the fixture package graph"); },
     }
 }
 
@@ -50,7 +56,6 @@ fn load_source(text: str, names: TextPool&) -> SourceTable {
     let paths = [path];
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
-
 
 // Analysis fixtures supply their own sources and never use compiler resources.
 fn analysis_config(raw: bool) -> Config {
@@ -86,8 +91,7 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
     let path = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(path));
-    let source_info = SourceInfo.new(packages);
+    let source_info = fixture_source_info(path);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
@@ -117,8 +121,7 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
     let path = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(path));
-    let source_info = SourceInfo.new(packages);
+    let source_info = fixture_source_info(path);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
@@ -185,8 +188,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
     let path = sources.file(UnitId(0)).path().as_str();
-    let packages = standalone_packages(PathBuf.from(path));
-    let source_info = SourceInfo.new(packages);
+    let source_info = fixture_source_info(path);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
     defer config.drop();
@@ -218,9 +220,9 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     let context = match ResolutionContext.new(&units, &source_info, &names, types,
         &symbols, &hir, &permissions, &definitions, &worklist,
         &impls, IS_RAW_MODE, &codegen, Option<DiagnosticReporter&>.None) {
-        Ok(value) => value,
-        Err(error) => { error.drop(); @panic("could not create direct alias analysis context"); },
-    };
+            Ok(value) => value,
+            Err(error) => { error.drop(); @panic("could not create direct alias analysis context"); },
+        };
     defer context.drop();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();

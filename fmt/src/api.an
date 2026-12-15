@@ -18,7 +18,7 @@ pub fn format_text(text: str) -> Result<Option<String>, AnalysisError> {
         },
     };
     defer tokens.drop();
-    match parse_source(tokens.clone(), &names, text) {
+    match parse_source(tokens.clone(), &names, text, "<formatter>") {
         Ok(tree) => tree.drop(),
         Err(problem) => {
             problem.drop();

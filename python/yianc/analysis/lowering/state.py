@@ -260,6 +260,14 @@ class DefinitionState:
             self.type_ctx.check_trait_object_safe(resolved_ty.trait_type_id, ast_type.span)
         return type_id
 
+    def resolve_trait_use(self, ast_type: ASTType, receiver_type_id: int) -> int:
+        """Resolve a trait name with the given receiver type as Self and defaults filled."""
+        assert self.__current is not None
+        type_id = self.__semantic.resolve_trait_use_in(ast_type, self.__current.symbol_ctx, receiver_type_id)
+        if not self.ffi_allowed and self.__uses_c_type_syntax(ast_type):
+            raise AnalysisError("C ABI types require an ffi fn", ast_type.span)
+        return type_id
+
     def resolve_type_symbol(self, symbol: Symbol | AliasSymbol, arguments: list[int] | None = None,
                             span: SrcSpan | None = None) -> int:
         type_id = self.__semantic.resolve_type_symbol(symbol, arguments, span)

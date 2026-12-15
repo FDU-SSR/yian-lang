@@ -1,0 +1,65 @@
+trait Visit<T = u64> {
+    static fn mark() -> u64;
+}
+
+trait Marker {}
+
+trait Same<T = Self> {}
+
+struct Node { value: u64 }
+struct Wrap<T> { value: T }
+struct Boxed<T> { inner: T }
+enum Choice { None, Some { value: u64 } }
+
+impl Visit for Node {
+    static fn mark() -> u64 { 1 }
+}
+
+impl<T> Visit<T> for Wrap<T> if T: Marker {
+    static fn mark() -> u64 { 2 }
+}
+
+impl Marker for u8 {}
+impl Marker for Boxed<u8> {}
+impl Marker for Choice {}
+impl Same for Node {}
+
+fn main() {
+    // A default trait argument resolves to the declaration default.
+    let node_visit: bool = @implements<Node, Visit>();
+    assert node_visit: "default Visit argument";
+    assert !@implements<Node, Visit<u8>>(): "explicit argument differs from default";
+
+    // Conditional impls match only while the bound holds.
+    assert @implements<Wrap<u8>, Visit<u8>>(): "conditional impl satisfied";
+    assert !@implements<Wrap<u16>, Visit<u16>>(): "conditional impl unsatisfied";
+    assert !@implements<Wrap<u8>, Visit<u64>>(): "conditional impl argument agrees";
+
+    // Nested generic closers with whitespace after the comma.
+    assert @implements<Wrap<Boxed<u8>>, Visit<Boxed<u8>>>(): "nested generic closing";
+    assert !@implements<Wrap<Boxed<u16>>, Visit<Boxed<u16>>>(): "nested generic negative";
+
+    // Boolean combinations over compile-time queries.
+    assert @implements<Wrap<u8>, Visit<u8>>() && !@implements<Wrap<u8>, Visit<u64>>(): "and/not";
+    assert @implements<u8, Marker>() || @implements<u16, Marker>(): "or";
+    assert !(@implements<u16, Marker>() && @implements<u8, Marker>()): "and negative";
+
+    // A default argument may refer to Self.
+    assert @implements<Node, Same>(): "Self default argument";
+    assert !@implements<Wrap<u8>, Same>(): "Self default mismatch";
+
+    // Unselected branches keep syntax and permission checks only.
+    let selected = comptime if @implements<Node, Visit>() {
+        7
+    } else {
+        @implements<Node, Missing>()
+    };
+    assert selected == 7: "selected branch result";
+
+    let fallback = comptime if @implements<Wrap<u16>, Visit<u16>>() {
+        @implements<Wrap<u8>, Visit<u8>>()
+    } else {
+        9u64
+    };
+    assert fallback == 9: "unselected branch type";
+}

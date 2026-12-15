@@ -111,6 +111,10 @@ class LLBuilder:
         size = self.__ll_type_ctx.get_type_size(type_id)
         return LLValue(self.__type_ctx.u64_id, ir.Constant(ir.IntType(64), size))  # type: ignore
 
+    def alignof_const(self, type_id: int) -> LLValue:
+        alignment = self.__ll_type_ctx.get_type_alignment(type_id)
+        return LLValue(self.__type_ctx.u64_id, ir.Constant(ir.IntType(64), alignment))  # type: ignore
+
     def dangling_value(self, type_id: int) -> LLValue:
         """Create the non-dereferenceable sentinel value for a typed dangling pointer."""
         pointer_type = self.__type_ctx[

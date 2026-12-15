@@ -1,13 +1,14 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.common.ids import UnitId, ScopeId;
 from yianc.common.location import SourceSpan;
-from yianc.frontend.ast.node import Identifier, Item;
+from yianc.frontend.ast.node import Identifier, Item, Program, Expr, ExprData;
+from yianc.frontend.ast.walk import TryVisit, Walk;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
 
 // Package visibility and entry restrictions apply before a module can export names.
-fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Vec<Identifier&>&, span: Span) -> Result<UnitId, AnalysisError> {
+fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Identifier[], span: Span) -> Result<UnitId, AnalysisError> {
     if paths.len() == 0 {
         return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Undefined, "empty import path"));
     }
@@ -89,8 +90,8 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: Un
 }
 
 pub fn resolve_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, item: Item&) -> Result<(), AnalysisError> {
-    if let Import(paths, target, alias, _) = &item.data {
-        let destination = target_unit(ctx, unit, paths, item.span)?;
+    if let Import(paths = paths, target = target, alias = alias, ..) = &item.data {
+        let destination = target_unit(ctx, unit, *paths, item.span)?;
         let name = target.data.name.as_str();
         let alias_name = match alias {
             Some(value) => value.data.name.as_str(),
@@ -110,13 +111,85 @@ pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         let unit = UnitId(index);
         let record = *ctx.units.get(unit).unwrap();
         let root = record.tree.root;
+        validate_propagation_imports(ctx, unit, root)?;
         for item in root.data.items {
-            resolve_import(ctx, unit, ctx.scopes[unit.id], *item)?;
+            resolve_import(ctx, unit, ctx.scopes[unit.id], item)?;
         }
         index += 1;
     }
 
     inject_prelude(ctx)
+}
+
+// Propagation reads std.core.try by definition identity; validate the import boundary the old synthetic imports enforced.
+fn std_try_unit(ctx: ResolutionContext&, unit: UnitId, span: Span) -> Result<UnitId, AnalysisError> {
+    let source = *ctx.units.file(unit);
+    let info = ctx.source_info;
+    let spec = match info.package("std") {
+        Some(value) => value,
+        None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
+    };
+    if !info.imports_allowed(source.path().as_str(), "std") {
+        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
+    }
+    let found = match ctx.find_module(spec, "core/try") {
+        Some(value) => value,
+        None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist")),
+    };
+    let (filename, selected) = found;
+    defer filename.drop();
+    if info.is_entry(filename.as_str()) {
+        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
+    }
+    match selected {
+        Some(value) => Result<UnitId, AnalysisError>.Ok(value),
+        None => Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
+    }
+}
+
+fn check_std_try_symbol(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str, span: Span) -> Result<(), AnalysisError> {
+    let name_id = ctx.names.intern(name);
+    let symbol = match ctx.symbols.lookup(ctx.scopes[target.id], name_id) {
+        Some(value) => value,
+        None => return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
+            Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' is not found in the imported unit")),
+    };
+    let record = *ctx.symbols.get(symbol).unwrap();
+    if record.unit != target || record.name != name_id {
+        return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
+            Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' is not found in the imported unit"));
+    }
+    if !record.is_public {
+        return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
+            Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' exists in the imported unit but is not declared 'pub'"));
+    }
+    if record.ffi_only && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
+        return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
+struct TryFinder {}
+impl TryVisit<Expr, Span> for TryFinder {
+    fn leave(node: Expr&) -> Result<(), Span> {
+        match &node.data {
+            TryExpr(..) => Result<(), Span>.Err(node.span),
+            _ => Result<(), Span>.Ok(()),
+        }
+    }
+}
+
+// The first source-order '?' (child before parent) owns dependency and visibility diagnostics.
+pub fn validate_propagation_imports(ctx: ResolutionContext&, unit: UnitId, root: Program&) -> Result<(), AnalysisError> {
+    let finder = TryFinder();
+    let span = match root.try_walk<Span>(&finder) {
+        Ok(_) => return Result<(), AnalysisError>.Ok(()),
+        Err(value) => value,
+    };
+    let target = std_try_unit(ctx, unit, span)?;
+    check_std_try_symbol(ctx, unit, target, "Try", span)?;
+    check_std_try_symbol(ctx, unit, target, "FromResidual", span)?;
+    Result<(), AnalysisError>.Ok(())
 }
 
 // Prelude bindings share the exported symbol identity rather than copying its record.
@@ -159,7 +232,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 
             for item in record.tree.root.data.items {
                 match &item.data {
-                    Import(_, target, alias, _) => {
+                    Import(target = target, alias = alias, ..) => {
                         let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
                         if binding == entry[1] { explicit = true; }
                     },
@@ -183,7 +256,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
             if redundant {
                 for item in record.tree.root.data.items {
                     match &item.data {
-                        Import(_, target, alias, _) => {
+                        Import(target = target, alias = alias, ..) => {
                             let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
                             if binding == entry[1] {
                                 let message = String.from("unnecessary import of '");

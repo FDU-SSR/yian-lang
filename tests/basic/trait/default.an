@@ -102,7 +102,131 @@ fn case_qualified_trait_calls() {
     assert From<i32>.from<i32>(value) == 23;
 }
 
+trait Instance {
+    fn value() -> i32;
+}
+
+struct QualifiedInstance {
+    number: i32,
+}
+
+impl Instance for QualifiedInstance {
+    fn value() -> i32 {
+        self.number
+    }
+}
+
+trait Increase {
+    fn value() -> i32;
+    fn bump(delta: i32);
+}
+
+trait Decrease {
+    fn value() -> i32;
+}
+
+trait Echo {
+    fn echo<U>(value: U) -> U;
+
+    fn fallback() -> i32 {
+        42
+    }
+}
+
+struct QualifiedTarget {
+    count: i32,
+}
+
+impl Increase for QualifiedTarget {
+    fn value() -> i32 {
+        self.count + 1
+    }
+
+    fn bump(delta: i32) {
+        self.count += delta;
+    }
+}
+
+impl Decrease for QualifiedTarget {
+    fn value() -> i32 {
+        self.count + 2
+    }
+}
+
+impl Echo for QualifiedTarget {
+    fn echo<U>(value: U) -> U {
+        value
+    }
+}
+
+impl QualifiedTarget {
+    fn value() -> i32 {
+        100
+    }
+}
+
+trait View<R = i32> {
+    fn view_tag() -> i32;
+}
+
+trait Same<T = Self> {
+    fn self_tag() -> i32;
+}
+
+impl View<i32> for QualifiedTarget {
+    fn view_tag() -> i32 {
+        11
+    }
+}
+
+impl View<u64> for QualifiedTarget {
+    fn view_tag() -> i32 {
+        12
+    }
+}
+
+impl Same for QualifiedTarget {
+    fn self_tag() -> i32 {
+        13
+    }
+}
+
+fn receiver_step(calls: i32&) -> QualifiedTarget {
+    *calls = *calls * 10 + 1;
+    QualifiedTarget(count=*calls)
+}
+
+fn argument_step(calls: i32&) -> i32 {
+    *calls = *calls * 10 + 2;
+    *calls
+}
+
+fn case_qualified_instance_calls() {
+    let instance = QualifiedInstance(number=5);
+    assert Instance.value<QualifiedInstance>(&instance) == 5: "qualified instance value";
+
+    let target = QualifiedTarget(count=5);
+    assert Increase.value<QualifiedTarget>(&target) == 6: "first trait with shared name";
+    assert Decrease.value<QualifiedTarget>(&target) == 7: "second trait with shared name";
+    assert target.value() == 100: "inherent method with shared name";
+
+    Increase.bump<QualifiedTarget>(&target, 3);
+    assert target.count == 8: "qualified receiver mutates the original value";
+    assert Echo.echo<QualifiedTarget, i32>(&target, 9) == 9: "explicit generic instance method";
+    assert Echo.echo<QualifiedTarget>(&target, 10) == 10: "inferred generic instance method";
+    assert Echo.fallback<QualifiedTarget>(&target) == 42: "default instance method";
+    assert View.view_tag<QualifiedTarget>(&target) == 11: "bare default trait argument";
+    assert View<i32>.view_tag<QualifiedTarget>(&target) == 11: "explicit default trait argument";
+    assert View<u64>.view_tag<QualifiedTarget>(&target) == 12: "explicit alternate trait argument";
+    assert Same.self_tag<QualifiedTarget>(&target) == 13: "Self default trait argument";
+
+    let calls: i32 = 0;
+    Increase.bump<QualifiedTarget>(&receiver_step(&calls), argument_step(&calls));
+    assert calls == 12: "receiver evaluated once before argument";
+}
+
 fn main() {
     case_default_trait_methods();
     case_qualified_trait_calls();
+    case_qualified_instance_calls();
 }

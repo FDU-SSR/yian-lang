@@ -1,0 +1,6 @@
+from std.core.io import Stderr;
+
+fn main() {
+    let sink = Stderr.new();
+    let result = @write(&sink, 42);
+}

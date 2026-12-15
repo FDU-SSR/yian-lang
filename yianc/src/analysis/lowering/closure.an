@@ -33,7 +33,7 @@ fn closure_name(span: Span, role: str) -> String {
 }
 
 impl ExprChecker {
-    pub fn closure(span: Span, captures: Vec<CaptureItem&>&, syntax_parameters: Vec<SyntaxParameter>&, return_type: Option<TypeSyntax&>&, body: Block&) -> Result<HirId, AnalysisError> {
+    pub fn closure(span: Span, captures: CaptureItem[], syntax_parameters: SyntaxParameter[], return_type: Option<TypeSyntax&>&, body: Block&) -> Result<HirId, AnalysisError> {
         let parameter_types = parameters(self.ctx, self.unit, self.scope, syntax_parameters)?;
         let values = Vec<(NameId, HirId)>.new();
         let descriptions = Vec<CapturedVar>.new();
@@ -67,7 +67,7 @@ impl ExprChecker {
         let scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(self.ctx.symbols.module_scope(self.scope)))?;
         self.ctx.symbols.inherit_types(scope, self.scope)?;
 
-        for capture in *captures {
+        for capture in captures {
             let value = self.expression(capture.data.expr)?;
             let name = self.ctx.names.intern(capture.data.name.data.name.as_str());
             let type_id = default_type(self.ctx, self.type_of(value));
@@ -104,7 +104,7 @@ impl ExprChecker {
         self.ctx.callable_scopes.insert(definition, scope);
         symbols_moved = true;
         self.ctx.closure_captures.insert(definition, captured_symbols);
-        self.ctx.definitions.register(Procedure(definition, call_type, self.unit, body, DefinitionKind.Closure))?;
+        self.ctx.definitions.register(Procedure(definition, call_type, self.unit, body, DefinitionKind.Closure, syntax_parameters))?;
         schedule(self.ctx, call_type)?;
         types_moved = true;
         let type_id = self.ctx.types.closure(descriptions, parameter_types, result, location, Option<TypeId>.Some(environment), Option<TypeId>.Some(call_type));

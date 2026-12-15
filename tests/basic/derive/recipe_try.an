@@ -1,0 +1,21 @@
+trait UnwrapRecipe {
+    fn unwrap(value: Option<i32>) -> Option<i32>;
+
+    derive struct fn unwrap(value: Option<i32>) -> Option<i32> {
+        let inner = value?;
+        Option<i32>.Some(inner + 1)
+    }
+}
+
+derive(UnwrapRecipe)
+struct Thing {
+    pub x: i32,
+}
+
+fn main() {
+    let thing = Thing(x=0);
+    let result = thing.unwrap(Option<i32>.Some(41));
+    @print(f"value={*result.unwrap()}\n");
+    let missing = thing.unwrap(Option<i32>.None);
+    @print(f"missing={missing.is_none()}\n");
+}

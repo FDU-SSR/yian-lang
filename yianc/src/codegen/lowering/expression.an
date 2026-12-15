@@ -424,6 +424,10 @@ impl Lowering {
                 let size = self.types.size_of(value.type_args[0])?;
                 Result<ValueId, CodegenError>.Ok(self.function.add_value(node.type_id, ValueKind.Integer(size)))
             },
+            AlignOf => {
+                let alignment = self.types.align_of(value.type_args[0])?;
+                Result<ValueId, CodegenError>.Ok(self.function.add_value(node.type_id, ValueKind.Integer(alignment)))
+            },
             Undef => Result<ValueId, CodegenError>.Ok(self.function.add_value(node.type_id, ValueKind.Undef)),
             FfiNull => Result<ValueId, CodegenError>.Ok(self.zero(node.type_id)),
             AssumeInit => self.expression(value.args[0]),
@@ -444,6 +448,7 @@ impl Lowering {
                 transferred = true;
                 self.emit(node.span, node.type_id, Operation.Builtin(value.kind, types, args))
             },
+            Implements => @panic("@implements is lowered before code generation"),
             Append | Write | Print | Println | Eprint | Eprintln => {
                 @panic("formatting builtin has no HIR node");
             },

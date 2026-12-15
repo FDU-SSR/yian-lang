@@ -8,7 +8,7 @@
 
 | 目录           | 职责                                                  |
 | -------------- | ----------------------------------------------------- |
-| `frontend/`    | 源码/单元表、词法、宏展开、语法、AST、去糖、遍历与转储 |
+| `frontend/`    | 源码/单元表、词法、语法、AST（Region 存储与派生遍历）、传播校验与转储 |
 | `types/`       | 共享类型模型、结构驻留存储、替换、常量表达式、显示/属性查询与目标尺寸服务接口 |
 | `analysis/`    | 权限分类、解析、类型登记与关系、符号、HIR、常量求值、lowering、检查与转储 |
 | `codegen/`     | CFG、LLVM lowering、指针安全检查、原生链接与转储      |
@@ -59,7 +59,7 @@ host、telemetry、diagnostics 与 package 可被需要它的阶段使用
 ```text
 yianc/tests/unit/lex/           词法与 token
 yianc/tests/unit/parse/         语法分析
-yianc/tests/unit/desugar/       去糖
+yianc/tests/unit/lowering/      分析侧降低与传播校验
 yianc/tests/unit/analysis/      类型空间
 yianc/tests/unit/codegen/       CFG/表示
 yianc/tests/unit/constant/      常量求值

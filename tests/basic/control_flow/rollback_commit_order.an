@@ -1,0 +1,35 @@
+fn side(counter: i32&, label: str) -> i32 {
+    *counter += 1;
+    @print(f"{label};");
+    5
+}
+
+fn early() -> i32 {
+    defer @print("D;");
+    rollback @print("R;");
+    return 7;
+}
+
+fn main() {
+    let counter: i32 = 0;
+    defer @print("outer-D;");
+    rollback side(&counter, "skip-outer");
+    commit;
+    rollback side(&counter, "skip-after");
+    @print(f"body:counter={counter};");
+    {
+        let inner: i32 = 0;
+        rollback side(&inner, "inner-R");
+        @print("inner-body;");
+    }
+    @print(f"after-inner:counter={counter};");
+    for i in 0..2 {
+        rollback @print(f"r{i};");
+        defer @print(f"d{i};");
+        if i == 0 { continue; }
+        commit;
+    }
+    @print(" after-loop;");
+    let value = early();
+    @print(f" early={value};");
+}

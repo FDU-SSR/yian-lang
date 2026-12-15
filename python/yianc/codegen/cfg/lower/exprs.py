@@ -39,6 +39,7 @@ class ExprLowerer:
         self.__stmts = StmtLowerer(state, self, self.__values, self.__memory)
         self.__builtin_handlers: dict[BuiltinKind, Callable[[HIR.Builtin], IR.Value]] = {
             BuiltinKind.SizeOf: self.__resolve_size_of,
+            BuiltinKind.AlignOf: self.__resolve_align_of,
             BuiltinKind.Undef: self.__resolve_undef,
             BuiltinKind.Dangling: self.__resolve_dangling,
             BuiltinKind.BitCast: self.__resolve_bit_cast,
@@ -325,6 +326,9 @@ class ExprLowerer:
 
     def __resolve_size_of(self, expr: HIR.Builtin) -> IR.Value:
         return self.__values.resolve_size_of(expr)
+
+    def __resolve_align_of(self, expr: HIR.Builtin) -> IR.Value:
+        return self.__values.resolve_align_of(expr)
 
     def __resolve_undef(self, expr: HIR.Builtin) -> IR.Value:
         return self.__values.resolve_undef(expr)

@@ -47,24 +47,24 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
         seen.push(attr.data.kind);
     }
 
-    if has_attr(&syntax.data.attrs, AttrKind.PubFfi) && (!has_attr(&syntax.data.attrs, AttrKind.Ffi) || has_attr(&syntax.data.attrs, AttrKind.Pub)) {
+    if has_attr(syntax.data.attrs, AttrKind.PubFfi) && (!has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.Pub)) {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "pub(ffi) requires an ffi method and excludes pub"));
     }
 
-    if trait_member && (has_attr(&syntax.data.attrs, AttrKind.Pub) || has_attr(&syntax.data.attrs, AttrKind.PubFfi)) {
+    if trait_member && (has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access,
             "trait methods are always public and cannot declare 'pub'"));
     }
 
-    if body.is_none() && has_attr(&syntax.data.attrs, AttrKind.Ffi) {
+    if body.is_none() && has_attr(syntax.data.attrs, AttrKind.Ffi) {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "ffi method requires a body"));
     }
 
     let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(parent))?;
     bind_self(ctx, unit, scope, receiver)?;
-    let own_generics = collect_generics(ctx, unit, scope, &syntax.data.generics)?;
+    let own_generics = collect_generics(ctx, unit, scope, syntax.data.generics)?;
     defer own_generics.drop();
-    annotations(ctx, unit, scope, &syntax.data.generics, false)?;
+    annotations(ctx, unit, scope, syntax.data.generics, false)?;
     let generics = previous.clone();
     let accepted = false;
     defer {
@@ -80,7 +80,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     let name = ctx.names.intern(syntax.data.name.data.name.as_str());
     let name_span = ctx.span(unit, syntax.span);
 
-    if (has_attr(&syntax.data.attrs, AttrKind.Ffi) || has_attr(&syntax.data.attrs, AttrKind.PubFfi)) && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
+    if (has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "FFI method requires permission"));
     }
 
@@ -104,7 +104,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     };
     let params = parameters(ctx, unit, scope, &syntax.data.params)?;
 
-    if has_attr(&syntax.data.attrs, AttrKind.Pub) {
+    if has_attr(syntax.data.attrs, AttrKind.Pub) {
         let exposed = contains_ffi(ctx.types, result, false);
 
         for parameter in params {
@@ -120,11 +120,11 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     }
 
     ctx.types.finish_definition(definition, DefinitionBody.Method(CallableDefinition(params, result, Option<TypeId>.Some(receiver),
-        has_attr(&syntax.data.attrs, AttrKind.Static), body.is_none(), has_attr(&syntax.data.attrs, AttrKind.Ffi), false, has_attr(&syntax.data.attrs, AttrKind.PubFfi), trait_member || has_attr(&syntax.data.attrs, AttrKind.Pub), previous.len())))?;
+        has_attr(syntax.data.attrs, AttrKind.Static), body.is_none(), has_attr(syntax.data.attrs, AttrKind.Ffi), false, has_attr(syntax.data.attrs, AttrKind.PubFfi), trait_member || has_attr(syntax.data.attrs, AttrKind.Pub), previous.len())))?;
 
     match body {
         Some(value) => {
-            ctx.definitions.register(Procedure(definition, type_id, unit, value, DefinitionKind.Method))?;
+            ctx.definitions.register(Procedure(definition, type_id, unit, value, DefinitionKind.Method, &syntax.data.params))?;
         },
         None => {},
     }
@@ -158,12 +158,12 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
     };
 
     match &declaration.item.data {
-        TraitDef(_, _, _, items) => {
+        TraitDef(items = items, ..) => {
             for member in *items {
                 let id = match member {
-                    Declaration(value) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
-                    Definition(value) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
-                    Derivation(_) => { continue; },
+                    Declaration(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
+                    Definition(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
+                    _ => { continue; },
                 };
                 let nominal = match ctx.types.require(id)? {
                     Nominal(value, _) => *value,
@@ -176,6 +176,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
                 }
 
                 methods.insert(name, id);
+                ctx.types.bind_method_trait(nominal, trait_id);
             }
         },
         _ => @panic("invalid trait syntax"),
@@ -194,7 +195,7 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         let root = record.tree.root;
 
         for item in root.data.items {
-            resolve_impl(ctx, unit, *item)?;
+            resolve_impl(ctx, unit, item)?;
         }
 
         index += 1;
@@ -205,7 +206,7 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 
 fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<(), AnalysisError> {
     match &item.data {
-        Impl(generics, target, trait_type, items, conditions) => {
+        Impl(generics = generics, target = target, trait_type = trait_type, items = items, conditions = conditions, ..) => {
             let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[unit.id]))?;
             let generic_ids = collect_generics(ctx, unit, scope, generics)?;
             let methods = HashMap<NameId, TypeId>.new();
@@ -219,7 +220,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 }
             };
             annotations(ctx, unit, scope, generics, false)?;
-            let receiver = resolve_type(ctx, unit, scope, *target)?;
+            let receiver = resolve_type(ctx, unit, scope, target)?;
             bind_self(ctx, unit, scope, receiver)?;
             let trait_id = match trait_type {
                 Some(value) => Option<TypeId>.Some(resolve_trait_use(ctx, unit, scope, *value, receiver)?),
@@ -242,14 +243,23 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 };
 
                 for syntax in condition.data.traits {
-                    traits.push(resolve_trait_use(ctx, unit, scope, *syntax, condition_type)?);
+                    traits.push(resolve_trait_use(ctx, unit, scope, syntax, condition_type)?);
                 }
 
                 moved = true;
                 obligations.push(ImplCondition(condition_type, traits));
             }
 
-            resolve_methods(ctx, unit, scope, receiver, &generic_ids, items, trait_id.is_some(), &methods)?;
+            resolve_methods(ctx, unit, scope, receiver, &generic_ids, *items, trait_id.is_some(), &methods)?;
+            if let Some(owner) = trait_id {
+                for method in methods.values() {
+                    let definition = match ctx.types.require(*method)? {
+                        Nominal(value, _) => *value,
+                        _ => @panic("impl method has invalid identity"),
+                    };
+                    ctx.types.bind_method_trait(definition, owner);
+                }
+            }
             accepted = true;
             ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, methods));
         },
@@ -259,9 +269,9 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
 }
 
 pub fn resolve_methods(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, receiver: TypeId,
-    generic_ids: Vec<TypeId>&, items: Vec<MethodDef&>&, trait_member: bool,
+    generic_ids: Vec<TypeId>&, items: MethodDef[], trait_member: bool,
     methods: HashMap<NameId, TypeId>&) -> Result<(), AnalysisError> {
-    for method in *items {
+    for method in items {
         let name = ctx.names.intern(method.data.decl.data.name.data.name.as_str());
         if methods.contains(&name) {
             return Result<(), AnalysisError>.Err(ctx.error(unit, method.span, DiagnosticCode.Duplicate, "duplicate impl method"));

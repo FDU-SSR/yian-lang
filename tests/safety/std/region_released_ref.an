@@ -1,0 +1,11 @@
+// A reference into a released region must fail closed.
+
+from std.collections.region import Region;
+
+fn main() {
+    let region = Region.new();
+    let value = region.alloc(42u64);
+    assert *value == 42u64: "live reference";
+    region.drop();
+    assert *value == 42u64: "dangling reference access";
+}

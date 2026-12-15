@@ -96,6 +96,10 @@ impl TypeSizeProvider for CodegenSession {
     fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
         self.types.size_of(type_id)
     }
+
+    fn align_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+        self.types.align_of(type_id)
+    }
 }
 
 impl Drop for CodegenSession {

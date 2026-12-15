@@ -9,7 +9,7 @@ from yianc.analysis.session.output import AnalyzedProcedure;
 from yianc.common.ids import PatternId, TypeId, HirId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
-from yianc.frontend.ast.atoms import MatchArmOrigin;
+from yianc.analysis.hir.node import MatchArmOrigin;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.aggregate import payload_fields;
 from std.collections.sort import sort_by;

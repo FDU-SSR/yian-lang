@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from yianc.analysis.passes.desugar import Desugar
 from yianc.analysis.passes.restricted_ops import check_restricted_ops
 from yianc.frontend.derive import expand_methods
-from yianc.frontend.parse.ast_type import ASTType, ConstExpr, InstanceType, NamedType
+from yianc.frontend.parse.ast_type import ASTType
 from yianc.analysis.state import SemanticState
 from yianc.analysis.error import AnalysisError, EditorIncomplete
 from yianc.analysis.source_provenance import default_stdlib_root
@@ -621,28 +621,7 @@ class GlobalResolve:
 
     def __resolve_trait_use(self, unit: UnitData, syntax: ASTType, receiver_type_id: int) -> int:
         """Complete a trait named in an impl header or condition with its receiver as Self."""
-        base: ASTType | None = None
-        arguments: list[ASTType | ConstExpr] = []
-        match syntax:
-            case NamedType():
-                base = syntax
-            case InstanceType(base=NamedType() as named, generic_args=generic_args):
-                base = named
-                arguments = list(generic_args)
-            case _:
-                pass
-
-        if base is None:
-            return self.__ctx.resolve_type_in(syntax, unit.symbol_ctx)
-        symbol = unit.symbol_ctx.lookup_typed(base.name.name)
-        if symbol is None or symbol.kind != SymbolKind.Type:
-            return self.__ctx.resolve_type_in(syntax, unit.symbol_ctx)
-        ty = self.__ctx.type_ctx[symbol.type_id]
-        if not isinstance(ty, Type.TraitType):
-            return self.__ctx.resolve_type_in(syntax, unit.symbol_ctx)
-
-        explicit = [self.__ctx.resolve_generic_argument(arg, unit.symbol_ctx) for arg in arguments]
-        return self.__ctx.complete_instance(symbol.type_id, explicit, receiver_type_id, syntax.span)
+        return self.__ctx.resolve_trait_use_in(syntax, unit.symbol_ctx, receiver_type_id)
 
     def __resolve_struct_def(self, unit: UnitData, struct_def: AST.StructDef) -> None:
         symbol = unit.symbol_ctx.lookup_typed(struct_def.name.name)

@@ -7,6 +7,8 @@ from enum import Enum
 
 class BuiltinKind(Enum):
     SizeOf = "sizeof"
+    AlignOf = "alignof"
+    Implements = "implements"
     Undef = "undef"
     Dangling = "dangling"
     BitCast = "bitcast"

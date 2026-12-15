@@ -1,0 +1,4 @@
+fn main() {
+    let buffer = String.new();
+    @append(&buffer, 42);
+}

@@ -4,7 +4,7 @@ from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
 from yianc.frontend.ast.node import Expr, Program;
 from yianc.frontend.ast.atoms import BuiltinKind;
-from yianc.frontend.ast.walk import TryAstVisitor, try_walk_program;
+from yianc.frontend.ast.walk import TryVisit, Walk;
 from yianc.frontend.unit import UnitTable;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind, AnalysisStage;
 
@@ -12,12 +12,14 @@ struct RestrictedVisitor {
     source: UnitId,
 }
 
-impl TryAstVisitor<AnalysisError> for RestrictedVisitor {
-    fn enter_expr(node: Expr&) -> Result<WalkControl, AnalysisError> {
+impl TryVisit<Expr, AnalysisError> for RestrictedVisitor {
+    fn enter(node: Expr&) -> Result<WalkControl, AnalysisError> {
         match &node.data {
-            Builtin(kind, _, _) => {
+            Builtin(kind = kind, ..) => {
                 let restricted = match kind {
                     SizeOf => false,
+                    AlignOf => false,
+                    Implements => false,
                     Panic => false,
                     FfiAddr => false,
                     FfiParts => false,
@@ -61,7 +63,7 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
 pub fn check_program(id: UnitId, root: Program&, permissions: SourcePermissions&) -> Result<(), AnalysisError> {
     if !permissions.allows_restricted {
         let visitor = RestrictedVisitor(id);
-        if let Err(error) = try_walk_program<AnalysisError>(root, &visitor) {
+        if let Err(error) = root.try_walk<AnalysisError>(&visitor) {
             return Result<(), AnalysisError>.Err(error.with_stage(AnalysisStage.Restricted));
         }
     }

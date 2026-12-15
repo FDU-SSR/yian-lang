@@ -298,6 +298,8 @@ class LLTranslator:
                 self.__bind_result(stmt.result, value)
             case IR.SizeOf():
                 self.__bind_result(stmt.result, builder.sizeof_const(stmt.type_id))
+            case IR.AlignOf():
+                self.__bind_result(stmt.result, builder.alignof_const(stmt.type_id))
             case IR.Undef():
                 self.__bind_result(stmt.result, builder.undef(stmt.type_id))
             case IR.Dangling():

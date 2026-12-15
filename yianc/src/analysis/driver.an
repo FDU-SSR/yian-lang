@@ -119,7 +119,16 @@ impl MiddleEndDriver {
             if let Err(problem) = directory.create_dir_all() {
                 @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
             }
-            hir_dump(&table, directory);
+            match hir_dump(&table, directory) {
+                Ok(_) => {},
+                Err(problem) => match problem {
+                    Json(_) => @panic("stage dump exceeds JSON writer limits"),
+                    Io(error) => {
+                        let path = directory.join("hir.txt");
+                        @panic(f"write HIR dump {path.as_str()}: {error.msg()}");
+                    },
+                },
+            }
             let types_path = directory.join("types.tsv");
             defer types_path.drop();
             self.types.dump(types_path.as_path(), self.units, self.compilation.source_info, self.compilation.names);

@@ -48,12 +48,14 @@ pub struct TypeSpace {
     definitions: Arena<TypeDefinition>,
     index: HashMap<TypeKey, TypeId>,
     procedures: HashMap<TypeId, ProcedureSymbol>,
+    method_traits: HashMap<DefId, TypeId>,
 }
 
 impl TypeSpace {
     static pub fn new() -> Self {
         let types = Self(Arena<TypeData>.new(), Arena<TypeDefinition>.new(),
-            HashMap<TypeKey, TypeId>.new(), HashMap<TypeId, ProcedureSymbol>.new());
+            HashMap<TypeKey, TypeId>.new(), HashMap<TypeId, ProcedureSymbol>.new(),
+            HashMap<DefId, TypeId>.new());
         // The unit type occupies ID 0 and builtin records occupy the fixed 1..22 prefix; later types allocate from 23 onwards.
         let unit = Vec<TypeId>.new();
         types.tuple(&unit);
@@ -340,6 +342,19 @@ impl TypeSpace {
         self.procedures.get(&id)
     }
 
+    // Method declarations of trait impls share a name and signature with peer impls;
+    // the owning trait completes their declaration identity.
+    pub fn bind_method_trait(definition: DefId, trait_type: TypeId) {
+        self.method_traits.insert(definition, trait_type);
+    }
+
+    pub fn method_trait(definition: DefId) -> Option<TypeId> {
+        match self.method_traits.get(&definition) {
+            Some(value) => Option<TypeId>.Some(*value),
+            None => Option<TypeId>.None,
+        }
+    }
+
     pub fn definition(id: DefId) -> Option<TypeDefinition&> {
         self.definitions.get(id.index)
     }
@@ -396,6 +411,7 @@ impl Drop for TypeSpace {
         }
 
         self.index.drop();
+        self.method_traits.drop();
 
         for value in self.values {
             value.drop();

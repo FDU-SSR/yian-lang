@@ -1,0 +1,65 @@
+// A failed fallible slice stops at the first error, keeps earlier callback
+// allocations readable, leaves the region usable, and is released once.
+//
+// Expected output: 0
+
+from std.collections.region import Region;
+
+const CHILD_COUNT: u64 = 40;
+const SLICE_COUNT: u64 = 5;
+
+fn main() {
+    let region = Region.new();
+    let observed = Vec<u64>.new();
+    let heads = Vec<u64*>.new();
+    let result = region.try_alloc_slice_with<u64, str>(SLICE_COUNT, |seen = &observed, tracked=&heads, owner=&region| (index: u64) -> Result<u64, str> {
+        seen.push(index);
+        let child = owner.alloc_slice_with<u64>(CHILD_COUNT, |base = index| (inner: u64) -> u64 {
+            base * 100u64 + inner
+        });
+        tracked.push(child.ptr());
+        if index == 2u64 {
+            return Result<u64, str>.Err(msg="bad element 2");
+        }
+        Result<u64, str>.Ok(val=child[CHILD_COUNT - 1u64])
+    });
+
+    match result {
+        Ok(_) => assert false: "failure must not return a partial slice",
+        Err(problem) => assert problem == "bad element 2": "error value returned unchanged",
+    }
+    assert observed.len() == 3u64: "observed three indices";
+    assert observed[0u64] == 0u64 && observed[1u64] == 1u64 && observed[2u64] == 2u64: "observed exactly 0,1,2";
+    assert heads.len() == 3u64: "three child allocations";
+
+    let check_index = 0u64;
+    while check_index < heads.len() {
+        let head = heads[check_index];
+        assert *head == check_index * 100u64: "child head readable after failure";
+        assert *(head + (CHILD_COUNT - 1u64)) == check_index * 100u64 + (CHILD_COUNT - 1u64): "child tail readable after failure";
+        check_index += 1u64;
+    }
+
+    // No rollback: later allocations follow the failed reservation and keep
+    // earlier children's contents intact.
+    let later = region.alloc_slice_with<u64>(64u64, || (index: u64) -> u64 { 1000u64 + index });
+    assert later.len() == 64u64: "later slice length";
+    assert later[0u64] == 1000u64 && later[63u64] == 1063u64: "later slice values";
+    let recheck = 0u64;
+    while recheck < heads.len() {
+        let head = heads[recheck];
+        assert *head == recheck * 100u64: "child head survives later allocation";
+        assert *(head + (CHILD_COUNT - 1u64)) == recheck * 100u64 + (CHILD_COUNT - 1u64): "child tail survives later allocation";
+        recheck += 1u64;
+    }
+
+    let succeeded = region.try_alloc_slice_with<u64, str>(2u64, || (index: u64) -> Result<u64, str> {
+        Result<u64, str>.Ok(val=500u64 + index)
+    });
+    match succeeded {
+        Ok(values) => assert values.len() == 2u64 && values[1u64] == 501u64: "success after failure",
+        Err(_) => assert false: "later fallible slice must succeed",
+    }
+
+    region.drop();
+}

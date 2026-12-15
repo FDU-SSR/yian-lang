@@ -9,13 +9,13 @@ fn main() {
     defer names.drop();
     let source = "fn f() { (); }";
     let tokens = *Lexer.new(source, &names).run().unwrap(); defer tokens.drop();
-    let parser = Parser.new(&tokens, &names, source);
+    let parser = Parser.new(&tokens, &names, source, "unit_value.an");
     let tree = *parse_program(&parser).unwrap(); defer tree.drop();
     assert parser.at_end(): "unit program consumed";
     match &tree.root.data.items[0].data {
-        FuncDef(_, _, _, _, _, body) => match &body.data.stmts[0].data {
-            Semi(value) => match &value.data {
-                Tuple(elements) => { assert elements.len() == 0u64: "unit is an empty tuple"; },
+        FuncDef(body = body, ..) => match &body.data.stmts[0].data {
+            Semi(expr = value, ..) => match &value.data {
+                Tuple(elements = elements, ..) => { assert elements.len() == 0u64: "unit is an empty tuple"; },
                 _ => @panic("unit tuple expression"),
             },
             _ => @panic("unit statement"),

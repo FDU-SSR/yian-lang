@@ -125,6 +125,97 @@ fn case_sizeof_value_form() {
     assert @sizeof(sizeof_never_called()) == 1: "value form does not evaluate";
 }
 
+// Named scenario: case_alignof_layout
+// Alignment follows the target LLVM ABI of the value representation: scalars and
+// pointers, generics, nested aggregates, and zero-sized values that the backend
+// represents as an empty aggregate.
+//
+
+struct AlignEmpty {}
+struct AlignZeroArray { x: u64[0] }
+struct AlignNested { x: (u8, u64) }
+
+const ALIGNOF_I64: u64 = @alignof<i64>();
+const ALIGNOF_TUPLE: u64 = @alignof<(u8, u64)>();
+const ALIGNOF_ZERO: u64 = @alignof<u64[0]>();
+
+fn pair_align<A, B>() -> u64 {
+    @alignof<(A, B)>()
+}
+
+fn case_alignof_layout() {
+    // ===== scalars =====
+    assert @alignof<i8>() == 1: "i8 align";
+    assert @alignof<u8>() == 1: "u8 align";
+    assert @alignof<i16>() == 2: "i16 align";
+    assert @alignof<u16>() == 2: "u16 align";
+    assert @alignof<i32>() == 4: "i32 align";
+    assert @alignof<u32>() == 4: "u32 align";
+    assert @alignof<i64>() == 8: "i64 align";
+    assert @alignof<u64>() == 8: "u64 align";
+    assert @alignof<f32>() == 4: "f32 align";
+    assert @alignof<f64>() == 8: "f64 align";
+    assert @alignof<bool>() == 1: "bool align";
+    assert @alignof<char>() == 4: "char align";
+
+    // ===== pointer, view, function and trait object =====
+    assert @alignof<i32*>() == 8: "pointer align";
+    assert @alignof<i32&>() == 8: "reference align";
+    assert @alignof<i32[]>() == 8: "slice align";
+    assert @alignof<str>() == 8: "str align";
+    assert @alignof<fn(i32) -> bool>() == 8: "function pointer align";
+    assert @alignof<WP>() == 8: "pointer struct align";
+    assert @alignof<WS>() == 8: "slice struct align";
+    assert @alignof<WFn>() == 8: "function pointer struct align";
+
+    // ===== arrays, tuples, structs and enums =====
+    assert @alignof<u8[5]>() == 1: "u8 array align";
+    assert @alignof<i32[4]>() == 4: "i32 array align";
+    assert @alignof<f64[2]>() == 8: "f64 array align";
+    assert @alignof<i32[][2]>() == 8: "slice array align";
+    assert @alignof<(i32, u8)>() == 4: "mixed tuple align";
+    assert @alignof<(u8, u64)>() == 8: "wide tuple align";
+    assert @alignof<((i32, u8), i64)>() == 8: "nested tuple align";
+    assert @alignof<S>() == 4: "struct align";
+    assert @alignof<T_nest>() == 8: "nested struct align";
+    assert @alignof<M_ptru8>() == 8: "pointer struct align";
+    assert @alignof<E>() == 4: "tagged enum align";
+
+    // ===== generic instantiations =====
+    assert @alignof<Vec<u8>>() == 8: "Vec align";
+    assert @alignof<WV>() == 8: "Vec holder align";
+    assert @alignof<Option<i32>>() == 4: "tagged Option align";
+    assert @alignof<WO>() == 4: "tagged Option holder align";
+    assert @alignof<Option<i32*>>() == 8: "niche Option align";
+    assert @alignof<Option<str>>() == 8: "niche str Option align";
+    assert pair_align<u8, u8>() == 1: "generic small pair align";
+    assert pair_align<u8, u64>() == 8: "generic wide pair align";
+    assert pair_align<u64, u8>() == 8: "generic reverse pair align";
+
+    // ===== zero-sized values =====
+    assert @alignof<()>() == 1: "unit align";
+    assert @alignof<!>() == 1: "never align";
+    assert @alignof<AlignEmpty>() == 1: "empty struct align";
+    assert @alignof<u64[0]>() == 1: "zero-length array align";
+    assert @alignof<AlignZeroArray>() == 1: "zero-length array field align";
+    assert @alignof<WN>() == 1: "never field align";
+    assert @alignof<((), ())>() == 1: "unit tuple align";
+    assert @alignof<(u8, ())>() == 1: "zero-sized tail align";
+    assert @alignof<(u64, ())>() == 8: "wide tuple with unit tail align";
+    assert @alignof<AlignNested>() == 8: "nested tuple struct align";
+
+    // ===== constant and runtime agreement =====
+    assert ALIGNOF_I64 == 8: "constant i64 align";
+    assert ALIGNOF_TUPLE == 8: "constant tuple align";
+    assert ALIGNOF_ZERO == 1: "constant zero-sized align";
+    let runtime_i64: u64 = @alignof<i64>();
+    let runtime_tuple: u64 = @alignof<(u8, u64)>();
+    let runtime_zero: u64 = @alignof<u64[0]>();
+    assert runtime_i64 == ALIGNOF_I64: "runtime i64 align";
+    assert runtime_tuple == ALIGNOF_TUPLE: "runtime tuple align";
+    assert runtime_zero == ALIGNOF_ZERO: "runtime zero-sized align";
+}
+
 
 
 fn main() {
@@ -132,5 +223,6 @@ fn main() {
     case_const_generic_array_sizeof();
     case_full_type_grammar_sizeof();
     case_sizeof_value_form();
+    case_alignof_layout();
 
 }

@@ -1,0 +1,17 @@
+from yianc.frontend.ast.node import Argument, Expr, Identifier;
+from yianc.frontend.source import Span;
+
+// A borrowed call argument shared by ordinary syntax and lowering-time source forms.
+pub struct SourceArgument {
+    pub name: Option<Identifier&>,
+    pub value: Expr&,
+    pub span: Span,
+}
+
+pub fn borrow_arguments(args: Argument[]) -> Vec<SourceArgument> {
+    let values = Vec<SourceArgument>.new();
+    for arg in args {
+        values.push(SourceArgument(name=arg.data.name, value=arg.data.value, span=arg.span));
+    }
+    values
+}

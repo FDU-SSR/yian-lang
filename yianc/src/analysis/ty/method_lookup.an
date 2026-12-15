@@ -61,8 +61,15 @@ pub fn implements(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, spa
 }
 
 struct TraitSolution {
-    trait_id: TypeId,
+    implementation: ImplId,
     bindings: HashMap<TypeId, TypeId>,
+}
+
+struct TraitCandidate {
+    implementation: ImplId,
+    completed: TypeId,
+    exact: bool,
+    blanket: bool,
 }
 
 fn release_solutions(solutions: Vec<TraitSolution>&) {
@@ -87,7 +94,7 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
     active.push(TraitQuery(target, trait_id));
     defer active.pop();
 
-    let candidates = Vec<MethodCandidate>.new();
+    let candidates = Vec<TraitCandidate>.new();
     defer candidates.drop();
     let solutions = Vec<TraitSolution>.new();
     defer release_solutions(&solutions);
@@ -130,14 +137,13 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
                     continue;
                 }
 
-                let rank = 1u32;
                 let exact = record.target == target && record.generics.len() == 0;
                 let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target)? {
                     Generic(_) => true,
                     _ => false,
                 };
-                candidates.push(MethodCandidate(completed, Option<TypeId>.Some(completed), rank, exact, blanket));
-                solutions.push(TraitSolution(completed, trial.clone()));
+                candidates.push(TraitCandidate(id, completed, exact, blanket));
+                solutions.push(TraitSolution(id, trial.clone()));
             },
             None => {},
         }
@@ -147,12 +153,12 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
 
     let description = trait_description(ctx, trait_id, target)?;
     defer description.drop();
-    let selected = match select_candidate(&candidates, Option<SourceSpan>.Some(span), description.as_str())? {
+    let selected = match select_trait_candidate(&candidates, Option<SourceSpan>.Some(span), description.as_str())? {
         Some(value) => value,
         None => return Result<bool, AnalysisError>.Ok(false),
     };
     for solution in solutions {
-        if solution.trait_id == selected {
+        if solution.implementation == selected {
             for entry in solution.bindings.entries() {
                 outer.insert(*entry[0], *entry[1]);
             }
@@ -160,6 +166,36 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
         }
     }
     @panic("selected trait candidate has no inference solution")
+}
+
+// Overlapping impls remain candidates after ranking; distinct impls make the query ambiguous.
+fn select_trait_candidate(candidates: Vec<TraitCandidate>&, span: Option<SourceSpan>, description: str) -> Result<Option<ImplId>, AnalysisError> {
+    let selected = Option<ImplId>.None;
+    for candidate in *candidates {
+        let dominated = false;
+        for other in *candidates {
+            if other.implementation == candidate.implementation {
+                continue;
+            }
+            if candidate.blanket && other.exact && candidate.completed == other.completed {
+                dominated = true;
+                break;
+            }
+        }
+        if dominated {
+            continue;
+        }
+
+        match selected {
+            Some(value) => {
+                if value != candidate.implementation {
+                    return Result<Option<ImplId>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type, span, "Ambiguous implementation of ", description, ""));
+                }
+            },
+            None => selected = Option<ImplId>.Some(candidate.implementation),
+        }
+    }
+    Result<Option<ImplId>, AnalysisError>.Ok(selected)
 }
 
 struct MethodCandidate {

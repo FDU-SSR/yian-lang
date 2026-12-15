@@ -238,7 +238,13 @@ fn main() {
                 exit(EXIT_FAILURE);
             },
         };
-        session.source_info.set_root_key(package_key(&units, &session.source_info, &compatibility));
+        match package_key(&units, &session.source_info, &compatibility) {
+            Ok(key) => session.source_info.set_root_key(key),
+            Err(problem) => {
+                session.report(&problem);
+                exit(EXIT_FAILURE);
+            },
+        }
         compatibility.drop();
     }
 

@@ -527,6 +527,11 @@ impl TypeSizeProvider for BackendTypes {
         let ty = self.value_type(type_id)?;
         Result<u64, AnalysisError>.Ok(self.module.abi_size(ty))
     }
+
+    fn align_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+        let ty = self.value_type(type_id)?;
+        Result<u64, AnalysisError>.Ok(u64(self.module.abi_alignment(ty)))
+    }
 }
 
 impl Drop for BackendTypes {

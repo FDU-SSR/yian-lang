@@ -1,0 +1,5 @@
+struct Item {}
+
+fn main() {
+    let present = comptime if @implements<Item, Missing>() { true } else { false };
+}

@@ -140,30 +140,24 @@ impl ExprChecker {
             None => Option<HirId>.None,
         };
         let previous_binding = self.parameter_binding;
-        self.parameter_binding = binding.data.is_parameter;
+        self.parameter_binding = false;
         defer self.parameter_binding = previous_binding;
 
         // A user declaration checks the whole pattern in a temporary scope so duplicates inside the
         // pattern still fail, then publishes the finished bindings over names declared earlier.
-        let pattern = if binding.data.is_parameter {
-            self.pattern(binding.data.pattern, expected, false)?
-        } else {
-            let previous_scope = self.scope;
-            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous_scope))?;
-            defer self.scope = previous_scope;
-            let pattern = self.pattern(binding.data.pattern, expected, false)?;
-            let names = HashMap<NameId, SymbolId>.new();
-            defer names.drop();
-            self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None)?;
+        let previous_scope = self.scope;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous_scope))?;
+        defer self.scope = previous_scope;
+        let pattern = self.pattern(binding.data.pattern, expected, false)?;
+        let names = HashMap<NameId, SymbolId>.new();
+        defer names.drop();
+        self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None)?;
 
-            for entry in names.entries() {
-                self.ctx.symbols.bind(previous_scope, *entry[0], *entry[1], true)?;
-            }
-
-            pattern
-        };
+        for entry in names.entries() {
+            self.ctx.symbols.bind(previous_scope, *entry[0], *entry[1], true)?;
+        }
         Result<HirId, AnalysisError>.Ok(self.node(binding.span, TypeId(UNIT_TYPE_ID), false,
-            HirKind.PatternLet(PatternLet(value, pattern, otherwise, binding.data.is_parameter))))
+            HirKind.PatternLet(PatternLet(value, pattern, otherwise, false))))
     }
 
     pub fn pattern_node(span: Span, type_id: TypeId, kind: PatternKind) -> PatternId {
@@ -181,17 +175,17 @@ impl ExprChecker {
 
     pub fn pattern_tests_value(syntax: Pattern&) -> bool {
         match &syntax.data {
-            BindPattern(_, inner) => self.pattern_tests_value(*inner),
-            OrPattern(alternatives) => {
+            BindPattern(inner = inner, ..) => self.pattern_tests_value(inner),
+            OrPattern(alternatives = alternatives, ..) => {
                 for alternative in *alternatives {
-                    if self.pattern_tests_value(*alternative) {
+                    if self.pattern_tests_value(alternative) {
                         return true;
                     }
                 }
 
                 false
             },
-            LiteralPattern(_) => true, RangePattern(_) => true, ConstructPattern(_, _, _, _) => true, TuplePattern(_) => true, SequencePattern(_, _, _) => true,
+            LiteralPattern(..) => true, RangePattern(..) => true, ConstructPattern(..) => true, TuplePattern(..) => true, SequencePattern(..) => true,
             _ => false,
         }
     }
@@ -222,7 +216,7 @@ impl ExprChecker {
 
     pub fn pattern_inner(syntax: Pattern&, expected: TypeId, borrowed: bool, root_enum: bool) -> Result<PatternId, AnalysisError> {
         let structural = match &syntax.data {
-            LiteralPattern(_) => true, RangePattern(_) => true, ConstructPattern(_, _, _, _) => true, TuplePattern(_) => true, SequencePattern(_, _, _) => true, _ => false
+            LiteralPattern(..) => true, RangePattern(..) => true, ConstructPattern(..) => true, TuplePattern(..) => true, SequencePattern(..) => true, _ => false
         };
 
         match self.ctx.types.require(expected)? {
@@ -237,8 +231,8 @@ impl ExprChecker {
 
         let span = syntax.span;
         let kind = match &syntax.data {
-            WildcardPattern => PatternKind.WildcardPattern,
-            NamePattern(name) => {
+            WildcardPattern(..) => PatternKind.WildcardPattern,
+            NamePattern(name = name, ..) => {
                 let interned = self.ctx.names.intern(name.data.name.as_str());
 
                 if root_enum {
@@ -268,7 +262,7 @@ impl ExprChecker {
                 let inner = self.pattern_node(span, expected, PatternKind.WildcardPattern);
                 PatternKind.BindPattern(BindPattern(symbol, inner))
             },
-            BindPattern(name, inner) => {
+            BindPattern(name = name, inner = inner, ..) => {
                 let inner = self.pattern_inner(*inner, expected, borrowed, root_enum)?;
                 let type_id = if borrowed {
                     self.ctx.types.reference(expected)
@@ -278,9 +272,9 @@ impl ExprChecker {
                 let symbol = self.bind(name.data.name.as_str(), type_id, name.span, SymbolKind.Variable, false)?;
                 PatternKind.BindPattern(BindPattern(symbol, inner))
             },
-            LiteralPattern(literal) => {
+            LiteralPattern(literal = literal, ..) => {
                 match literal {
-                    Float(_) => return Result<PatternId, AnalysisError>.Err(self.error(span, "floating-point literals are not pattern tests")), _ => {}
+                    Float(..) => return Result<PatternId, AnalysisError>.Err(self.error(span, "floating-point literals are not pattern tests")), _ => {}
                 }
 
                 let value = self.literal(span, literal)?;
@@ -297,7 +291,7 @@ impl ExprChecker {
                     PatternKind.LiteralPattern(LiteralPattern(constant.value, Option<HirId>.None, Option<SymbolId>.None))
                 }
             },
-            TuplePattern(elements) => {
+            TuplePattern(elements = elements, ..) => {
                 let types = match self.ctx.types.require(expected)? {
                     Tuple(values) => values,
                     _ => return Result<PatternId, AnalysisError>.Err(self.error(span, "tuple pattern requires a tuple")),
@@ -317,14 +311,14 @@ impl ExprChecker {
                 let index = 0u64;
 
                 while index < elements.len() {
-                    patterns.push(self.pattern(elements[index], types[index], borrowed)?);
+                    patterns.push(self.pattern(&elements[index], types[index], borrowed)?);
                     index += 1;
                 }
 
                 accepted = true;
                 PatternKind.TuplePattern(TuplePattern(patterns))
             },
-            ConstructPattern(name, qualifier, arguments, rest) => {
+            ConstructPattern(name = name, qualifier = qualifier, arguments = arguments, rest = rest, ..) => {
                 match qualifier {
                     Some(value) => {
                         let qualified = self.local_type(*value)?;
@@ -373,7 +367,7 @@ impl ExprChecker {
                             };
 
                             match arguments {
-                                Positional(values) => {
+                                Positional(values = values, ..) => {
                                     if values.len() > types.len() || (!*rest && values.len() != types.len()) {
                                         return Result<PatternId, AnalysisError>.Err(self.error(span, "enum pattern field count mismatch"));
                                     }
@@ -381,17 +375,17 @@ impl ExprChecker {
                                     let index = 0u64;
 
                                     while index < values.len() {
-                                        fields.push((index, self.pattern(values[index], types[index], borrowed)?));
+                                        fields.push((index, self.pattern(&values[index], types[index], borrowed)?));
                                         field_spans.push(Option<SourceSpan>.None);
                                         index += 1;
                                     }
                                 },
-                                None => {
+                                None(..) => {
                                     if types.len() != 0 && !*rest {
                                         return Result<PatternId, AnalysisError>.Err(self.error(span, "enum pattern payload is required"));
                                     }
                                 },
-                                Named(values) => {
+                                Named(values = values, ..) => {
                                     for value in *values {
                                         let requested = self.ctx.names.intern(value.data.name.data.name.as_str());
                                         let found = false;
@@ -447,7 +441,7 @@ impl ExprChecker {
                         };
 
                         match arguments {
-                            Named(values) => {
+                            Named(values = values, ..) => {
                                 for value in *values {
                                     let name = self.ctx.names.intern(value.data.name.data.name.as_str());
                                     let found = false;
@@ -473,7 +467,7 @@ impl ExprChecker {
                                     }
                                 }
                             },
-                            Positional(values) => {
+                            Positional(values = values, ..) => {
                                 if values.len() != 0 {
                                     return Result<PatternId, AnalysisError>.Err(self.error(span, "structure patterns require named fields"));
                                 }
@@ -486,12 +480,12 @@ impl ExprChecker {
 
                                 while index < values.len() {
                                     let type_id = substitute(self.ctx.types, body.fields[index].type_id, &substitutions)?;
-                                    fields.push((index, self.pattern(values[index], type_id, borrowed)?));
+                                    fields.push((index, self.pattern(&values[index], type_id, borrowed)?));
                                     field_spans.push(Option<SourceSpan>.None);
                                     index += 1;
                                 }
                             },
-                            None => {},
+                            None(..) => {},
                         }
 
                         if !*rest && fields.len() != body.fields.len() {
@@ -504,7 +498,7 @@ impl ExprChecker {
                     _ => return Result<PatternId, AnalysisError>.Err(self.error(span, "pattern type is not an aggregate")),
                 }
             },
-            OrPattern(alternatives) => {
+            OrPattern(alternatives = alternatives, ..) => {
                 let previous = self.scope;
                 defer self.scope = previous;
                 let first = HashMap<NameId, SymbolId>.new();
@@ -519,7 +513,7 @@ impl ExprChecker {
 
                 for alternative in *alternatives {
                     self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
-                    let pattern = self.pattern_inner(*alternative, expected, borrowed, root_enum)?;
+                    let pattern = self.pattern_inner(alternative, expected, borrowed, root_enum)?;
                     let names = HashMap<NameId, SymbolId>.new();
                     defer names.drop();
                     self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None)?;
@@ -568,12 +562,12 @@ impl ExprChecker {
                 accepted = true;
                 PatternKind.OrPattern(OrPattern(patterns))
             },
-            RangePattern(bounds) => {
+            RangePattern(bounds = bounds, ..) => {
                 let low = match bounds {
-                    Integer(lower, _) => self.range_endpoint(span, Literal.Integer(*lower), expected)?, Character(lower, _) => self.range_endpoint(span, Literal.Character(*lower), expected)?
+                    Integer(lower = lower, ..) => self.range_endpoint(span, Literal.Integer(*lower), expected)?, Character(lower = lower, ..) => self.range_endpoint(span, Literal.Character(*lower), expected)?
                 };
                 let high = match bounds {
-                    Integer(_, upper) => self.range_endpoint(span, Literal.Integer(*upper), expected)?, Character(_, upper) => self.range_endpoint(span, Literal.Character(*upper), expected)?
+                    Integer(upper = upper, ..) => self.range_endpoint(span, Literal.Integer(*upper), expected)?, Character(upper = upper, ..) => self.range_endpoint(span, Literal.Character(*upper), expected)?
                 };
 
                 if low > high {
@@ -583,7 +577,7 @@ impl ExprChecker {
                 let end = Boundary.Finite(high).next();
                 PatternKind.RangePattern(RangePattern(Boundary.Finite(low), end))
             },
-            SequencePattern(prefix, suffix, rest) => {
+            SequencePattern(prefix = prefix, suffix = suffix, rest = rest, ..) => {
                 let element = match self.ctx.types.require(expected)? {
                     Array(element, _) => *element,
                     Slice(element) => *element,
@@ -600,11 +594,11 @@ impl ExprChecker {
                 };
 
                 for pattern in *prefix {
-                    before.push(self.pattern(*pattern, element, borrowed)?);
+                    before.push(self.pattern(pattern, element, borrowed)?);
                 }
 
                 for pattern in *suffix {
-                    after.push(self.pattern(*pattern, element, borrowed)?);
+                    after.push(self.pattern(pattern, element, borrowed)?);
                 }
 
                 accepted = true;

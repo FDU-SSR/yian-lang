@@ -53,8 +53,8 @@ impl ExprChecker {
 
     pub fn literal(span: Span, literal: Literal&) -> Result<HirId, AnalysisError> {
         let result = match literal {
-            Integer(value) => return self.integer_literal(span, value.data.value, value.data.negative, value.data.suffix),
-            Float(value) => {
+            Integer(value = value, ..) => return self.integer_literal(span, value.data.value, value.data.negative, value.data.suffix),
+            Float(value = value, ..) => {
                 let type_id = match &value.data.suffix {
                     Unsuffixed => TypeId(FLOAT_LITERAL_TYPE_ID),
                     F16 => self.ctx.types.primitive(TypeData.Float(16))?,
@@ -68,12 +68,12 @@ impl ExprChecker {
                 };
                 self.node(span, type_id, false, HirKind.FloatLiteral(number))
             },
-            Boolean(value) => self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(value.data.value)),
-            StringLiteral(value) => {
+            Boolean(value = value, ..) => self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(value.data.value)),
+            StringLiteral(value = value, ..) => {
                 let interned = self.ctx.names.intern(value.data.value.as_str());
                 self.node(span, TypeId(STR_TYPE_ID), false, HirKind.StrLiteral(interned))
             },
-            Character(value) => {
+            Character(value = value, ..) => {
                 let chars = value.data.value.as_str().chars();
                 let character = match chars.next() {
                     Some(value) => value,
