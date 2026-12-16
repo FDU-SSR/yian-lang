@@ -193,7 +193,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
         };
         let target = index.find_decl_exact(source, header.span, declaration_kind(header.kind));
         match record.body() {
-            Ok(Struct(body)) => {
+            Struct(body) => {
                 match &target { Some(decl) => assign_detail(index, *decl, format_kind("struct", analysis.names.text(header.name))), None => {}, }
                 for field in body.fields {
                     match &field.span {
@@ -208,7 +208,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
                     }
                 }
             },
-            Ok(Enum(body)) => {
+            Enum(body) => {
                 match &target { Some(decl) => assign_detail(index, *decl, format_kind("enum", analysis.names.text(header.name))), None => {}, }
                 for variant in body.variants {
                     match &variant.span {
@@ -222,7 +222,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
                         Some(payload) => match analysis.type_space().get(*payload) {
                             Some(Nominal(def, _)) => match analysis.type_space().definition(*def) {
                                 Some(payload_record) => match payload_record.body() {
-                                    Ok(Struct(payload_body)) => {
+                                    Struct(payload_body) => {
                                         for field in payload_body.fields {
                                             match &field.span {
                                                 Some(span) => match member_decl(index, *span, DeclKind.Field) {
@@ -246,18 +246,17 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
                     }
                 }
             },
-            Ok(Trait(_)) => {
+            Trait(_) => {
                 match &target { Some(decl) => assign_detail(index, *decl, format_kind("trait", analysis.names.text(header.name))), None => {}, }
             },
-            Ok(Function(body)) => {
+            Function(body) => {
                 match &target { Some(decl) => assign_detail(index, *decl,
                     callable_text(analysis, analysis.names.text(header.name), body)), None => {}, }
             },
-            Ok(Method(body)) => {
+            Method(body) => {
                 match &target { Some(decl) => assign_detail(index, *decl,
                     callable_text(analysis, analysis.names.text(header.name), body)), None => {}, }
             },
-            Err(problem) => problem.drop(),
         }
         cursor += 1u64;
     }
@@ -393,7 +392,7 @@ impl SemanticCollector {
             None => return Option<SourceSpan>.None,
         };
         match self.analysis.type_space().complete_definition(definition) {
-            Ok(Struct(body)) => {
+            Struct(body) => {
                 for field in body.fields {
                     if field.name == name {
                         return match &field.span { Some(value) => Option<SourceSpan>.Some(*value), None => Option<SourceSpan>.None };
@@ -411,7 +410,7 @@ impl SemanticCollector {
             None => return Option<SourceSpan>.None,
         };
         match self.analysis.type_space().complete_definition(definition) {
-            Ok(Struct(body)) => {
+            Struct(body) => {
                 for field in body.fields {
                     if field.index == index {
                         return match &field.span { Some(value) => Option<SourceSpan>.Some(*value), None => Option<SourceSpan>.None };
@@ -559,7 +558,7 @@ impl SemanticCollector {
             None => return Option<TypeId>.None,
         };
         match self.analysis.type_space().complete_definition(definition) {
-            Ok(Struct(body)) => {
+            Struct(body) => {
                 for field in body.fields {
                     if field.name == name { return Option<TypeId>.Some(field.type_id); }
                 }

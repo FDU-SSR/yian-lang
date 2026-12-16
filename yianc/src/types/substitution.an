@@ -14,7 +14,7 @@ pub fn substitute(store: TypeSpace&, type_id: TypeId, substitutions: HashMap<Typ
         None => {},
     }
 
-    let record = store.require(type_id)?;
+    let record = store.require(type_id);
     let result = match record {
         ConstUnary(op, operand) => const_unary(store, *op, substitute(store, *operand, substitutions)?, Option<SourceSpan>.None)?,
         ConstBinary(op, left, right) => const_binary(store, *op, substitute(store, *left, substitutions)?, substitute(store, *right, substitutions)?, Option<SourceSpan>.None)?,

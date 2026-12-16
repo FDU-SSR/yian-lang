@@ -1,6 +1,5 @@
 from yianc.codegen.cfg.ids import BlockId, LocalId, ValueId;
 from yianc.codegen.cfg.model import CfgFunction, Terminator, Operation;
-from yianc.diagnostics.model import AnalysisError;
 from yianc.types.layout import TypeSizeProvider;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
@@ -54,7 +53,7 @@ impl Drop for LifetimePlan {
 
 fn successors(cfg: CfgFunction&, block: u64) -> Vec<u64> {
     let result = Vec<u64>.new();
-    match &cfg.block(BlockId(block)).unwrap().terminator {
+    match &cfg.block(BlockId(block)).terminator {
         Some(value) => {
             value.for_each_successor(|result_in = &result| (destination: BlockId) -> () {
                 result_in.push(destination.index);
@@ -65,7 +64,7 @@ fn successors(cfg: CfgFunction&, block: u64) -> Vec<u64> {
     result
 }
 
-pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan, AnalysisError> {
+pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> LifetimePlan {
     let blocks = cfg.block_count();
     let locals = cfg.local_count();
     let values = cfg.value_count();
@@ -92,7 +91,7 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
         pass += 1u64;
         let block_index = 0u64;
         while block_index < blocks {
-            let block = cfg.block(BlockId(block_index)).unwrap();
+            let block = cfg.block(BlockId(block_index));
             let instruction_index = 0u64;
             while instruction_index < block.instructions.len() {
                 let instruction = &block.instructions[instruction_index];
@@ -114,7 +113,7 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
 
     let block_index = 0u64;
     while block_index < blocks {
-        let block = cfg.block(BlockId(block_index)).unwrap();
+        let block = cfg.block(BlockId(block_index));
         let instruction_index = 0u64;
         while instruction_index < block.instructions.len() {
             let instruction = &block.instructions[instruction_index];
@@ -212,7 +211,7 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
 
     let block_index = 0u64;
     while block_index < blocks {
-        let block = cfg.block(BlockId(block_index)).unwrap();
+        let block = cfg.block(BlockId(block_index));
         let instruction_index = 0u64;
         while instruction_index < block.instructions.len() {
             let instruction = &block.instructions[instruction_index];
@@ -263,7 +262,7 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
     while value_index < values { value_events.push(Vec<Event>.new()); value_index += 1u64; }
     let block_index = 0u64;
     while block_index < blocks {
-        let block = cfg.block(BlockId(block_index)).unwrap();
+        let block = cfg.block(BlockId(block_index));
         let instruction_index = 0u64;
         while instruction_index < block.instructions.len() {
             let instruction = &block.instructions[instruction_index];
@@ -351,7 +350,10 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
 
     let local_index = 0u64;
     while local_index < locals {
-        let size = sizes.size_of(cfg.local(LocalId(local_index)).unwrap().type_id)?;
+        let size = match sizes.size_of(cfg.local(LocalId(local_index)).type_id) {
+            Ok(size) => size,
+            Err(problem) => @panic(problem.message.as_str()),
+        };
         let events = &local_events[local_index];
         if size != 0u64 && events.len() != 0u64 {
             used_locals[local_index] = true;
@@ -379,7 +381,7 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
                         marked += 1u64;
                     }
                     if !after && before {
-                        let exit = cfg.block(BlockId(event.block)).unwrap().instructions.len();
+                        let exit = cfg.block(BlockId(event.block)).instructions.len();
                         if event.position < exit {
                             markers[event.block].push(Marker(event.position + 1u64, local_index, false, false));
                             marked += 1u64;
@@ -421,7 +423,7 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
                     marked += 1u64;
                 }
                 if !after && before {
-                    let exit = cfg.block(BlockId(event.block)).unwrap().instructions.len();
+                    let exit = cfg.block(BlockId(event.block)).instructions.len();
                     if event.position < exit {
                         markers[event.block].push(Marker(event.position + 1u64, value_index, true, false));
                         marked += 1u64;
@@ -458,5 +460,5 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> Result<LifetimePlan
     value_events.drop();
     value_in.drop();
     value_out.drop();
-    Result<LifetimePlan, AnalysisError>.Ok(LifetimePlan(markers, escaped, used_locals, used_values, marked))
+    LifetimePlan(markers, escaped, used_locals, used_values, marked)
 }

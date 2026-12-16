@@ -1,6 +1,5 @@
 from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.ids import ScopeId;
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.abi.runtime import FRAME_LOCK_SLOTS, LOCK_TABLE_SLOTS, LOCK_MASK, FRAME_KEY_LIMIT, SENTINEL, HEAP_LOCK_BASE, HEADER_BYTES, LITERAL_WORD;
 from yianc.common.ids import TypeId;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
@@ -13,13 +12,13 @@ impl FunctionLowering {
         self.builder.gep(module.array_type(module.int_type(64u32), LOCK_TABLE_SLOTS), table.value(), indices.as_slice(), false, "")
     }
 
-    pub fn checked_byte_extent(count: IrValue, stride: u64, limit: u64, code: str) -> Result<IrValue, CodegenError> {
-        if stride == 0u64 { return Result<IrValue, CodegenError>.Ok(self.integer(0u64)); }
-        self.checked(self.builder.icmp(IntCompare.Ule, count, self.integer(limit / stride), ""), code)?;
-        Result<IrValue, CodegenError>.Ok(self.builder.binary(BinaryOp.Mul, count, self.integer(stride), ""))
+    pub fn checked_byte_extent(count: IrValue, stride: u64, limit: u64, code: str) -> IrValue {
+        if stride == 0u64 { return self.integer(0u64); }
+        self.checked(self.builder.icmp(IntCompare.Ule, count, self.integer(limit / stride), ""), code);
+        self.builder.binary(BinaryOp.Mul, count, self.integer(stride), "")
     }
 
-    pub fn check_pointer_span(value: IrValue, byte_count: IrValue, code: str) -> Result<(), CodegenError> {
+    pub fn check_pointer_span(value: IrValue, byte_count: IrValue, code: str) {
         let offset = self.pointer_offset_bytes(value);
         let extent = self.pointer_extent_bytes(value);
         let remaining = self.builder.binary(BinaryOp.Sub, extent, offset, "");
@@ -38,71 +37,69 @@ impl FunctionLowering {
     }
 
     // Slot identity is checked before any allocation header is read.
-    pub fn live(word: IrValue, code: str) -> Result<IrValue, CodegenError> {
+    pub fn live(word: IrValue, code: str) -> IrValue {
         let module = self.owner.module;
         let index = self.builder.binary(BinaryOp.And, word, self.integer(LOCK_MASK), "");
-        self.checked(self.builder.icmp(IntCompare.Ult, index, self.integer(LOCK_TABLE_SLOTS), ""), code)?;
+        self.checked(self.builder.icmp(IntCompare.Ult, index, self.integer(LOCK_TABLE_SLOTS), ""), code);
         let current = self.builder.load(module.int_type(32u32), self.lock_slot(index), "");
         let shifted = self.builder.binary(BinaryOp.Lshr, word, self.integer(32u64), "");
         let key = self.builder.cast(CastOp.Trunc, shifted, module.int_type(32u32), "");
         let same = self.builder.icmp(IntCompare.Eq, current, key, "");
         let nonnull = self.builder.icmp(IntCompare.Ne, word, self.integer(0u64), "");
-        Result<IrValue, CodegenError>.Ok(self.builder.binary(BinaryOp.And, same, nonnull, ""))
+        self.builder.binary(BinaryOp.And, same, nonnull, "")
     }
 
-    pub fn check_access(type_id: TypeId, value: IrValue) -> Result<(), CodegenError> {
-        let code = match self.owner.types.semantic_store().require(type_id)? { Reference(_) => "S003", _ => "S002", };
+    pub fn check_access(type_id: TypeId, value: IrValue) {
+        let code = match self.owner.types.semantic_store().require(type_id) { Reference(_) => "S003", _ => "S002", };
         self.check_access_as(type_id, value, code)
     }
 
-    pub fn check_access_as(type_id: TypeId, value: IrValue, code: str) -> Result<(), CodegenError> {
-        self.check_live(type_id, value, code)?;
+    pub fn check_access_as(type_id: TypeId, value: IrValue, code: str) {
+        self.check_live(type_id, value, code);
         self.check_access_bounds(type_id, value, code)
     }
 
     // A live check consumes only the lock word identity and its code decides the failure.
-    pub fn check_live(type_id: TypeId, value: IrValue, code: str) -> Result<(), CodegenError> {
-        if !self.fat(type_id)? { return Result<(), CodegenError>.Ok(()); }
-        let valid = self.live(self.pointer_word(type_id, value)?, code)?;
+    pub fn check_live(type_id: TypeId, value: IrValue, code: str) {
+        if !self.fat(type_id) { return; }
+        let valid = self.live(self.pointer_word(type_id, value), code);
         self.checked(valid, code)
     }
 
     // References have already established the typed spatial obligations at formation.
     // Alignment is a code-generation representation choice, not a semantic obligation.
-    pub fn check_access_bounds(type_id: TypeId, value: IrValue, code: str) -> Result<(), CodegenError> {
-        if !self.fat(type_id)? { return Result<(), CodegenError>.Ok(()); }
-        match self.owner.types.semantic_store().require(type_id)? {
+    pub fn check_access_bounds(type_id: TypeId, value: IrValue, code: str) {
+        if !self.fat(type_id) { return; }
+        match self.owner.types.semantic_store().require(type_id) {
             Pointer(element) => {
-                let native = self.owner.types.value_type(*element)?;
-                self.check_pointer_span(value, self.integer(self.owner.module.abi_size(native)), code)?;
+                let native = self.owner.types.value_type(*element);
+                self.check_pointer_span(value, self.integer(self.owner.module.abi_size(native)), code);
             },
             _ => {},
         }
-        Result<(), CodegenError>.Ok(())
     }
 
-    pub fn memory_address(type_id: TypeId, value: IrValue) -> Result<IrValue, CodegenError> {
+    pub fn memory_address(type_id: TypeId, value: IrValue) -> IrValue {
         // The CFG check list establishes access validity before address extraction.
         self.pointer_data(type_id, value)
     }
 
-    pub fn check_in_bounds(type_id: TypeId, value: IrValue) -> Result<(), CodegenError> {
+    pub fn check_in_bounds(type_id: TypeId, value: IrValue) {
         self.check_access_bounds(type_id, value, "S001")
     }
 
     // Scope entry starts a fresh dynamic frame; the first executed address acquires its slot.
-    pub fn enter_frame(scope: ScopeId) -> Result<(), CodegenError> {
-        if self.owner.types.raw_pointers() { return Result<(), CodegenError>.Ok(()); }
+    pub fn enter_frame(scope: ScopeId) {
+        if self.owner.types.raw_pointers() { return; }
         match self.frames[scope.index] {
             Some(state) => { self.builder.store(self.integer(0u64), state); },
             None => {},
         }
-        Result<(), CodegenError>.Ok(())
     }
 
     // The first executed local address acquires one slot. Later addresses reuse its identity, including on loop backedges.
-    pub fn frame_lock(scope: ScopeId) -> Result<IrValue, CodegenError> {
-        if self.owner.types.raw_pointers() { return Result<IrValue, CodegenError>.Ok(self.integer(LITERAL_WORD)); }
+    pub fn frame_lock(scope: ScopeId) -> IrValue {
+        if self.owner.types.raw_pointers() { return self.integer(LITERAL_WORD); }
         let state = match self.frames[scope.index] {
             Some(value) => value,
             None => @panic("local address has no frame word slot"),
@@ -118,13 +115,13 @@ impl FunctionLowering {
         self.builder.position_at_end(acquire);
         let counter = self.owner.runtime_global("__yian_key_stack", integer);
         let key = self.builder.load(integer, counter.value(), "");
-        self.checked(self.builder.icmp(IntCompare.Ult, key, self.integer(FRAME_KEY_LIMIT), ""), "R003")?;
+        self.checked(self.builder.icmp(IntCompare.Ult, key, self.integer(FRAME_KEY_LIMIT), ""), "R003");
         let next = self.builder.binary(BinaryOp.Add, key, self.integer(1u64), "");
         self.builder.store(next, counter.value());
 
         let depth_global = self.owner.runtime_global("__secl_frame_lock_depth", integer);
         let depth = self.builder.load(integer, depth_global.value(), "");
-        self.checked(self.builder.icmp(IntCompare.Ult, depth, self.integer(FRAME_LOCK_SLOTS), ""), "R003")?;
+        self.checked(self.builder.icmp(IntCompare.Ult, depth, self.integer(FRAME_LOCK_SLOTS), ""), "R003");
         let slot = self.lock_slot(depth);
         self.builder.store(next, slot);
         self.builder.store(self.builder.binary(BinaryOp.Add, depth, self.integer(1u64), ""), depth_global.value());
@@ -139,12 +136,12 @@ impl FunctionLowering {
         let values = [previous, word];
         let blocks = [origin, acquired];
         self.builder.add_incoming(result, values.as_slice(), blocks.as_slice());
-        Result<IrValue, CodegenError>.Ok(result)
+        result
     }
 
     // Paths without an address have no slot to release. An acquired slot is invalidated with a volatile store.
-    pub fn end_frame(scope: ScopeId) -> Result<(), CodegenError> {
-        if self.owner.types.raw_pointers() { return Result<(), CodegenError>.Ok(()); }
+    pub fn end_frame(scope: ScopeId) {
+        if self.owner.types.raw_pointers() { return; }
         match self.frames[scope.index] {
             Some(state) => {
                 let integer = self.owner.module.int_type(64u32);
@@ -164,7 +161,6 @@ impl FunctionLowering {
             },
             None => {},
         }
-        Result<(), CodegenError>.Ok(())
     }
 
     // Heap anchors reconstruct an address within the allocator's single 4 GiB window.
@@ -185,24 +181,24 @@ impl FunctionLowering {
         self.builder.cast(CastOp.Zext, self.builder.load(module.int_type(32u32), pointer, ""), module.int_type(64u32), "")
     }
 
-    pub fn check_view(type_id: TypeId, value: IrValue) -> Result<(), CodegenError> {
-        if self.owner.types.raw_pointers() { return Result<(), CodegenError>.Ok(()); }
+    pub fn check_view(type_id: TypeId, value: IrValue) {
+        if self.owner.types.raw_pointers() { return; }
         let module = self.owner.module;
         let data = self.builder.extract_value(value, 0u32, "");
-        let word = self.pointer_word(type_id, value)?;
-        self.checked(self.live(word, "S002")?, "S002")?;
-        let element = match self.owner.types.semantic_store().require(type_id)? {
-            Slice(element) => self.owner.types.value_type(*element)?,
+        let word = self.pointer_word(type_id, value);
+        self.checked(self.live(word, "S002"), "S002");
+        let element = match self.owner.types.semantic_store().require(type_id) {
+            Slice(element) => self.owner.types.value_type(*element),
             Str => module.int_type(8u32),
             _ => @panic("view check has no element type"),
         };
-        let span = self.checked_byte_extent(self.view_length(value), module.abi_size(element), 0xFFFFFFFFFFFFFFFFu64, "S002")?;
+        let span = self.checked_byte_extent(self.view_length(value), module.abi_size(element), 0xFFFFFFFFFFFFFFFFu64, "S002");
         let empty = self.builder.icmp(IntCompare.Eq, span, self.integer(0u64), "");
         let nonnull = self.builder.icmp(IntCompare.Ne, data, module.const_null(module.pointer_type(0u32)), "");
-        self.checked(self.builder.binary(BinaryOp.Or, empty, nonnull, ""), "S002")?;
+        self.checked(self.builder.binary(BinaryOp.Or, empty, nonnull, ""), "S002");
         let start = self.builder.cast(CastOp.Ptrtoint, data, module.int_type(64u32), "");
         let end = self.builder.binary(BinaryOp.Add, start, span, "");
-        self.checked(self.builder.icmp(IntCompare.Uge, end, start, ""), "S002")?;
+        self.checked(self.builder.icmp(IntCompare.Uge, end, start, ""), "S002");
 
         let index = self.builder.binary(BinaryOp.And, word, self.integer(LOCK_MASK), "");
         let heap = self.builder.icmp(IntCompare.Uge, index, self.integer(HEAP_LOCK_BASE), "");
@@ -220,9 +216,8 @@ impl FunctionLowering {
             self.builder.binary(BinaryOp.And,
                 self.builder.icmp(IntCompare.Ule, offset, extent, ""),
                 self.builder.icmp(IntCompare.Ule, span, remaining, ""), ""), "");
-        self.checked(valid, "S002")?;
+        self.checked(valid, "S002");
         self.builder.br(done);
         self.builder.position_at_end(done);
-        Result<(), CodegenError>.Ok(())
     }
 }

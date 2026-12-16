@@ -1,13 +1,12 @@
 from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.abi.runtime import LOCK_MASK, HEADER_BYTES, HEAP_LOCK_BASE, HEAP_KEY_LIMIT, FAT_HEAP_MAX_BYTES;
 from yianc.common.ids import TypeId;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
 
 impl FunctionLowering {
     // The free-list link occupies the anchor half of an inactive lock entry.
-    fn acquire_heap_word(data: IrValue) -> Result<IrValue, CodegenError> {
+    fn acquire_heap_word(data: IrValue) -> IrValue {
         let module = self.owner.module;
         let integer = module.int_type(64u32);
         let head_global = self.owner.runtime_global("__secl_lock_free_head", integer);
@@ -28,7 +27,7 @@ impl FunctionLowering {
             0];
         let arguments = [self.integer(0u64);
             0];
-        let fresh_index = self.external_call("__secl_lock_bump_take", integer, parameters.as_slice(), arguments.as_slice())?;
+        let fresh_index = self.external_call("__secl_lock_bump_take", integer, parameters.as_slice(), arguments.as_slice());
         self.builder.br(done);
 
         self.builder.position_at_end(done);
@@ -40,50 +39,50 @@ impl FunctionLowering {
         let old = self.builder.load(integer, slot, "");
         // An entry whose key reaches the limit traps instead of wrapping to an issued key.
         let old_key = self.builder.binary(BinaryOp.And, old, self.integer(LOCK_MASK), "");
-        self.checked(self.builder.icmp(IntCompare.Ult, old_key, self.integer(HEAP_KEY_LIMIT), ""), "R003")?;
+        self.checked(self.builder.icmp(IntCompare.Ult, old_key, self.integer(HEAP_KEY_LIMIT), ""), "R003");
         let key = self.builder.binary(BinaryOp.And,
             self.builder.binary(BinaryOp.Add, old, self.integer(1u64), ""), self.integer(LOCK_MASK), "");
         let anchor = self.builder.binary(BinaryOp.And,
             self.builder.cast(CastOp.Ptrtoint, data, integer, ""), self.integer(LOCK_MASK), "");
         self.builder.store(self.builder.binary(BinaryOp.Or, key,
             self.builder.binary(BinaryOp.Shl, anchor, self.integer(32u64), ""), ""), slot);
-        Result<IrValue, CodegenError>.Ok(self.builder.binary(BinaryOp.Or, index,
-            self.builder.binary(BinaryOp.Shl, key, self.integer(32u64), ""), ""))
+        self.builder.binary(BinaryOp.Or, index,
+            self.builder.binary(BinaryOp.Shl, key, self.integer(32u64), ""), "")
     }
 
-    pub fn allocate_fat(type_id: TypeId, element: TypeId, count: IrValue) -> Result<IrValue, CodegenError> {
+    pub fn allocate_fat(type_id: TypeId, element: TypeId, count: IrValue) -> IrValue {
         let module = self.owner.module;
-        if self.owner.types.is_zst(type_id)? {
-            return Result<IrValue, CodegenError>.Ok(module.const_null(self.owner.types.value_type(type_id)?));
+        if self.owner.types.is_zst(type_id) {
+            return module.const_null(self.owner.types.value_type(type_id));
         }
-        let size = module.abi_size(self.owner.types.value_type(element)?);
-        self.require_guard(GuardKind.AllocationSize, GuardSite.Before)?;
-        let bytes = self.checked_byte_extent(count, size, FAT_HEAP_MAX_BYTES, "R001")?;
+        let size = module.abi_size(self.owner.types.value_type(element));
+        self.require_guard(GuardKind.AllocationSize, GuardSite.Before);
+        let bytes = self.checked_byte_extent(count, size, FAT_HEAP_MAX_BYTES, "R001");
         let payload = self.builder.select(self.builder.icmp(IntCompare.Eq, bytes, self.integer(0u64), ""), self.integer(1u64), bytes, "");
         let parameters = [module.int_type(64u32)];
         let arguments = [payload];
-        let base = self.external_call("__secl_pool_alloc", module.pointer_type(0u32), parameters.as_slice(), arguments.as_slice())?;
+        let base = self.external_call("__secl_pool_alloc", module.pointer_type(0u32), parameters.as_slice(), arguments.as_slice());
         let indices = [self.integer(HEADER_BYTES)];
         let data = self.builder.gep(module.int_type(8u32), base, indices.as_slice(), false, "");
-        let word = self.acquire_heap_word(data)?;
+        let word = self.acquire_heap_word(data);
         self.builder.store(self.builder.cast(CastOp.Trunc, bytes, module.int_type(32u32), ""), base);
         self.make_full_pointer(type_id, data, word, self.integer(0u64), bytes)
     }
 
     // Root views may release an allocation; a view whose data address is not the block root cannot.
-    pub fn checked_heap_base(type_id: TypeId, value: IrValue) -> Result<IrValue, CodegenError> {
+    pub fn checked_heap_base(type_id: TypeId, value: IrValue) -> IrValue {
         let module = self.owner.module;
         let data = self.builder.extract_value(value, 0u32, "");
-        let word = self.pointer_word(type_id, value)?;
+        let word = self.pointer_word(type_id, value);
         let lock = self.builder.binary(BinaryOp.And, word, self.integer(LOCK_MASK), "");
-        let live = self.live(word, "S006")?;
+        let live = self.live(word, "S006");
         let heap = self.builder.icmp(IntCompare.Uge, lock, self.integer(HEAP_LOCK_BASE), "");
-        self.checked(self.builder.binary(BinaryOp.And, live, heap, ""), "S006")?;
+        self.checked(self.builder.binary(BinaryOp.And, live, heap, ""), "S006");
 
         let anchor = self.heap_anchor(data, word);
         let data_integer = self.builder.cast(CastOp.Ptrtoint, data, module.int_type(64u32), "");
         let valid = self.builder.icmp(IntCompare.Eq, data_integer, anchor, "");
-        match self.owner.types.semantic_store().require(type_id)? {
+        match self.owner.types.semantic_store().require(type_id) {
             Pointer(_) => {
                 valid = self.builder.binary(BinaryOp.And, valid,
                     self.builder.icmp(IntCompare.Eq, self.pointer_offset_bytes(value), self.integer(0u64), ""), "");
@@ -91,37 +90,36 @@ impl FunctionLowering {
             Slice(_) | Str | Reference(_) => {},
             _ => @panic("deallocation has no language pointer"),
         };
-        self.checked(valid, "S006")?;
-        Result<IrValue, CodegenError>.Ok(self.builder.cast(CastOp.Inttoptr,
-            self.builder.binary(BinaryOp.Sub, anchor, self.integer(HEADER_BYTES), ""), module.pointer_type(0u32), ""))
+        self.checked(valid, "S006");
+        self.builder.cast(CastOp.Inttoptr,
+            self.builder.binary(BinaryOp.Sub, anchor, self.integer(HEADER_BYTES), ""), module.pointer_type(0u32), "")
     }
 
-    pub fn release_fat(type_id: TypeId, value: IrValue) -> Result<(), CodegenError> {
+    pub fn release_fat(type_id: TypeId, value: IrValue) {
         let module = self.owner.module;
-        self.require_guard(GuardKind.HeapRoot, GuardSite.BeforeRelease)?;
-        let base = self.checked_heap_base(type_id, value)?;
+        self.require_guard(GuardKind.HeapRoot, GuardSite.BeforeRelease);
+        let base = self.checked_heap_base(type_id, value);
         let word_parameters = [module.int_type(64u32)];
-        let word_arguments = [self.pointer_word(type_id, value)?];
-        self.external_call("__secl_lock_release", module.void_type(), word_parameters.as_slice(), word_arguments.as_slice())?;
+        let word_arguments = [self.pointer_word(type_id, value)];
+        self.external_call("__secl_lock_release", module.void_type(), word_parameters.as_slice(), word_arguments.as_slice());
         let pointer_parameters = [module.pointer_type(0u32)];
         let pointer_arguments = [base];
-        self.external_call("__secl_pool_release", module.void_type(), pointer_parameters.as_slice(), pointer_arguments.as_slice())?;
-        Result<(), CodegenError>.Ok(())
+        self.external_call("__secl_pool_release", module.void_type(), pointer_parameters.as_slice(), pointer_arguments.as_slice());
     }
 
-    pub fn reallocate_fat(type_id: TypeId, element: TypeId, previous: IrValue, count: IrValue) -> Result<IrValue, CodegenError> {
-        self.require_guard(GuardKind.HeapRoot, GuardSite.BeforeRelease)?;
-        let base = self.checked_heap_base(type_id, previous)?;
+    pub fn reallocate_fat(type_id: TypeId, element: TypeId, previous: IrValue, count: IrValue) -> IrValue {
+        self.require_guard(GuardKind.HeapRoot, GuardSite.BeforeRelease);
+        let base = self.checked_heap_base(type_id, previous);
         let anchor = self.builder.binary(BinaryOp.Add,
             self.builder.cast(CastOp.Ptrtoint, base, self.owner.module.int_type(64u32), ""),
             self.integer(HEADER_BYTES), "");
         let old_extent = self.pointer_extent_bytes(previous);
-        self.checked(self.builder.icmp(IntCompare.Ule, old_extent, self.heap_extent_bytes(anchor), ""), "S006")?;
-        let replacement = self.allocate_fat(type_id, element, count)?;
+        self.checked(self.builder.icmp(IntCompare.Ule, old_extent, self.heap_extent_bytes(anchor), ""), "S006");
+        let replacement = self.allocate_fat(type_id, element, count);
         let new_extent = self.pointer_extent_bytes(replacement);
         let bytes = self.builder.select(self.builder.icmp(IntCompare.Ult, old_extent, new_extent, ""), old_extent, new_extent, "");
-        self.builder.memcpy(self.pointer_data(type_id, replacement)?, 1u32, self.pointer_data(type_id, previous)?, 1u32, bytes);
-        self.release_fat(type_id, previous)?;
-        Result<IrValue, CodegenError>.Ok(replacement)
+        self.builder.memcpy(self.pointer_data(type_id, replacement), 1u32, self.pointer_data(type_id, previous), 1u32, bytes);
+        self.release_fat(type_id, previous);
+        replacement
     }
 }

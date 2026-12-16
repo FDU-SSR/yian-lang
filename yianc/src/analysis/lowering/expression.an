@@ -129,7 +129,7 @@ impl ExprChecker {
                     annotation
                 };
 
-                match self.ctx.types.require(type_id)? {
+                match self.ctx.types.require(type_id) {
                     Nominal(definition, arguments) => {
                         let header = self.ctx.types.definition(*definition).unwrap().header();
 
@@ -170,7 +170,7 @@ impl ExprChecker {
                 defer self.scope = previous;
 
                 for arm in *arms {
-                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
                     let pattern = self.test_pattern(arm.data.pattern, target_type)?;
                     let guard = match &arm.data.guard {
                         Some(condition) => Option<HirId>.Some(self.expression_expected(*condition, TypeId(BOOL_TYPE_ID))?),
@@ -327,7 +327,7 @@ impl ExprChecker {
             DynBuffer(size = size, element = element, ..) => self.dynamic_buffer(span, *size, *element),
             Delete(target = target, ..) => {
                 let value = self.expression(*target)?;
-                let allowed = match self.ctx.types.require(self.type_of(value))? {
+                let allowed = match self.ctx.types.require(self.type_of(value)) {
                     Pointer(_) => true, Slice(_) => true, Reference(_) => true, _ => false
                 };
 

@@ -106,30 +106,23 @@ impl ResolutionContext {
         types: TypeSpace&, symbols: SymbolSpace&, hir: HirStore&,
         permissions: Vec<SourcePermissions>&, definitions: DefinitionRegistry&,
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,
-        sizes: TypeSizeProvider&, reporter: Option<DiagnosticReporter&>) -> Result<Self, AnalysisError> {
+        sizes: TypeSizeProvider&, reporter: Option<DiagnosticReporter&>) -> Self {
             let evaluator = ConstantEvaluator.new(types, hir, sizes);
             let scopes = Vec<ScopeId>.new();
-            let accepted = false;
-            defer {
-                if !accepted {
-                    scopes.drop();
-                }
-            };
 
             let index = 0u64;
 
             while index < units.len() {
-                let scope = symbols.create_scope(Option<ScopeId>.None)?;
+                let scope = symbols.create_scope(Option<ScopeId>.None);
                 scopes.push(scope);
                 index += 1;
             }
 
-            accepted = true;
-            Result<Self, AnalysisError>.Ok(Self(units, source_info, names, types, symbols, hir,
+            Self(units, source_info, names, types, symbols, hir,
                 permissions, definitions, worklist, impls, raw_pointers, false, scopes,
                 Arena<Declaration>.new(), Vec<AstTree>.new(), HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
                 HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, Option<TypeId>>.new(), Vec<SymbolId>.new(),
-                Vec<SymbolId>.new(), reporter))
+                Vec<SymbolId>.new(), reporter)
         }
 
     pub fn span(unit: UnitId, span: Span) -> SourceSpan {

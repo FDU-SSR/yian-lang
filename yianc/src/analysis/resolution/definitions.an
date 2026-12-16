@@ -81,7 +81,7 @@ pub fn annotations(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generi
             Constant(value = value, ..) => {
                 let type_id = resolve_type(ctx, unit, scope, value.data.const_type)?;
 
-                match ctx.types.require(type_id)? {
+                match ctx.types.require(type_id) {
                     Integer(_, _) => {},
                     Bool => {},
                     Generic(_) if allow_dependent_constants => {},
@@ -92,7 +92,7 @@ pub fn annotations(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generi
                 let symbol = *ctx.symbols.lookup(scope, name).unwrap();
                 let generic_id = ctx.symbols.get(symbol).unwrap().type_id;
 
-                match ctx.types.require(generic_id)? {
+                match ctx.types.require(generic_id) {
                     ConstGeneric(_, annotation) => *annotation = type_id,
                     _ => @panic("constant parameter has invalid type"),
                 };
@@ -151,8 +151,8 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             let definition = *declaration.definition.unwrap();
             let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
             ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(resolved, result, Option<TypeId>.None,
-                false, false, has_attr(attrs, AttrKind.Ffi), false, has_attr(attrs, AttrKind.PubFfi), has_attr(attrs, AttrKind.Pub), 0)))?;
-            ctx.definitions.register(Procedure(definition, type_id, unit, *body, DefinitionKind.Function, params))?;
+                false, false, has_attr(attrs, AttrKind.Ffi), false, has_attr(attrs, AttrKind.PubFfi), has_attr(attrs, AttrKind.Pub), 0)));
+            ctx.definitions.register(Procedure(definition, type_id, unit, *body, DefinitionKind.Function, params));
         },
         StructDef(attrs = attrs, fields = fields, ..) => {
             let values = Vec<StructField>.new();
@@ -191,7 +191,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             }
 
             accepted = true;
-            ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Struct(AggregateDefinition(values, HashMap<NameId, TypeId>.new())))?;
+            ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Struct(AggregateDefinition(values, HashMap<NameId, TypeId>.new())));
         },
         EnumDef(attrs = attrs, variants = variants, ..) => {
             let values = Vec<EnumVariant>.new();
@@ -252,7 +252,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
 
                     let identity = ctx.types.register(DefinitionHeader(NominalKind.Struct, name, ctx.span(unit, variant.span), unit), arguments.clone());
                     moved = true;
-                    ctx.types.finish_definition(identity, DefinitionBody.Struct(AggregateDefinition(payloads, HashMap<NameId, TypeId>.new())))?;
+                    ctx.types.finish_definition(identity, DefinitionBody.Struct(AggregateDefinition(payloads, HashMap<NameId, TypeId>.new())));
                     payload = Option<TypeId>.Some(ctx.types.instance(identity, &arguments)?);
                 }
 
@@ -260,7 +260,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             }
 
             accepted = true;
-            ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Enum(EnumDefinition(values, HashMap<NameId, TypeId>.new())))?;
+            ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Enum(EnumDefinition(values, HashMap<NameId, TypeId>.new())));
         },
         TraitDef(..) => {
             resolve_trait(ctx, index)?;
@@ -294,7 +294,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                         None => TypeId(UNIT_TYPE_ID),
                     };
                     accepted = true;
-                    ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Function(CallableDefinition(values, result, Option<TypeId>.None, false, true, true, true, false, false, 0)))?;
+                    ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Function(CallableDefinition(values, result, Option<TypeId>.None, false, true, true, true, false, false, 0)));
                 }
             }
         },

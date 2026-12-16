@@ -16,7 +16,7 @@ impl ExprChecker {
         let value = self.expression(element)?;
         let element_type = default_type(self.ctx, self.type_of(value));
         let count = self.expression_expected(size, TypeId(U64_TYPE_ID))?;
-        let initializer = match &self.ctx.hir.require(value)?.kind {
+        let initializer = match &self.ctx.hir.require(value).kind {
             Ty => {
                 if !is_zst(self.ctx, element_type)? {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "uninitialized heap allocation is written '@alloc<T>(n)' and requires package permission allow_restricted; otherwise initialize every element with 'dyn[n] <value>' (or use Vec/standard containers)"));
@@ -42,7 +42,7 @@ impl ExprChecker {
 
         let targets = Option<Vec<TypeId>&>.None;
         if let Some(target) = expected {
-            if let Tuple(fields) = self.ctx.types.require(target)? {
+            if let Tuple(fields) = self.ctx.types.require(target) {
                 if fields.len() != elements.len() {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "tuple arity mismatch"));
                 }
@@ -87,7 +87,7 @@ impl ExprChecker {
                 values.drop();
             }
         };
-        let target = self.array_element_context(expected)?;
+        let target = self.array_element_context(expected);
         let element_type = match target { Some(value) => value, None => TypeId(NEVER_TYPE_ID) };
         let pending = expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID);
 
@@ -129,7 +129,7 @@ impl ExprChecker {
     }
 
     pub fn repeated_array(span: Span, element: Expr&, count: Expr&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
-        let value = match self.array_element_context(expected)? {
+        let value = match self.array_element_context(expected) {
             Some(target) => self.expression_expected(element, target)?,
             None => if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
                 self.expression_argument(element)?
@@ -156,12 +156,12 @@ impl ExprChecker {
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.ArrayRepeat(HirArrayRepeat(element_type, value))))
     }
 
-    fn array_element_context(expected: Option<TypeId>) -> Result<Option<TypeId>, AnalysisError> {
+    fn array_element_context(expected: Option<TypeId>) -> Option<TypeId> {
         if let Some(type_id) = expected {
-            if let Array(element, _) = self.ctx.types.require(type_id)? {
-                return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*element));
+            if let Array(element, _) = self.ctx.types.require(type_id) {
+                return Option<TypeId>.Some(*element);
             }
         }
-        Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+        Option<TypeId>.None
     }
 }

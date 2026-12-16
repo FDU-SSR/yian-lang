@@ -37,7 +37,7 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<TypeId
         _ => @panic("entry is not a function"),
     }
     let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
-    match ctx.types.complete_definition(*declaration.definition.unwrap())? {
+    match ctx.types.complete_definition(*declaration.definition.unwrap()) {
         Function(signature) => {
             if signature.result != TypeId(UNIT_TYPE_ID) {
                 let name = type_text(ctx, signature.result);

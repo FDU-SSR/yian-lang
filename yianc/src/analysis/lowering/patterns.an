@@ -19,8 +19,8 @@ from std.collections.hash_map import HashMap;
 from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, STR_TYPE_ID, UNIT_TYPE_ID;
 
 impl ExprChecker {
-    pub fn bindings(id: PatternId, names: HashMap<NameId, SymbolId>&, replacements: Option<HashMap<SymbolId, SymbolId>&>) -> Result<(), AnalysisError> {
-        let node = self.ctx.hir.require_pattern(id)?;
+    pub fn bindings(id: PatternId, names: HashMap<NameId, SymbolId>&, replacements: Option<HashMap<SymbolId, SymbolId>&>) {
+        let node = self.ctx.hir.require_pattern(id);
 
         match &node.kind {
             BindPattern(value) => {
@@ -36,47 +36,45 @@ impl ExprChecker {
                     },
                     None => {},
                 };
-                self.bindings(value.inner, names, replacements)?;
+                self.bindings(value.inner, names, replacements);
             },
             RefPattern(value) => {
-                self.bindings(*value, names, replacements)?;
+                self.bindings(*value, names, replacements);
             },
             EnumPattern(value) => match &value.fields {
                 Some(fields) => {
                     for field in *fields {
-                        self.bindings(field[1], names, replacements)?;
+                        self.bindings(field[1], names, replacements);
                     }
                 },
                 None => {},
             },
             StructPattern(value) => {
                 for field in value.fields {
-                    self.bindings(field[1], names, replacements)?;
+                    self.bindings(field[1], names, replacements);
                 }
             },
             TuplePattern(value) => {
                 for element in value.elements {
-                    self.bindings(*element, names, replacements)?;
+                    self.bindings(*element, names, replacements);
                 }
             },
             OrPattern(value) => {
                 for alternative in value.alternatives {
-                    self.bindings(*alternative, names, replacements)?;
+                    self.bindings(*alternative, names, replacements);
                 }
             },
             SequencePattern(value) => {
                 for element in value.prefix {
-                    self.bindings(*element, names, replacements)?;
+                    self.bindings(*element, names, replacements);
                 }
 
                 for element in value.suffix {
-                    self.bindings(*element, names, replacements)?;
+                    self.bindings(*element, names, replacements);
                 }
             },
             _ => {},
         }
-
-        Result<(), AnalysisError>.Ok(())
     }
 
     pub fn range_endpoint(span: Span, literal: Literal, type_id: TypeId) -> Result<u64, AnalysisError> {
@@ -86,7 +84,7 @@ impl ExprChecker {
         defer constant.drop();
 
         match &constant.value {
-            Integer(value) => match self.ctx.types.require(type_id)? {
+            Integer(value) => match self.ctx.types.require(type_id) {
                 Integer(bits, signed) => Result<u64, AnalysisError>.Ok(scalar_key(value.raw_bits(), *bits, *signed)),
                 CScalar(kind) => Result<u64, AnalysisError>.Ok(scalar_key(value.raw_bits(), kind.bits(), kind.is_signed())),
                 _ => Result<u64, AnalysisError>.Err(self.error(span, "range requires an integer or character type")),
@@ -110,9 +108,9 @@ impl ExprChecker {
         };
 
         if annotation == TypeId(ERROR_TYPE_ID) && self.pattern_tests_value(binding.data.pattern) {
-            match self.ctx.types.require(expected)? {
+            match self.ctx.types.require(expected) {
                 Pointer(inner) => {
-                    let direct_address = match &self.ctx.hir.require(value)?.kind {
+                    let direct_address = match &self.ctx.hir.require(value).kind {
                         Unary(value) => value.op == UnaryOperator.AddrOf, _ => false
                     };
 
@@ -146,15 +144,15 @@ impl ExprChecker {
         // A user declaration checks the whole pattern in a temporary scope so duplicates inside the
         // pattern still fail, then publishes the finished bindings over names declared earlier.
         let previous_scope = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous_scope))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous_scope));
         defer self.scope = previous_scope;
         let pattern = self.pattern(binding.data.pattern, expected, false)?;
         let names = HashMap<NameId, SymbolId>.new();
         defer names.drop();
-        self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None)?;
+        self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None);
 
         for entry in names.entries() {
-            self.ctx.symbols.bind(previous_scope, *entry[0], *entry[1], true)?;
+            self.ctx.symbols.bind(previous_scope, *entry[0], *entry[1], true);
         }
         Result<HirId, AnalysisError>.Ok(self.node(binding.span, TypeId(UNIT_TYPE_ID), false,
             HirKind.PatternLet(PatternLet(value, pattern, otherwise, false))))
@@ -197,7 +195,7 @@ impl ExprChecker {
     pub fn test_pattern(syntax: Pattern&, expected: TypeId) -> Result<PatternId, AnalysisError> {
         let borrowed = false;
 
-        match self.ctx.types.require(expected)? {
+        match self.ctx.types.require(expected) {
             Reference(inner) => {
                 expected = *inner;
                 borrowed = true;
@@ -205,8 +203,8 @@ impl ExprChecker {
             _ => {},
         }
 
-        let root_enum = match self.ctx.types.require(expected)? {
-            Nominal(definition, _) => match self.ctx.types.complete_definition(*definition)? {
+        let root_enum = match self.ctx.types.require(expected) {
+            Nominal(definition, _) => match self.ctx.types.complete_definition(*definition) {
                 Enum(_) => true, _ => false
             },
             _ => false,
@@ -219,7 +217,7 @@ impl ExprChecker {
             LiteralPattern(..) => true, RangePattern(..) => true, ConstructPattern(..) => true, TuplePattern(..) => true, SequencePattern(..) => true, _ => false
         };
 
-        match self.ctx.types.require(expected)? {
+        match self.ctx.types.require(expected) {
             Reference(inner) => {
                 if structural {
                     let pattern = self.pattern(syntax, *inner, true)?;
@@ -236,8 +234,8 @@ impl ExprChecker {
                 let interned = self.ctx.names.intern(name.data.name.as_str());
 
                 if root_enum {
-                    match self.ctx.types.require(expected)? {
-                        Nominal(definition, _) => match self.ctx.types.complete_definition(*definition)? {
+                    match self.ctx.types.require(expected) {
+                        Nominal(definition, _) => match self.ctx.types.complete_definition(*definition) {
                             Enum(body) => {
                                 for variant in body.variants {
                                     if variant.name == interned {
@@ -292,7 +290,7 @@ impl ExprChecker {
                 }
             },
             TuplePattern(elements = elements, ..) => {
-                let types = match self.ctx.types.require(expected)? {
+                let types = match self.ctx.types.require(expected) {
                     Tuple(values) => values,
                     _ => return Result<PatternId, AnalysisError>.Err(self.error(span, "tuple pattern requires a tuple")),
                 };
@@ -330,15 +328,15 @@ impl ExprChecker {
                     None => {},
                 }
 
-                let definition = match self.ctx.types.require(expected)? {
+                let definition = match self.ctx.types.require(expected) {
                     Nominal(value, _) => *value,
                     _ => return Result<PatternId, AnalysisError>.Err(self.error(span, "constructor pattern requires a nominal type")),
                 };
-                let substitutions = instance_substitutions(self.ctx, expected)?;
+                let substitutions = instance_substitutions(self.ctx, expected);
                 defer substitutions.drop();
                 let interned = self.ctx.names.intern(name.data.name.as_str());
 
-                match self.ctx.types.complete_definition(definition)? {
+                match self.ctx.types.complete_definition(definition) {
                     Enum(body) => {
                         let selected = Option<PatternId>.None;
 
@@ -349,7 +347,7 @@ impl ExprChecker {
 
                             let types = Vec<TypeId>.new();
                             defer types.drop();
-                            let descriptors = payload_fields(self.ctx, variant.payload)?;
+                            let descriptors = payload_fields(self.ctx, variant.payload);
                             defer descriptors.drop();
 
                             for field in descriptors {
@@ -512,11 +510,11 @@ impl ExprChecker {
                 };
 
                 for alternative in *alternatives {
-                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
                     let pattern = self.pattern_inner(alternative, expected, borrowed, root_enum)?;
                     let names = HashMap<NameId, SymbolId>.new();
                     defer names.drop();
-                    self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None)?;
+                    self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.None);
 
                     if patterns.len() == 0 {
                         for entry in names.entries() {
@@ -545,7 +543,7 @@ impl ExprChecker {
                             replacements.insert(*entry[1], original);
                         }
 
-                        self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.Some(&replacements))?;
+                        self.bindings(pattern, &names, Option<HashMap<SymbolId, SymbolId>&>.Some(&replacements));
                     }
 
                     patterns.push(pattern);
@@ -554,7 +552,7 @@ impl ExprChecker {
                 self.scope = previous;
 
                 for entry in first.entries() {
-                    if !self.ctx.symbols.bind(previous, *entry[0], *entry[1], false)? {
+                    if !self.ctx.symbols.bind(previous, *entry[0], *entry[1], false) {
                         return Result<PatternId, AnalysisError>.Err(self.error(span, "pattern binding conflicts with a local name"));
                     }
                 }
@@ -578,7 +576,7 @@ impl ExprChecker {
                 PatternKind.RangePattern(RangePattern(Boundary.Finite(low), end))
             },
             SequencePattern(prefix = prefix, suffix = suffix, rest = rest, ..) => {
-                let element = match self.ctx.types.require(expected)? {
+                let element = match self.ctx.types.require(expected) {
                     Array(element, _) => *element,
                     Slice(element) => *element,
                     _ => return Result<PatternId, AnalysisError>.Err(self.error(span, "sequence pattern requires an array or slice")),

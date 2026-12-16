@@ -17,8 +17,8 @@ impl ExprChecker {
     pub fn pointer_binary(span: Span, op: BinaryOperator, left: HirId, right: HirId) -> Result<Option<HirId>, AnalysisError> {
         let left_type = self.type_of(left);
         let right_type = self.type_of(right);
-        let left_data = self.ctx.types.require(left_type)?;
-        let right_data = self.ctx.types.require(right_type)?;
+        let left_data = self.ctx.types.require(left_type);
+        let right_data = self.ctx.types.require(right_type);
         let pointer = match left_data {
             Pointer(_) => true, CPointer(_) => true, _ => false
         };
@@ -39,7 +39,7 @@ impl ExprChecker {
         if same && op == BinaryOperator.Sub {
             match left_data {
                 Pointer(_) => {
-                    let difference = self.ctx.types.primitive(TypeData.Integer(64, true))?;
+                    let difference = self.ctx.types.primitive(TypeData.Integer(64, true));
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(span, difference, false, HirKind.Binary(Binary(op, left, right)))));
                 },
                 _ => {},
@@ -58,7 +58,7 @@ impl ExprChecker {
                 _ => {},
             }
 
-            if compound && !self.ctx.hir.require(left)?.is_place {
+            if compound && !self.ctx.hir.require(left).is_place {
                 return Result<Option<HirId>, AnalysisError>.Err(self.error(span, "pointer assignment requires a place"));
             }
 
@@ -86,7 +86,7 @@ impl ExprChecker {
         // References address their object. A pointer keeps its own Index implementation.
 
         while true {
-            match self.ctx.types.require(self.type_of(object))? {
+            match self.ctx.types.require(self.type_of(object)) {
                 Reference(inner) => {
                     object = self.node(span, *inner, true, HirKind.Unary(Unary(UnaryOperator.Deref, object)));
                 },
@@ -96,11 +96,11 @@ impl ExprChecker {
             }
         }
 
-        let place = self.ctx.hir.require(object)?.is_place;
+        let place = self.ctx.hir.require(object).is_place;
 
-        match self.ctx.types.require(self.type_of(object))? {
+        match self.ctx.types.require(self.type_of(object)) {
             Tuple(elements) => {
-                let position = match &self.ctx.hir.require(index)?.kind {
+                let position = match &self.ctx.hir.require(index).kind {
                     IntLiteral(integer) => {
                         if integer.is_negative() {
                             return Result<HirId, AnalysisError>.Err(self.error(span, "tuple index is negative"));
@@ -119,7 +119,7 @@ impl ExprChecker {
             },
             Array(element, count) => {
                 if is_integer(self.ctx, self.type_of(index)) {
-                    match self.ctx.types.require(*count)? {
+                    match self.ctx.types.require(*count) {
                         LiteralValue(length, _, _) => {
                             let offset = self.coerce(index, TypeId(U64_TYPE_ID))?;
                             return Result<HirId, AnalysisError>.Ok(self.node(span, *element, place, HirKind.ArrayAccess(ArrayAccess(object, offset, *element, *length))));
@@ -151,7 +151,7 @@ impl ExprChecker {
                 // a dereference. Lower it directly so the generic trait call and
                 // its reference arguments stay out of the hot path.
                 let index_type = self.type_of(index);
-                let valid_index = match self.ctx.types.require(index_type)? {
+                let valid_index = match self.ctx.types.require(index_type) {
                     TypeData.Integer(bits, signed) => *bits == 64u32 && !*signed,
                     TypeData.IntLiteral => true,
                     _ => false,

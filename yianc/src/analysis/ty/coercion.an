@@ -39,7 +39,7 @@ pub fn loop_exits(ctx: ResolutionContext&, body: HirId) -> Result<Vec<HirId>, An
 
 // Check a provisional argument without committing its conversions or scheduling their methods.
 pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected: TypeId) -> Result<bool, AnalysisError> {
-    let node = ctx.hir.require(id)?;
+    let node = ctx.hir.require(id);
     if compatible(ctx, node.type_id, expected) {
         return Result<bool, AnalysisError>.Ok(true);
     }
@@ -70,7 +70,7 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
             let exits = loop_exits(ctx, *body)?;
             defer exits.drop();
             for exit in exits {
-                match &ctx.hir.require(*exit)?.kind {
+                match &ctx.hir.require(*exit).kind {
                     Break(Some(value)) => {
                         if !contextual_coercion_matches(ctx, *value, expected)? {
                             return Result<bool, AnalysisError>.Ok(false);
@@ -87,7 +87,7 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
             return Result<bool, AnalysisError>.Ok(true);
         },
         Tuple(value) => {
-            if let Tuple(fields) = ctx.types.require(expected)? {
+            if let Tuple(fields) = ctx.types.require(expected) {
                 if fields.len() != value.field_values.len() {
                     return Result<bool, AnalysisError>.Ok(false);
                 }
@@ -100,7 +100,7 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
             }
         },
         Array(value) => {
-            if let Array(element, length) = ctx.types.require(expected)? {
+            if let Array(element, length) = ctx.types.require(expected) {
                 if *length != ctx.types.literal(value.elements.len(), false, TypeId(U64_TYPE_ID)) {
                     return Result<bool, AnalysisError>.Ok(false);
                 }
@@ -113,8 +113,8 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
             }
         },
         ArrayRepeat(value) => {
-            if let Array(element, length) = ctx.types.require(expected)? {
-                if let Array(_, actual_length) = ctx.types.require(node.type_id)? {
+            if let Array(element, length) = ctx.types.require(expected) {
+                if let Array(_, actual_length) = ctx.types.require(node.type_id) {
                     return Result<bool, AnalysisError>.Ok(*actual_length == *length &&
                         contextual_coercion_matches(ctx, value.element, *element)?);
                 }
@@ -132,10 +132,10 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
 }
 
 // A repeat literal retains its length in its HIR type while its element is pending.
-pub fn coercion_argument_type(ctx: ResolutionContext&, id: HirId) -> Result<TypeId, AnalysisError> {
-    let type_id = ctx.hir.require(id)?.type_id;
-    match ctx.types.require(type_id)? {
-        Array(element, _) if *element == TypeId(ERROR_TYPE_ID) => Result<TypeId, AnalysisError>.Ok(*element),
-        _ => Result<TypeId, AnalysisError>.Ok(type_id),
+pub fn coercion_argument_type(ctx: ResolutionContext&, id: HirId) -> TypeId {
+    let type_id = ctx.hir.require(id).type_id;
+    match ctx.types.require(type_id) {
+        Array(element, _) if *element == TypeId(ERROR_TYPE_ID) => *element,
+        _ => type_id,
     }
 }

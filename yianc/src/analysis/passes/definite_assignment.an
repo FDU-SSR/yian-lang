@@ -145,7 +145,7 @@ impl AssignmentChecker {
             return Result<bool, AnalysisError>.Ok(true);
         }
 
-        match self.ctx.types.require(type_id)? {
+        match self.ctx.types.require(type_id) {
             Tuple(elements) => {
                 let index = 0u64;
 
@@ -159,9 +159,9 @@ impl AssignmentChecker {
 
                 Result<bool, AnalysisError>.Ok(true)
             },
-            Nominal(id, _) => match self.ctx.types.complete_definition(*id)? {
+            Nominal(id, _) => match self.ctx.types.complete_definition(*id) {
                 Struct(body) => {
-                    let substitutions = instance_substitutions(self.ctx, type_id)?;
+                    let substitutions = instance_substitutions(self.ctx, type_id);
                     defer substitutions.drop();
 
                     for field in body.fields {
@@ -182,7 +182,7 @@ impl AssignmentChecker {
 
     // Local member places do not read their aggregate until the selected value is used.
     fn place(id: HirId, state: FlowState&) -> Result<Option<u64>, AnalysisError> {
-        let node = self.ctx.hir.require(id)?;
+        let node = self.ctx.hir.require(id);
 
         match &node.kind {
             Var(symbol) => Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.root(*symbol))),
@@ -205,7 +205,7 @@ impl AssignmentChecker {
         match self.place(id, state)? {
             Some(place) => {
                 if !self.assigned(place, state)? {
-                    return Result<(), AnalysisError>.Err(self.uninitialized(id)?);
+                    return Result<(), AnalysisError>.Err(self.uninitialized(id));
                 }
             },
             None => {},
@@ -215,7 +215,7 @@ impl AssignmentChecker {
     }
 
     fn bind_pattern(id: PatternId, state: FlowState&) -> Result<(), AnalysisError> {
-        let pattern = self.ctx.hir.require_pattern(id)?;
+        let pattern = self.ctx.hir.require_pattern(id);
 
         match &pattern.kind {
             BindPattern(value) => {
@@ -274,16 +274,16 @@ impl AssignmentChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn uninitialized(id: HirId) -> Result<AnalysisError, AnalysisError> {
-        let original = self.ctx.hir.require(id)?;
+    fn uninitialized(id: HirId) -> AnalysisError {
+        let original = self.ctx.hir.require(id);
         let current = id;
         loop {
-            match &self.ctx.hir.require(current)?.kind {
+            match &self.ctx.hir.require(current).kind {
                 Var(symbol) => {
                     let record = self.ctx.symbols.get(*symbol).unwrap();
-                    return Result<AnalysisError, AnalysisError>.Ok(AnalysisError.named(DiagnosticCode.Uninitialized,
+                    return AnalysisError.named(DiagnosticCode.Uninitialized,
                         Option<SourceSpan>.Some(original.span), "variable '", self.ctx.names.text(record.name),
-                        "' is used before it is definitely assigned"));
+                        "' is used before it is definitely assigned");
                 },
                 FieldAccess(value) => current = value.receiver,
                 TupleAccess(value) => current = value.receiver,
@@ -323,12 +323,12 @@ impl AssignmentChecker {
             return Result<(), AnalysisError>.Ok(());
         }
 
-        let node = self.ctx.hir.require(id)?;
+        let node = self.ctx.hir.require(id);
 
         match &node.kind {
             Var(symbol) => {
                 if !self.assigned(self.root(*symbol), state)? {
-                    return Result<(), AnalysisError>.Err(self.uninitialized(id)?);
+                    return Result<(), AnalysisError>.Err(self.uninitialized(id));
                 }
             },
             Block(value) => {
@@ -592,7 +592,7 @@ impl AssignmentChecker {
             IntLiteral(_) => {}, FloatLiteral(_) => {}, CharLiteral(_) => {}, StrLiteral(_) => {}, BoolLiteral(_) => {},
         }
 
-        match self.ctx.types.require(node.type_id)? {
+        match self.ctx.types.require(node.type_id) {
             Never => {
                 state.reachable = false;
             },

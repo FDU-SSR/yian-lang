@@ -21,7 +21,6 @@ from yianc.types.model import AccessMode, AggregateDefinition, CallableDefinitio
 from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
 from yianc.codegen.cfg.model import CfgFunction, CfgModule, Operation, SafetyCheck, SafetyStage, Terminator, ValueKind;
 from yianc.codegen.cfg.passes.activation import prepare_safety;
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.types import BackendTypes;
 from yianc.common.ids import DefId, NameId, TypeId, UnitId;
 from yianc.common.location import SourceSpan;
@@ -94,15 +93,15 @@ fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fix
     let empty = Vec<TypeId>.new();
     defer empty.drop();
     let nothing = types.tuple(&empty);
-    let integer = *types.primitive(TypeData.Integer(32u32, true)).unwrap();
-    let long = *types.primitive(TypeData.Integer(64u32, true)).unwrap();
-    let tag = *types.primitive(TypeData.Integer(32u32, false)).unwrap();
+    let integer = types.primitive(TypeData.Integer(32u32, true));
+    let long = types.primitive(TypeData.Integer(64u32, true));
+    let tag = types.primitive(TypeData.Integer(32u32, false));
 
     let function_definition = definition(types, names, "probe", NominalKind.Function, location, Vec<TypeId>.new());
     let callable = *types.instance(function_definition, &empty).unwrap();
     types.finish_definition(function_definition,
         DefinitionBody.Function(CallableDefinition(Vec<Parameter>.new(), nothing, Option<TypeId>.None,
-        false, false, false, false, false, false, 0))).unwrap();
+        false, false, false, false, false, false, 0)));
 
     let payload_definition = definition(types, names, "Data", NominalKind.Struct, location, Vec<TypeId>.new());
     let payload = *types.instance(payload_definition, &empty).unwrap();
@@ -110,7 +109,7 @@ fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fix
     members.push(field(names, "number", integer, 0u64, location));
     members.push(field(names, "count", long, 1u64, location));
     types.finish_definition(payload_definition,
-        DefinitionBody.Struct(AggregateDefinition(members, HashMap<NameId, TypeId>.new()))).unwrap();
+        DefinitionBody.Struct(AggregateDefinition(members, HashMap<NameId, TypeId>.new())));
 
     let packet_definition = definition(types, names, "Packet", NominalKind.Enum, location, Vec<TypeId>.new());
     let packet = *types.instance(packet_definition, &empty).unwrap();
@@ -118,16 +117,13 @@ fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fix
     variants.push(EnumVariant(names.intern("Empty"), Option<TypeId>.None, 0u64, Option<SourceSpan>.Some(location)));
     variants.push(EnumVariant(names.intern("Data"), Option<TypeId>.Some(payload), 1u64, Option<SourceSpan>.Some(location)));
     types.finish_definition(packet_definition,
-        DefinitionBody.Enum(EnumDefinition(variants, HashMap<NameId, TypeId>.new()))).unwrap();
+        DefinitionBody.Enum(EnumDefinition(variants, HashMap<NameId, TypeId>.new())));
 
     Fixture(callable, packet, payload, integer, long, tag, nothing)
 }
 
 fn append(entry: BlockId, function: CfgFunction&, location: SourceSpan, type_id: Option<TypeId>, operation: Operation) -> ValueId {
-    match function.append(entry, location, type_id, operation) {
-        Ok(value) => *value.unwrap(),
-        Err(error) => { error.drop(); @panic("the probe graph rejected a well-formed operation"); },
-    }
+    *function.append(entry, location, type_id, operation).unwrap()
 }
 
 fn operand_count(operation: Operation&) -> u64 {
@@ -139,10 +135,7 @@ fn operand_count(operation: Operation&) -> u64 {
 }
 
 fn effect(entry: BlockId, function: CfgFunction&, location: SourceSpan, operation: Operation) {
-    match function.append(entry, location, Option<TypeId>.None, operation) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the probe graph rejected a well-formed effect"); },
-    }
+    function.append(entry, location, Option<TypeId>.None, operation);
 }
 
 // A skeleton with a packet place, an integer place, and a terminated entry block.
@@ -198,18 +191,9 @@ fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
         Operation.Address(values.function.add_local(fixture.packet)));
     effect(values.entry, &values.function, location,
         Operation.EnumCopyAt(values.packet_address, origin, fixture.packet));
-    match values.function.terminate(values.entry, Terminator.Return(Option<ValueId>.None)) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the valid graph could not return from its entry block"); },
-    }
-    match values.cfg.add(values.function) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the valid graph could not register its function"); },
-    }
-    match prepare_safety(&values.cfg, &values.types) {
-        Ok(_) => {},
-        Err(error) => { error.drop(); @panic("the valid graph rejected safety activation"); },
-    }
+    values.function.terminate(values.entry, Terminator.Return(Option<ValueId>.None));
+    values.cfg.add(values.function);
+    prepare_safety(&values.cfg, &values.types);
     assert values.cfg.safety_stage == SafetyStage.Prepared: "safety activation advances the CFG stage";
 
     let function = *values.cfg.function(FunctionId(0u64)).unwrap();
@@ -219,7 +203,7 @@ fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
     let copied = 0u64;
     let copy_accesses = 0u64;
     for index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(index)).unwrap().instructions {
+        for instruction in function.block(BlockId(index)).instructions {
             match &instruction.operation {
                 EnumInitAt(fields=operands, ..) => {
                     initialized = instruction.checks.len();

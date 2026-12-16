@@ -8,7 +8,7 @@ from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.identity.types import instance_key, signature_key, symbol_name;
 from std.collections.hash_map import HashMap;
 
-pub fn instance_substitutions(ctx: ResolutionContext&, type_id: TypeId) -> Result<HashMap<TypeId, TypeId>, AnalysisError> {
+pub fn instance_substitutions(ctx: ResolutionContext&, type_id: TypeId) -> HashMap<TypeId, TypeId> {
     store_substitutions(ctx.types, type_id)
 }
 
@@ -24,7 +24,7 @@ pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), Analysis
         return Result<(), AnalysisError>.Ok(());
     }
 
-    let scheduled = match ctx.types.require(type_id)? {
+    let scheduled = match ctx.types.require(type_id) {
         Nominal(value, _) => *value,
         _ => @panic("invalid scheduled type"),
     };
@@ -60,7 +60,7 @@ pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), Analysis
         if owned { ProcedureLinkage.Owned } else { ProcedureLinkage.Merged }))?;
 
     if ctx.definitions.get(type_id).is_none() {
-        let definition = match ctx.types.require(type_id)? {
+        let definition = match ctx.types.require(type_id) {
             Nominal(id, _) => *id,
             _ => @panic("invalid scheduled type"),
         };
@@ -79,7 +79,7 @@ pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), Analysis
             Some(value) => value,
             None => @panic("callable template has no body"),
         };
-        ctx.definitions.register(Procedure(definition, type_id, template.unit, template.body, template.kind, template.params))?;
+        ctx.definitions.register(Procedure(definition, type_id, template.unit, template.body, template.kind, template.params));
     }
 
     ctx.worklist.enqueue(type_id);

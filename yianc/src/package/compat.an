@@ -133,7 +133,7 @@ fn compiler_digest() -> String {
 }
 
 impl Compatibility {
-    static pub fn compute(target: NativeTarget&, config: Config&) -> Result<Self, Diagnostic> {
+    static pub fn compute(target: NativeTarget&, config: Config&) -> Self {
         let root = match config.root.canonicalize() {
             Ok(value) => value,
             Err(problem) => @panic(f"canonicalize compiler root {config.root.as_str()}: {problem.msg()}"),
@@ -156,7 +156,7 @@ impl Compatibility {
 
         let compiler = compiler_digest();
         let runtime = runtime_digest(root.as_path());
-        Result<Self, Diagnostic>.Ok(Self(
+        Self(
             compiler=compiler,
             runtime=runtime,
             target_triple=String.from(target.target_triple()),
@@ -166,7 +166,7 @@ impl Compatibility {
             optimization=config.opt.level.number(),
             cfg_inline=config.opt.cfg_inline,
             fat_check_elimination=config.opt.fat_check_elimination,
-            ))
+        )
     }
 
     // Returns a versioned digest of the same fields a library records, in insertion order.

@@ -2,7 +2,6 @@ from yianc.codegen.lowering.context import Lowering;
 from yianc.codegen.cfg.ids import LocalId, ValueId;
 from yianc.codegen.cfg.model import ValueKind, Operation, Terminator, IndexBounds;
 from yianc.codegen.cfg.type_contract import assert_cfg_type;
-from yianc.codegen.error import CodegenError;
 from yianc.analysis.hir.node import HirNode, Binary, Builtin;
 from yianc.types.queries import struct_fields, enum_variants;
 from yianc.types.model import TypeData;
@@ -14,20 +13,17 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
 impl Lowering {
-    pub fn expression(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.table.require_expr(id)?;
+    pub fn expression(id: HirId) -> ValueId {
+        let node = self.table.require_expr(id);
         assert_cfg_type(self.types.semantic_store(), node.type_id);
         if self.current.is_none() {
-            return Result<ValueId, CodegenError>.Ok(self.zero(node.type_id));
+            return self.zero(node.type_id);
         }
-        match self.lower_expression(id) {
-            Ok(value) => Result<ValueId, CodegenError>.Ok(value),
-            Err(problem) => Result<ValueId, CodegenError>.Err(problem.with_location(node.span)),
-        }
+        self.lower_expression(id)
     }
 
-    fn lower_expression(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.table.require_expr(id)?;
+    fn lower_expression(id: HirId) -> ValueId {
+        let node = self.table.require_expr(id);
         let result = match &node.kind {
             IntLiteral(value) => {
                 self.function.add_value(node.type_id, ValueKind.Integer(
@@ -40,7 +36,7 @@ impl Lowering {
             CharLiteral(value) => self.function.add_value(node.type_id, ValueKind.Integer(u64(*value))),
             StrLiteral(value) => self.function.add_value(node.type_id, ValueKind.Bytes(*value)),
             Ty => {
-                let callable = match self.types.semantic_store().require(node.type_id)? {
+                let callable = match self.types.semantic_store().require(node.type_id) {
                     Nominal(definition, _) => match self.types.semantic_store().definition(*definition).unwrap().header().kind {
                         Function | Method => true,
                         _ => false,
@@ -62,33 +58,33 @@ impl Lowering {
                             Some(address) => return self.emit(node.span, node.type_id, Operation.Read(*address)),
                             None => {},
                         }
-                        let local = self.bind(*symbol)?;
-                        self.emit(node.span, node.type_id, Operation.Load(local))?
+                        let local = self.bind(*symbol);
+                        self.emit(node.span, node.type_id, Operation.Load(local))
                     },
                 }
             },
-            Block(value) => self.block_value(node, value)?,
+            Block(value) => self.block_value(node, value),
             Semi(value) => {
-                self.expression(*value)?;
+                self.expression(*value);
                 self.zero(node.type_id)
             },
             Let(value) => {
                 // Binding a local has no runtime effect, so a direct enum initializer
                 // can target the new slot without an intermediate aggregate value.
                 let local = match value.symbol_id {
-                    Some(symbol) => Option<LocalId>.Some(self.bind(symbol)?),
+                    Some(symbol) => Option<LocalId>.Some(self.bind(symbol)),
                     None => Option<LocalId>.None,
                 };
                 let initial = match value.init {
                     Some(expr) => match local {
-                        Some(target) => self.enum_let(node.span, target, expr)?,
-                        None => Option<ValueId>.Some(self.expression(expr)?),
+                        Some(target) => self.enum_let(node.span, target, expr),
+                        None => Option<ValueId>.Some(self.expression(expr)),
                     },
                     None => Option<ValueId>.None,
                 };
                 match local {
                     Some(target) => match initial {
-                        Some(value) => { self.effect(node.span, Operation.Store(target, value))?; },
+                        Some(value) => { self.effect(node.span, Operation.Store(target, value)); },
                         None => {},
                     },
                     None => {},
@@ -96,14 +92,14 @@ impl Lowering {
                 self.zero(node.type_id)
             },
             PatternLet(value) => {
-                self.pattern_binding(node, value)?
+                self.pattern_binding(node, value)
             },
-            If(value) => self.if_value(node, value)?,
-            Match(value) => self.match_value(node, value)?,
-            Loop(body) => self.loop_value(node, *body)?,
-            Break(value) => self.break_value(node, *value)?,
-            Continue => self.continue_value(node)?,
-            Return(value) => self.return_value(node, *value)?,
+            If(value) => self.if_value(node, value),
+            Match(value) => self.match_value(node, value),
+            Loop(body) => self.loop_value(node, *body),
+            Break(value) => self.break_value(node, *value),
+            Continue => self.continue_value(node),
+            Return(value) => self.return_value(node, *value),
             Defer(action) => {
                 if self.scopes.is_empty() {
                     @panic("defer has no cleanup scope");
@@ -112,112 +108,101 @@ impl Lowering {
                 self.zero(node.type_id)
             },
             Delete(target) => {
-                let value = self.expression(*target)?;
-                self.effect(node.span, Operation.Delete(value))?;
+                let value = self.expression(*target);
+                self.effect(node.span, Operation.Delete(value));
                 self.zero(node.type_id)
             },
-            Binary(value) => self.binary_value(node, value)?,
+            Binary(value) => self.binary_value(node, value),
             Unary(value) => {
                 if value.op == UnaryOperator.AddrOf {
-                    let function_pointer = match self.types.semantic_store().require(node.type_id)? { FunctionPointer(_, _) => true, _ => false, };
+                    let function_pointer = match self.types.semantic_store().require(node.type_id) { FunctionPointer(_, _) => true, _ => false, };
                     if function_pointer {
-                        let callable = self.expression(value.operand)?;
+                        let callable = self.expression(value.operand);
                         return self.emit(node.span, node.type_id, Operation.Cast(callable));
                     }
-                    let address = self.address(value.operand)?;
-                    if self.function.value(address)?.type_id == node.type_id {
+                    let address = self.address(value.operand);
+                    if self.function.value(address).type_id == node.type_id {
                         address
                     } else {
-                        self.emit(node.span, node.type_id, Operation.Cast(address))?
+                        self.emit(node.span, node.type_id, Operation.Cast(address))
                     }
                 } elif value.op == UnaryOperator.Deref {
-                    let address = self.expression(value.operand)?;
-                    self.emit(node.span, node.type_id, Operation.Read(address))?
+                    let address = self.expression(value.operand);
+                    self.emit(node.span, node.type_id, Operation.Read(address))
                 } else {
-                    let operand = self.expression(value.operand)?;
-                    self.emit(node.span, node.type_id, Operation.Unary(value.op, operand))?
+                    let operand = self.expression(value.operand);
+                    self.emit(node.span, node.type_id, Operation.Unary(value.op, operand))
                 }
             },
             Cast(value) => {
-                let operand = self.expression(value.value)?;
-                self.emit(node.span, node.type_id, Operation.Cast(operand))?
+                let operand = self.expression(value.value);
+                self.emit(node.span, node.type_id, Operation.Cast(operand))
             },
             BitCast(value) => {
-                let operand = self.expression(value.value)?;
-                self.emit(node.span, node.type_id, Operation.Cast(operand))?
+                let operand = self.expression(value.value);
+                self.emit(node.span, node.type_id, Operation.Cast(operand))
             },
-            Call(value) => self.call(node, value.func, &value.args, Option<HirId>.None)?,
+            Call(value) => self.call(node, value.func, &value.args, Option<HirId>.None),
             Invoke(value) => {
                 let arguments = Vec<ValueId>.new();
-                let transferred = false;
-                defer { if !transferred { arguments.drop(); } };
-                let callable_type = self.table.require_expr(value.callable)?.type_id;
-                let closure_method = match self.types.semantic_store().require(callable_type)? {
+                let callable_type = self.table.require_expr(value.callable).type_id;
+                let closure_method = match self.types.semantic_store().require(callable_type) {
                     Closure(_, _, _, _, _, method) => {
-                        let address = self.address(value.callable)?;
+                        let address = self.address(value.callable);
                         arguments.push(address);
                         *method
                     },
                     _ => Option<TypeId>.None,
                 };
-                let pointer = if closure_method.is_none() { Option<ValueId>.Some(self.expression(value.callable)?) } else { Option<ValueId>.None };
-                for argument in value.args { arguments.push(self.expression(*argument)?); }
-                transferred = true;
+                let pointer = if closure_method.is_none() { Option<ValueId>.Some(self.expression(value.callable)) } else { Option<ValueId>.None };
+                for argument in value.args { arguments.push(self.expression(*argument)); }
                 match closure_method {
                     Some(method) => {
-                        self.emit(node.span, node.type_id, Operation.Call(method, arguments))?
+                        self.emit(node.span, node.type_id, Operation.Call(method, arguments))
                     },
-                    None => self.emit(node.span, node.type_id, Operation.Invoke(*pointer.unwrap(), arguments))?,
+                    None => self.emit(node.span, node.type_id, Operation.Invoke(*pointer.unwrap(), arguments)),
                 }
             },
             Closure(value) => {
                 let fields = Vec<ValueId>.new();
-                let transferred = false;
-                defer { if !transferred { fields.drop(); } };
-                for capture in value.captures { fields.push(self.expression(capture[1])?); }
-                transferred = true;
-                self.emit(node.span, node.type_id, Operation.Aggregate(fields))?
+                for capture in value.captures { fields.push(self.expression(capture[1])); }
+                self.emit(node.span, node.type_id, Operation.Aggregate(fields))
             },
-            MethodCall(value) => self.call(node, value.method_id, &value.args, Option<HirId>.Some(value.receiver))?,
+            MethodCall(value) => self.call(node, value.method_id, &value.args, Option<HirId>.Some(value.receiver)),
             TraitObjectCoerce(value) => {
-                let source = self.expression(value.value)?;
+                let source = self.expression(value.value);
                 let methods = Vec<TypeId>.new();
                 for method in value.method_ids { methods.push(*method); }
-                self.emit(node.span, node.type_id, Operation.TraitObject(source, methods))?
+                self.emit(node.span, node.type_id, Operation.TraitObject(source, methods))
             },
             TraitObjectMethodCall(value) => {
-                let receiver = self.expression(value.receiver)?;
+                let receiver = self.expression(value.receiver);
                 let arguments = Vec<ValueId>.new();
-                let transferred = false;
-                defer { if !transferred { arguments.drop(); } };
-                for argument in value.args { arguments.push(self.expression(*argument)?); }
-                transferred = true;
-                self.emit(node.span, node.type_id, Operation.DynamicCall(receiver, value.method_id, value.slot_index, arguments))?
+                for argument in value.args { arguments.push(self.expression(*argument)); }
+                self.emit(node.span, node.type_id, Operation.DynamicCall(receiver, value.method_id, value.slot_index, arguments))
             },
-            Builtin(value) => self.builtin(node, value)?,
-            Tuple(value) => self.aggregate(node, &value.field_values)?,
-            Array(value) => self.aggregate(node, &value.elements)?,
+            Builtin(value) => self.builtin(node, value),
+            Tuple(value) => self.aggregate(node, &value.field_values),
+            Array(value) => self.aggregate(node, &value.elements),
             ArrayRepeat(value) => {
-                let element = self.expression(value.element)?;
-                let count = match self.types.semantic_store().require(node.type_id)? {
-                    Array(_, length) => match self.types.semantic_store().require(*length)? {
+                let element = self.expression(value.element);
+                let count = match self.types.semantic_store().require(node.type_id) {
+                    Array(_, length) => match self.types.semantic_store().require(*length) {
                         LiteralValue(bits, _, _) => *bits,
                         _ => @panic("repeated array has no concrete length"),
                     },
                     _ => @panic("repeated array has no array type"),
                 };
-                self.emit(node.span, node.type_id, Operation.Repeat(element, count))?
+                self.emit(node.span, node.type_id, Operation.Repeat(element, count))
             },
             StructConstruct(value) => {
                 // Initializers run in source order; values are arranged in declaration order afterwards.
                 let evaluated = Vec<ValueId>.new();
                 defer evaluated.drop();
-                for field in value.field_values { evaluated.push(self.expression(field[1])?); }
-                let members = self.types.fields_of(node.type_id)?;
+                for field in value.field_values { evaluated.push(self.expression(field[1])); }
+                let members = self.types.fields_of(node.type_id);
 
                 let fields = Vec<ValueId>.new();
-                let transferred = false;
-                defer { if !transferred { fields.drop(); } };
                 for member in members {
                     let found = Option<ValueId>.None;
                     let index = 0u64;
@@ -230,11 +215,10 @@ impl Lowering {
                         None => @panic("checked structure has a missing field"),
                     }
                 }
-                transferred = true;
-                self.emit(node.span, node.type_id, Operation.Aggregate(fields))?
+                self.emit(node.span, node.type_id, Operation.Aggregate(fields))
             },
             VariantConstruct(value) => {
-                let variants = self.types.variants_of(node.type_id)?;
+                let variants = self.types.variants_of(node.type_id);
 
                 let payload_type = Option<TypeId>.None;
                 for variant in variants {
@@ -243,15 +227,13 @@ impl Lowering {
                 let payload = match payload_type {
                     Some(type_id) => {
                         let fields = Vec<ValueId>.new();
-                        let transferred = false;
-                        defer { if !transferred { fields.drop(); } };
-                        let members = self.types.fields_of(type_id)?;
+                        let members = self.types.fields_of(type_id);
 
                         let evaluated = Vec<ValueId>.new();
                         defer evaluated.drop();
                         match &value.args {
                             Some(args) => {
-                                for field in *args { evaluated.push(self.expression(field[1])?); }
+                                for field in *args { evaluated.push(self.expression(field[1])); }
                                 for member in members {
                                     let found = Option<ValueId>.None;
                                     let index = 0u64;
@@ -267,81 +249,76 @@ impl Lowering {
                             },
                             None => {},
                         }
-                        transferred = true;
-                        Option<ValueId>.Some(self.emit(node.span, type_id, Operation.Aggregate(fields))?)
+                        Option<ValueId>.Some(self.emit(node.span, type_id, Operation.Aggregate(fields)))
                     },
                     None => Option<ValueId>.None,
                 };
-                self.emit(node.span, node.type_id, Operation.EnumConstruct(value.variant.discriminant, payload))?
+                self.emit(node.span, node.type_id, Operation.EnumConstruct(value.variant.discriminant, payload))
             },
             FieldAccess(value) => {
                 if node.is_place {
-                    let address = self.address(id)?;
-                    self.emit(node.span, node.type_id, Operation.Read(address))?
+                    let address = self.address(id);
+                    self.emit(node.span, node.type_id, Operation.Read(address))
                 } else {
-                    let aggregate = self.expression(value.receiver)?;
-                    self.emit(node.span, node.type_id, Operation.Extract(aggregate, value.field.index))?
+                    let aggregate = self.expression(value.receiver);
+                    self.emit(node.span, node.type_id, Operation.Extract(aggregate, value.field.index))
                 }
             },
             TupleAccess(value) => {
                 if node.is_place {
-                    let address = self.address(id)?;
-                    self.emit(node.span, node.type_id, Operation.Read(address))?
+                    let address = self.address(id);
+                    self.emit(node.span, node.type_id, Operation.Read(address))
                 } else {
-                    let aggregate = self.expression(value.receiver)?;
-                    self.emit(node.span, node.type_id, Operation.Extract(aggregate, value.index))?
+                    let aggregate = self.expression(value.receiver);
+                    self.emit(node.span, node.type_id, Operation.Extract(aggregate, value.index))
                 }
             },
             ArrayAccess(_) | SliceAccess(_) => {
-                let address = self.address(id)?;
-                self.emit(node.span, node.type_id, Operation.Read(address))?
+                let address = self.address(id);
+                self.emit(node.span, node.type_id, Operation.Read(address))
             },
             DynValue(value) => {
-                let initial = self.expression(*value)?;
-                let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false))?;
+                let initial = self.expression(*value);
+                let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false));
                 let count = self.function.add_value(unsigned, ValueKind.Integer(1u64));
                 let types = Vec<TypeId>.new();
-                types.push(self.function.value(initial)?.type_id);
+                types.push(self.function.value(initial).type_id);
                 let args = Vec<ValueId>.new();
                 args.push(count);
-                let pointer = self.emit(node.span, node.type_id, Operation.Builtin(BuiltinKind.Alloc, types, args))?;
-                self.effect(node.span, Operation.Write(pointer, initial))?;
+                let pointer = self.emit(node.span, node.type_id, Operation.Builtin(BuiltinKind.Alloc, types, args));
+                self.effect(node.span, Operation.Write(pointer, initial));
                 pointer
             },
             DynBuffer(value) => {
-                let count = self.expression(value.length)?;
+                let count = self.expression(value.length);
                 let types = Vec<TypeId>.new();
                 types.push(value.element_type);
                 let args = Vec<ValueId>.new();
                 args.push(count);
-                let pointer = self.emit(node.span, node.type_id, Operation.Builtin(BuiltinKind.Alloc, types, args))?;
+                let pointer = self.emit(node.span, node.type_id, Operation.Builtin(BuiltinKind.Alloc, types, args));
                 match value.element {
                     Some(element) => {
-                        let initial = self.expression(element)?;
-                        if !self.types.is_zst(value.element_type)? { self.effect(node.span, Operation.Fill(pointer, initial, count))?; }
+                        let initial = self.expression(element);
+                        if !self.types.is_zst(value.element_type) { self.effect(node.span, Operation.Fill(pointer, initial, count)); }
                     },
                     None => {},
                 }
                 pointer
             },
         };
-        match self.types.semantic_store().require(node.type_id)? {
-            Never => { if self.current.is_some() { self.end(Terminator.Unreachable)?; } },
+        match self.types.semantic_store().require(node.type_id) {
+            Never => { if self.current.is_some() { self.end(Terminator.Unreachable); } },
             _ => {},
         }
-        Result<ValueId, CodegenError>.Ok(result)
+        result
     }
 
-    pub fn address(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.table.require_expr(id)?;
-        match self.lower_address(id) {
-            Ok(value) => Result<ValueId, CodegenError>.Ok(value),
-            Err(problem) => Result<ValueId, CodegenError>.Err(problem.with_location(node.span)),
-        }
+    pub fn address(id: HirId) -> ValueId {
+        self.lower_address(id)
     }
 
-    fn lower_address(id: HirId) -> Result<ValueId, CodegenError> {
-        let node = self.table.require_expr(id)?;
+    fn lower_address(id: HirId) -> ValueId {
+        let node = self.table.require_expr(id);
         let reference = self.types.semantic_store().reference(node.type_id);
         match &node.kind {
             Block(value) => {
@@ -350,10 +327,10 @@ impl Lowering {
             },
             Var(symbol) => {
                 match self.captured_places.get(symbol) {
-                    Some(address) => return Result<ValueId, CodegenError>.Ok(*address),
+                    Some(address) => return *address,
                     None => {},
                 }
-                let local = self.bind(*symbol)?;
+                let local = self.bind(*symbol);
                 self.emit(node.span, reference, Operation.Address(local))
             },
             Unary(value) => {
@@ -361,78 +338,78 @@ impl Lowering {
                 @panic("non-dereference unary expression reached address lowering")
             },
             FieldAccess(value) => {
-                let receiver = self.table.require_expr(value.receiver)?;
-                let address = self.address(value.receiver)?;
+                let receiver = self.table.require_expr(value.receiver);
+                let address = self.address(value.receiver);
                 self.emit(node.span, reference, Operation.FieldAddress(address, receiver.type_id, value.field.index))
             },
             TupleAccess(value) => {
-                let receiver = self.table.require_expr(value.receiver)?;
-                let address = self.address(value.receiver)?;
+                let receiver = self.table.require_expr(value.receiver);
+                let address = self.address(value.receiver);
                 self.emit(node.span, reference, Operation.FieldAddress(address, receiver.type_id, value.index))
             },
             ArrayAccess(value) => {
-                let base = self.address(value.array)?;
+                let base = self.address(value.array);
                 let pointer = self.types.semantic_store().pointer(value.element_type);
-                let elements = self.emit(node.span, pointer, Operation.Cast(base))?;
-                let index = self.expression(value.index)?;
-                let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false))?;
+                let elements = self.emit(node.span, pointer, Operation.Cast(base));
+                let index = self.expression(value.index);
+                let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false));
                 let length = self.function.add_value(unsigned, ValueKind.Integer(value.length));
                 self.emit(node.span, pointer, Operation.IndexAddress(elements, value.element_type, index, IndexBounds.Array(length)))
             },
             SliceAccess(value) => {
-                let view = self.expression(value.slice)?;
-                let index = self.expression(value.index)?;
-                let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false))?;
+                let view = self.expression(value.slice);
+                let index = self.expression(value.index);
+                let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false));
                 let pointer = self.types.semantic_store().pointer(value.element_type);
                 let arguments = Vec<ValueId>.new();
                 arguments.push(view);
-                let base = self.emit(node.span, pointer, Operation.Builtin(BuiltinKind.SliceGetPtr, Vec<TypeId>.new(), arguments))?;
+                let base = self.emit(node.span, pointer, Operation.Builtin(BuiltinKind.SliceGetPtr, Vec<TypeId>.new(), arguments));
                 let lengths = Vec<ValueId>.new();
                 lengths.push(view);
-                let length = self.emit(node.span, unsigned, Operation.Builtin(BuiltinKind.SliceGetLen, Vec<TypeId>.new(), lengths))?;
+                let length = self.emit(node.span, unsigned, Operation.Builtin(BuiltinKind.SliceGetLen, Vec<TypeId>.new(), lengths));
                 self.emit(node.span, pointer, Operation.IndexAddress(base, value.element_type, index, IndexBounds.Slice(length)))
             },
             _ => @panic("address lowering requires normalized storage"),
         }
     }
 
-    pub fn aggregate(node: HirNode&, values: Vec<HirId>&) -> Result<ValueId, CodegenError> {
+    pub fn aggregate(node: HirNode&, values: Vec<HirId>&) -> ValueId {
         let fields = Vec<ValueId>.new();
-        let transferred = false;
-        defer { if !transferred { fields.drop(); } };
-        for value in *values { fields.push(self.expression(*value)?); }
-        transferred = true;
+        for value in *values { fields.push(self.expression(*value)); }
         self.emit(node.span, node.type_id, Operation.Aggregate(fields))
     }
 
-    pub fn call(node: HirNode&, callable: TypeId, args: Vec<HirId>&, receiver: Option<HirId>) -> Result<ValueId, CodegenError> {
+    pub fn call(node: HirNode&, callable: TypeId, args: Vec<HirId>&, receiver: Option<HirId>) -> ValueId {
         let arguments = Vec<ValueId>.new();
-        let transferred = false;
-        defer { if !transferred { arguments.drop(); } };
         match receiver {
-            Some(value) => arguments.push(self.expression(value)?),
+            Some(value) => arguments.push(self.expression(value)),
             None => {},
         }
-        for arg in *args { arguments.push(self.expression(*arg)?); }
-        transferred = true;
+        for arg in *args { arguments.push(self.expression(*arg)); }
         self.emit(node.span, node.type_id, Operation.Call(callable, arguments))
     }
 
-    pub fn builtin(node: HirNode&, value: Builtin&) -> Result<ValueId, CodegenError> {
+    pub fn builtin(node: HirNode&, value: Builtin&) -> ValueId {
         match value.kind {
             SizeOf => {
-                let size = self.types.size_of(value.type_args[0])?;
-                Result<ValueId, CodegenError>.Ok(self.function.add_value(node.type_id, ValueKind.Integer(size)))
+                let size = match self.types.size_of(value.type_args[0]) {
+                    Ok(size) => size,
+                    Err(problem) => @panic(problem.message.as_str()),
+                };
+                self.function.add_value(node.type_id, ValueKind.Integer(size))
             },
             AlignOf => {
-                let alignment = self.types.align_of(value.type_args[0])?;
-                Result<ValueId, CodegenError>.Ok(self.function.add_value(node.type_id, ValueKind.Integer(alignment)))
+                let alignment = match self.types.align_of(value.type_args[0]) {
+                    Ok(alignment) => alignment,
+                    Err(problem) => @panic(problem.message.as_str()),
+                };
+                self.function.add_value(node.type_id, ValueKind.Integer(alignment))
             },
-            Undef => Result<ValueId, CodegenError>.Ok(self.function.add_value(node.type_id, ValueKind.Undef)),
-            FfiNull => Result<ValueId, CodegenError>.Ok(self.zero(node.type_id)),
+            Undef => self.function.add_value(node.type_id, ValueKind.Undef),
+            FfiNull => self.zero(node.type_id),
             AssumeInit => self.expression(value.args[0]),
             BitCast => {
-                let operand = self.expression(value.args[0])?;
+                let operand = self.expression(value.args[0]);
                 self.emit(node.span, node.type_id, Operation.Cast(operand))
             },
             Panic | RuntimeFail |
@@ -440,12 +417,9 @@ impl Lowering {
             FfiAddr | FfiParts | FfiPtrCast | Alloc | Realloc | Dangling |
             ArgBytes => {
                 let args = Vec<ValueId>.new();
-                let transferred = false;
-                defer { if !transferred { args.drop(); } };
-                for arg in value.args { args.push(self.expression(*arg)?); }
+                for arg in value.args { args.push(self.expression(*arg)); }
                 let types = Vec<TypeId>.new();
                 for type_id in value.type_args { types.push(*type_id); }
-                transferred = true;
                 self.emit(node.span, node.type_id, Operation.Builtin(value.kind, types, args))
             },
             Implements => @panic("@implements is lowered before code generation"),
@@ -455,20 +429,20 @@ impl Lowering {
         }
     }
 
-    pub fn binary_value(node: HirNode&, value: Binary&) -> Result<ValueId, CodegenError> {
+    pub fn binary_value(node: HirNode&, value: Binary&) -> ValueId {
         if value.op == BinaryOperator.LogicalAnd || value.op == BinaryOperator.LogicalOr {
             return self.short_circuit(node, value.left, value.right, value.op == BinaryOperator.LogicalAnd);
         }
         if value.op == BinaryOperator.Assign {
-            let address = self.address(value.left)?;
+            let address = self.address(value.left);
             // Payload field values are already computed when the destination is written,
             // so a direct initializer can fill the assigned storage in place.
-            if self.enum_assign(node.span, address, value.right)? {
-                return Result<ValueId, CodegenError>.Ok(self.zero(node.type_id));
+            if self.enum_assign(node.span, address, value.right) {
+                return self.zero(node.type_id);
             }
-            let rhs = self.expression(value.right)?;
-            self.effect(node.span, Operation.Write(address, rhs))?;
-            return Result<ValueId, CodegenError>.Ok(self.zero(node.type_id));
+            let rhs = self.expression(value.right);
+            self.effect(node.span, Operation.Write(address, rhs));
+            return self.zero(node.type_id);
         }
         let op = match value.op {
             AddAssign => BinaryOperator.Add, SubAssign => BinaryOperator.Sub,
@@ -479,27 +453,27 @@ impl Lowering {
             _ => value.op,
         };
         if op != value.op {
-            let address = self.address(value.left)?;
-            let lhs_type = self.table.require_expr(value.left)?.type_id;
-            let lhs = self.emit(node.span, lhs_type, Operation.Read(address))?;
-            let rhs = self.expression(value.right)?;
-            let pointer = match self.types.semantic_store().require(lhs_type)? { Pointer(_) | CPointer(_) => true, _ => false, };
+            let address = self.address(value.left);
+            let lhs_type = self.table.require_expr(value.left).type_id;
+            let lhs = self.emit(node.span, lhs_type, Operation.Read(address));
+            let rhs = self.expression(value.right);
+            let pointer = match self.types.semantic_store().require(lhs_type) { Pointer(_) | CPointer(_) => true, _ => false, };
             let result = if pointer && (op == BinaryOperator.Add || op == BinaryOperator.Sub) {
-                self.emit(node.span, lhs_type, Operation.PointerOffset(lhs, rhs, op == BinaryOperator.Sub))?
+                self.emit(node.span, lhs_type, Operation.PointerOffset(lhs, rhs, op == BinaryOperator.Sub))
             } else {
-                self.emit(node.span, lhs_type, Operation.Binary(op, lhs, rhs))?
+                self.emit(node.span, lhs_type, Operation.Binary(op, lhs, rhs))
             };
-            self.effect(node.span, Operation.Write(address, result))?;
-            return Result<ValueId, CodegenError>.Ok(self.zero(node.type_id));
+            self.effect(node.span, Operation.Write(address, result));
+            return self.zero(node.type_id);
         }
 
-        let left = self.expression(value.left)?;
-        let right = self.expression(value.right)?;
-        let pointer = match self.types.semantic_store().require(self.function.value(left)?.type_id)? {
+        let left = self.expression(value.left);
+        let right = self.expression(value.right);
+        let pointer = match self.types.semantic_store().require(self.function.value(left).type_id) {
             Pointer(_) | CPointer(_) => true, _ => false,
         };
         if pointer && (value.op == BinaryOperator.Add || value.op == BinaryOperator.Sub) {
-            if self.function.value(left)?.type_id == self.function.value(right)?.type_id {
+            if self.function.value(left).type_id == self.function.value(right).type_id {
                 return self.emit(node.span, node.type_id, Operation.PointerDifference(left, right));
             }
             return self.emit(node.span, node.type_id, Operation.PointerOffset(left, right, value.op == BinaryOperator.Sub));

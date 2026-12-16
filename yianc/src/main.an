@@ -123,13 +123,7 @@ fn publish_link_profile(timing: Option<Tracer>&, config: Config&) {
 }
 
 fn print_compatibility(config: Config&, target: NativeTarget&) -> ! {
-    let compatibility = match Compatibility.compute(target, config) {
-        Ok(value) => value,
-        Err(problem) => {
-            @eprint(problem.message());
-            exit(EXIT_FAILURE);
-        },
-    };
+    let compatibility = Compatibility.compute(target, config);
     defer compatibility.drop();
     let digest = match compatibility.digest() {
         Ok(value) => value,
@@ -231,13 +225,7 @@ fn main() {
 
     // A published library or interface uses its package identity from the first analysis step.
     if config.output.kind == OutputKind.Lib {
-        let compatibility = match Compatibility.compute(&target, &config) {
-            Ok(value) => value,
-            Err(problem) => {
-                session.report(&problem);
-                exit(EXIT_FAILURE);
-            },
-        };
+        let compatibility = Compatibility.compute(&target, &config);
         match package_key(&units, &session.source_info, &compatibility) {
             Ok(key) => session.source_info.set_root_key(key),
             Err(problem) => {

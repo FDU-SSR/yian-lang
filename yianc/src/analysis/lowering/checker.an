@@ -103,7 +103,7 @@ impl ExprChecker {
 
     // The nearest callable scope supplies the result context; module/const scopes have none.
     pub fn required_return_type(span: Span) -> Result<TypeId, AnalysisError> {
-        match self.ctx.symbols.return_type(self.scope)? {
+        match self.ctx.symbols.return_type(self.scope) {
             Some(value) => Result<TypeId, AnalysisError>.Ok(value),
             None => Result<TypeId, AnalysisError>.Err(self.error(span, "return is only allowed inside a callable")),
         }
@@ -254,7 +254,7 @@ impl ExprChecker {
             Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), false, false, false,
             Option<SymbolId>.None, Option<DefId>.None));
 
-        if !self.ctx.symbols.bind(self.scope, interned, symbol, replace)? {
+        if !self.ctx.symbols.bind(self.scope, interned, symbol, replace) {
             return Result<SymbolId, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Duplicate, "duplicate local binding"));
         }
 
@@ -347,7 +347,7 @@ impl ExprChecker {
 
     pub fn block_entry(block: Block&, expected: Option<TypeId>, patterns: Vec<ParameterPattern>&) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let statements = Vec<HirId>.new();
         let accepted = false;

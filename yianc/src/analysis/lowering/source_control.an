@@ -21,12 +21,12 @@ impl ExprChecker {
         }
     }
 
-    fn empty_hir_block(span: Span) -> Result<HirId, AnalysisError> {
+    fn empty_hir_block(span: Span) -> HirId {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let statements = Vec<HirId>.new();
-        Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Block(HirBlock(statements))))
+        self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Block(HirBlock(statements)))
     }
 
     fn synthetic_break(span: Span) -> Result<HirId, AnalysisError> {
@@ -47,7 +47,7 @@ impl ExprChecker {
     // A synthetic fallback body has its own block scope even though it only contains a break.
     fn synthetic_break_block(span: Span) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let brk = self.synthetic_break(span)?;
         let statements = Vec<HirId>.new();
@@ -57,7 +57,7 @@ impl ExprChecker {
 
     fn bool_block(span: Span, value: bool, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let literal = self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(value));
         let converted = match expected {
@@ -79,7 +79,7 @@ impl ExprChecker {
         let cond = self.expression_expected(condition, TypeId(BOOL_TYPE_ID))?;
         let negated = self.node(condition.span, TypeId(BOOL_TYPE_ID), false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
 
         let wrapper = Argument(data=ArgumentData(name=Option<Identifier&>.None, value=message), span=message.span);
         let args = Vec<Argument>.new();
@@ -105,11 +105,11 @@ impl ExprChecker {
         let builder = MatchBuilder.begin(self, span, target, target_type, expected);
         let previous = self.scope;
         defer self.scope = previous;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         let pattern_id = self.test_pattern(pattern, target_type)?;
         let true_body = self.bool_block(span, true, expected)?;
         builder.arm(MatchArmOrigin.Condition, pattern.span, pattern_id, Option<HirId>.None, true_body)?;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         let wildcard = self.root_wildcard(span, target_type);
         let false_body = self.bool_block(span, false, expected)?;
         builder.arm(MatchArmOrigin.Synthetic, span, wildcard, Option<HirId>.None, false_body)?;
@@ -119,7 +119,7 @@ impl ExprChecker {
     fn elif_fallback(span: Span, condition: Condition&, body: Block&, branches: ElifBranch[],
         no: Option<Block&>, expected: Option<TypeId>, index: u64) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let nested = self.lower_if_chain(span, condition, body, branches, no, expected, index)?;
         let wrapped = self.expect_optional(nested, expected)?;
@@ -154,12 +154,12 @@ impl ExprChecker {
                 let builder = MatchBuilder.begin(self, span, target, target_type, expected);
                 let previous = self.scope;
                 defer self.scope = previous;
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
                 let user_pattern = self.test_pattern(value.data.pattern, target_type)?;
                 let user_body = self.block_expected(yes, expected)?;
                 builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<HirId>.None, user_body)?;
 
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
                 let fallback_span = if index < branches.len() {
                     branches[index].data.body.span
                 } elif no.is_some() {
@@ -175,7 +175,7 @@ impl ExprChecker {
                 } elif no.is_some() {
                     self.block_expected(*no.unwrap(), expected)?
                 } else {
-                    self.empty_hir_block(span)?
+                    self.empty_hir_block(span)
                 };
                 builder.arm(MatchArmOrigin.Synthetic, fallback_span, wildcard, Option<HirId>.None, fallback)?;
                 builder.finish()
@@ -201,7 +201,7 @@ impl ExprChecker {
 
     fn while_loop_body(span: Span, condition: Condition&, body: Block&) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let statements = Vec<HirId>.new();
 
@@ -222,11 +222,11 @@ impl ExprChecker {
                 let builder = MatchBuilder.begin(self, value.span, target, target_type, Option<TypeId>.None);
                 let scope_before_arms = self.scope;
                 defer self.scope = scope_before_arms;
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms))?;
+                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
                 let user_pattern = self.test_pattern(value.data.pattern, target_type)?;
                 let user_body = self.block_expected(body, Option<TypeId>.None)?;
                 builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<HirId>.None, user_body)?;
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms))?;
+                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
                 let wildcard = self.root_wildcard(span, target_type);
                 let break_block = self.synthetic_break_block(span)?;
                 builder.arm(MatchArmOrigin.Synthetic, span, wildcard, Option<HirId>.None, break_block)?;
@@ -240,7 +240,7 @@ impl ExprChecker {
 
     pub fn lower_for(span: Span, pattern: Pattern&, iterable: Expr&, body: Block&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
 
         let empty_generics: TypeSyntax[0];
@@ -276,7 +276,7 @@ impl ExprChecker {
 
     fn for_loop_body(span: Span, pattern: Pattern&, body: Block&, iterator_symbol: SymbolId, iterator_type: TypeId) -> Result<HirId, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
 
         let empty_generics: TypeSyntax[0];
@@ -293,7 +293,7 @@ impl ExprChecker {
         let scope_before_arms = self.scope;
         defer self.scope = scope_before_arms;
 
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
         let some_info = self.enum_variant_info(pattern.span, target_type, "Some")?;
         let field_types = some_info[1];
         if field_types.len() != 1 {
@@ -306,7 +306,7 @@ impl ExprChecker {
         let item_body = self.block_expected(body, Option<TypeId>.None)?;
         builder.arm(MatchArmOrigin.ForItem, pattern.span, some_pattern, Option<HirId>.None, item_body)?;
 
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
         let none_info = self.enum_variant_info(span, target_type, "None")?;
         let none_pattern = self.enum_pattern_node(span, target_type, none_info[0], Option<Vec<PatternId>>.None);
         let break_block = self.synthetic_break_block(span)?;

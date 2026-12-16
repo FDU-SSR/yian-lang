@@ -29,7 +29,7 @@ pub trait HirVisitor {
 }
 
 pub fn walk_expr(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
-    let node = store.require(id)?;
+    let node = store.require(id);
 
     if visitor.enter_expr(id, node)? == WalkControl.Skip {
         return Result<(), AnalysisError>.Ok(());
@@ -165,7 +165,7 @@ pub fn walk_expr_children(store: HirStore&, node: HirNode&, visitor: HirVisitor&
 }
 
 pub fn walk_pattern(store: HirStore&, id: PatternId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
-    let node = store.require_pattern(id)?;
+    let node = store.require_pattern(id);
 
     if visitor.enter_pattern(id, node)? == WalkControl.Skip {
         return Result<(), AnalysisError>.Ok(());

@@ -1,7 +1,6 @@
 from std.core.ops import PartialEq;
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.fields import VisitCfgId, CfgPayload;
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.representation import TypeRepresentation;
 from yianc.common.ids import TypeId, NameId;
 from yianc.common.location import SourceSpan;
@@ -299,23 +298,23 @@ impl CfgFunction {
     pub fn value_count() -> u64 { self.values.len() }
     pub fn local_count() -> u64 { self.locals.len() }
 
-    pub fn block(id: BlockId) -> Result<BasicBlock&, CodegenError> {
+    pub fn block(id: BlockId) -> BasicBlock& {
         match self.blocks.get(id.index) {
-            Some(value) => Result<BasicBlock&, CodegenError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid CFG block ID"),
         }
     }
 
-    pub fn value(id: ValueId) -> Result<Value&, CodegenError> {
+    pub fn value(id: ValueId) -> Value& {
         match self.values.get(id.index) {
-            Some(value) => Result<Value&, CodegenError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid CFG value ID"),
         }
     }
 
-    pub fn local(id: LocalId) -> Result<Local&, CodegenError> {
+    pub fn local(id: LocalId) -> Local& {
         match self.locals.get(id.index) {
-            Some(value) => Result<Local&, CodegenError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid CFG local ID"),
         }
     }
@@ -333,46 +332,30 @@ impl CfgFunction {
         id
     }
 
-    pub fn add_scoped_local(type_id: TypeId, scope: ScopeId) -> Result<LocalId, CodegenError> {
-        self.scope(scope)?;
+    pub fn add_scoped_local(type_id: TypeId, scope: ScopeId) -> LocalId {
+        self.scope(scope);
         reject_literal(type_id);
         let id = LocalId(self.locals.len());
         self.locals.alloc(Local(type_id, scope));
-        Result<LocalId, CodegenError>.Ok(id)
+        id
     }
 
-    pub fn scope(id: ScopeId) -> Result<InlineScope&, CodegenError> {
+    pub fn scope(id: ScopeId) -> InlineScope& {
         match self.scopes.as_slice().get(id.index) {
-            Some(value) => Result<InlineScope&, CodegenError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid CFG scope ID"),
         }
     }
 
-    pub fn add_scope(parent: Option<ScopeId>, callable: TypeId) -> Result<ScopeId, CodegenError> {
+    pub fn add_scope(parent: Option<ScopeId>, callable: TypeId) -> ScopeId {
         match parent {
-            Some(value) => { self.scope(value)?; },
+            Some(value) => { self.scope(value); },
             None => {},
         }
         reject_literal(callable);
         let id = ScopeId(self.scopes.len());
         self.scopes.push(InlineScope(parent, callable));
-        Result<ScopeId, CodegenError>.Ok(id)
-    }
-
-    pub fn set_local_scope(id: LocalId, scope: ScopeId) -> Result<(), CodegenError> {
-        self.scope(scope)?;
-        match self.locals.get(id.index) {
-            Some(value) => { value.scope = scope; Result<(), CodegenError>.Ok(()) },
-            None => @panic("invalid CFG local ID"),
-        }
-    }
-
-    pub fn set_scope_parent(id: ScopeId, parent: Option<ScopeId>) -> Result<(), CodegenError> {
-        match parent { Some(value) => { self.scope(value)?; }, None => {}, }
-        match self.scopes.as_slice().get(id.index) {
-            Some(value) => { value.parent = parent; Result<(), CodegenError>.Ok(()) },
-            None => @panic("invalid CFG scope ID"),
-        }
+        id
     }
 
     pub fn add_value(type_id: TypeId, kind: ValueKind) -> ValueId {
@@ -382,20 +365,14 @@ impl CfgFunction {
         id
     }
 
-    // Operation ownership transfers on both success and failure.
+    // On success, operation ownership transfers to the block.
     pub fn append(block: BlockId, span: SourceSpan, type_id: Option<TypeId>, operation: Operation)
-    -> Result<Option<ValueId>, CodegenError> {
+    -> Option<ValueId> {
         match type_id {
             Some(value) => reject_literal(value),
             None => {},
         };
-        let target = match self.block(block) {
-            Ok(value) => value,
-            Err(problem) => {
-                operation.drop();
-                return Result<Option<ValueId>, CodegenError>.Err(problem);
-            },
-        };
+        let target = self.block(block);
         if target.terminator.is_some() {
             operation.drop();
             @panic("instruction follows CFG terminator");
@@ -408,24 +385,17 @@ impl CfgFunction {
         };
         target.instructions.push(Instruction(span, result, operation,
             Vec<SafetyCheck>.new(), Vec<OperationGuard>.new(), Vec<LiveProof>.new()));
-        Result<Option<ValueId>, CodegenError>.Ok(result)
+        result
     }
 
-    pub fn terminate(block: BlockId, terminator: Terminator) -> Result<(), CodegenError> {
-        let target = match self.block(block) {
-            Ok(value) => value,
-            Err(problem) => {
-                terminator.drop();
-                return Result<(), CodegenError>.Err(problem);
-            },
-        };
+    pub fn terminate(block: BlockId, terminator: Terminator) {
+        let target = self.block(block);
         if target.terminator.is_some() {
             terminator.drop();
             @panic("CFG block has multiple terminators");
         }
 
         target.terminator = Option<Terminator>.Some(terminator);
-        Result<(), CodegenError>.Ok(())
     }
 }
 
@@ -471,7 +441,7 @@ impl CfgModule {
         }
     }
 
-    pub fn add(function: CfgFunction) -> Result<FunctionId, CodegenError> {
+    pub fn add(function: CfgFunction) -> FunctionId {
         if self.index.contains(&function.callable) {
             function.drop();
             @panic("duplicate CFG procedure");
@@ -480,7 +450,7 @@ impl CfgModule {
         let id = FunctionId(self.functions.len());
         self.index.insert(function.callable, id);
         self.functions.alloc(function);
-        Result<FunctionId, CodegenError>.Ok(id)
+        id
     }
 }
 

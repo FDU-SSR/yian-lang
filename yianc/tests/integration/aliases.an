@@ -217,12 +217,9 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer target.drop();
     let codegen = CodegenSession.new(types, &compilation, &target);
     defer codegen.drop();
-    let context = match ResolutionContext.new(&units, &source_info, &names, types,
+    let context = ResolutionContext.new(&units, &source_info, &names, types,
         &symbols, &hir, &permissions, &definitions, &worklist,
-        &impls, IS_RAW_MODE, &codegen, Option<DiagnosticReporter&>.None) {
-            Ok(value) => value,
-            Err(error) => { error.drop(); @panic("could not create direct alias analysis context"); },
-        };
+        &impls, IS_RAW_MODE, &codegen, Option<DiagnosticReporter&>.None);
     defer context.drop();
     collect_declarations(&context).unwrap();
     resolve_definitions(&context).unwrap();

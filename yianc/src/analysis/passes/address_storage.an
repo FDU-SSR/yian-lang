@@ -84,8 +84,8 @@ fn spill(ctx: ResolutionContext&, unit: UnitId, value: HirId, type_id: TypeId, s
     ctx.hir.add(HirNode(span, type_id, true, HirKind.Block(HirBlock(statements))))
 }
 
-fn ensure_place(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> Result<HirId, AnalysisError> {
-    let node = ctx.hir.require(id)?;
+fn ensure_place(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> HirId {
+    let node = ctx.hir.require(id);
     let type_id = node.type_id;
     let span = node.span;
     let kind = match &node.kind {
@@ -101,49 +101,49 @@ fn ensure_place(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> Result<HirI
 
     match kind {
         1u8 | 2u8 | 6u8 => {
-            ctx.hir.require(id)?.is_place = true;
-            Result<HirId, AnalysisError>.Ok(id)
+            ctx.hir.require(id).is_place = true;
+            id
         },
         3u8 => {
-            let receiver_id = match &ctx.hir.require(id)?.kind { FieldAccess(value) => value.receiver, _ => invalid(span, "field place changed during normalization"), };
-            let place_receiver = ensure_place(ctx, unit, receiver_id)?;
-            let node = ctx.hir.require(id)?;
+            let receiver_id = match &ctx.hir.require(id).kind { FieldAccess(value) => value.receiver, _ => invalid(span, "field place changed during normalization"), };
+            let place_receiver = ensure_place(ctx, unit, receiver_id);
+            let node = ctx.hir.require(id);
             match &node.kind { FieldAccess(value) => value.receiver = place_receiver, _ => invalid(span, "field place changed during normalization"), }
             node.is_place = true;
-            Result<HirId, AnalysisError>.Ok(id)
+            id
         },
         4u8 => {
-            let receiver_id = match &ctx.hir.require(id)?.kind { TupleAccess(value) => value.receiver, _ => invalid(span, "tuple place changed during normalization"), };
-            let place_receiver = ensure_place(ctx, unit, receiver_id)?;
-            let node = ctx.hir.require(id)?;
+            let receiver_id = match &ctx.hir.require(id).kind { TupleAccess(value) => value.receiver, _ => invalid(span, "tuple place changed during normalization"), };
+            let place_receiver = ensure_place(ctx, unit, receiver_id);
+            let node = ctx.hir.require(id);
             match &node.kind { TupleAccess(value) => value.receiver = place_receiver, _ => invalid(span, "tuple place changed during normalization"), }
             node.is_place = true;
-            Result<HirId, AnalysisError>.Ok(id)
+            id
         },
         5u8 => {
-            let array_id = match &ctx.hir.require(id)?.kind { ArrayAccess(value) => value.array, _ => invalid(span, "array place changed during normalization"), };
-            let place_array = ensure_place(ctx, unit, array_id)?;
-            let node = ctx.hir.require(id)?;
+            let array_id = match &ctx.hir.require(id).kind { ArrayAccess(value) => value.array, _ => invalid(span, "array place changed during normalization"), };
+            let place_array = ensure_place(ctx, unit, array_id);
+            let node = ctx.hir.require(id);
             match &node.kind { ArrayAccess(value) => value.array = place_array, _ => invalid(span, "array place changed during normalization"), }
             node.is_place = true;
-            Result<HirId, AnalysisError>.Ok(id)
+            id
         },
         7u8 => {
-            let (last_id, index) = match &ctx.hir.require(id)?.kind {
+            let (last_id, index) = match &ctx.hir.require(id).kind {
                 Block(value) if value.stmts.len() != 0 => (value.stmts[value.stmts.len() - 1u64], value.stmts.len() - 1u64),
                 _ => invalid(span, "place block changed during normalization"),
             };
-            let place_last = ensure_place(ctx, unit, last_id)?;
-            let node = ctx.hir.require(id)?;
+            let place_last = ensure_place(ctx, unit, last_id);
+            let node = ctx.hir.require(id);
             match &node.kind { Block(value) => value.stmts[index] = place_last, _ => invalid(span, "place block changed during normalization"), }
-            Result<HirId, AnalysisError>.Ok(id)
+            id
         },
-        _ => Result<HirId, AnalysisError>.Ok(spill(ctx, unit, id, type_id, span)),
+        _ => spill(ctx, unit, id, type_id, span),
     }
 }
 
-fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> Result<(), AnalysisError> {
-    let node = ctx.hir.require(id)?;
+fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) {
+    let node = ctx.hir.require(id);
     let span = node.span;
     let type_id = node.type_id;
     let address_operand = match &node.kind {
@@ -152,25 +152,25 @@ fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> Result<(),
     };
     match address_operand {
         Some(operand) => {
-            let function_address = match ctx.types.require(type_id)? { FunctionPointer(_, _) => true, _ => false, };
+            let function_address = match ctx.types.require(type_id) { FunctionPointer(_, _) => true, _ => false, };
             if function_address {
-                let is_function = match &ctx.hir.require(operand)?.kind { Ty => true, _ => false, };
+                let is_function = match &ctx.hir.require(operand).kind { Ty => true, _ => false, };
                 if !is_function {
                     invalid(span, "function address operand is not a function type");
                 }
-                return Result<(), AnalysisError>.Ok(());
+                return;
             }
-            let operand = ensure_place(ctx, unit, operand)?;
-            let node = ctx.hir.require(id)?;
+            let operand = ensure_place(ctx, unit, operand);
+            let node = ctx.hir.require(id);
             match &node.kind { Unary(value) => value.operand = operand, _ => invalid(span, "address expression changed during normalization"), }
-            return Result<(), AnalysisError>.Ok(());
+            return;
         },
         None => {},
     }
 
     let array_access = match &node.kind { ArrayAccess(value) => Option<HirId>.Some(value.array), _ => Option<HirId>.None };
     match array_access {
-        Some(_) => { ensure_place(ctx, unit, id)?; return Result<(), AnalysisError>.Ok(()); },
+        Some(_) => { ensure_place(ctx, unit, id); return; },
         None => {},
     }
 
@@ -179,25 +179,23 @@ fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> Result<(),
         _ => false,
     };
     if projected_place {
-        ensure_place(ctx, unit, id)?;
-        return Result<(), AnalysisError>.Ok(());
+        ensure_place(ctx, unit, id);
+        return;
     }
 
     let callable = match &node.kind { Invoke(value) => Option<HirId>.Some(value.callable), _ => Option<HirId>.None };
     match callable {
         Some(callable) => {
-            let callable_type = ctx.hir.require(callable)?.type_id;
-            let is_closure = match ctx.types.require(callable_type)? { Closure(_, _, _, _, _, _) => true, _ => false, };
+            let callable_type = ctx.hir.require(callable).type_id;
+            let is_closure = match ctx.types.require(callable_type) { Closure(_, _, _, _, _, _) => true, _ => false, };
             if is_closure {
-                let callable = ensure_place(ctx, unit, callable)?;
-                let node = ctx.hir.require(id)?;
+                let callable = ensure_place(ctx, unit, callable);
+                let node = ctx.hir.require(id);
                 match &node.kind { Invoke(value) => { value.callable = callable; }, _ => invalid(span, "closure invocation changed during normalization"), }
             }
         },
         None => {},
     }
-
-    Result<(), AnalysisError>.Ok(())
 }
 
 pub fn normalize_address_storage(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&) -> Result<(), AnalysisError> {
@@ -207,7 +205,7 @@ pub fn normalize_address_storage(ctx: ResolutionContext&, procedures: Vec<Analyz
         walk_expr(ctx.hir, procedure.root, &collector)?;
         let index = 0u64;
         while index < collector.uses.len() {
-            normalize_use(ctx, procedure.unit, collector.uses[index])?;
+            normalize_use(ctx, procedure.unit, collector.uses[index]);
             index += 1u64;
         }
     }

@@ -15,7 +15,7 @@ impl ExprChecker {
         defer exits.drop();
 
         for id in exits {
-            match &self.ctx.hir.require(*id)?.kind {
+            match &self.ctx.hir.require(*id).kind {
                 Break(value) => match value {
                     Some(inner) => { *value = Option<HirId>.Some(self.coerce(*inner, expected)?); },
                     None => {

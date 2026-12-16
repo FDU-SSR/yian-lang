@@ -63,7 +63,7 @@ impl MatchBuilder {
             }
         }
 
-        let by_ref = match self.checker.ctx.types.require(self.target_type)? {
+        let by_ref = match self.checker.ctx.types.require(self.target_type) {
             Reference(_) => true,
             _ => false,
         };
@@ -90,10 +90,10 @@ impl ExprChecker {
         let value = target;
         let target_type = default_type(self.ctx, self.type_of(value));
 
-        match &self.ctx.hir.require(value)?.kind {
+        match &self.ctx.hir.require(value).kind {
             Unary(address) => {
                 if address.op == UnaryOperator.AddrOf {
-                    match self.ctx.types.require(target_type)? {
+                    match self.ctx.types.require(target_type) {
                         Pointer(inner) => {
                             target_type = self.ctx.types.reference(*inner);
                         },
@@ -105,7 +105,7 @@ impl ExprChecker {
         }
 
         value = self.coerce(value, target_type)?;
-        match self.ctx.types.require(target_type)? {
+        match self.ctx.types.require(target_type) {
             Pointer(_) => return Result<(HirId, TypeId), AnalysisError>.Err(self.error(value_span, "match does not accept pointer scrutinees; use '&value' or a reference")),
             _ => {},
         }
@@ -115,7 +115,7 @@ impl ExprChecker {
     // Root patterns strip one reference level for matching while bindings retain that reference mode.
     pub fn pattern_root(target_type: TypeId) -> (TypeId, bool) {
         match self.ctx.types.require(target_type) {
-            Ok(Reference(inner)) => (*inner, true),
+            Reference(inner) => (*inner, true),
             _ => (target_type, false),
         }
     }
@@ -126,7 +126,7 @@ impl ExprChecker {
     }
 
     pub fn borrowed_bind_pattern(span: Span, target_type: TypeId, name: str) -> Result<(PatternId, SymbolId), AnalysisError> {
-        let inner = match self.ctx.types.require(target_type)? {
+        let inner = match self.ctx.types.require(target_type) {
             Reference(value) => *value,
             _ => return Result<(PatternId, SymbolId), AnalysisError>.Err(self.error(span, "reference binding requires a reference target")),
         };
@@ -159,15 +159,15 @@ impl ExprChecker {
     }
 
     pub fn enum_variant_info(span: Span, expected: TypeId, requested: str) -> Result<(EnumVariant, Vec<TypeId>), AnalysisError> {
-        let definition = match self.ctx.types.require(expected)? {
+        let definition = match self.ctx.types.require(expected) {
             Nominal(value, _) => *value,
             _ => return Result<(EnumVariant, Vec<TypeId>), AnalysisError>.Err(self.error(span, "constructor pattern requires a nominal type")),
         };
-        let substitutions = instance_substitutions(self.ctx, expected)?;
+        let substitutions = instance_substitutions(self.ctx, expected);
         defer substitutions.drop();
         let interned = self.ctx.names.intern(requested);
 
-        match self.ctx.types.complete_definition(definition)? {
+        match self.ctx.types.complete_definition(definition) {
             Enum(body) => {
                 for variant in body.variants {
                     if variant.name != interned {
@@ -175,7 +175,7 @@ impl ExprChecker {
                     }
 
                     let types = Vec<TypeId>.new();
-                    let descriptors = payload_fields(self.ctx, variant.payload)?;
+                    let descriptors = payload_fields(self.ctx, variant.payload);
                     defer descriptors.drop();
 
                     for field in descriptors {

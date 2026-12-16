@@ -264,7 +264,7 @@ fn write_package(
     let package_key = String.from(info.root_package_key());
     defer package_key.drop();
 
-    let compatibility = Compatibility.compute(target, config)?;
+    let compatibility = Compatibility.compute(target, config);
     defer compatibility.drop();
 
     let output: Path = &config.output.path;

@@ -1,7 +1,7 @@
 from yianc.common.text_pool import TextPool;
 from yianc.types.model import DefinitionHeader, NominalKind, TypeData;
 from yianc.types.c_scalar import CScalarKind;
-from yianc.types.space import TypeSpace;
+from yianc.types.space import TypeSpace, UNIT_TYPE_ID;
 from yianc.common.ids import UnitId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Position, Span;
@@ -11,8 +11,8 @@ fn main() {
     let names = TextPool.new(); defer names.drop();
     let types = TypeSpace.new(); defer types.drop();
 
-    let i32_type = *types.primitive(TypeData.Integer(32u32, true)).unwrap();
-    let u64_type = *types.primitive(TypeData.Integer(64u32, false)).unwrap();
+    let i32_type = types.primitive(TypeData.Integer(32u32, true));
+    let u64_type = types.primitive(TypeData.Integer(64u32, false));
     let generic_name = names.intern("T");
     let generic = types.generic(generic_name);
     let another_generic = types.generic(generic_name);
@@ -58,8 +58,8 @@ fn main() {
     let structural_arguments: Vec<TypeId> = Vec<TypeId>.new(); defer structural_arguments.drop();
     structural_arguments.push(i32_type);
     let tuple = types.tuple(&structural_arguments);
-    let void_type = *types.primitive(TypeData.Void).unwrap();
-    let function = types.function_pointer(&structural_arguments, void_type);
+    let unit_type = TypeId(UNIT_TYPE_ID);
+    let function = types.function_pointer(&structural_arguments, unit_type);
     structural_arguments[0u64] = u64_type;
     match types.get(tuple).unwrap() {
         Tuple(elements) => assert elements[0u64] == i32_type: "tuple interning copies its input key",
@@ -77,7 +77,7 @@ fn main() {
     let same_function_args: Vec<TypeId> = Vec<TypeId>.new(); defer same_function_args.drop();
     same_function_args.push(i32_type);
     assert types.tuple(&same_tuple_args) == tuple: "equal tuple keys reuse one TypeId";
-    assert types.function_pointer(&same_function_args, void_type) == function:
+    assert types.function_pointer(&same_function_args, unit_type) == function:
     "equal function-pointer keys reuse one TypeId";
     let changed_arguments: Vec<TypeId> = Vec<TypeId>.new(); defer changed_arguments.drop();
     changed_arguments.push(u64_type);
@@ -86,6 +86,6 @@ fn main() {
     assert types.len() == before_reuse + 1u64:
     "only the deliberately changed nominal argument adds a type";
 
-    let c_int_type = *types.primitive(TypeData.CScalar(CScalarKind.Int)).unwrap();
+    let c_int_type = types.primitive(TypeData.CScalar(CScalarKind.Int));
     assert c_int_type != i32_type: "C ABI integer identity is distinct from language i32";
 }

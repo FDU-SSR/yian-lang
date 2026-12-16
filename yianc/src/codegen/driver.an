@@ -51,26 +51,19 @@ impl BackendDriver {
 
     pub fn run() -> Result<Artifact, LlvmError> {
         let cfg_span = self.stage("cfg", "cfg_pipeline", "HIR to CFG");
-        let prepared = self.session.prepare_cfg(self.table, self.symbols, self.compilation.names, self.pass_options);
+        let cfg = self.session.prepare_cfg(self.table, self.symbols, self.compilation.names, self.pass_options);
         self.end_stage(cfg_span);
-        match prepared {
-            Ok(cfg) => {
-                self.cfg = Option<CfgModule>.Some(cfg);
-                if let Some(directory) = &self.compilation.config.debug.dump {
-                    if let Err(problem) = directory.create_dir_all() {
-                        @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
-                    }
-                    cfg_dump(self.cfg(), directory);
-                }
-            },
-            Err(problem) => @panic(problem.message.as_str()),
+        self.cfg = Option<CfgModule>.Some(cfg);
+        if let Some(directory) = &self.compilation.config.debug.dump {
+            if let Err(problem) = directory.create_dir_all() {
+                @panic(f"create dump directory {directory.as_str()}: {problem.msg()}");
+            }
+            cfg_dump(self.cfg(), directory);
         }
 
         let llvm_span = self.stage("llvm", "llvm_pipeline", "LLVM lowering and emission");
         defer self.end_stage(llvm_span);
-        if let Err(problem) = self.session.generate_llvm(self.compilation.names, self.cfg()) {
-            @panic(problem.message.as_str());
-        }
+        self.session.generate_llvm(self.compilation.names, self.cfg());
         let artifact = self.session.emit(self.compilation.config.output.kind)?;
         if let Some(directory) = &self.compilation.config.debug.dump {
             let ir = match self.session.ir_text() {

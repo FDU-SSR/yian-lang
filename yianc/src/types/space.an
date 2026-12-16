@@ -86,7 +86,7 @@ impl TypeSpace {
     }
 
     fn register_builtin(data: TypeData) {
-        self.primitive(data).unwrap();
+        self.primitive(data);
     }
 
     pub fn len() -> u64 {
@@ -102,9 +102,9 @@ impl TypeSpace {
         self.values.get(id.index)
     }
 
-    pub fn require(id: TypeId) -> Result<TypeData&, AnalysisError> {
+    pub fn require(id: TypeId) -> TypeData& {
         match self.get(id) {
-            Some(value) => Result<TypeData&, AnalysisError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid type ID")
         }
     }
@@ -116,7 +116,7 @@ impl TypeSpace {
     }
 
     // The primitive input is consumed on both success and failure.
-    pub fn primitive(data: TypeData) -> Result<TypeId, AnalysisError> {
+    pub fn primitive(data: TypeData) -> TypeId {
         let key = match &data {
             Never => TypeKey.Never,
             Error => TypeKey.Error,
@@ -148,7 +148,7 @@ impl TypeSpace {
             },
         };
 
-        Result<TypeId, AnalysisError>.Ok(self.intern(key, data))
+        self.intern(key, data)
     }
 
     fn intern(key: TypeKey, data: TypeData) -> TypeId {
@@ -194,9 +194,9 @@ impl TypeSpace {
     pub fn array(element: TypeId, length: TypeId) -> TypeId {
         // Array counts have one identity regardless of a const parameter's declared width.
 
-        match self.require(length).unwrap() {
+        match self.require(length) {
             LiteralValue(bits, negative, _) => {
-                let unsigned = *self.primitive(TypeData.Integer(64, false)).unwrap();
+                let unsigned = self.primitive(TypeData.Integer(64, false));
                 length = self.literal(*bits, *negative, unsigned);
             },
             _ => {},
@@ -232,11 +232,11 @@ impl TypeSpace {
             let argument = normalized[index];
 
             if generic != argument {
-                match self.require(generic)? {
+                match self.require(generic) {
                     ConstGeneric(_, value_type) => {
-                        match self.require(argument)? {
+                        match self.require(argument) {
                             LiteralValue(bits, negative, provided_type) => {
-                                match self.require(*value_type)? {
+                                match self.require(*value_type) {
                                     Integer(width, signed) => {
                                         if !integer_fits(IntegerValue.untyped(*bits, *negative), *width, *signed) {
                                             return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "constant argument is out of range"));
@@ -246,7 +246,7 @@ impl TypeSpace {
                                     },
                                     Error => {},
                                     Bool => {
-                                        let boolean = match self.require(*provided_type)? {
+                                        let boolean = match self.require(*provided_type) {
                                             Bool => true, _ => false
                                         };
 
@@ -266,7 +266,7 @@ impl TypeSpace {
                         }
                     },
                     _ => {
-                        match self.require(argument)? {
+                        match self.require(argument) {
                             LiteralValue(_, _, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
                             ConstGeneric(_, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
                             ConstUnary(_, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
@@ -386,7 +386,7 @@ impl TypeSpace {
     }
 
     // The body is consumed here; invalid IDs do not leak its owned buffers.
-    pub fn finish_definition(id: DefId, body: DefinitionBody) -> Result<(), AnalysisError> {
+    pub fn finish_definition(id: DefId, body: DefinitionBody) {
         match self.definition(id) {
             Some(definition) => definition.complete(body),
             None => {
@@ -396,7 +396,7 @@ impl TypeSpace {
         }
     }
 
-    pub fn complete_definition(id: DefId) -> Result<DefinitionBody&, AnalysisError> {
+    pub fn complete_definition(id: DefId) -> DefinitionBody& {
         match self.definition(id) {
             Some(definition) => definition.body(),
             None => @panic("invalid definition ID"),

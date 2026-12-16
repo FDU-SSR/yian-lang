@@ -22,14 +22,14 @@ struct TraitQuery {
 
 // The registered type count bounds every graph of query and impl-pattern identities.
 // Active queries detect cycles; this finite budget also bounds growing inference branches.
-fn query_budget(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> Result<u64, AnalysisError> {
-    ctx.types.require(target)?;
-    ctx.types.require(trait_id)?;
+fn query_budget(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> u64 {
+    ctx.types.require(target);
+    ctx.types.require(trait_id);
     let count = ctx.types.len();
     if count > (0xFFFFFFFFFFFFFFFFu64 - 1u64) / 2u64 {
         @panic("trait query budget exceeds the target range");
     }
-    Result<u64, AnalysisError>.Ok(count * 2u64 + 1u64)
+    count * 2u64 + 1u64
 }
 
 fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<bool, AnalysisError> {
@@ -56,7 +56,7 @@ pub fn implements(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, spa
     defer substitutions.drop();
     let active = Vec<TraitQuery>.new();
     defer active.drop();
-    let budget = query_budget(ctx, target, trait_id)?;
+    let budget = query_budget(ctx, target, trait_id);
     solve_trait(ctx, target, trait_id, &substitutions, 0, budget, &active, span)
 }
 
@@ -138,7 +138,7 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
                 }
 
                 let exact = record.target == target && record.generics.len() == 0;
-                let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target)? {
+                let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target) {
                     Generic(_) => true,
                     _ => false,
                 };
@@ -151,7 +151,7 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
         index += 1;
     }
 
-    let description = trait_description(ctx, trait_id, target)?;
+    let description = trait_description(ctx, trait_id, target);
     defer description.drop();
     let selected = match select_trait_candidate(&candidates, Option<SourceSpan>.Some(span), description.as_str())? {
         Some(value) => value,
@@ -206,8 +206,8 @@ struct MethodCandidate {
     blanket: bool,
 }
 
-fn trait_description(ctx: ResolutionContext&, trait_id: TypeId, target: TypeId) -> Result<String, AnalysisError> {
-    let definition = match ctx.types.require(trait_id)? {
+fn trait_description(ctx: ResolutionContext&, trait_id: TypeId, target: TypeId) -> String {
+    let definition = match ctx.types.require(trait_id) {
         Nominal(id, _) => match ctx.types.definition(*id) {
             Some(value) => value,
             None => @panic("trait diagnostic has an invalid definition ID"),
@@ -221,7 +221,7 @@ fn trait_description(ctx: ResolutionContext&, trait_id: TypeId, target: TypeId) 
     defer target_name.drop();
     message.push_str(target_name.as_str());
     message.push_str("'");
-    Result<String, AnalysisError>.Ok(message)
+    message
 }
 
 fn same_trait(left: Option<TypeId>, right: Option<TypeId>) -> bool {
@@ -293,7 +293,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
     let query_trait = match required {
         Some(value) => value, None => TypeId(UNIT_TYPE_ID)
     };
-    let budget = query_budget(ctx, target, query_trait)?;
+    let budget = query_budget(ctx, target, query_trait);
 
     while index < ctx.impls.len() {
         let id = ImplId(index);
@@ -334,10 +334,10 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
         let method_public = true;
         let method_span = Option<SourceSpan>.None;
 
-        match ctx.types.require(method)? {
+        match ctx.types.require(method) {
             Nominal(definition, method_arguments) => {
                 let header = *ctx.types.definition(*definition).unwrap();
-                let body = match ctx.types.complete_definition(*definition)? {
+                let body = match ctx.types.complete_definition(*definition) {
                     Method(value) => value,
                     _ => @panic("method registry contains a non-method"),
                 };
@@ -402,7 +402,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
         let candidate = substitute(ctx.types, method, &substitutions)?;
         let rank = if record.trait_id.is_none() { 2u32 } else { 1u32 };
         let exact = record.target == target && record.generics.len() == 0;
-        let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target)? {
+        let blanket = record.conditions.len() != 0 && match ctx.types.require(record.target) {
             Generic(_) => true,
             _ => false,
         };
@@ -444,7 +444,7 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameI
     defer target_name.drop();
     match required {
         Some(trait_id) => {
-            let trait_name = trait_description(ctx, trait_id, target)?;
+            let trait_name = trait_description(ctx, trait_id, target);
             defer trait_name.drop();
             description.push_str(trait_name.as_str());
         },
@@ -517,7 +517,7 @@ pub fn deref_method(ctx: ResolutionContext&, target: TypeId, span: SourceSpan) -
 
 // The caller owns the returned path. Each step consumes the previous expression once.
 pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: TypeId, span: SourceSpan) -> Result<Option<Vec<DerefStep>>, AnalysisError> {
-    match ctx.types.require(actual)? {
+    match ctx.types.require(actual) {
         Reference(_) | Pointer(_) => {},
         _ => return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None),
     }
@@ -526,7 +526,7 @@ pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: 
     }
 
     let deref = ctx.intrinsic("Deref");
-    let remaining = query_budget(ctx, actual, expected)?;
+    let remaining = query_budget(ctx, actual, expected);
     let current = actual;
     let visited = HashSet<TypeId>.new();
     defer visited.drop();
@@ -541,7 +541,7 @@ pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: 
             return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
         }
         visited.insert(current);
-        match ctx.types.require(current)? {
+        match ctx.types.require(current) {
             Reference(inner) | Pointer(inner) => {
                 current = *inner;
                 path.push(DerefStep.Load(current));
@@ -585,10 +585,10 @@ fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodArg
         Expressions(values) => values.len(),
         Unspecified => return Result<bool, AnalysisError>.Ok(true),
     };
-    let definition = match ctx.types.require(method)? {
+    let definition = match ctx.types.require(method) {
         Nominal(id, _) => *id, _ => return Result<bool, AnalysisError>.Ok(false)
     };
-    let parameters: Vec<Parameter>& = match ctx.types.complete_definition(definition)? {
+    let parameters: Vec<Parameter>& = match ctx.types.complete_definition(definition) {
         Method(value) => &value.parameters, _ => return Result<bool, AnalysisError>.Ok(false)
     };
 
@@ -602,7 +602,7 @@ fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodArg
         let expected = substitute(ctx.types, parameters[index].type_id, substitutions)?;
         let actual = match &arguments {
             Types(values) => (*values)[index],
-            Expressions(values) => coercion_argument_type(ctx, (*values)[index])?,
+            Expressions(values) => coercion_argument_type(ctx, (*values)[index]),
             Unspecified => @panic("method argument count requires a list"),
         };
         let is_match = false;
@@ -610,14 +610,14 @@ fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodArg
             if allow_deref && has_generic(ctx.types, expected) {
                 let trial = substitutions.clone();
                 defer trial.drop();
-                is_match = match_parameter(ctx, expected, actual, &trial)?;
+                is_match = match_parameter(ctx, expected, actual, &trial);
                 if is_match {
                     for entry in trial.entries() {
                         substitutions.insert(*entry[0], *entry[1]);
                     }
                 }
             } else {
-                is_match = match_parameter(ctx, expected, actual, substitutions)?;
+                is_match = match_parameter(ctx, expected, actual, substitutions);
             }
         }
 
@@ -655,16 +655,15 @@ fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodArg
 }
 
 fn match_parameter(ctx: ResolutionContext&, expected: TypeId, actual: TypeId,
-    substitutions: HashMap<TypeId, TypeId>&) -> Result<bool, AnalysisError> {
-    let matched = compatible(ctx, actual, expected) || match ctx.types.require(expected)? {
-        Reference(inner) => match ctx.types.require(actual)? {
+    substitutions: HashMap<TypeId, TypeId>&) -> bool {
+    compatible(ctx, actual, expected) || match ctx.types.require(expected) {
+        Reference(inner) => match ctx.types.require(actual) {
             Pointer(value) => compatible(ctx, *value, *inner) ||
                 infer(ctx.types, *inner, default_type(ctx, *value), substitutions),
             _ => infer(ctx.types, expected, default_type(ctx, actual), substitutions),
         },
         _ => infer(ctx.types, expected, default_type(ctx, actual), substitutions),
-    };
-    Result<bool, AnalysisError>.Ok(matched)
+    }
 }
 
 // Omitted trait arguments are query variables, not bindings shared by competing impls.

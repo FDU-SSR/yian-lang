@@ -81,11 +81,10 @@ impl MiddleEndDriver {
         let hir = HirStore.new();
         let transferred = false;
         defer { if !transferred { hir.drop(); } };
-        let context_result = ResolutionContext.new(self.units, self.compilation.source_info, self.compilation.names, self.types,
+        let context = ResolutionContext.new(self.units, self.compilation.source_info, self.compilation.names, self.types,
             self.symbols, &hir, &self.permissions, &self.definitions,
             &self.worklist, &self.impls, self.compilation.config.raw_mode, self.sizes,
             Option<DiagnosticReporter&>.Some(reporter));
-        let context = context_result?;
         defer context.drop();
         at_stage(collect_declarations(&context), AnalysisStage.Resolve)?;
         at_stage(resolve_imports(&context), AnalysisStage.Resolve)?;

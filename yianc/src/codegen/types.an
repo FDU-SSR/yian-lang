@@ -7,14 +7,12 @@ from yianc.types.layout import TypeSizeProvider;
 from yianc.common.ids import TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation, classify_representation;
-from yianc.codegen.error import CodegenError;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from llvm.object import Module;
 from llvm.ir import IrType;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.collections.hash_set import HashSet;
-from std.core.convert import From;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -97,7 +95,14 @@ impl BackendTypes {
         self.store
     }
 
-    pub fn is_zst(type_id: TypeId) -> Result<bool, AnalysisError> {
+    pub fn is_zst(type_id: TypeId) -> bool {
+        match self.try_is_zst(type_id) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        }
+    }
+
+    fn try_is_zst(type_id: TypeId) -> Result<bool, AnalysisError> {
         if self.cache_zst {
             match self.zst_cache.get(&type_id) {
                 Some(value) => return Result<bool, AnalysisError>.Ok(*value),
@@ -114,12 +119,12 @@ impl BackendTypes {
     pub fn finish_analysis() { self.cache_zst = true; }
 
     // One binding fixes every representation the backend may consume. Entries copy borrowed records.
-    pub fn bind_representations(entries: Vec<TypeRepresentation>&) -> Result<(), CodegenError> {
+    pub fn bind_representations(entries: Vec<TypeRepresentation>&) {
         if self.representations_bound {
             @panic("backend representations are already bound");
         }
         for entry in *entries {
-            let classified = classify_representation(self.store, entry.type_id, self.raw)?;
+            let classified = classify_representation(self.store, entry.type_id, self.raw);
             if classified != entry.representation {
                 @panic("representation entry disagrees with the active classifier");
             }
@@ -129,24 +134,30 @@ impl BackendTypes {
             self.representations.insert(entry.type_id, entry.representation);
         }
         self.representations_bound = true;
-        Result<(), CodegenError>.Ok(())
     }
 
     pub fn representation_bound() -> bool { self.representations_bound }
 
     // Consumers query the bound table only; a missing record is an internal error, never a fallback.
-    pub fn representation(type_id: TypeId) -> Result<PointerRepresentation, CodegenError> {
+    pub fn representation(type_id: TypeId) -> PointerRepresentation {
         if !self.representations_bound {
             @panic("backend representations are not bound");
         }
         match self.representations.get(&type_id) {
-            Some(value) => Result<PointerRepresentation, CodegenError>.Ok(*value),
+            Some(value) => *value,
             None => @panic("backend representation is missing for a CFG type"),
         }
     }
 
     // Definition queries reject incomplete bodies. Completed bodies are immutable; callers borrow cache-owned buffers.
-    pub fn fields_of(type_id: TypeId) -> Result<Vec<StructField>&, AnalysisError> {
+    pub fn fields_of(type_id: TypeId) -> Vec<StructField>& {
+        match self.try_fields_of(type_id) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        }
+    }
+
+    fn try_fields_of(type_id: TypeId) -> Result<Vec<StructField>&, AnalysisError> {
         match self.fields.get(type_id) {
             Some(value) => return Result<Vec<StructField>&, AnalysisError>.Ok(value),
             None => {},
@@ -155,7 +166,14 @@ impl BackendTypes {
         Result<Vec<StructField>&, AnalysisError>.Ok(self.fields.insert(type_id, value))
     }
 
-    pub fn variants_of(type_id: TypeId) -> Result<Vec<EnumVariant>&, AnalysisError> {
+    pub fn variants_of(type_id: TypeId) -> Vec<EnumVariant>& {
+        match self.try_variants_of(type_id) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        }
+    }
+
+    fn try_variants_of(type_id: TypeId) -> Result<Vec<EnumVariant>&, AnalysisError> {
         match self.variants.get(type_id) {
             Some(value) => return Result<Vec<EnumVariant>&, AnalysisError>.Ok(value),
             None => {},
@@ -164,13 +182,16 @@ impl BackendTypes {
         Result<Vec<EnumVariant>&, AnalysisError>.Ok(self.variants.insert(type_id, value))
     }
 
-    pub fn signature(type_id: TypeId) -> Result<CallableSignature&, AnalysisError> {
+    pub fn signature(type_id: TypeId) -> CallableSignature& {
         match self.signatures.get(type_id) {
-            Some(value) => return Result<CallableSignature&, AnalysisError>.Ok(value),
+            Some(value) => return value,
             None => {},
         }
-        let value = store_signature(self.store, type_id)?;
-        Result<CallableSignature&, AnalysisError>.Ok(self.signatures.insert(type_id, value))
+        let value = match store_signature(self.store, type_id) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        };
+        self.signatures.insert(type_id, value)
     }
 
     pub fn closure_environment(callable: TypeId) -> Option<TypeId> {
@@ -210,7 +231,7 @@ impl BackendTypes {
         }
         defer self.active.remove(&type_id);
 
-        let native = if self.is_zst(type_id)? {
+        let native = if self.try_is_zst(type_id)? {
             self.empty_type()
         } else {
             self.map_value(type_id)?
@@ -221,7 +242,14 @@ impl BackendTypes {
         Result<BackendTypeId, AnalysisError>.Ok(id)
     }
 
-    pub fn value_type(type_id: TypeId) -> Result<IrType, AnalysisError> {
+    pub fn value_type(type_id: TypeId) -> IrType {
+        match self.try_value_type(type_id) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        }
+    }
+
+    fn try_value_type(type_id: TypeId) -> Result<IrType, AnalysisError> {
         let id = self.lower(type_id)?;
         Result<IrType, AnalysisError>.Ok(*self.get(id).unwrap())
     }
@@ -279,7 +307,7 @@ impl BackendTypes {
     }
 
     fn map_value(type_id: TypeId) -> Result<IrType, AnalysisError> {
-        let value = match self.store.require(type_id)? {
+        let value = match self.store.require(type_id) {
             Bool => self.module.int_type(1u32),
             Char => self.module.int_type(32u32),
             Integer(bits, _) => self.module.int_type(*bits),
@@ -296,7 +324,7 @@ impl BackendTypes {
             Slice(_) | Str => self.view_type(),
             TraitObject(_) => self.object_type(),
             Array(element, length) => {
-                let count = match self.store.require(*length)? {
+                let count = match self.store.require(*length) {
                     LiteralValue(bits, negative, _) => {
                         if *negative {
                             return Result<IrType, AnalysisError>.Err(unavailable("negative array length"));
@@ -305,7 +333,7 @@ impl BackendTypes {
                     },
                     _ => return Result<IrType, AnalysisError>.Err(unavailable("array length is not concrete")),
                 };
-                let native = self.value_type(*element)?;
+                let native = self.try_value_type(*element)?;
                 let size = self.module.abi_size(native);
                 if size != 0 && count > 0x7FFFFFFFFFFFFFFFu64 / size {
                     return Result<IrType, AnalysisError>.Err(unavailable("array allocation size exceeds target range"));
@@ -317,14 +345,14 @@ impl BackendTypes {
                 defer fields.drop();
 
                 for element in *elements {
-                    fields.push(self.value_type(*element)?);
+                    fields.push(self.try_value_type(*element)?);
                 }
                 self.validate_fields(fields.as_slice())?;
                 self.module.struct_type(fields.as_slice(), false)
             },
             Closure(_, _, _, _, environment, _) => {
                 match environment {
-                    Some(value) => return self.value_type(*value),
+                    Some(value) => return self.try_value_type(*value),
                     None => @panic("closure has no environment type"),
                 }
             },
@@ -377,13 +405,13 @@ impl BackendTypes {
 
     fn structure(type_id: TypeId) -> Result<IrType, AnalysisError> {
         let native = self.named_type(type_id);
-        let members = self.fields_of(type_id)?;
+        let members = self.try_fields_of(type_id)?;
 
         let fields = Vec<IrType>.new();
         defer fields.drop();
 
         for member in members {
-            fields.push(self.value_type(member.type_id)?);
+            fields.push(self.try_value_type(member.type_id)?);
         }
         self.validate_fields(fields.as_slice())?;
         self.module.set_struct_body(native, fields.as_slice(), false);
@@ -391,8 +419,15 @@ impl BackendTypes {
     }
 
     // Only the two-variant, one-pointer-field shape has a null niche.
-    pub fn niche_payload(type_id: TypeId) -> Result<Option<TypeId>, AnalysisError> {
-        let variants = self.variants_of(type_id)?;
+    pub fn niche_payload(type_id: TypeId) -> Option<TypeId> {
+        match self.try_niche_payload(type_id) {
+            Ok(value) => value,
+            Err(problem) => @panic(problem.message.as_str()),
+        }
+    }
+
+    fn try_niche_payload(type_id: TypeId) -> Result<Option<TypeId>, AnalysisError> {
+        let variants = self.try_variants_of(type_id)?;
 
         if variants.len() != 2 {
             return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
@@ -415,15 +450,15 @@ impl BackendTypes {
         if !has_unit || payload.is_none() {
             return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
         }
-        let fields = self.fields_of(*payload.unwrap())?;
+        let fields = self.try_fields_of(*payload.unwrap())?;
 
-        if fields.len() != 1 || self.is_zst(fields[0].type_id)? {
+        if fields.len() != 1 || self.try_is_zst(fields[0].type_id)? {
             return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
         }
         let candidate = fields[0].type_id;
-        let allowed = match self.store.require(candidate)? {
+        let allowed = match self.store.require(candidate) {
             Pointer(_) | Reference(_) | FunctionPointer(_, _) | Str => true,
-            Slice(element) => !self.is_zst(*element)?,
+            Slice(element) => !self.try_is_zst(*element)?,
             _ => false,
         };
         Result<Option<TypeId>, AnalysisError>.Ok(if allowed {
@@ -434,19 +469,19 @@ impl BackendTypes {
     }
 
     fn enumeration(type_id: TypeId) -> Result<IrType, AnalysisError> {
-        match self.niche_payload(type_id)? {
-            Some(value) => return self.value_type(value),
+        match self.try_niche_payload(type_id)? {
+            Some(value) => return self.try_value_type(value),
             None => {},
         }
         let native = self.named_type(type_id);
-        let variants = self.variants_of(type_id)?;
+        let variants = self.try_variants_of(type_id)?;
 
         let size = 0u64;
         let alignment = 1u64;
         for variant in variants {
             match variant.payload {
                 Some(value) => {
-                    let ty = self.value_type(value)?;
+                    let ty = self.try_value_type(value)?;
                     let bytes = self.module.abi_size(ty);
                     let align = u64(self.module.abi_alignment(ty));
                     if bytes > size { size = bytes; }
@@ -466,29 +501,29 @@ impl BackendTypes {
     }
 
     // Signature filtering and call argument filtering must share the same ZST decisions.
-    pub fn function_type(type_id: TypeId) -> Result<IrType, AnalysisError> {
-        match self.store.require(type_id)? {
+    pub fn function_type(type_id: TypeId) -> IrType {
+        match self.store.require(type_id) {
             FunctionPointer(arguments, result) => {
                 let native = Vec<IrType>.new();
                 defer native.drop();
-                for argument in *arguments { if !self.is_zst(*argument)? { native.push(self.value_type(*argument)?); } }
-                let returned = if self.is_zst(*result)? { self.module.void_type() } else { self.value_type(*result)? };
-                return Result<IrType, AnalysisError>.Ok(self.module.function_type(returned, native.as_slice()));
+                for argument in *arguments { if !self.is_zst(*argument) { native.push(self.value_type(*argument)); } }
+                let returned = if self.is_zst(*result) { self.module.void_type() } else { self.value_type(*result) };
+                return self.module.function_type(returned, native.as_slice());
             },
             _ => {},
         }
-        let signature = self.signature(type_id)?;
+        let signature = self.signature(type_id);
 
         let parameters = Vec<IrType>.new();
         defer parameters.drop();
         match self.closure_environment(type_id) {
-            Some(environment) => { if !self.is_zst(environment)? { parameters.push(self.reference_type()); } },
+            Some(environment) => { if !self.is_zst(environment) { parameters.push(self.reference_type()); } },
             None => {},
         }
         if !signature.is_static {
             match signature.receiver {
                 Some(value) => {
-                    if !self.is_zst(value)? {
+                    if !self.is_zst(value) {
                         parameters.push(self.reference_type());
                     }
                 },
@@ -496,40 +531,40 @@ impl BackendTypes {
             }
         }
         for parameter in signature.parameters {
-            if !self.is_zst(parameter.type_id)? {
-                parameters.push(self.value_type(parameter.type_id)?);
+            if !self.is_zst(parameter.type_id) {
+                parameters.push(self.value_type(parameter.type_id));
             }
         }
-        let result = if self.is_zst(signature.result)? {
+        let result = if self.is_zst(signature.result) {
             self.module.void_type()
         } else {
-            self.value_type(signature.result)?
+            self.value_type(signature.result)
         };
-        Result<IrType, AnalysisError>.Ok(self.module.function_type(result, parameters.as_slice()))
+        self.module.function_type(result, parameters.as_slice())
     }
 
-    pub fn dynamic_signature(object_type: TypeId, method: TypeId) -> Result<IrType, AnalysisError> {
-        let signature = self.signature(method)?;
+    pub fn dynamic_signature(object_type: TypeId, method: TypeId) -> IrType {
+        let signature = self.signature(method);
 
         let parameters = Vec<IrType>.new();
         defer parameters.drop();
-        parameters.push(self.value_type(object_type)?);
+        parameters.push(self.value_type(object_type));
         for parameter in signature.parameters {
-            if !self.is_zst(parameter.type_id)? { parameters.push(self.value_type(parameter.type_id)?); }
+            if !self.is_zst(parameter.type_id) { parameters.push(self.value_type(parameter.type_id)); }
         }
-        let result = if self.is_zst(signature.result)? { self.module.void_type() } else { self.value_type(signature.result)? };
-        Result<IrType, AnalysisError>.Ok(self.module.function_type(result, parameters.as_slice()))
+        let result = if self.is_zst(signature.result) { self.module.void_type() } else { self.value_type(signature.result) };
+        self.module.function_type(result, parameters.as_slice())
     }
 }
 
 impl TypeSizeProvider for BackendTypes {
     fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
-        let ty = self.value_type(type_id)?;
+        let ty = self.try_value_type(type_id)?;
         Result<u64, AnalysisError>.Ok(self.module.abi_size(ty))
     }
 
     fn align_of(type_id: TypeId) -> Result<u64, AnalysisError> {
-        let ty = self.value_type(type_id)?;
+        let ty = self.try_value_type(type_id)?;
         Result<u64, AnalysisError>.Ok(u64(self.module.abi_alignment(ty)))
     }
 }

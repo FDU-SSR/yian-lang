@@ -35,7 +35,7 @@ fn arity(kind: BuiltinKind) -> (u64, u64) {
 
 impl ExprChecker {
     pub fn c_element(span: Span, type_id: TypeId, incomplete: bool) -> Result<(), AnalysisError> {
-        let legal = match self.ctx.types.require(type_id)? {
+        let legal = match self.ctx.types.require(type_id) {
             Integer(_, _) => true,
             CScalar(_) => true,
             Float(bits) => *bits == 32 || *bits == 64,
@@ -89,7 +89,7 @@ impl ExprChecker {
         if kind == BuiltinKind.Implements {
             let target = self.local_type(&type_args[0])?;
             let trait_type = resolve_trait_use(self.ctx, self.unit, self.scope, &type_args[1], target)?;
-            let is_trait = match self.ctx.types.require(trait_type)? {
+            let is_trait = match self.ctx.types.require(trait_type) {
                 Nominal(definition, _) => self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait,
                 _ => false,
             };
@@ -155,10 +155,10 @@ impl ExprChecker {
         // see the same node shape as the type form. A type item written in parentheses is a
         // type in the value position; const generic operands keep their declared value type.
         if kind == BuiltinKind.SizeOf && types.len() == 0 {
-            let operand = self.ctx.hir.require(values[0])?;
+            let operand = self.ctx.hir.require(values[0]);
             let operand_type = operand.type_id;
             let represented = match &operand.kind {
-                Ty => match self.ctx.types.require(operand_type)? {
+                Ty => match self.ctx.types.require(operand_type) {
                     LiteralValue(_, _, value_type) => *value_type,
                     ConstGeneric(_, value_type) => *value_type,
                     _ => return Result<HirId, AnalysisError>.Err(self.error(span,
@@ -172,7 +172,7 @@ impl ExprChecker {
             values.clear();
         }
 
-        let byte = self.ctx.types.primitive(TypeData.Integer(8, false))?;
+        let byte = self.ctx.types.primitive(TypeData.Integer(8, false));
         let bytes = self.ctx.types.slice(byte);
         let pointer = self.ctx.types.pointer(byte);
         let c_pointer = self.ctx.types.c_pointer(byte);
@@ -195,10 +195,10 @@ impl ExprChecker {
                 expected
             },
             BitCast => {
-                let source_ok = match self.ctx.types.require(self.type_of(values[0]))? {
+                let source_ok = match self.ctx.types.require(self.type_of(values[0])) {
                     Pointer(_) => true, Reference(_) => true, _ => false
                 };
-                let target_ok = match self.ctx.types.require(types[0])? {
+                let target_ok = match self.ctx.types.require(types[0]) {
                     Pointer(_) => true, _ => false
                 };
 
@@ -227,7 +227,7 @@ impl ExprChecker {
                 let index = 0u64;
 
                 while index < 2 {
-                    match self.ctx.types.require(self.type_of(values[index]))? {
+                    match self.ctx.types.require(self.type_of(values[index])) {
                         Pointer(_) => {},
                         _ => return Result<HirId, AnalysisError>.Err(self.error(span, "memcpy requires pointers")),
                     }
@@ -239,7 +239,7 @@ impl ExprChecker {
                 TypeId(UNIT_TYPE_ID)
             },
             SliceFromParts => {
-                let element = match self.ctx.types.require(self.type_of(values[0]))? {
+                let element = match self.ctx.types.require(self.type_of(values[0])) {
                     Pointer(value) => *value,
                     _ => return Result<HirId, AnalysisError>.Err(self.error(span, "slice_from_parts requires a pointer")),
                 };
@@ -247,7 +247,7 @@ impl ExprChecker {
                 self.ctx.types.slice(element)
             },
             SliceRange => {
-                let element = match self.ctx.types.require(self.type_of(values[0]))? {
+                let element = match self.ctx.types.require(self.type_of(values[0])) {
                     Slice(value) => *value,
                     _ => return Result<HirId, AnalysisError>.Err(self.error(span, "slice_range requires a slice")),
                 };
@@ -256,12 +256,12 @@ impl ExprChecker {
                 }
                 self.ctx.types.slice(element)
             },
-            SliceGetPtr => match self.ctx.types.require(self.type_of(values[0]))? {
+            SliceGetPtr => match self.ctx.types.require(self.type_of(values[0])) {
                 Slice(element) => self.ctx.types.pointer(*element),
                 _ => return Result<HirId, AnalysisError>.Err(self.error(span, "slice_get_ptr requires a slice")),
             },
             SliceGetLen => {
-                match self.ctx.types.require(self.type_of(values[0]))? {
+                match self.ctx.types.require(self.type_of(values[0])) {
                     Slice(_) => {}, _ => return Result<HirId, AnalysisError>.Err(self.error(span, "slice_get_len requires a slice"))
                 }
 
@@ -285,7 +285,7 @@ impl ExprChecker {
                 bytes
             },
             FfiAddr => {
-                let element = match self.ctx.types.require(self.type_of(values[0]))? {
+                let element = match self.ctx.types.require(self.type_of(values[0])) {
                     Reference(value) => *value,
                     Pointer(value) => *value,
                     _ => return Result<HirId, AnalysisError>.Err(self.error(span, "ffi_addr requires a reference")),
@@ -294,7 +294,7 @@ impl ExprChecker {
                 self.ctx.types.c_pointer(element)
             },
             FfiParts => {
-                let element = match self.ctx.types.require(self.type_of(values[0]))? {
+                let element = match self.ctx.types.require(self.type_of(values[0])) {
                     Slice(value) => *value,
                     Str => byte,
                     _ => return Result<HirId, AnalysisError>.Err(self.error(span, "ffi_parts requires a slice or str")),
@@ -311,7 +311,7 @@ impl ExprChecker {
                 self.ctx.types.c_pointer(types[0])
             },
             FfiPtrCast => {
-                match self.ctx.types.require(self.type_of(values[0]))? {
+                match self.ctx.types.require(self.type_of(values[0])) {
                     CPointer(_) => {}, _ => return Result<HirId, AnalysisError>.Err(self.error(span, "ffi_ptr_cast requires cptr"))
                 }
 

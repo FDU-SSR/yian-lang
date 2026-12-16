@@ -49,7 +49,7 @@ impl ExprChecker {
         spelling: str, generics: TypeSyntax[], args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
         let error_span = match name_span { Some(value) => value, None => span };
         let receiver_type = self.type_of(receiver_id);
-        let static_call = match &self.ctx.hir.require(receiver_id)?.kind {
+        let static_call = match &self.ctx.hir.require(receiver_id).kind {
             Ty => true,
             _ => false,
         };
@@ -61,7 +61,7 @@ impl ExprChecker {
                 None => {},
             }
 
-            match self.ctx.types.require(receiver_type)? {
+            match self.ctx.types.require(receiver_type) {
                 Nominal(definition, _) => {
                     if self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait {
                         return self.trait_qualified_call(span, error_span, name_span, receiver_type, open_prefix, name, generics, args);
@@ -86,12 +86,12 @@ impl ExprChecker {
         let generic_start = 0u64;
 
         if static_call {
-            match self.ctx.types.require(receiver_type)? {
+            match self.ctx.types.require(receiver_type) {
                 Nominal(id, _) => {
                     let kind = self.ctx.types.definition(*id).unwrap().header().kind;
 
                     if kind == NominalKind.Struct || kind == NominalKind.Enum {
-                        let values = match self.ctx.types.require(receiver_type)? {
+                        let values = match self.ctx.types.require(receiver_type) {
                             Nominal(_, values) => values,
                             _ => @panic("static receiver is not nominal"),
                         };
@@ -165,14 +165,14 @@ impl ExprChecker {
                 break;
             }
 
-            match self.ctx.types.require(receiver_type)? {
+            match self.ctx.types.require(receiver_type) {
                 TraitObject(trait_id) => {
                     if generics.len() != 0 {
                         return Result<HirId, AnalysisError>.Err(self.error(span, "dynamic method cannot have generic arguments"));
                     }
 
-                    match self.ctx.types.require(*trait_id)? {
-                        Nominal(definition, _) => match self.ctx.types.complete_definition(*definition)? {
+                    match self.ctx.types.require(*trait_id) {
+                        Nominal(definition, _) => match self.ctx.types.complete_definition(*definition) {
                             Trait(methods) => {},
                             _ => @panic("trait object has a non-trait type"),
                         },
@@ -207,7 +207,7 @@ impl ExprChecker {
                     }
                     receivers.push((receiver_type, steps.len()));
 
-                    let inner = match self.ctx.types.require(receiver_type)? {
+                    let inner = match self.ctx.types.require(receiver_type) {
                         Reference(value) => Option<TypeId>.Some(*value),
                         Pointer(value) => Option<TypeId>.Some(*value),
                         _ => Option<TypeId>.None,
@@ -300,11 +300,11 @@ impl ExprChecker {
     // positional value argument.
     fn trait_qualified_call(span: Span, error_span: Span, name_span: Option<Span>, receiver_type: TypeId,
         open_prefix: bool, name: NameId, generics: TypeSyntax[], args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
-        let definition = match self.ctx.types.require(receiver_type)? {
+        let definition = match self.ctx.types.require(receiver_type) {
             Nominal(id, _) => *id,
             _ => @panic("trait-qualified call requires a nominal trait"),
         };
-        let methods = match self.ctx.types.complete_definition(definition)? {
+        let methods = match self.ctx.types.complete_definition(definition) {
             Trait(value) => value,
             _ => @panic("trait-qualified call requires a trait"),
         };

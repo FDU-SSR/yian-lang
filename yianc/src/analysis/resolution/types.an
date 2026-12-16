@@ -43,27 +43,26 @@ pub fn scalar_name(ctx: ResolutionContext&, name: str) -> Option<TypeId> {
 
 // A trait default may name Self; the binding lives in the trait's own scope and never
 // reaches a call site, where the default template is substituted with the receiver.
-fn ensure_self(ctx: ResolutionContext&, declaration: Declaration&) -> Result<(), AnalysisError> {
+fn ensure_self(ctx: ResolutionContext&, declaration: Declaration&) {
     match &declaration.item.data {
         TraitDef(..) => {},
-        _ => return Result<(), AnalysisError>.Ok(()),
+        _ => { return; },
     }
     let name = ctx.names.intern("Self");
     if ctx.symbols.lookup(declaration.scope, name).is_some() {
-        return Result<(), AnalysisError>.Ok(());
+        return;
     }
     let trait_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
     let receiver = ctx.types.self_type(trait_id);
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, receiver, declaration.unit,
         Option<SourceSpan>.None, false, false, false, Option<SymbolId>.None, Option<DefId>.None));
-    ctx.symbols.bind(declaration.scope, name, symbol, false)?;
-    Result<(), AnalysisError>.Ok(())
+    ctx.symbols.bind(declaration.scope, name, symbol, false);
 }
 
-fn parameter_type_id(ctx: ResolutionContext&, declaration: Declaration&, name: Identifier&) -> Result<TypeId, AnalysisError> {
+fn parameter_type_id(ctx: ResolutionContext&, declaration: Declaration&, name: Identifier&) -> TypeId {
     let interned = ctx.names.intern(name.data.name.as_str());
     match ctx.symbols.lookup(declaration.scope, interned) {
-        Some(symbol) => Result<TypeId, AnalysisError>.Ok(ctx.symbols.get(symbol).unwrap().type_id),
+        Some(symbol) => ctx.symbols.get(symbol).unwrap().type_id,
         None => @panic("generic parameter has no symbol"),
     }
 }
@@ -113,7 +112,7 @@ fn check_default_parameters(ctx: ResolutionContext&, declaration: Declaration&, 
             Type(value = value, ..) => value.data.name,
             Constant(value = value, ..) => value.data.name,
         };
-        targets.push(parameter_type_id(ctx, declaration, name)?);
+        targets.push(parameter_type_id(ctx, declaration, name));
         index += 1;
     }
 
@@ -157,13 +156,13 @@ fn resolve_parameter_default(ctx: ResolutionContext&, declaration: Declaration&,
                 continue;
             },
         };
-        let generic = parameter_type_id(ctx, declaration, found.data.name)?;
+        let generic = parameter_type_id(ctx, declaration, found.data.name);
         if generic != parameter {
             index += 1;
             continue;
         }
 
-        ensure_self(ctx, declaration)?;
+        ensure_self(ctx, declaration);
         ctx.generic_defaults.insert(generic, Option<TypeId>.None);
         let template = match resolve_type(ctx, declaration.unit, declaration.scope, syntax) {
             Ok(value) => value,
@@ -334,16 +333,16 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
                 for parameter in *generics {
                     let generic = parameter_type_id(ctx, declaration, match parameter {
                         Type(value = value, ..) => value.data.name, Constant(value = value, ..) => value.data.name
-                    })?;
+                    });
                     parameters.push(generic);
 
                     if index < ids.len() {
                         let argument = ids[index];
 
-                        match ctx.types.require(generic)? {
+                        match ctx.types.require(generic) {
                             ConstGeneric(_, expected) => {
                                 let expected = substitute(ctx.types, *expected, &substitutions)?;
-                                let actual = match ctx.types.require(argument)? {
+                                let actual = match ctx.types.require(argument) {
                                     LiteralValue(_, _, value_type) => *value_type,
                                     ConstGeneric(_, value_type) => *value_type,
                                     _ => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "alias constant parameter requires a constant argument")),
@@ -353,7 +352,7 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
                                     return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias constant argument has an incompatible type"));
                                 }
                             },
-                            _ => match ctx.types.require(argument)? {
+                            _ => match ctx.types.require(argument) {
                                 LiteralValue(_, _, _) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias type parameter requires a type argument")),
                                 ConstGeneric(_, _) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "Alias type parameter requires a type argument")),
                                 _ => {},
@@ -392,7 +391,7 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
         return substitute(ctx.types, base, &substitutions);
     }
 
-    match ctx.types.require(base)? {
+    match ctx.types.require(base) {
         Nominal(definition, _) => {
             let kind = ctx.types.definition(*definition).unwrap().header().kind;
 
@@ -432,7 +431,7 @@ pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, 
             if record.kind != SymbolKind.Type {
                 return resolve_type(ctx, unit, scope, syntax);
             }
-            let definition = match ctx.types.require(record.type_id)? {
+            let definition = match ctx.types.require(record.type_id) {
                 Nominal(value, _) => *value,
                 _ => return resolve_type(ctx, unit, scope, syntax),
             };
@@ -456,7 +455,7 @@ pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, 
                     if record.kind != SymbolKind.Type {
                         return resolve_type(ctx, unit, scope, syntax);
                     }
-                    let definition = match ctx.types.require(record.type_id)? {
+                    let definition = match ctx.types.require(record.type_id) {
                         Nominal(value, _) => *value,
                         _ => return resolve_type(ctx, unit, scope, syntax),
                     };
@@ -552,15 +551,15 @@ pub fn resolve_const(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, expr
             let value_type = match &literal.data.suffix {
                 Unsuffixed => TypeId(U64_TYPE_ID),
                 U64 => TypeId(U64_TYPE_ID),
-                I8 => ctx.types.primitive(TypeData.Integer(8, true))?,
-                I16 => ctx.types.primitive(TypeData.Integer(16, true))?,
+                I8 => ctx.types.primitive(TypeData.Integer(8, true)),
+                I16 => ctx.types.primitive(TypeData.Integer(16, true)),
                 I32 => TypeId(I32_TYPE_ID),
-                I64 => ctx.types.primitive(TypeData.Integer(64, true))?,
-                U8 => ctx.types.primitive(TypeData.Integer(8, false))?,
-                U16 => ctx.types.primitive(TypeData.Integer(16, false))?,
-                U32 => ctx.types.primitive(TypeData.Integer(32, false))?,
+                I64 => ctx.types.primitive(TypeData.Integer(64, true)),
+                U8 => ctx.types.primitive(TypeData.Integer(8, false)),
+                U16 => ctx.types.primitive(TypeData.Integer(16, false)),
+                U32 => ctx.types.primitive(TypeData.Integer(32, false)),
                 Int => TypeId(I32_TYPE_ID),
-                Uint => ctx.types.primitive(TypeData.Integer(32, false))?,
+                Uint => ctx.types.primitive(TypeData.Integer(32, false)),
             };
             Result<TypeId, AnalysisError>.Ok(ctx.types.literal(literal.data.value, literal.data.negative, value_type))
         },
@@ -602,14 +601,14 @@ fn evaluate_const_tree(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, ex
     match &expr.data {
         LiteralConstExpr(literal = literal, ..) => {
             let id = resolve_const(ctx, unit, scope, expr)?;
-            let type_id = match ctx.types.require(id)? { LiteralValue(_, _, type_id) => *type_id, _ => @panic("literal constant has no value"), };
+            let type_id = match ctx.types.require(id) { LiteralValue(_, _, type_id) => *type_id, _ => @panic("literal constant has no value"), };
             type_id = if literal.data.suffix.spelling() == "" { TypeId(INT_LITERAL_TYPE_ID) } else { type_id };
             let value = ctx.evaluator.convert(ConstValue.Integer(IntegerValue.untyped(literal.data.value, literal.data.negative)), type_id, location)?;
             Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.Some(ConstInteger(value, type_id)))
         },
         GenericConstExpr(..) => {
             let id = resolve_const(ctx, unit, scope, expr)?;
-            match ctx.types.require(id)? {
+            match ctx.types.require(id) {
                 LiteralValue(bits, negative, type_id) => {
                     let value = ctx.evaluator.convert(ConstValue.Integer(IntegerValue.untyped(*bits, *negative)), *type_id, location)?;
                     Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.Some(ConstInteger(value, *type_id)))
@@ -655,8 +654,8 @@ pub fn resolve_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, synta
 
 fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: TypeSyntax&) -> Result<TypeId, AnalysisError> {
     match &syntax.data {
-        IntType(signed = signed, width = width, ..) => ctx.types.primitive(TypeData.Integer(u32(*width * 8), *signed)),
-        FloatType(width = width, ..) => ctx.types.primitive(TypeData.Float(u32(*width * 8))),
+        IntType(signed = signed, width = width, ..) => Result<TypeId, AnalysisError>.Ok(ctx.types.primitive(TypeData.Integer(u32(*width * 8), *signed))),
+        FloatType(width = width, ..) => Result<TypeId, AnalysisError>.Ok(ctx.types.primitive(TypeData.Float(u32(*width * 8)))),
         BoolType(..) => Result<TypeId, AnalysisError>.Ok(TypeId(BOOL_TYPE_ID)),
         StrType(..) => Result<TypeId, AnalysisError>.Ok(TypeId(STR_TYPE_ID)),
         CharType(..) => Result<TypeId, AnalysisError>.Ok(TypeId(CHAR_TYPE_ID)),
@@ -711,7 +710,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
             // A local binding such as Self carries an already-applied instance; only a
             // declaration name denotes the open type whose defaults are filled here.
             if record.alias.is_some() {
-                match ctx.types.require(record.type_id)? {
+                match ctx.types.require(record.type_id) {
                     Nominal(definition, _) => {
                         let header = *ctx.types.definition(*definition).unwrap();
                         let kind = header.header().kind;
@@ -743,7 +742,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
         RefType(pointee_type = pointee, ..) => {
             let inner = resolve_type(ctx, unit, scope, *pointee)?;
 
-            match ctx.types.require(inner)? {
+            match ctx.types.require(inner) {
                 Nominal(id, arguments) => {
                     if ctx.types.definition(*id).unwrap().header().kind == NominalKind.Trait {
                         if unresolved_trait_arguments(ctx, *id, arguments)? {
@@ -769,7 +768,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
             let inner = resolve_type(ctx, unit, scope, element)?;
             let count = resolve_const(ctx, unit, scope, size)?;
 
-            match ctx.types.require(count)? {
+            match ctx.types.require(count) {
                 LiteralValue(_, negative, _) => {
                     if *negative {
                         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, size.span, DiagnosticCode.Resolution, "array length must be a non-negative integer"));
@@ -819,7 +818,7 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
             }
 
             let original = resolve_type(ctx, unit, scope, *base)?;
-            let definition = match ctx.types.require(original)? {
+            let definition = match ctx.types.require(original) {
                 Nominal(id, _) => *id,
                 _ => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.GenericArguments, "generic application requires a nominal type")),
             };
@@ -882,7 +881,7 @@ fn named_constant(ctx: ResolutionContext&, unit: UnitId, symbol: SymbolId, span:
     }
 
     if record.kind == SymbolKind.Type {
-        match ctx.types.require(record.type_id)? {
+        match ctx.types.require(record.type_id) {
             ConstGeneric(_, _) => return Result<TypeId, AnalysisError>.Ok(record.type_id),
             LiteralValue(_, _, _) => return Result<TypeId, AnalysisError>.Ok(record.type_id),
             _ => {},
@@ -939,7 +938,7 @@ pub fn builtin_constructor(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId
         return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.GenericArguments, "Fn requires a parameter tuple and a result type"));
     }
 
-    match ctx.types.require(ids[0])? {
+    match ctx.types.require(ids[0]) {
         Tuple(parameters) => Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(ctx.types.function_pointer(parameters, ids[1]))),
         _ => Result<Option<TypeId>, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.GenericArguments, "Fn parameters must be a tuple")),
     }

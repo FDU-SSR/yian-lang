@@ -12,12 +12,12 @@ fn before(left: TypeId&, right: TypeId&) -> bool {
     left.index < right.index
 }
 
-fn mentions(store: TypeSpace&, type_id: TypeId, self_type: TypeId) -> Result<bool, AnalysisError> {
+fn mentions(store: TypeSpace&, type_id: TypeId, self_type: TypeId) -> bool {
     if type_id == self_type {
-        return Result<bool, AnalysisError>.Ok(true);
+        return true;
     }
 
-    match store.require(type_id)? {
+    match store.require(type_id) {
         Pointer(inner) => mentions(store, *inner, self_type),
         Reference(inner) => mentions(store, *inner, self_type),
         Slice(inner) => mentions(store, *inner, self_type),
@@ -25,42 +25,42 @@ fn mentions(store: TypeSpace&, type_id: TypeId, self_type: TypeId) -> Result<boo
         Array(inner, _) => mentions(store, *inner, self_type),
         Tuple(elements) => {
             for element in *elements {
-                if mentions(store, *element, self_type)? {
-                    return Result<bool, AnalysisError>.Ok(true);
+                if mentions(store, *element, self_type) {
+                    return true;
                 }
             }
 
-            Result<bool, AnalysisError>.Ok(false)
+            false
         },
         Nominal(_, arguments) => {
             for argument in *arguments {
-                if mentions(store, *argument, self_type)? {
-                    return Result<bool, AnalysisError>.Ok(true);
+                if mentions(store, *argument, self_type) {
+                    return true;
                 }
             }
 
-            Result<bool, AnalysisError>.Ok(false)
+            false
         },
         FunctionPointer(parameters, result) => {
             for parameter in *parameters {
-                if mentions(store, *parameter, self_type)? {
-                    return Result<bool, AnalysisError>.Ok(true);
+                if mentions(store, *parameter, self_type) {
+                    return true;
                 }
             }
 
             mentions(store, *result, self_type)
         },
-        _ => Result<bool, AnalysisError>.Ok(false),
+        _ => false,
     }
 }
 
 // Declaration IDs give dynamic slots a deterministic order independent of hash buckets.
 // Static methods have no dynamic slot. Instance signatures cannot depend on concrete Self.
 pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeId) -> Result<Vec<TypeId>, AnalysisError> {
-    let definition = match store.require(trait_id)? {
+    let definition = match store.require(trait_id) {
         Nominal(id, _) => *id, _ => @panic("trait object has invalid trait identity")
     };
-    let methods = match store.complete_definition(definition)? {
+    let methods = match store.complete_definition(definition) {
         Trait(methods) => methods, _ => @panic("trait object target is not a trait")
     };
     let result = Vec<TypeId>.new();
@@ -70,7 +70,7 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
             result.drop();
         }
     };
-    let substitutions = store_substitutions(store, trait_id)?;
+    let substitutions = store_substitutions(store, trait_id);
     defer substitutions.drop();
     let trait_header = *store.definition(definition).unwrap();
     let templates = Vec<TypeId>.new();
@@ -83,7 +83,7 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
     sort_by(templates.as_slice(), before);
 
     for method in templates {
-        let id = match store.require(*method)? {
+        let id = match store.require(*method) {
             Nominal(id, _) => *id, _ => @panic("trait member has invalid identity")
         };
         let header = *store.definition(id).unwrap();
@@ -102,14 +102,14 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
         let self_type = *header.generic(trait_header.generic_count()).unwrap();
 
         for parameter in callable.parameters {
-            if mentions(store, parameter.type_id, self_type)? {
+            if mentions(store, parameter.type_id, self_type) {
                 let span = match parameter.span { Some(value) => value, None => trait_header.header().span, };
                 return Result<Vec<TypeId>, AnalysisError>.Err(object_error(names, trait_header.header().name,
                     header.header().name, "uses Self in a parameter", span));
             }
         }
 
-        if mentions(store, callable.result, self_type)? {
+        if mentions(store, callable.result, self_type) {
             return Result<Vec<TypeId>, AnalysisError>.Err(object_error(names, trait_header.header().name,
                 header.header().name, "returns Self", header.header().span));
         }

@@ -20,7 +20,7 @@ fn zst_inner(store: TypeSpace&, type_id: TypeId, visiting: HashSet<TypeId>&) -> 
 
     defer visiting.remove(&type_id);
 
-    match store.require(type_id)? {
+    match store.require(type_id) {
         Never => Result<bool, AnalysisError>.Ok(true),
         Pointer(inner) => zst_inner(store, *inner, visiting),
         Reference(inner) => zst_inner(store, *inner, visiting),
@@ -34,7 +34,7 @@ fn zst_inner(store: TypeSpace&, type_id: TypeId, visiting: HashSet<TypeId>&) -> 
             Result<bool, AnalysisError>.Ok(true)
         },
         Array(element, length) => {
-            let empty = match store.require(*length)? {
+            let empty = match store.require(*length) {
                 LiteralValue(bits, _, _) => *bits == 0, _ => false
             };
             Result<bool, AnalysisError>.Ok(empty || zst_inner(store, *element, visiting)?)
@@ -44,10 +44,10 @@ fn zst_inner(store: TypeSpace&, type_id: TypeId, visiting: HashSet<TypeId>&) -> 
             None => @panic("closure has no completed environment"),
         },
         Nominal(id, _) => {
-            let substitutions = store_substitutions(store, type_id)?;
+            let substitutions = store_substitutions(store, type_id);
             defer substitutions.drop();
 
-            match store.complete_definition(*id)? {
+            match store.complete_definition(*id) {
                 Struct(body) => {
                     for field in body.fields {
                         if !zst_inner(store, substitute(store, field.type_id, &substitutions)?, visiting)? {

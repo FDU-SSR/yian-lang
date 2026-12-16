@@ -1,7 +1,6 @@
 from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
 from yianc.codegen.cfg.ids import ValueId;
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.abi.runtime import failure_message, ENV_WORD, FAT_MAX_EXTENT_BYTES;
 from yianc.common.ids import TypeId;
 from yianc.frontend.ast.atoms import BuiltinKind;
@@ -9,13 +8,13 @@ from llvm.ir import IrValue, IrType, IntCompare, BinaryOp, CastOp;
 from std.core.ops import Index;
 
 impl FunctionLowering {
-    pub fn external_call(name: str, result: IrType, parameters: IrType[], arguments: IrValue[]) -> Result<IrValue, CodegenError> {
+    pub fn external_call(name: str, result: IrType, parameters: IrType[], arguments: IrValue[]) -> IrValue {
         let signature = self.owner.module.function_type(result, parameters);
-        let function = self.owner.runtime_function(name, signature)?;
-        Result<IrValue, CodegenError>.Ok(self.builder.call(signature, function.value(), arguments, ""))
+        let function = self.owner.runtime_function(name, signature);
+        self.builder.call(signature, function.value(), arguments, "")
     }
 
-    pub fn failure(code: str) -> Result<(), CodegenError> {
+    pub fn failure(code: str) {
         let text = failure_message(code);
         let module = self.owner.module;
         let array = module.array_type(module.int_type(8u32), text.as_slice().len());
@@ -25,53 +24,50 @@ impl FunctionLowering {
         global.set_private_linkage();
         let parameters = [module.pointer_type(0u32), module.int_type(64u32)];
         let arguments = [global.value(), module.const_int(module.int_type(64u32), text.as_slice().len())];
-        self.external_call("__yian_runtime_fail", module.void_type(), parameters.as_slice(), arguments.as_slice())?;
+        self.external_call("__yian_runtime_fail", module.void_type(), parameters.as_slice(), arguments.as_slice());
         self.builder.unreachable();
-        Result<(), CodegenError>.Ok(())
     }
 
     // Internal LLVM check blocks retain the CFG predecessor's actual exit identity for Phi edges.
-    pub fn checked(condition: IrValue, code: str) -> Result<(), CodegenError> {
+    pub fn checked(condition: IrValue, code: str) {
         let success = self.function.append_block("");
         let failure = self.function.append_block("");
         self.builder.cond_br(condition, success, failure);
         self.builder.position_at_end(failure);
-        self.failure(code)?;
+        self.failure(code);
         self.builder.position_at_end(success);
-        Result<(), CodegenError>.Ok(())
     }
 
-    pub fn release(id: ValueId) -> Result<(), CodegenError> {
-        let type_id = self.cfg.value(id)?.type_id;
-        if self.owner.types.is_zst(type_id)? { return Result<(), CodegenError>.Ok(()); }
-        let value = self.get(id)?;
-        if !self.owner.types.raw_pointers() { return self.release_fat(type_id, value); }
-        let pointer = match self.owner.types.semantic_store().require(type_id)? {
+    pub fn release(id: ValueId) {
+        let type_id = self.cfg.value(id).type_id;
+        if self.owner.types.is_zst(type_id) { return; }
+        let value = self.get(id);
+        if !self.owner.types.raw_pointers() { self.release_fat(type_id, value); return; }
+        let pointer = match self.owner.types.semantic_store().require(type_id) {
             Slice(_) => self.builder.extract_value(value, 0u32, ""),
             _ => value,
         };
         let parameters = [self.owner.module.pointer_type(0u32)];
         let arguments = [pointer];
-        self.external_call("free", self.owner.module.void_type(), parameters.as_slice(), arguments.as_slice())?;
-        Result<(), CodegenError>.Ok(())
+        self.external_call("free", self.owner.module.void_type(), parameters.as_slice(), arguments.as_slice());
     }
 
-    pub fn builtin(type_id: TypeId, kind: BuiltinKind, type_args: Vec<TypeId>&, args: Vec<ValueId>&) -> Result<IrValue, CodegenError> {
+    pub fn builtin(type_id: TypeId, kind: BuiltinKind, type_args: Vec<TypeId>&, args: Vec<ValueId>&) -> IrValue {
         let module = self.owner.module;
-        let native = self.owner.types.value_type(type_id)?;
+        let native = self.owner.types.value_type(type_id);
         let pointer = module.pointer_type(0u32);
         let i32_type = module.int_type(32u32);
         let i64_type = module.int_type(64u32);
         let result = match kind {
             Panic => {
-                let message = self.get(args[0])?;
+                let message = self.get(args[0]);
                 let parameters = [pointer, i64_type];
                 let arguments = [self.builder.extract_value(message, 0u32, ""), self.view_length(message)];
-                self.external_call("__yian_panic", module.void_type(), parameters.as_slice(), arguments.as_slice())?;
+                self.external_call("__yian_panic", module.void_type(), parameters.as_slice(), arguments.as_slice());
                 module.const_null(native)
             },
             RuntimeFail => {
-                let code = match &self.cfg.value(args[0])?.kind {
+                let code = match &self.cfg.value(args[0]).kind {
                     Bytes(name) => self.owner.names.text(*name),
                     _ => @panic("runtime failure has no constant code"),
                 };
@@ -84,153 +80,153 @@ impl FunctionLowering {
                 global.set_private_linkage();
                 let parameters = [pointer, i64_type];
                 let arguments = [global.value(), module.const_int(i64_type, text.as_slice().len())];
-                self.external_call("__yian_runtime_fail", module.void_type(), parameters.as_slice(), arguments.as_slice())?;
+                self.external_call("__yian_runtime_fail", module.void_type(), parameters.as_slice(), arguments.as_slice());
                 module.const_null(native)
             },
             SliceFromParts | StrFromParts => {
-                let source_type = self.cfg.value(args[0])?.type_id;
-                let source = self.get(args[0])?;
-                let length = self.get(args[1])?;
-                if self.fat(source_type)? {
-                    let element = self.pointed_type(source_type)?;
-                    let stride = module.abi_size(self.owner.types.value_type(element)?);
-                    self.require_guard(GuardKind.ByteExtent, GuardSite.Before)?;
-                    let span = self.checked_byte_extent(length, stride, FAT_MAX_EXTENT_BYTES, "R001")?;
-                    self.require_guard(GuardKind.ViewParts, GuardSite.Before)?;
-                    self.check_pointer_span(source, span, "S004")?;
+                let source_type = self.cfg.value(args[0]).type_id;
+                let source = self.get(args[0]);
+                let length = self.get(args[1]);
+                if self.fat(source_type) {
+                    let element = self.pointed_type(source_type);
+                    let stride = module.abi_size(self.owner.types.value_type(element));
+                    self.require_guard(GuardKind.ByteExtent, GuardSite.Before);
+                    let span = self.checked_byte_extent(length, stride, FAT_MAX_EXTENT_BYTES, "R001");
+                    self.require_guard(GuardKind.ViewParts, GuardSite.Before);
+                    self.check_pointer_span(source, span, "S004");
                 }
-                self.make_view(type_id, self.pointer_data(source_type, source)?, self.pointer_word(source_type, source)?, length)?
+                self.make_view(type_id, self.pointer_data(source_type, source), self.pointer_word(source_type, source), length)
             },
             // A sub-slice keeps the parent view's lock word.  Only the parent
             // range is checked here; allocation extent and liveness are checked
             // when the derived view is actually accessed.
             SliceRange => {
-                let source_type = self.cfg.value(args[0])?.type_id;
-                let source = self.get(args[0])?;
-                let range = self.get(args[1])?;
+                let source_type = self.cfg.value(args[0]).type_id;
+                let source = self.get(args[0]);
+                let range = self.get(args[1]);
                 let start = self.builder.extract_value(range, 0u32, "");
                 let end = self.builder.extract_value(range, 1u32, "");
                 let length = self.view_length(source);
                 let ordered = self.builder.icmp(IntCompare.Ule, start, end, "");
                 let bounded = self.builder.icmp(IntCompare.Ule, end, length, "");
-                self.require_guard(GuardKind.SliceRange, GuardSite.Before)?;
-                self.checked(self.builder.binary(BinaryOp.And, ordered, bounded, ""), "S001")?;
-                let element = match self.owner.types.semantic_store().require(source_type)? {
+                self.require_guard(GuardKind.SliceRange, GuardSite.Before);
+                self.checked(self.builder.binary(BinaryOp.And, ordered, bounded, ""), "S001");
+                let element = match self.owner.types.semantic_store().require(source_type) {
                     Slice(element) => *element,
                     _ => @panic("slice_range requires a slice"),
                 };
-                let data = self.pointer_data(source_type, source)?;
-                let word = self.pointer_word(source_type, source)?;
-                let native_element = self.owner.types.value_type(element)?;
+                let data = self.pointer_data(source_type, source);
+                let word = self.pointer_word(source_type, source);
+                let native_element = self.owner.types.value_type(element);
                 let new_data = if self.owner.types.raw_pointers() {
                     let indices = [start];
                     self.builder.gep(native_element, data, indices.as_slice(), false, "")
                 } else {
                     let stride = module.abi_size(native_element);
-                    let end_bytes = self.checked_byte_extent(end, stride, 0xFFFFFFFFFFFFFFFFu64, "S001")?;
+                    let end_bytes = self.checked_byte_extent(end, stride, 0xFFFFFFFFFFFFFFFFu64, "S001");
                     let base = self.builder.cast(CastOp.Ptrtoint, data, i64_type, "");
                     let limit = self.builder.binary(BinaryOp.Add, base, end_bytes, "");
-                    self.checked(self.builder.icmp(IntCompare.Uge, limit, base, ""), "S001")?;
+                    self.checked(self.builder.icmp(IntCompare.Uge, limit, base, ""), "S001");
                     let start_bytes = self.builder.binary(BinaryOp.Mul, start, self.integer(stride), "");
                     let indices = [start_bytes];
                     self.builder.gep(module.int_type(8u32), data, indices.as_slice(), false, "")
                 };
                 let new_length = self.builder.binary(BinaryOp.Sub, end, start, "");
-                self.make_view(type_id, new_data, word, new_length)?
+                self.make_view(type_id, new_data, word, new_length)
             },
             SliceGetPtr | StrGetPtr => {
-                if self.owner.types.is_zst(type_id)? { module.const_null(native) } else {
-                    let source = self.get(args[0])?;
-                    let source_type = self.cfg.value(args[0])?.type_id;
+                if self.owner.types.is_zst(type_id) { module.const_null(native) } else {
+                    let source = self.get(args[0]);
+                    let source_type = self.cfg.value(args[0]).type_id;
                     let extent = if self.owner.types.raw_pointers() { self.integer(0u64) } else {
-                        self.require_guard(GuardKind.ByteExtent, GuardSite.Before)?;
-                        let element = self.pointed_type(type_id)?;
-                        let stride = module.abi_size(self.owner.types.value_type(element)?);
-                        self.checked_byte_extent(self.view_length(source), stride, FAT_MAX_EXTENT_BYTES, "R001")?
+                        self.require_guard(GuardKind.ByteExtent, GuardSite.Before);
+                        let element = self.pointed_type(type_id);
+                        let stride = module.abi_size(self.owner.types.value_type(element));
+                        self.checked_byte_extent(self.view_length(source), stride, FAT_MAX_EXTENT_BYTES, "R001")
                     };
-                    self.make_full_pointer(type_id, self.builder.extract_value(source, 0u32, ""), self.pointer_word(source_type, source)?,
-                        self.integer(0u64), extent)?
+                    self.make_full_pointer(type_id, self.builder.extract_value(source, 0u32, ""), self.pointer_word(source_type, source),
+                        self.integer(0u64), extent)
                 }
             },
-            SliceGetLen | StrGetLen => self.view_length(self.get(args[0])?),
-            FfiAddr => self.memory_address(self.cfg.value(args[0])?.type_id, self.get(args[0])?)?,
-            FfiPtrCast => self.get(args[0])?,
+            SliceGetLen | StrGetLen => self.view_length(self.get(args[0])),
+            FfiAddr => self.memory_address(self.cfg.value(args[0]).type_id, self.get(args[0])),
+            FfiPtrCast => self.get(args[0]),
             FfiParts => {
-                let source = self.get(args[0])?;
+                let source = self.get(args[0]);
                 let value = module.undef_value(native);
                 value = self.builder.insert_value(value, self.builder.extract_value(source, 0u32, ""), 0u32, "");
                 self.builder.insert_value(value, self.view_length(source), 1u32, "")
             },
             MemCopy => {
-                let destination = self.get(args[0])?;
-                let source = self.get(args[1])?;
-                if !self.owner.types.is_zst(self.cfg.value(args[0])?.type_id)? && !self.owner.types.is_zst(self.cfg.value(args[1])?.type_id)? {
-                    let destination = self.memory_address(self.cfg.value(args[0])?.type_id, destination)?;
-                    let source = self.memory_address(self.cfg.value(args[1])?.type_id, source)?;
-                    self.builder.memcpy(destination, 1u32, source, 1u32, self.get(args[2])?);
+                let destination = self.get(args[0]);
+                let source = self.get(args[1]);
+                if !self.owner.types.is_zst(self.cfg.value(args[0]).type_id) && !self.owner.types.is_zst(self.cfg.value(args[1]).type_id) {
+                    let destination = self.memory_address(self.cfg.value(args[0]).type_id, destination);
+                    let source = self.memory_address(self.cfg.value(args[1]).type_id, source);
+                    self.builder.memcpy(destination, 1u32, source, 1u32, self.get(args[2]));
                 }
                 module.const_null(native)
             },
             ArgBytes => {
                 let global = self.owner.runtime_global("__yian_argc", i32_type);
                 let count = self.builder.cast(CastOp.Zext, self.builder.load(i32_type, global.value(), ""), i64_type, "");
-                let in_range = self.builder.icmp(IntCompare.Ult, self.get(args[0])?, count, "");
-                self.require_guard(GuardKind.ArgumentIndex, GuardSite.Before)?;
-                self.checked(in_range, "S001")?;
+                let in_range = self.builder.icmp(IntCompare.Ult, self.get(args[0]), count, "");
+                self.require_guard(GuardKind.ArgumentIndex, GuardSite.Before);
+                self.checked(in_range, "S001");
                 let argv = self.owner.runtime_global("__yian_argv", pointer);
                 let base = self.builder.load(pointer, argv.value(), "");
-                let indices = [self.get(args[0])?];
+                let indices = [self.get(args[0])];
                 let slot = self.builder.gep(pointer, base, indices.as_slice(), false, "");
                 let data = self.builder.load(pointer, slot, "");
                 let nonnull = self.builder.icmp(IntCompare.Ne, data, module.const_null(pointer), "");
-                self.require_guard(GuardKind.ArgumentData, GuardSite.AfterArgumentLoad)?;
-                self.checked(nonnull, "S002")?;
+                self.require_guard(GuardKind.ArgumentData, GuardSite.AfterArgumentLoad);
+                self.checked(nonnull, "S002");
                 let parameters = [pointer];
                 let arguments = [data];
-                let length = self.external_call("strlen", i64_type, parameters.as_slice(), arguments.as_slice())?;
-                self.make_view(type_id, data, self.integer(ENV_WORD), length)?
+                let length = self.external_call("strlen", i64_type, parameters.as_slice(), arguments.as_slice());
+                self.make_view(type_id, data, self.integer(ENV_WORD), length)
             },
             Dangling => {
-                if self.owner.types.is_zst(type_id)? { module.const_null(native) } else {
+                if self.owner.types.is_zst(type_id) { module.const_null(native) } else {
                     // A non-owning dangling pointer uses its pointee alignment as an address.
                     let data = self.builder.cast(CastOp.Inttoptr, module.const_int(i64_type,
-                        u64(module.abi_alignment(self.owner.types.value_type(type_args[0])?))), pointer, "");
-                    self.make_full_pointer(type_id, data, self.integer(ENV_WORD), self.integer(0u64), self.integer(0u64))?
+                        u64(module.abi_alignment(self.owner.types.value_type(type_args[0])))), pointer, "");
+                    self.make_full_pointer(type_id, data, self.integer(ENV_WORD), self.integer(0u64), self.integer(0u64))
                 }
             },
             Alloc | Realloc => {
-                if !self.owner.types.raw_pointers() && !self.owner.types.is_zst(type_id)? {
-                    let count = self.get(args[if kind == BuiltinKind.Alloc { 0u64 } else { 1u64 }])?;
+                if !self.owner.types.raw_pointers() && !self.owner.types.is_zst(type_id) {
+                    let count = self.get(args[if kind == BuiltinKind.Alloc { 0u64 } else { 1u64 }]);
                     return if kind == BuiltinKind.Alloc {
                         self.allocate_fat(type_id, type_args[0], count)
-                    } else { self.reallocate_fat(type_id, type_args[0], self.get(args[0])?, count) };
+                    } else { self.reallocate_fat(type_id, type_args[0], self.get(args[0]), count) };
                 }
-                if self.owner.types.is_zst(type_id)? { module.const_null(native) } else {
-                    let size = module.abi_size(self.owner.types.value_type(type_args[0])?);
-                    let count = self.get(args[if kind == BuiltinKind.Alloc { 0u64 } else { 1u64 }])?;
+                if self.owner.types.is_zst(type_id) { module.const_null(native) } else {
+                    let size = module.abi_size(self.owner.types.value_type(type_args[0]));
+                    let count = self.get(args[if kind == BuiltinKind.Alloc { 0u64 } else { 1u64 }]);
                     let fits = self.builder.icmp(IntCompare.Ule, count, module.const_int(i64_type, 0xFFFFFFFFFFFFFFFFu64 / size), "");
-                    self.require_guard(GuardKind.AllocationSize, GuardSite.Before)?;
-                    self.checked(fits, "R001")?;
+                    self.require_guard(GuardKind.AllocationSize, GuardSite.Before);
+                    self.checked(fits, "R001");
                     let bytes = self.builder.binary(BinaryOp.Mul, count, module.const_int(i64_type, size), "");
                     let zero = self.builder.icmp(IntCompare.Eq, bytes, module.const_int(i64_type, 0u64), "");
                     let normalized = self.builder.select(zero, module.const_int(i64_type, 1u64), bytes, "");
                     let allocated = if kind == BuiltinKind.Alloc {
                         let parameters = [i64_type];
                         let arguments = [normalized];
-                        self.external_call("malloc", pointer, parameters.as_slice(), arguments.as_slice())?
+                        self.external_call("malloc", pointer, parameters.as_slice(), arguments.as_slice())
                     } else {
                         let parameters = [pointer, i64_type];
-                        let arguments = [self.get(args[0])?, normalized];
-                        self.external_call("realloc", pointer, parameters.as_slice(), arguments.as_slice())?
+                        let arguments = [self.get(args[0]), normalized];
+                        self.external_call("realloc", pointer, parameters.as_slice(), arguments.as_slice())
                     };
                     let valid = self.builder.icmp(IntCompare.Ne, allocated, module.const_null(pointer), "");
-                    self.require_guard(GuardKind.AllocationResult, GuardSite.Before)?;
-                    self.checked(valid, "R002")?;
+                    self.require_guard(GuardKind.AllocationResult, GuardSite.Before);
+                    self.checked(valid, "R002");
                     allocated
                 }
             },
             _ => @panic("LLVM builtin lowering is unavailable"),
         };
-        Result<IrValue, CodegenError>.Ok(result)
+        result
     }
 }

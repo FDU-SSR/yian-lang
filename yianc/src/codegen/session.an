@@ -14,7 +14,6 @@ from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.lowering.context import lower_module;
 from yianc.codegen.llvm.module import LlvmLowering;
 from yianc.codegen.types import BackendTypes;
-from yianc.codegen.error import CodegenError;
 from yianc.config import OutputKind;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.host import NativeTarget;
@@ -50,26 +49,23 @@ impl CodegenSession {
     }
 
     pub fn prepare_cfg(table: ProcTable&, symbols: SymbolSpace&, names: TextPool&,
-        options: CfgPassOptions) -> Result<CfgModule, CodegenError> {
+        options: CfgPassOptions) -> CfgModule {
             let types = &self.types;
             types.finish_analysis();
-            let cfg = lower_module(table, symbols, types, names)?;
-            let accepted = false;
-            defer { if !accepted { cfg.drop(); } };
-            cleanup(&cfg)?;
+            let cfg = lower_module(table, symbols, types, names);
+            cleanup(&cfg);
             if !types.raw_pointers() && options.inline {
-                inline_cfg(&cfg, types, options)?;
+                inline_cfg(&cfg, types, options);
             }
-            prepare_safety(&cfg, types)?;
-            eliminate_checks(&cfg, types, options)?;
-            accepted = true;
-            Result<CfgModule, CodegenError>.Ok(cfg)
+            prepare_safety(&cfg, types);
+            eliminate_checks(&cfg, types, options);
+            cfg
         }
 
-    pub fn generate_llvm(names: TextPool&, cfg: CfgModule&) -> Result<(), CodegenError> {
+    pub fn generate_llvm(names: TextPool&, cfg: CfgModule&) {
         let lowering = LlvmLowering.new(names, &self.types, self.module, cfg.entry);
         defer lowering.drop();
-        lowering.lower(cfg)
+        lowering.lower(cfg);
     }
 
     pub fn ir_text() -> Result<String, LlvmError> {

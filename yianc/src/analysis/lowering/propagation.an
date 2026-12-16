@@ -23,12 +23,12 @@ impl ExprChecker {
     // Select a static trait method by trait definition identity with the same rules as qualified calls.
     fn trait_static_method(span: Span, trait_type: TypeId, trait_args: Vec<TypeId>&, target: TypeId,
         method_name: str, values: Vec<HirId>&) -> Result<TypeId, AnalysisError> {
-        let definition = match self.ctx.types.require(trait_type)? {
+        let definition = match self.ctx.types.require(trait_type) {
             Nominal(id, _) => *id,
             _ => return Result<TypeId, AnalysisError>.Err(self.error(span, "qualified call requires a trait")),
         };
 
-        match self.ctx.types.complete_definition(definition)? {
+        match self.ctx.types.complete_definition(definition) {
             Trait(methods) => {
                 let name = self.ctx.names.intern(method_name);
                 let declared = match methods.get(&name) {
@@ -61,7 +61,7 @@ impl ExprChecker {
             Some(value) => value,
             None => return Result<HirId, AnalysisError>.Err(self.error(span, "standard library trait 'Try' is not available")),
         };
-        let definition = match self.ctx.types.require(trait_type)? {
+        let definition = match self.ctx.types.require(trait_type) {
             Nominal(id, _) => *id,
             _ => return Result<HirId, AnalysisError>.Err(self.error(span, "qualified call requires a trait")),
         };
@@ -109,7 +109,7 @@ impl ExprChecker {
         let residual_name = hidden_name("%try_residual_", index);
         defer residual_name.drop();
 
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         let (continue_variant, continue_types) = self.enum_variant_info(span, target_type, "Continue")?;
         defer continue_types.drop();
         if continue_types.len() != 1 {
@@ -121,7 +121,7 @@ impl ExprChecker {
         continue_children.push(value_child);
         let continue_pattern = self.enum_pattern_node(span, target_type, continue_variant, Option<Vec<PatternId>>.Some(continue_children));
         let continue_scope = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(continue_scope))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(continue_scope));
         let value_var = self.node(span, output, true, HirKind.Var(value_symbol));
         let value_converted = self.expect_optional(value_var, expected)?;
         let continue_statements = Vec<HirId>.new();
@@ -130,7 +130,7 @@ impl ExprChecker {
         self.scope = continue_scope;
         builder.arm(MatchArmOrigin.Synthetic, span, continue_pattern, Option<HirId>.None, continue_body)?;
 
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         let (break_variant, break_types) = self.enum_variant_info(span, target_type, "Break")?;
         defer break_types.drop();
         if break_types.len() != 1 {
@@ -142,7 +142,7 @@ impl ExprChecker {
         break_children.push(residual_child);
         let break_pattern = self.enum_pattern_node(span, target_type, break_variant, Option<Vec<PatternId>>.Some(break_children));
         let break_scope = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(break_scope))?;
+        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(break_scope));
 
         if self.defer_loop_base.is_some() {
             return Result<HirId, AnalysisError>.Err(self.error(span, "'return' is not allowed inside a deferred action"));
@@ -174,12 +174,12 @@ impl ExprChecker {
             let builder = MatchBuilder.begin(self, span, target, target_type, expected);
             let previous = self.scope;
             defer self.scope = previous;
-            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous))?;
+            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
             let reference_name = hidden_name("%try_reference_", index);
             defer reference_name.drop();
             let (pattern, reference_symbol) = self.borrowed_bind_pattern(span, target_type, reference_name.as_str())?;
             let arm_scope = self.scope;
-            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(arm_scope))?;
+            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(arm_scope));
             let reference = self.node(span, target_type, true, HirKind.Var(reference_symbol));
             let inner = self.propagation_match(span, reference, expected, index)?;
             let converted = self.expect_optional(inner, expected)?;

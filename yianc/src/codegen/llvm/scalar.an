@@ -1,4 +1,3 @@
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.types import BackendTypes;
 from yianc.common.ids import TypeId;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
@@ -11,27 +10,27 @@ pub enum ScalarKind {
     Pointer,
 }
 
-pub fn scalar(types: BackendTypes&, type_id: TypeId) -> Result<ScalarKind, CodegenError> {
-    match types.semantic_store().require(type_id)? {
-        Bool => Result<ScalarKind, CodegenError>.Ok(ScalarKind.Integer(1u32, false)),
-        Char => Result<ScalarKind, CodegenError>.Ok(ScalarKind.Integer(32u32, false)),
-        Integer(bits, signed) => Result<ScalarKind, CodegenError>.Ok(ScalarKind.Integer(*bits, *signed)),
-        CScalar(kind) => Result<ScalarKind, CodegenError>.Ok(ScalarKind.Integer(kind.bits(), kind.is_signed())),
-        Float(bits) => Result<ScalarKind, CodegenError>.Ok(ScalarKind.Float(*bits)),
-        Pointer(_) | Reference(_) | CPointer(_) | FunctionPointer(_, _) | Nominal(_, _) => Result<ScalarKind, CodegenError>.Ok(ScalarKind.Pointer),
+pub fn scalar(types: BackendTypes&, type_id: TypeId) -> ScalarKind {
+    match types.semantic_store().require(type_id) {
+        Bool => ScalarKind.Integer(1u32, false),
+        Char => ScalarKind.Integer(32u32, false),
+        Integer(bits, signed) => ScalarKind.Integer(*bits, *signed),
+        CScalar(kind) => ScalarKind.Integer(kind.bits(), kind.is_signed()),
+        Float(bits) => ScalarKind.Float(*bits),
+        Pointer(_) | Reference(_) | CPointer(_) | FunctionPointer(_, _) | Nominal(_, _) => ScalarKind.Pointer,
         _ => @panic("type has no scalar LLVM operation"),
     }
 }
 
 pub fn binary(builder: Builder&, types: BackendTypes&, module: Module&, op: BinaryOperator,
-    type_id: TypeId, rhs_type: TypeId, left: IrValue, right: IrValue) -> Result<IrValue, CodegenError> {
-    let category = scalar(types, type_id)?;
+    type_id: TypeId, rhs_type: TypeId, left: IrValue, right: IrValue) -> IrValue {
+    let category = scalar(types, type_id);
     let signed = match category { Integer(_, value) => value, _ => false, };
     let floating = match category { Float(_) => true, _ => false, };
     let comparison = match op { Eq | Neq | Lt | Leq | Gt | Geq => true, _ => false, };
-    if comparison && types.is_zst(type_id)? {
+    if comparison && types.is_zst(type_id) {
         let equal = op == BinaryOperator.Eq || op == BinaryOperator.Leq || op == BinaryOperator.Geq;
-        return Result<IrValue, CodegenError>.Ok(module.const_int(module.int_type(1u32), if equal { 1u64 } else { 0u64 }));
+        return module.const_int(module.int_type(1u32), if equal { 1u64 } else { 0u64 });
     }
     if comparison {
         if floating {
@@ -39,7 +38,7 @@ pub fn binary(builder: Builder&, types: BackendTypes&, module: Module&, op: Bina
                 Eq => RealCompare.Oeq, Neq => RealCompare.Une, Lt => RealCompare.Olt,
                 Leq => RealCompare.Ole, Gt => RealCompare.Ogt, _ => RealCompare.Oge,
             };
-            return Result<IrValue, CodegenError>.Ok(builder.fcmp(predicate, left, right, ""));
+            return builder.fcmp(predicate, left, right, "");
         }
         let predicate = match op {
             Eq => IntCompare.Eq, Neq => IntCompare.Ne,
@@ -48,10 +47,10 @@ pub fn binary(builder: Builder&, types: BackendTypes&, module: Module&, op: Bina
             Gt => if signed { IntCompare.Sgt } else { IntCompare.Ugt },
             _ => if signed { IntCompare.Sge } else { IntCompare.Uge },
         };
-        return Result<IrValue, CodegenError>.Ok(builder.icmp(predicate, left, right, ""));
+        return builder.icmp(predicate, left, right, "");
     }
     if op == BinaryOperator.Shl || op == BinaryOperator.Shr {
-        right = cast(builder, types, module, rhs_type, type_id, right)?;
+        right = cast(builder, types, module, rhs_type, type_id, right);
     }
     let instruction = if floating {
         match op {
@@ -69,45 +68,45 @@ pub fn binary(builder: Builder&, types: BackendTypes&, module: Module&, op: Bina
             _ => @panic("invalid integer CFG operator"),
         }
     };
-    Result<IrValue, CodegenError>.Ok(builder.binary(instruction, left, right, ""))
+    builder.binary(instruction, left, right, "")
 }
 
 pub fn unary(builder: Builder&, types: BackendTypes&, op: UnaryOperator,
-    type_id: TypeId, value: IrValue) -> Result<IrValue, CodegenError> {
+    type_id: TypeId, value: IrValue) -> IrValue {
     let result = match op {
-        Neg => match scalar(types, type_id)? {
+        Neg => match scalar(types, type_id) {
             Float(_) => builder.fneg(value, ""),
             _ => builder.neg(value, ""),
         },
         BitNot | LogicalNot => builder.not(value, ""),
         _ => @panic("invalid scalar unary CFG operator"),
     };
-    Result<IrValue, CodegenError>.Ok(result)
+    result
 }
 
 pub fn cast(builder: Builder&, types: BackendTypes&, module: Module&,
-    source: TypeId, target: TypeId, value: IrValue) -> Result<IrValue, CodegenError> {
-    if source == target { return Result<IrValue, CodegenError>.Ok(value); }
-    let from = scalar(types, source)?;
-    let to = scalar(types, target)?;
-    let source_bool = match types.semantic_store().require(source)? { Bool => true, _ => false, };
-    let source_char = match types.semantic_store().require(source)? { Char => true, _ => false, };
-    let target_char = match types.semantic_store().require(target)? { Char => true, _ => false, };
+    source: TypeId, target: TypeId, value: IrValue) -> IrValue {
+    if source == target { return value; }
+    let from = scalar(types, source);
+    let to = scalar(types, target);
+    let source_bool = match types.semantic_store().require(source) { Bool => true, _ => false, };
+    let source_char = match types.semantic_store().require(source) { Char => true, _ => false, };
+    let target_char = match types.semantic_store().require(target) { Char => true, _ => false, };
     if (source_bool || source_char) && (match to { Float(_) => true, _ => false, }) {
         @panic("runtime cast to float requires an integer or float source");
     }
     if target_char && (match from { Float(_) => true, _ => false, }) {
         @panic("runtime cast from float to char is not supported");
     }
-    let native = types.value_type(target)?;
+    let native = types.value_type(target);
     let op = match &from {
         Integer(width, signed) => match &to {
             Integer(bits, _) => {
                 if *bits == 1u32 {
-                    return Result<IrValue, CodegenError>.Ok(builder.icmp(IntCompare.Ne, value,
-                        module.const_int(types.value_type(source)?, 0u64), ""));
+                    return builder.icmp(IntCompare.Ne, value,
+                        module.const_int(types.value_type(source), 0u64), "");
                 }
-                if *bits == *width { return Result<IrValue, CodegenError>.Ok(value); }
+                if *bits == *width { return value; }
                 // Preserve the reference's signed-i1 runtime cast, independently of constant conversion.
                 if *bits < *width { CastOp.Trunc } elif *signed || source_bool { CastOp.Sext } else { CastOp.Zext }
             },
@@ -117,28 +116,28 @@ pub fn cast(builder: Builder&, types: BackendTypes&, module: Module&,
         Float(width) => match &to {
             Integer(bits, signed) => {
                 if *bits == 1u32 {
-                    return Result<IrValue, CodegenError>.Ok(builder.fcmp(RealCompare.Une, value,
-                        module.const_real(types.value_type(source)?, 0.0f64), ""));
+                    return builder.fcmp(RealCompare.Une, value,
+                        module.const_real(types.value_type(source), 0.0f64), "");
                 }
                 if !*signed {
-                    let native_source = types.value_type(source)?;
+                    let native_source = types.value_type(source);
                     let nonnegative = builder.fcmp(RealCompare.Oge, value, module.const_real(native_source, 0.0f64), "");
                     let converted = builder.cast(CastOp.Fptoui, value, native, "");
-                    return Result<IrValue, CodegenError>.Ok(builder.select(nonnegative, converted, module.const_int(native, 0u64), ""));
+                    return builder.select(nonnegative, converted, module.const_int(native, 0u64), "");
                 }
                 CastOp.Fptosi
             },
             Float(bits) => {
-                if *bits == *width { return Result<IrValue, CodegenError>.Ok(value); }
+                if *bits == *width { return value; }
                 if *bits < *width { CastOp.Fptrunc } else { CastOp.Fpext }
             },
             Pointer => @panic("float cannot cast to pointer"),
         },
         Pointer => match &to {
-            Pointer => return Result<IrValue, CodegenError>.Ok(value),
+            Pointer => return value,
             Integer(_, _) => CastOp.Ptrtoint,
             Float(_) => @panic("pointer cannot cast to float"),
         },
     };
-    Result<IrValue, CodegenError>.Ok(builder.cast(op, value, native, ""))
+    builder.cast(op, value, native, "")
 }

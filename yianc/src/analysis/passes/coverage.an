@@ -98,7 +98,7 @@ impl CoverageChecker {
         seen.insert(type_id);
         defer seen.remove(&type_id);
 
-        match self.ctx.types.require(type_id)? {
+        match self.ctx.types.require(type_id) {
             Never => return Result<bool, AnalysisError>.Ok(false),
             Reference(inner) => return self.potentially_inhabited(*inner, seen),
             Tuple(elements) => {
@@ -111,7 +111,7 @@ impl CoverageChecker {
                 return Result<bool, AnalysisError>.Ok(true);
             },
             Array(element, count) => {
-                match self.ctx.types.require(*count)? {
+                match self.ctx.types.require(*count) {
                     LiteralValue(bits, negative, _) => {
                         if *negative {
                             @panic("negative array length in coverage");
@@ -125,10 +125,10 @@ impl CoverageChecker {
                 }
             },
             Nominal(definition, _) => {
-                let substitutions = instance_substitutions(self.ctx, type_id)?;
+                let substitutions = instance_substitutions(self.ctx, type_id);
                 defer substitutions.drop();
 
-                match self.ctx.types.complete_definition(*definition)? {
+                match self.ctx.types.complete_definition(*definition) {
                     Struct(body) => {
                         for field in body.fields {
                             let field_type = substitute(self.ctx.types, field.type_id, &substitutions)?;
@@ -141,7 +141,7 @@ impl CoverageChecker {
                     },
                     Enum(body) => {
                         for variant in body.variants {
-                            let fields = payload_fields(self.ctx, variant.payload)?;
+                            let fields = payload_fields(self.ctx, variant.payload);
                             defer fields.drop();
                             let variant_inhabited = true;
 
@@ -181,12 +181,12 @@ impl CoverageChecker {
 
         let types = Vec<TypeId>.new();
         defer types.drop();
-        types.push(self.ctx.hir.require_pattern(id)?.type_id);
+        types.push(self.ctx.hir.require_pattern(id).type_id);
         Result<bool, AnalysisError>.Ok(!self.useful(&rows, &wildcard, &types)?)
     }
 
     fn opaque(id: PatternId) -> bool {
-        match &self.ctx.hir.require_pattern(id).unwrap().kind {
+        match &self.ctx.hir.require_pattern(id).kind {
             LiteralPattern(value) => value.condition.is_some(),
             BindPattern(value) => self.opaque(value.inner),
             RefPattern(value) => self.opaque(*value),
@@ -255,7 +255,7 @@ impl CoverageChecker {
         while result.is_some() {
             let id = *result.unwrap();
 
-            match &self.ctx.hir.require_pattern(id).unwrap().kind {
+            match &self.ctx.hir.require_pattern(id).kind {
                 BindPattern(value) => result = Cell.Some(value.inner),
                 RefPattern(value) => result = Cell.Some(*value),
                 WildcardPattern => return Cell.None,
@@ -266,31 +266,31 @@ impl CoverageChecker {
         result
     }
 
-    fn scalar_interval(cell: Cell, type_id: TypeId) -> Result<Option<Interval>, AnalysisError> {
+    fn scalar_interval(cell: Cell, type_id: TypeId) -> Option<Interval> {
         let cell = self.peel(cell);
 
         if cell.is_none() {
-            return Result<Option<Interval>, AnalysisError>.Ok(Option<Interval>.None);
+            return Option<Interval>.None;
         }
 
-        let node = self.ctx.hir.require_pattern(*cell.unwrap())?;
+        let node = self.ctx.hir.require_pattern(*cell.unwrap());
 
         match &node.kind {
-            RangePattern(value) => Result<Option<Interval>, AnalysisError>.Ok(Option<Interval>.Some(Interval(value.lower, value.upper))),
+            RangePattern(value) => Option<Interval>.Some(Interval(value.lower, value.upper)),
             LiteralPattern(value) => {
                 let key = match &value.value {
-                    Integer(integer) => match self.ctx.types.require(node.type_id)? {
+                    Integer(integer) => match self.ctx.types.require(node.type_id) {
                         Integer(bits, signed) => scalar_key(integer.raw_bits(), *bits, *signed),
                         CScalar(kind) => scalar_key(integer.raw_bits(), kind.bits(), kind.is_signed()),
                         _ => @panic("integer pattern has non-integer type"),
                     },
                     Char(value) => u64(u32(*value)),
-                    _ => return Result<Option<Interval>, AnalysisError>.Ok(Option<Interval>.None),
+                    _ => return Option<Interval>.None,
                 };
                 let low = Boundary.Finite(key);
-                Result<Option<Interval>, AnalysisError>.Ok(Option<Interval>.Some(Interval(low, low.next())))
+                Option<Interval>.Some(Interval(low, low.next()))
             },
-            _ => Result<Option<Interval>, AnalysisError>.Ok(Option<Interval>.None),
+            _ => Option<Interval>.None,
         }
     }
 
@@ -303,17 +303,17 @@ impl CoverageChecker {
             }
         };
 
-        match self.ctx.types.require(type_id)? {
+        match self.ctx.types.require(type_id) {
             Reference(inner) => return self.constructors(*inner, matrix, query),
             Bool => {
                 result.push(Constructor(ConstructorKind.Boolean(false), Vec<TypeId>.new()));
                 result.push(Constructor(ConstructorKind.Boolean(true), Vec<TypeId>.new()));
             },
             Nominal(definition, _) => {
-                let substitutions = instance_substitutions(self.ctx, type_id)?;
+                let substitutions = instance_substitutions(self.ctx, type_id);
                 defer substitutions.drop();
 
-                match self.ctx.types.complete_definition(*definition)? {
+                match self.ctx.types.complete_definition(*definition) {
                     Enum(body) => {
                         for variant in body.variants {
                             let fields = Vec<TypeId>.new();
@@ -323,7 +323,7 @@ impl CoverageChecker {
                                     fields.drop();
                                 }
                             };
-                            let descriptors = payload_fields(self.ctx, variant.payload)?;
+                            let descriptors = payload_fields(self.ctx, variant.payload);
                             defer descriptors.drop();
 
                             for field in descriptors {
@@ -359,7 +359,7 @@ impl CoverageChecker {
                 result.push(Constructor(ConstructorKind.Tuple, elements.clone()));
             },
             Array(element, count) => {
-                let length = match self.ctx.types.require(*count)? {
+                let length = match self.ctx.types.require(*count) {
                     LiteralValue(bits, negative, _) => {
                         if *negative {
                             @panic("negative array length");
@@ -369,11 +369,11 @@ impl CoverageChecker {
                     },
                     _ => return Result<Vec<Constructor>, AnalysisError>.Err(AnalysisError.unsupported(Option<SourceSpan>.None, "sequence coverage requires an instantiated array length")),
                 };
-                let shape = self.sequence_shape(matrix, query)?;
+                let shape = self.sequence_shape(matrix, query);
                 self.sequence_constructor(length, shape[0], shape[1], *element, &result);
             },
             Slice(element) => {
-                let shape = self.sequence_shape(matrix, query)?;
+                let shape = self.sequence_shape(matrix, query);
                 // Beyond all observed prefix/suffix lengths, every longer slice specializes alike.
                 let boundary = shape[0] + shape[1];
                 let length = 0u64;
@@ -386,13 +386,13 @@ impl CoverageChecker {
                 self.sequence_constructor(boundary + 1, shape[0], shape[1], *element, &result);
             },
             Integer(_, _) => {
-                self.scalar_constructors(type_id, matrix, query, &result)?;
+                self.scalar_constructors(type_id, matrix, query, &result);
             },
             CScalar(_) => {
-                self.scalar_constructors(type_id, matrix, query, &result)?;
+                self.scalar_constructors(type_id, matrix, query, &result);
             },
             Char => {
-                self.scalar_constructors(type_id, matrix, query, &result)?;
+                self.scalar_constructors(type_id, matrix, query, &result);
             },
             Never => {},
             _ => {
@@ -400,7 +400,7 @@ impl CoverageChecker {
                 let query = self.peel(query);
 
                 match query {
-                    Some(id) => match &self.ctx.hir.require_pattern(id)?.kind {
+                    Some(id) => match &self.ctx.hir.require_pattern(id).kind {
                         LiteralPattern(value) => result.push(Constructor(ConstructorKind.Literal(value.value), Vec<TypeId>.new())),
                         _ => result.push(Constructor(ConstructorKind.Other, Vec<TypeId>.new())),
                     },
@@ -409,7 +409,7 @@ impl CoverageChecker {
                             let cell = self.peel(row.cells[0]);
 
                             match cell {
-                                Some(id) => match &self.ctx.hir.require_pattern(id)?.kind {
+                                Some(id) => match &self.ctx.hir.require_pattern(id).kind {
                                     LiteralPattern(value) => {
                                         result.push(Constructor(ConstructorKind.Literal(value.value), Vec<TypeId>.new()));
                                     },
@@ -429,7 +429,7 @@ impl CoverageChecker {
         Result<Vec<Constructor>, AnalysisError>.Ok(result)
     }
 
-    fn sequence_shape(matrix: Vec<Row>&, query: Cell) -> Result<(u64, u64), AnalysisError> {
+    fn sequence_shape(matrix: Vec<Row>&, query: Cell) -> (u64, u64) {
         let prefix = 0u64;
         let suffix = 0u64;
         let index = 0u64;
@@ -442,7 +442,7 @@ impl CoverageChecker {
             };
 
             match self.peel(cell) {
-                Some(id) => match &self.ctx.hir.require_pattern(id)?.kind {
+                Some(id) => match &self.ctx.hir.require_pattern(id).kind {
                     SequencePattern(value) => {
                         if value.prefix.len() > prefix {
                             prefix = value.prefix.len();
@@ -460,7 +460,8 @@ impl CoverageChecker {
             index += 1;
         }
 
-        Result<(u64, u64), AnalysisError>.Ok((prefix, suffix))
+        let shape = (prefix, suffix);
+        shape
     }
 
     fn sequence_constructor(length: u64, prefix: u64, suffix: u64, element: TypeId, result: Vec<Constructor>&) {
@@ -485,8 +486,8 @@ impl CoverageChecker {
         result.push(Constructor(ConstructorKind.Sequence(length, before, after), fields));
     }
 
-    fn scalar_constructors(type_id: TypeId, matrix: Vec<Row>&, query: Cell, result: Vec<Constructor>&) -> Result<(), AnalysisError> {
-        let domain = match self.ctx.types.require(type_id)? {
+    fn scalar_constructors(type_id: TypeId, matrix: Vec<Row>&, query: Cell, result: Vec<Constructor>&) {
+        let domain = match self.ctx.types.require(type_id) {
             Integer(bits, _) => scalar_domain(*bits),
             CScalar(kind) => scalar_domain(kind.bits()),
             Char => Interval(Boundary.Finite(0), Boundary.Finite(0x110000)),
@@ -502,7 +503,7 @@ impl CoverageChecker {
         }
 
         for row in *matrix {
-            match self.scalar_interval(row.cells[0], type_id)? {
+            match self.scalar_interval(row.cells[0], type_id) {
                 Some(interval) => {
                     cuts.push(interval.low);
                     cuts.push(interval.high);
@@ -511,7 +512,7 @@ impl CoverageChecker {
             }
         }
 
-        match self.scalar_interval(query, type_id)? {
+        match self.scalar_interval(query, type_id) {
             Some(interval) => {
                 cuts.push(interval.low);
                 cuts.push(interval.high);
@@ -527,11 +528,9 @@ impl CoverageChecker {
                 result.push(Constructor(ConstructorKind.Scalar(*interval), Vec<TypeId>.new()));
             }
         }
-
-        Result<(), AnalysisError>.Ok(())
     }
 
-    fn specialize(cell: Cell, type_id: TypeId, constructor: Constructor&) -> Result<Option<Row>, AnalysisError> {
+    fn specialize(cell: Cell, type_id: TypeId, constructor: Constructor&) -> Option<Row> {
         let cell = self.peel(cell);
         let fields = Vec<Cell>.new();
         let accepted = false;
@@ -549,10 +548,10 @@ impl CoverageChecker {
 
         if cell.is_none() {
             accepted = true;
-            return Result<Option<Row>, AnalysisError>.Ok(Option<Row>.Some(Row(fields)));
+            return Option<Row>.Some(Row(fields));
         }
 
-        let pattern = self.ctx.hir.require_pattern(*cell.unwrap())?;
+        let pattern = self.ctx.hir.require_pattern(*cell.unwrap());
         let is_match = match &pattern.kind {
             EnumPattern(value) => match &constructor.kind {
                 Variant(index) => {
@@ -600,13 +599,13 @@ impl CoverageChecker {
                     Bool(actual) => *actual == *expected, _ => false
                 },
                 Literal(expected) => equal_constant(&value.value, expected),
-                Scalar(interval) => match self.scalar_interval(cell, type_id)? {
+                Scalar(interval) => match self.scalar_interval(cell, type_id) {
                     Some(value) => value.intersect(*interval).is_some(), None => false
                 },
                 _ => false,
             },
             RangePattern(_) => match &constructor.kind {
-                Scalar(interval) => match self.scalar_interval(cell, type_id)? {
+                Scalar(interval) => match self.scalar_interval(cell, type_id) {
                     Some(value) => value.intersect(*interval).is_some(), None => false
                 },
                 _ => false,
@@ -647,11 +646,11 @@ impl CoverageChecker {
         };
 
         if !is_match {
-            return Result<Option<Row>, AnalysisError>.Ok(Option<Row>.None);
+            return Option<Row>.None;
         }
 
         accepted = true;
-        Result<Option<Row>, AnalysisError>.Ok(Option<Row>.Some(Row(fields)))
+        Option<Row>.Some(Row(fields))
     }
 
     // Constructor specialization keeps columns correlated, including nested tuple and enum payloads.
@@ -704,7 +703,7 @@ impl CoverageChecker {
             if opaque_column {
                 // An uncovered aggregate needs a structural witness. Repeated recursive columns
                 // can be represented by a wildcard while sibling columns remain checked.
-                let structural = match self.ctx.types.require(types[0])? {
+                let structural = match self.ctx.types.require(types[0]) {
                     Nominal(_, _) | Tuple(_) | Array(_, _) | Slice(_) | Reference(_) => true,
                     _ => false,
                 };
@@ -712,9 +711,9 @@ impl CoverageChecker {
             }
 
             if opaque_column {
-                match self.ctx.types.require(types[0])? {
+                match self.ctx.types.require(types[0]) {
                     Never => return Result<bool, AnalysisError>.Ok(false),
-                    Nominal(definition, _) => match self.ctx.types.complete_definition(*definition)? {
+                    Nominal(definition, _) => match self.ctx.types.complete_definition(*definition) {
                         Enum(body) => {
                             if body.variants.len() == 0 {
                                 return Result<bool, AnalysisError>.Ok(false);
@@ -770,7 +769,7 @@ impl CoverageChecker {
         }
 
         match head {
-            Some(id) => match &self.ctx.hir.require_pattern(id)?.kind {
+            Some(id) => match &self.ctx.hir.require_pattern(id).kind {
                 OrPattern(value) => {
                     for alternative in value.alternatives {
                         let candidate = Row(query.cells.clone());
@@ -798,7 +797,7 @@ impl CoverageChecker {
             let expanded_row = false;
 
             match head {
-                Some(id) => match &self.ctx.hir.require_pattern(id)?.kind {
+                Some(id) => match &self.ctx.hir.require_pattern(id).kind {
                     OrPattern(value) => {
                         for alternative in value.alternatives {
                             let cells = row.cells.clone();
@@ -828,7 +827,7 @@ impl CoverageChecker {
         defer release_constructors(&constructors);
 
         for constructor in constructors {
-            let candidate = match self.specialize(query.cells[0], type_id, constructor)? {
+            let candidate = match self.specialize(query.cells[0], type_id, constructor) {
                 Some(value) => value,
                 None => {
                     continue;
@@ -855,7 +854,7 @@ impl CoverageChecker {
             defer release_rows(&rows);
 
             for row in *matrix {
-                match self.specialize(row.cells[0], type_id, constructor)? {
+                match self.specialize(row.cells[0], type_id, constructor) {
                     Some(specialized) => {
                         index = 1;
 
@@ -876,7 +875,7 @@ impl CoverageChecker {
                 match witness { Some(_) => Option<Vec<String>&>.Some(&children), None => Option<Vec<String>&>.None, }, seen)? {
                 match witness {
                     Some(output) => {
-                        output.push(self.constructor_label(type_id, constructor, &children)?);
+                        output.push(self.constructor_label(type_id, constructor, &children));
                         let child = 0u64;
                         for text in children {
                             if child < constructor.fields.len() { text.drop(); } else { output.push(*text); }
@@ -893,15 +892,15 @@ impl CoverageChecker {
         Result<bool, AnalysisError>.Ok(false)
     }
 
-    fn constructor_label(type_id: TypeId, constructor: Constructor&, children: Vec<String>&) -> Result<String, AnalysisError> {
-        match self.ctx.types.require(type_id)? {
+    fn constructor_label(type_id: TypeId, constructor: Constructor&, children: Vec<String>&) -> String {
+        match self.ctx.types.require(type_id) {
             Reference(inner) => {
-                let label = self.constructor_label(*inner, constructor, children)?;
+                let label = self.constructor_label(*inner, constructor, children);
                 defer label.drop();
                 let result = String.from("ref(");
                 result.push_str(label.as_str());
                 result.push_str(")");
-                return Result<String, AnalysisError>.Ok(result);
+                return result;
             },
             _ => {},
         }
@@ -911,8 +910,8 @@ impl CoverageChecker {
         defer { if !transferred { label.drop(); } };
         match &constructor.kind {
             Boolean(value) => label.push_str(if *value { "true" } else { "false" }),
-            Variant(index) => match self.ctx.types.require(type_id)? {
-                Nominal(id, _) => match self.ctx.types.complete_definition(*id)? {
+            Variant(index) => match self.ctx.types.require(type_id) {
+                Nominal(id, _) => match self.ctx.types.complete_definition(*id) {
                     Enum(body) => {
                         for variant in body.variants {
                             if variant.discriminant == *index { label.push_str(self.ctx.names.text(variant.name)); }
@@ -922,12 +921,12 @@ impl CoverageChecker {
                 },
                 _ => @panic("coverage variant requires a nominal type"),
             },
-            Structure => match self.ctx.types.require(type_id)? {
+            Structure => match self.ctx.types.require(type_id) {
                 Nominal(id, _) => label.push_str(self.ctx.names.text(self.ctx.types.definition(*id).unwrap().header().name)),
                 _ => @panic("coverage structure requires a nominal type"),
             },
             Tuple => label.push_str("tuple"),
-            Sequence(length, _, _) => match self.ctx.types.require(type_id)? {
+            Sequence(length, _, _) => match self.ctx.types.require(type_id) {
                 Array(_, _) => label.push_str("array"),
                 _ => {
                     label.push_str("slice[");
@@ -942,11 +941,11 @@ impl CoverageChecker {
                 if type_id == TypeId(CHAR_TYPE_ID) {
                     transferred = true;
                     label.drop();
-                    return Result<String, AnalysisError>.Ok(character_label(key));
+                    return character_label(key);
                 }
                 let bits = 64u32;
                 let signed = false;
-                match self.ctx.types.require(type_id)? {
+                match self.ctx.types.require(type_id) {
                     Integer(width, sign) => { bits = *width; signed = *sign; },
                     CScalar(kind) => { bits = kind.bits(); signed = kind.is_signed(); },
                     _ => {},
@@ -971,7 +970,7 @@ impl CoverageChecker {
             label.push_str(")");
         }
         transferred = true;
-        Result<String, AnalysisError>.Ok(label)
+        label
     }
 }
 
@@ -1043,13 +1042,13 @@ impl HirVisitor for CoverageChecker {
                 defer release_rows(&rows);
                 let types = Vec<TypeId>.new();
                 defer types.drop();
-                types.push(self.ctx.hir.require(value.value)?.type_id);
+                types.push(self.ctx.hir.require(value.value).type_id);
                 let side_effect_seen = false;
                 let unconditional_catchall = false;
 
                 for arm in value.arms {
                     if arm.origin == MatchArmOrigin.ForItem {
-                        let item = match &self.ctx.hir.require_pattern(arm.pattern)?.kind {
+                        let item = match &self.ctx.hir.require_pattern(arm.pattern).kind {
                             EnumPattern(pattern) => match &pattern.fields {
                                 Some(fields) => {
                                     if fields.len() != 1 {
@@ -1081,7 +1080,7 @@ impl HirVisitor for CoverageChecker {
                     if arm.origin == MatchArmOrigin.Condition {
                         let empty = Vec<Row>.new();
                         defer empty.drop();
-                        let pattern = self.ctx.hir.require_pattern(arm.pattern)?;
+                        let pattern = self.ctx.hir.require_pattern(arm.pattern);
                         let message = if !self.useful(&empty, &row, &types)? {
                             "pattern condition cannot match"
                         } elif self.irrefutable(arm.pattern)? { "irrefutable pattern condition" } else { "" };
@@ -1123,7 +1122,7 @@ impl HirVisitor for CoverageChecker {
             },
             PatternLet(value) => {
                 if value.else_branch.is_some() && self.irrefutable(value.pattern)? {
-                    let branch = self.ctx.hir.require(*value.else_branch.unwrap())?;
+                    let branch = self.ctx.hir.require(*value.else_branch.unwrap());
                     self.ctx.warning(branch.span.unit, branch.span.span, DiagnosticCode.UnreachablePattern, "unreachable else block for an irrefutable pattern");
                 }
                 if value.else_branch.is_none() {
@@ -1138,11 +1137,11 @@ impl HirVisitor for CoverageChecker {
                     defer wildcard.drop();
                     let types = Vec<TypeId>.new();
                     defer types.drop();
-                    types.push(self.ctx.hir.require(value.value)?.type_id);
+                    types.push(self.ctx.hir.require(value.value).type_id);
 
                     if self.useful(&rows, &wildcard, &types)? {
                         return Result<WalkControl, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Coverage,
-                            Option<SourceSpan>.Some(self.ctx.hir.require_pattern(value.pattern)?.span), if value.is_parameter { "parameter pattern may fail; add an else block" } else { "let pattern may fail; add an else block" }));
+                            Option<SourceSpan>.Some(self.ctx.hir.require_pattern(value.pattern).span), if value.is_parameter { "parameter pattern may fail; add an else block" } else { "let pattern may fail; add an else block" }));
                     }
                 }
             },

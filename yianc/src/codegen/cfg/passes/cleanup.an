@@ -1,10 +1,9 @@
 from yianc.codegen.cfg.ids import FunctionId, BlockId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Instruction, Terminator, SafetyStage;
-from yianc.codegen.error import CodegenError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
-fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
+fn clean_function(function: CfgFunction&) {
     let reachable = Vec<bool>.new();
     defer reachable.drop();
     for index in 0u64..function.block_count() { reachable.push(false); }
@@ -15,7 +14,7 @@ fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
         let id = *pending.pop().unwrap();
         if reachable[id.index] { continue; }
         reachable[id.index] = true;
-        let block = function.block(id)?;
+        let block = function.block(id);
         block.terminator.unwrap().for_each_successor(
             |pending_in = &pending| (destination: BlockId) -> () {
                 pending_in.push(destination);
@@ -24,7 +23,7 @@ fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
 
     // Arena IDs remain stable. Dead records contain no operations or outgoing edges.
     for index in 0u64..function.block_count() {
-        let block = function.block(BlockId(index))?;
+        let block = function.block(BlockId(index));
         if !reachable[index] {
             for instruction in block.instructions { instruction.drop(); }
             block.instructions.drop();
@@ -57,13 +56,11 @@ fn clean_function(function: CfgFunction&) -> Result<(), CodegenError> {
             None => {},
         }
     }
-    Result<(), CodegenError>.Ok(())
 }
 
-pub fn cleanup(module: CfgModule&) -> Result<(), CodegenError> {
+pub fn cleanup(module: CfgModule&) {
     if module.safety_stage != SafetyStage.Neutral {
         @panic("CFG cleanup requires a neutral graph");
     }
-    for index in 0u64..module.len() { clean_function(*module.function(FunctionId(index)).unwrap())?; }
-    Result<(), CodegenError>.Ok(())
+    for index in 0u64..module.len() { clean_function(*module.function(FunctionId(index)).unwrap()); }
 }

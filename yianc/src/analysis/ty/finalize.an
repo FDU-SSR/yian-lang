@@ -48,7 +48,7 @@ fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<T
             LeavePath => { path.pop(); continue; },
         };
 
-        match ctx.types.require(current)? {
+        match ctx.types.require(current) {
             Nominal(id, _) => {
                 let definition = *ctx.types.definition(*id).unwrap();
                 let recursive = if expand {
@@ -82,10 +82,10 @@ fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<T
                     pending.push(StorageVisit.LeaveDefinition(*id));
                 }
 
-                let substitutions = instance_substitutions(ctx, current)?;
+                let substitutions = instance_substitutions(ctx, current);
                 defer substitutions.drop();
 
-                match definition.body()? {
+                match definition.body() {
                     Struct(value) => {
                         let index = value.fields.len();
                         while index != 0 {
@@ -159,7 +159,7 @@ pub fn finalize_types(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     validate_unsized(ctx)?;
     let count = ctx.types.len();
     for type_index in 0u64..count {
-        match ctx.types.require(TypeId(type_index))? {
+        match ctx.types.require(TypeId(type_index)) {
             TraitObject(trait_id) => {
                 let methods = object_methods(ctx, *trait_id)?;
                 methods.drop();

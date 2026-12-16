@@ -23,16 +23,10 @@ impl Drop for CallableSignature {
 }
 
 // This query borrows only session-owned records and remains valid after resolution ends.
-pub fn store_substitutions(store: TypeSpace&, type_id: TypeId) -> Result<HashMap<TypeId, TypeId>, AnalysisError> {
+pub fn store_substitutions(store: TypeSpace&, type_id: TypeId) -> HashMap<TypeId, TypeId> {
     let map = HashMap<TypeId, TypeId>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            map.drop();
-        }
-    };
 
-    match store.require(type_id)? {
+    match store.require(type_id) {
         Nominal(id, arguments) => {
             let definition = *store.definition(*id).unwrap();
             let index = 0u64;
@@ -50,19 +44,18 @@ pub fn store_substitutions(store: TypeSpace&, type_id: TypeId) -> Result<HashMap
         _ => @panic("callable instance is not nominal"),
     }
 
-    accepted = true;
-    Result<HashMap<TypeId, TypeId>, AnalysisError>.Ok(map)
+    map
 }
 
 // The returned parameter list belongs to the caller; identities belong to the type space.
 pub fn store_signature(store: TypeSpace&, type_id: TypeId) -> Result<CallableSignature, AnalysisError> {
-    let substitutions = store_substitutions(store, type_id)?;
+    let substitutions = store_substitutions(store, type_id);
     defer substitutions.drop();
-    let id = match store.require(type_id)? {
+    let id = match store.require(type_id) {
         Nominal(id, _) => *id,
         _ => @panic("invalid callable identity"),
     };
-    let body = match store.complete_definition(id)? {
+    let body = match store.complete_definition(id) {
         Function(value) => value,
         Method(value) => value,
         _ => @panic("definition is not callable"),

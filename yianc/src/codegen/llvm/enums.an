@@ -1,6 +1,5 @@
 from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.ids import ValueId;
-from yianc.codegen.error import CodegenError;
 from yianc.types.queries import enum_variants;
 from yianc.common.ids import TypeId;
 from llvm.ir import IrValue, IntCompare;
@@ -8,56 +7,56 @@ from std.core.iter import Iterator, IntoIterator;
 
 impl FunctionLowering {
     // Packed enum payloads begin after the four-byte tag. Access alignment is conservative.
-    pub fn enum_address(enumeration: TypeId, address: IrValue) -> Result<IrValue, CodegenError> {
-        if self.owner.types.niche_payload(enumeration)?.is_some() { return Result<IrValue, CodegenError>.Ok(address); }
+    pub fn enum_address(enumeration: TypeId, address: IrValue) -> IrValue {
+        if self.owner.types.niche_payload(enumeration).is_some() { return address; }
         let module = self.owner.module;
         let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), 1u64)];
-        Result<IrValue, CodegenError>.Ok(self.builder.gep(self.owner.types.value_type(enumeration)?, address, indices.as_slice(), false, ""))
+        self.builder.gep(self.owner.types.value_type(enumeration), address, indices.as_slice(), false, "")
     }
 
-    pub fn enum_construct(type_id: TypeId, discriminant: u64, payload: Option<ValueId>, result: ValueId) -> Result<IrValue, CodegenError> {
+    pub fn enum_construct(type_id: TypeId, discriminant: u64, payload: Option<ValueId>, result: ValueId) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
-        let native = types.value_type(type_id)?;
-        if types.is_zst(type_id)? { return Result<IrValue, CodegenError>.Ok(module.const_null(native)); }
-        if types.niche_payload(type_id)?.is_some() {
+        let native = types.value_type(type_id);
+        if types.is_zst(type_id) { return module.const_null(native); }
+        if types.niche_payload(type_id).is_some() {
             return match payload {
-                Some(value) => Result<IrValue, CodegenError>.Ok(self.builder.extract_value(self.get(value)?, 0u32, "")),
-                None => Result<IrValue, CodegenError>.Ok(module.const_null(native)),
+                Some(value) => self.builder.extract_value(self.get(value), 0u32, ""),
+                None => module.const_null(native),
             };
         }
         let aggregate = module.const_null(native);
         aggregate = self.builder.insert_value(aggregate, module.const_int(module.int_type(32u32), discriminant), 0u32, "");
         match payload {
             Some(value) => {
-                if !types.is_zst(self.cfg.value(value)?.type_id)? {
+                if !types.is_zst(self.cfg.value(value).type_id) {
                     let slot = **self.enum_slots.get(&result).unwrap();
                     self.builder.store(aggregate, slot);
-                    let pointer = self.enum_address(type_id, slot)?;
-                    let stored = self.builder.store(self.get(value)?, pointer);
+                    let pointer = self.enum_address(type_id, slot);
+                    let stored = self.builder.store(self.get(value), pointer);
                     self.builder.set_alignment(stored, 1u32);
                     aggregate = self.builder.load(native, slot, "");
                 }
             },
             None => {},
         }
-        Result<IrValue, CodegenError>.Ok(aggregate)
+        aggregate
     }
 
-    pub fn enum_tag(value: ValueId) -> Result<IrValue, CodegenError> {
+    pub fn enum_tag(value: ValueId) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
-        let type_id = self.cfg.value(value)?.type_id;
-        let variants = self.owner.types.variants_of(type_id)?;
+        let type_id = self.cfg.value(value).type_id;
+        let variants = self.owner.types.variants_of(type_id);
 
-        if types.is_zst(type_id)? {
-            return Result<IrValue, CodegenError>.Ok(module.const_int(module.int_type(32u32),
-                if variants.is_empty() { 0u64 } else { variants[0].discriminant }));
+        if types.is_zst(type_id) {
+            return module.const_int(module.int_type(32u32),
+                if variants.is_empty() { 0u64 } else { variants[0].discriminant });
         }
-        match types.niche_payload(type_id)? {
+        match types.niche_payload(type_id) {
             Some(payload) => {
-                let candidate = self.get(value)?;
-                let pointer = match self.owner.types.semantic_store().require(payload)? {
+                let candidate = self.get(value);
+                let pointer = match self.owner.types.semantic_store().require(payload) {
                     Slice(_) | Str => self.builder.extract_value(candidate, 0u32, ""),
                     Pointer(_) | Reference(_) => if self.owner.types.raw_pointers() { candidate } else { self.builder.extract_value(candidate, 0u32, "") },
                     _ => candidate,
@@ -68,120 +67,118 @@ impl FunctionLowering {
                 for variant in variants {
                     if variant.payload.is_none() { unit = variant.discriminant; } else { full = variant.discriminant; }
                 }
-                Result<IrValue, CodegenError>.Ok(self.builder.select(empty,
-                    module.const_int(module.int_type(32u32), unit), module.const_int(module.int_type(32u32), full), ""))
+                self.builder.select(empty,
+                    module.const_int(module.int_type(32u32), unit), module.const_int(module.int_type(32u32), full), "")
             },
-            None => Result<IrValue, CodegenError>.Ok(self.builder.extract_value(self.get(value)?, 0u32, "")),
+            None => self.builder.extract_value(self.get(value), 0u32, ""),
         }
     }
 
-    pub fn enum_payload(type_id: TypeId, value: ValueId) -> Result<IrValue, CodegenError> {
+    pub fn enum_payload(type_id: TypeId, value: ValueId) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
-        let native = types.value_type(type_id)?;
-        if types.is_zst(type_id)? { return Result<IrValue, CodegenError>.Ok(module.const_null(native)); }
-        let enumeration = self.cfg.value(value)?.type_id;
-        if types.niche_payload(enumeration)?.is_some() {
-            return Result<IrValue, CodegenError>.Ok(self.builder.insert_value(module.undef_value(native), self.get(value)?, 0u32, ""));
+        let native = types.value_type(type_id);
+        if types.is_zst(type_id) { return module.const_null(native); }
+        let enumeration = self.cfg.value(value).type_id;
+        if types.niche_payload(enumeration).is_some() {
+            return self.builder.insert_value(module.undef_value(native), self.get(value), 0u32, "");
         }
         let slot = **self.enum_slots.get(&value).unwrap();
-        self.builder.store(self.get(value)?, slot);
-        let pointer = self.enum_address(enumeration, slot)?;
+        self.builder.store(self.get(value), slot);
+        let pointer = self.enum_address(enumeration, slot);
         let loaded = self.builder.load(native, pointer, "");
         self.builder.set_alignment(loaded, 1u32);
-        Result<IrValue, CodegenError>.Ok(loaded)
+        loaded
     }
 
-    fn payload_type(enumeration: TypeId, discriminant: u64) -> Result<Option<TypeId>, CodegenError> {
-        let variants = self.owner.types.variants_of(enumeration)?;
+    fn payload_type(enumeration: TypeId, discriminant: u64) -> Option<TypeId> {
+        let variants = self.owner.types.variants_of(enumeration);
         for variant in variants {
             if variant.discriminant == discriminant {
-                return Result<Option<TypeId>, CodegenError>.Ok(variant.payload);
+                return variant.payload;
             }
         }
         @panic("enum place operation has an invalid discriminant")
     }
 
     // The tag word and the inactive payload area keep their previous zero initialization.
-    pub fn enum_init_at(address: ValueId, enumeration: TypeId, discriminant: u64, fields: Vec<ValueId>&) -> Result<(), CodegenError> {
+    pub fn enum_init_at(address: ValueId, enumeration: TypeId, discriminant: u64, fields: Vec<ValueId>&) {
         let types = self.owner.types;
         let module = self.owner.module;
-        let native = types.value_type(enumeration)?;
-        let source = self.cfg.value(address)?.type_id;
-        let base = self.memory_address(source, self.get(address)?)?;
+        let native = types.value_type(enumeration);
+        let source = self.cfg.value(address).type_id;
+        let base = self.memory_address(source, self.get(address));
         let tag_indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), 0u64)];
         let tag_pointer = self.builder.gep(native, base, tag_indices.as_slice(), false, "");
         self.builder.store(module.const_int(module.int_type(32u32), discriminant), tag_pointer);
         let size = module.abi_size(native);
-        let payload = self.enum_address(enumeration, base)?;
+        let payload = self.enum_address(enumeration, base);
         if size > 4u64 {
             let zero = module.const_int(module.int_type(8u32), 0u64);
             self.builder.memset(payload, zero, module.const_int(module.int_type(64u32), size - 4u64), 1u32);
         }
-        if fields.is_empty() { return Result<(), CodegenError>.Ok(()); }
-        let payload_type = match self.payload_type(enumeration, discriminant)? {
+        if fields.is_empty() { return; }
+        let payload_type = match self.payload_type(enumeration, discriminant) {
             Some(value) => value,
             None => @panic("enum initializer has no payload type"),
         };
-        let native_payload = types.value_type(payload_type)?;
+        let native_payload = types.value_type(payload_type);
         let index = 0u64;
         for field in *fields {
             // A zero-sized field has no storage slot to address.
-            if types.is_zst(self.cfg.value(*field)?.type_id)? {
+            if types.is_zst(self.cfg.value(*field).type_id) {
                 index += 1u64;
                 continue;
             }
 
             let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), index)];
             let pointer = self.builder.gep(native_payload, payload, indices.as_slice(), false, "");
-            let stored = self.builder.store(self.get(*field)?, pointer);
+            let stored = self.builder.store(self.get(*field), pointer);
             self.builder.set_alignment(stored, 1u32);
             index += 1u64;
         }
-        Result<(), CodegenError>.Ok(())
     }
 
-    pub fn enum_tag_at(address: ValueId, enumeration: TypeId) -> Result<IrValue, CodegenError> {
+    pub fn enum_tag_at(address: ValueId, enumeration: TypeId) -> IrValue {
         let module = self.owner.module;
-        let source = self.cfg.value(address)?.type_id;
-        let base = self.memory_address(source, self.get(address)?)?;
+        let source = self.cfg.value(address).type_id;
+        let base = self.memory_address(source, self.get(address));
         let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), 0u64)];
-        let pointer = self.builder.gep(self.owner.types.value_type(enumeration)?, base, indices.as_slice(), false, "");
-        Result<IrValue, CodegenError>.Ok(self.builder.load(module.int_type(32u32), pointer, ""))
+        let pointer = self.builder.gep(self.owner.types.value_type(enumeration), base, indices.as_slice(), false, "");
+        self.builder.load(module.int_type(32u32), pointer, "")
     }
 
-    pub fn enum_field_at(result: ValueId, address: ValueId, enumeration: TypeId, discriminant: u64, field: u64) -> Result<IrValue, CodegenError> {
+    pub fn enum_field_at(result: ValueId, address: ValueId, enumeration: TypeId, discriminant: u64, field: u64) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
-        let type_id = self.cfg.value(result)?.type_id;
-        let native = types.value_type(type_id)?;
-        if types.is_zst(type_id)? { return Result<IrValue, CodegenError>.Ok(module.const_null(native)); }
-        let payload_type = match self.payload_type(enumeration, discriminant)? {
+        let type_id = self.cfg.value(result).type_id;
+        let native = types.value_type(type_id);
+        if types.is_zst(type_id) { return module.const_null(native); }
+        let payload_type = match self.payload_type(enumeration, discriminant) {
             Some(value) => value,
             None => @panic("enum field read has no payload type"),
         };
-        let source = self.cfg.value(address)?.type_id;
-        let base = self.memory_address(source, self.get(address)?)?;
+        let source = self.cfg.value(address).type_id;
+        let base = self.memory_address(source, self.get(address));
         // A zero-sized field has no storage slot to address.
-        if types.is_zst(type_id)? { return Result<IrValue, CodegenError>.Ok(module.const_null(native)); }
-        let payload = self.enum_address(enumeration, base)?;
+        if types.is_zst(type_id) { return module.const_null(native); }
+        let payload = self.enum_address(enumeration, base);
         let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), field)];
-        let pointer = self.builder.gep(types.value_type(payload_type)?, payload, indices.as_slice(), false, "");
+        let pointer = self.builder.gep(types.value_type(payload_type), payload, indices.as_slice(), false, "");
         let loaded = self.builder.load(native, pointer, "");
         self.builder.set_alignment(loaded, 1u32);
-        Result<IrValue, CodegenError>.Ok(loaded)
+        loaded
     }
 
     // A byte copy preserves shallow value semantics and tolerates source/destination overlap.
-    pub fn enum_copy_at(destination: ValueId, source: ValueId, enumeration: TypeId) -> Result<(), CodegenError> {
+    pub fn enum_copy_at(destination: ValueId, source: ValueId, enumeration: TypeId) {
         let module = self.owner.module;
-        let size = module.abi_size(self.owner.types.value_type(enumeration)?);
-        if size == 0u64 { return Result<(), CodegenError>.Ok(()); }
-        let target_type = self.cfg.value(destination)?.type_id;
-        let origin_type = self.cfg.value(source)?.type_id;
-        let target = self.memory_address(target_type, self.get(destination)?)?;
-        let origin = self.memory_address(origin_type, self.get(source)?)?;
+        let size = module.abi_size(self.owner.types.value_type(enumeration));
+        if size == 0u64 { return; }
+        let target_type = self.cfg.value(destination).type_id;
+        let origin_type = self.cfg.value(source).type_id;
+        let target = self.memory_address(target_type, self.get(destination));
+        let origin = self.memory_address(origin_type, self.get(source));
         self.builder.memmove(target, 1u32, origin, 1u32, module.const_int(module.int_type(64u32), size));
-        Result<(), CodegenError>.Ok(())
     }
 }

@@ -8,13 +8,13 @@ from std.core.iter import Iterator, IntoIterator;
 
 // Result buffers are caller-owned; fields contain borrowed session identities only.
 pub fn struct_fields(store: TypeSpace&, type_id: TypeId) -> Result<Vec<StructField>, AnalysisError> {
-    let definition = match store.require(type_id)? {
+    let definition = match store.require(type_id) {
         Nominal(id, _) => *id,
         _ => @panic("expected a nominal structure"),
     };
-    let substitutions = store_substitutions(store, type_id)?;
+    let substitutions = store_substitutions(store, type_id);
     defer substitutions.drop();
-    let body = match store.complete_definition(definition)? {
+    let body = match store.complete_definition(definition) {
         Struct(value) => value,
         _ => @panic("expected a structure definition"),
     };
@@ -36,13 +36,13 @@ pub fn struct_fields(store: TypeSpace&, type_id: TypeId) -> Result<Vec<StructFie
 }
 
 pub fn enum_variants(store: TypeSpace&, type_id: TypeId) -> Result<Vec<EnumVariant>, AnalysisError> {
-    let definition = match store.require(type_id)? {
+    let definition = match store.require(type_id) {
         Nominal(id, _) => *id,
         _ => @panic("expected a nominal enumeration"),
     };
-    let substitutions = store_substitutions(store, type_id)?;
+    let substitutions = store_substitutions(store, type_id);
     defer substitutions.drop();
-    let body = match store.complete_definition(definition)? {
+    let body = match store.complete_definition(definition) {
         Enum(value) => value,
         _ => @panic("expected an enumeration definition"),
     };

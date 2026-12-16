@@ -89,10 +89,7 @@ impl SerializeObject for FunctionDump {
         output.key("values");
         output.begin_array();
         for index in 0u64..function.value_count() {
-            let value = match function.value(ValueId(index)) {
-                Ok(value) => value,
-                Err(_) => @panic("invalid CFG while dumping"),
-            };
+            let value = function.value(ValueId(index));
             let record = ValueDump(value, index);
             output.write_object(&record);
         }
@@ -109,10 +106,7 @@ impl SerializeObject for FunctionDump {
 
 impl SerializeObject for ScopeDump {
     fn write_json_fields(output: JsonWriter&) {
-        let scope = match self.function.scope(ScopeId(self.index)) {
-            Ok(value) => value,
-            Err(_) => @panic("invalid CFG while dumping"),
-        };
+        let scope = self.function.scope(ScopeId(self.index));
         output.key("id");
         output.write_u64(self.index);
         output.key("parent");
@@ -167,10 +161,7 @@ impl SerializeObject for ValueDump {
 
 impl SerializeObject for BlockDump {
     fn write_json_fields(output: JsonWriter&) {
-        let block = match self.function.block(BlockId(self.index)) {
-            Ok(value) => value,
-            Err(_) => @panic("invalid CFG while dumping"),
-        };
+        let block = self.function.block(BlockId(self.index));
         output.key("block");
         output.write_u64(self.index);
         output.key("instructions");

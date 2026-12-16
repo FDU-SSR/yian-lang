@@ -184,15 +184,13 @@ pub fn definition_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, n
             None => {},
         }
         match record.body() {
-            Ok(Method(value)) => append_callable_identity(&output, types, units, info, names, &value),
-            Ok(_) => @panic("method definition has a non-method body"),
-            Err(_) => @panic("method definition is incomplete"),
+            Method(value) => append_callable_identity(&output, types, units, info, names, &value),
+            _ => @panic("method definition has a non-method body"),
         }
     } elif header.kind == NominalKind.Function {
         match record.body() {
-            Ok(Function(value)) => append_callable_identity(&output, types, units, info, names, &value),
-            Ok(_) => @panic("function definition has a non-function body"),
-            Err(_) => @panic("function definition is incomplete"),
+            Function(value) => append_callable_identity(&output, types, units, info, names, &value),
+            _ => @panic("function definition has a non-function body"),
         }
     }
     sha256(output.as_slice())
@@ -273,12 +271,12 @@ pub fn signature_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, na
     };
     let output = String.new();
     match record.body() {
-        Ok(Function(value)) => {
+        Function(value) => {
             output.push_str("function;");
             push_parameters(&output, types, units, info, names, &value.parameters);
             encode_type(&output, types, units, info, names, value.result);
         },
-        Ok(Method(value)) => {
+        Method(value) => {
             output.push_str("method;");
             push_bool(&output, value.is_static);
             match value.receiver {
@@ -291,8 +289,7 @@ pub fn signature_key(types: TypeSpace&, units: UnitTable&, info: SourceInfo&, na
             push_parameters(&output, types, units, info, names, &value.parameters);
             encode_type(&output, types, units, info, names, value.result);
         },
-        Ok(_) => @panic("callable definition has a non-callable body"),
-        Err(_) => @panic("callable definition is incomplete"),
+        _ => @panic("callable definition has a non-callable body"),
     }
     output
 }

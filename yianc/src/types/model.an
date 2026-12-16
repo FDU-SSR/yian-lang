@@ -1,6 +1,5 @@
 from yianc.common.ids import TypeId, DefId, NameId, UnitId;
 from yianc.common.location import SourceSpan;
-from yianc.diagnostics.model import AnalysisError;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.types.c_scalar import CScalarKind;
 from std.collections.hash_map import HashMap;
@@ -201,8 +200,8 @@ impl TypeDefinition {
         }
     }
 
-    // Ownership transfers even on failure; a completed definition cannot be replaced.
-    pub fn complete(body: DefinitionBody) -> Result<(), AnalysisError> {
+    // Ownership is consumed on all paths; a completed definition cannot be replaced.
+    pub fn complete(body: DefinitionBody) {
         if self.is_complete() || body.kind() != self.header.kind {
             body.drop();
             @panic("invalid definition completion");
@@ -220,14 +219,13 @@ impl TypeDefinition {
         }
 
         self.status = DefinitionStatus.Complete(body);
-        Result<(), AnalysisError>.Ok(())
     }
 
     // The returned payload is borrowed and must be treated as immutable.
-    pub fn body() -> Result<DefinitionBody&, AnalysisError> {
+    pub fn body() -> DefinitionBody& {
         match &self.status {
             Declared => @panic("type definition is incomplete"),
-            Complete(body) => Result<DefinitionBody&, AnalysisError>.Ok(body),
+            Complete(body) => body,
         }
     }
 }

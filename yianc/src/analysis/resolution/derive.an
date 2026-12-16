@@ -21,35 +21,32 @@ fn diagnostic(problem: DeriveDiagnostic) -> AnalysisError {
     AnalysisError.user(problem.code, Option<SourceSpan>.Some(problem.source), problem.message.as_str())
 }
 
-fn bind_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, name: NameId, value: TypeId) -> Result<(), AnalysisError> {
+fn bind_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, name: NameId, value: TypeId) {
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, value, unit, Option<SourceSpan>.None,
         false, false, false, Option<SymbolId>.None, Option<DefId>.None));
-    ctx.symbols.bind(scope, name, symbol, false)?;
-    Result<(), AnalysisError>.Ok(())
+    ctx.symbols.bind(scope, name, symbol, false);
 }
 
-fn bind_fields(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, variant: Option<u64>, fields: Vec<StructField>&)
--> Result<(), AnalysisError> {
+fn bind_fields(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, variant: Option<u64>, fields: Vec<StructField>&) {
     for index in 0u64..fields.len() {
         let name = field_type_name(ctx.names, variant, index);
-        bind_type(ctx, unit, scope, ctx.names.intern(name.as_str()), fields[index].type_id)?;
+        bind_type(ctx, unit, scope, ctx.names.intern(name.as_str()), fields[index].type_id);
     }
-    Result<(), AnalysisError>.Ok(())
 }
 
-fn bind_shape(ctx: ResolutionContext&, target: Declaration&, scope: ScopeId) -> Result<(), AnalysisError> {
+fn bind_shape(ctx: ResolutionContext&, target: Declaration&, scope: ScopeId) {
     let definition = ctx.types.definition(*target.definition.unwrap()).unwrap();
-    match definition.body()? {
-        Struct(data) => bind_fields(ctx, target.unit, scope, Option<u64>.None, &data.fields)?,
+    match definition.body() {
+        Struct(data) => bind_fields(ctx, target.unit, scope, Option<u64>.None, &data.fields),
         Enum(data) => {
             for index in 0u64..data.variants.len() {
                 if let Some(payload) = data.variants[index].payload {
-                    let id = match ctx.types.require(payload)? {
+                    let id = match ctx.types.require(payload) {
                         Nominal(id, _) => *id,
                         _ => @panic("invalid enum payload"),
                     };
-                    match ctx.types.definition(id).unwrap().body()? {
-                        Struct(record) => bind_fields(ctx, target.unit, scope, Option<u64>.Some(index), &record.fields)?,
+                    match ctx.types.definition(id).unwrap().body() {
+                        Struct(record) => bind_fields(ctx, target.unit, scope, Option<u64>.Some(index), &record.fields),
                         _ => @panic("invalid payload definition"),
                     }
                 }
@@ -57,7 +54,6 @@ fn bind_shape(ctx: ResolutionContext&, target: Declaration&, scope: ScopeId) -> 
         },
         _ => @panic("invalid derivation target"),
     }
-    Result<(), AnalysisError>.Ok(())
 }
 
 fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) -> Result<(), AnalysisError> {
@@ -84,10 +80,10 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     }
 
     let receiver = ctx.symbols.get(target.symbol).unwrap().type_id;
-    let site = ctx.symbols.create_scope(Option<ScopeId>.Some(target.scope))?;
-    bind_type(ctx, unit, site, ctx.names.intern("Self"), receiver)?;
-    let imports = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[origin.unit.id]))?;
-    let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(imports))?;
+    let site = ctx.symbols.create_scope(Option<ScopeId>.Some(target.scope));
+    bind_type(ctx, unit, site, ctx.names.intern("Self"), receiver);
+    let imports = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[origin.unit.id]));
+    let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(imports));
     let explicit = Vec<TypeId>.new();
     defer explicit.drop();
     for index in 0u64..spec.arguments.len() {
@@ -122,19 +118,19 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     }
 
     let trait_id = ctx.types.instance(id, &arguments)?;
-    let normalized = match ctx.types.require(trait_id)? {
+    let normalized = match ctx.types.require(trait_id) {
         Nominal(_, values) => values,
         _ => @panic("invalid derived trait"),
     };
     for index in 0u64..normalized.len() {
-        let parameter = match ctx.types.require(*definition.generic(index).unwrap())? {
+        let parameter = match ctx.types.require(*definition.generic(index).unwrap()) {
             Generic(value) => *value,
             ConstGeneric(value, _) => *value,
             _ => @panic("invalid trait parameter"),
         };
-        bind_type(ctx, unit, scope, parameter, normalized[index])?;
+        bind_type(ctx, unit, scope, parameter, normalized[index]);
     }
-    bind_shape(ctx, target, scope)?;
+    bind_shape(ctx, target, scope);
     let source_path = ctx.units.file(unit).path();
     let tree = match expand_methods(ctx.names, unit, target.item, spec, origin.unit, members, source_path.as_str()) {
         Ok(value) => value,
@@ -156,7 +152,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         Impl(items = methods, ..) => methods,
         _ => @panic("invalid generated methods"),
     };
-    let generics = match ctx.types.require(receiver)? {
+    let generics = match ctx.types.require(receiver) {
         Nominal(_, args) => args.clone(),
         _ => @panic("invalid derived receiver"),
     };
@@ -165,7 +161,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     rollback methods.drop();
     resolve_methods(ctx, unit, scope, receiver, &generics, *items, true, &methods)?;
     for method in methods.values() {
-        match ctx.types.require(*method)? {
+        match ctx.types.require(*method) {
             Nominal(definition, _) => {
                 ctx.recipe_scopes.insert(*definition, scope);
                 ctx.types.bind_method_trait(*definition, trait_id);

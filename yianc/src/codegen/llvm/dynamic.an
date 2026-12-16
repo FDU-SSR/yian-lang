@@ -1,7 +1,6 @@
 from yianc.codegen.llvm.module import LlvmLowering, FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
 from yianc.codegen.cfg.ids import ValueId;
-from yianc.codegen.error import CodegenError;
 from yianc.types.callable import store_signature;
 from yianc.types.trait_object import store_object_methods;
 from yianc.common.ids import TypeId;
@@ -22,9 +21,9 @@ pub struct ThunkKey {
 
 impl LlvmLowering {
     // One thunk adapts the uniform object receiver to the implementation's concrete reference ABI.
-    pub fn object_thunk(object_type: TypeId, implementation: TypeId) -> Result<Function, CodegenError> {
+    pub fn object_thunk(object_type: TypeId, implementation: TypeId) -> Function {
         let key = ThunkKey(implementation, object_type);
-        match self.thunks.get(&key) { Some(value) => return Result<Function, CodegenError>.Ok(*value), None => {}, }
+        match self.thunks.get(&key) { Some(value) => return *value, None => {}, }
         let builder = self.module.builder();
         let original = builder.insertion_block();
         let name = String.from("yian.thunk.");
@@ -36,13 +35,13 @@ impl LlvmLowering {
         name.push_str(method_number.as_str());
         name.push('.');
         name.push_str(object_number.as_str());
-        let signature = self.types.dynamic_signature(object_type, implementation)?;
+        let signature = self.types.dynamic_signature(object_type, implementation);
         let thunk = self.module.add_function(name.as_str(), signature);
         thunk.set_internal_linkage();
         self.thunks.insert(key, thunk);
         builder.position_at_end(thunk.append_block("entry"));
         defer builder.position_at_end(original);
-        let callable = self.types.signature(implementation)?;
+        let callable = self.types.signature(implementation);
 
         let arguments = Vec<IrValue>.new();
         defer arguments.drop();
@@ -50,70 +49,72 @@ impl LlvmLowering {
             Some(value) => value,
             None => @panic("dynamic implementation has no receiver"),
         };
-        if !self.types.is_zst(receiver)? {
+        if !self.types.is_zst(receiver) {
             let data = builder.extract_value(thunk.param(0u32), 0u32, "");
             let reference = data;
             if !self.types.raw_pointers() {
                 let reference_type = self.types.semantic_store().reference(receiver);
-                reference = builder.insert_value(self.module.undef_value(self.types.value_type(reference_type)?), data, 0u32, "");
+                reference = builder.insert_value(self.module.undef_value(self.types.value_type(reference_type)), data, 0u32, "");
                 reference = builder.insert_value(reference, builder.extract_value(thunk.param(0u32), 1u32, ""), 1u32, "");
             }
             arguments.push(reference);
         }
         let parameter = 1u32;
         for value in callable.parameters {
-            if !self.types.is_zst(value.type_id)? {
+            if !self.types.is_zst(value.type_id) {
                 arguments.push(thunk.param(parameter));
                 parameter += 1u32;
             }
         }
-        let result = builder.call(self.types.function_type(implementation)?, self.declare(implementation)?.value(), arguments.as_slice(), "");
-        if self.types.is_zst(callable.result)? { builder.ret_void(); } else { builder.ret(result); }
-        Result<Function, CodegenError>.Ok(thunk)
+        let result = builder.call(self.types.function_type(implementation), self.declare(implementation).value(), arguments.as_slice(), "");
+        if self.types.is_zst(callable.result) { builder.ret_void(); } else { builder.ret(result); }
+        thunk
     }
 }
 
 impl FunctionLowering {
-    pub fn trait_object(type_id: TypeId, source: ValueId, methods: Vec<TypeId>&) -> Result<IrValue, CodegenError> {
+    pub fn trait_object(type_id: TypeId, source: ValueId, methods: Vec<TypeId>&) -> IrValue {
         let module = self.owner.module;
         let slots = Vec<IrValue>.new();
         defer slots.drop();
-        for method in *methods { slots.push(self.owner.object_thunk(type_id, *method)?.value()); }
+        for method in *methods { slots.push(self.owner.object_thunk(type_id, *method).value()); }
         let table_type = module.array_type(module.pointer_type(0u32), slots.len());
         let table = module.add_global("", table_type);
         table.set_initializer(module.const_array(module.pointer_type(0u32), slots.as_slice()));
         table.set_constant(true);
         table.set_private_linkage();
-        let data = if self.owner.types.is_zst(self.cfg.value(source)?.type_id)? {
+        let data = if self.owner.types.is_zst(self.cfg.value(source).type_id) {
             module.const_null(module.pointer_type(0u32))
-        } else { self.memory_address(self.cfg.value(source)?.type_id, self.get(source)?)? };
-        let object = self.builder.insert_value(module.undef_value(self.owner.types.value_type(type_id)?), data, 0u32, "");
+        } else { self.memory_address(self.cfg.value(source).type_id, self.get(source)) };
+        let object = self.builder.insert_value(module.undef_value(self.owner.types.value_type(type_id)), data, 0u32, "");
         let table_index = 1u32;
         if !self.owner.types.raw_pointers() {
-            let word = if self.owner.types.is_zst(self.cfg.value(source)?.type_id)? { self.integer(ENV_WORD) } else { self.pointer_word(self.cfg.value(source)?.type_id, self.get(source)?)? };
+            let word = if self.owner.types.is_zst(self.cfg.value(source).type_id) { self.integer(ENV_WORD) } else { self.pointer_word(self.cfg.value(source).type_id, self.get(source)) };
             object = self.builder.insert_value(object, word, 1u32, "");
             table_index = 2u32;
         }
-        Result<IrValue, CodegenError>.Ok(self.builder.insert_value(object, table.value(), table_index, ""))
+        self.builder.insert_value(object, table.value(), table_index, "")
     }
 
-    pub fn dynamic_call(type_id: TypeId, receiver: ValueId, method: TypeId, slot: u64, args: Vec<ValueId>&)
-    -> Result<IrValue, CodegenError> {
+    pub fn dynamic_call(type_id: TypeId, receiver: ValueId, method: TypeId, slot: u64, args: Vec<ValueId>&) -> IrValue {
         let module = self.owner.module;
-        let object_type = self.cfg.value(receiver)?.type_id;
-        let trait_type = match self.owner.types.semantic_store().require(object_type)? {
+        let object_type = self.cfg.value(receiver).type_id;
+        let trait_type = match self.owner.types.semantic_store().require(object_type) {
             TraitObject(trait_type) => *trait_type,
             _ => @panic("dynamic call has no trait identity"),
         };
-        let methods = store_object_methods(self.owner.types.semantic_store(), self.owner.names, trait_type)?;
+        let methods = match store_object_methods(self.owner.types.semantic_store(), self.owner.names, trait_type) {
+            Ok(methods) => methods,
+            Err(problem) => @panic(problem.message.as_str()),
+        };
         defer methods.drop();
         if slot >= methods.len() || methods[slot] != method {
             @panic("dynamic call slot has an inconsistent signature");
         }
-        let object = self.get(receiver)?;
+        let object = self.get(receiver);
         if !self.owner.types.raw_pointers() {
-            self.require_guard(GuardKind.DynamicReceiver, GuardSite.Before)?;
-            self.checked(self.live(self.builder.extract_value(object, 1u32, ""), "S003")?, "S003")?;
+            self.require_guard(GuardKind.DynamicReceiver, GuardSite.Before);
+            self.checked(self.live(self.builder.extract_value(object, 1u32, ""), "S003"), "S003");
         }
         let table = self.builder.extract_value(object, if self.owner.types.raw_pointers() { 1u32 } else { 2u32 }, "");
         let indices = [module.const_int(module.int_type(64u32), slot)];
@@ -123,11 +124,11 @@ impl FunctionLowering {
         defer arguments.drop();
         arguments.push(object);
         for argument in *args {
-            if !self.owner.types.is_zst(self.cfg.value(*argument)?.type_id)? { arguments.push(self.get(*argument)?); }
+            if !self.owner.types.is_zst(self.cfg.value(*argument).type_id) { arguments.push(self.get(*argument)); }
         }
-        let result = self.builder.call(self.owner.types.dynamic_signature(object_type, method)?, called, arguments.as_slice(), "");
-        Result<IrValue, CodegenError>.Ok(if self.owner.types.is_zst(type_id)? {
-                module.const_null(self.owner.types.value_type(type_id)?)
-            } else { result })
+        let result = self.builder.call(self.owner.types.dynamic_signature(object_type, method), called, arguments.as_slice(), "");
+        if self.owner.types.is_zst(type_id) {
+            module.const_null(self.owner.types.value_type(type_id))
+        } else { result }
     }
 }

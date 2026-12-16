@@ -2,7 +2,6 @@ from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
 from yianc.codegen.cfg.ids import ValueId;
 from yianc.codegen.cfg.model import IndexBounds;
-from yianc.codegen.error import CodegenError;
 from yianc.codegen.abi.runtime import FAT_MAX_EXTENT_BYTES;
 from yianc.common.ids import TypeId;
 from yianc.frontend.ast.operator import BinaryOperator;
@@ -10,17 +9,17 @@ from yianc.codegen.llvm.scalar import binary;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
 
 impl FunctionLowering {
-    pub fn pointed_type(type_id: TypeId) -> Result<TypeId, CodegenError> {
-        match self.owner.types.semantic_store().require(type_id)? {
-            Pointer(inner) | Reference(inner) | CPointer(inner) => Result<TypeId, CodegenError>.Ok(*inner),
+    pub fn pointed_type(type_id: TypeId) -> TypeId {
+        match self.owner.types.semantic_store().require(type_id) {
+            Pointer(inner) | Reference(inner) | CPointer(inner) => *inner,
             _ => @panic("memory operation has no pointee"),
         }
     }
 
-    fn offset_full_pointer(value: IrValue, delta: IrValue, subtract: bool, code: str) -> Result<IrValue, CodegenError> {
+    fn offset_full_pointer(value: IrValue, delta: IrValue, subtract: bool, code: str) -> IrValue {
         let old_offset = self.pointer_offset_bytes(value);
         let next = if subtract {
-            self.checked(self.builder.icmp(IntCompare.Ule, delta, old_offset, ""), code)?;
+            self.checked(self.builder.icmp(IntCompare.Ule, delta, old_offset, ""), code);
             self.builder.binary(BinaryOp.Sub, old_offset, delta, "")
         } else {
             // Both operands fit in u32, so this addition cannot overflow in i64.
@@ -32,119 +31,118 @@ impl FunctionLowering {
         let valid = self.builder.binary(BinaryOp.And,
             self.builder.icmp(IntCompare.Ule, next, self.pointer_extent_bytes(value), ""),
             self.builder.icmp(IntCompare.Uge, address, base, ""), "");
-        self.checked(valid, code)?;
-        Result<IrValue, CodegenError>.Ok(self.builder.insert_value(value,
-            self.builder.cast(CastOp.Trunc, next, self.owner.module.int_type(32u32), ""), 2u32, ""))
+        self.checked(valid, code);
+        self.builder.insert_value(value,
+            self.builder.cast(CastOp.Trunc, next, self.owner.module.int_type(32u32), ""), 2u32, "")
     }
 
-    pub fn pointer_offset(pointer: ValueId, index: ValueId, subtract: bool) -> Result<IrValue, CodegenError> {
-        let type_id = self.cfg.value(pointer)?.type_id;
-        let element = self.pointed_type(type_id)?;
-        if self.owner.types.is_zst(type_id)? {
-            return Result<IrValue, CodegenError>.Ok(self.owner.module.const_null(self.owner.types.value_type(type_id)?));
+    pub fn pointer_offset(pointer: ValueId, index: ValueId, subtract: bool) -> IrValue {
+        let type_id = self.cfg.value(pointer).type_id;
+        let element = self.pointed_type(type_id);
+        if self.owner.types.is_zst(type_id) {
+            return self.owner.module.const_null(self.owner.types.value_type(type_id));
         }
-        let offset = self.get(index)?;
-        if self.fat(type_id)? {
-            self.require_guard(GuardKind.PointerStep, GuardSite.Before)?;
-            let stride = self.owner.module.abi_size(self.owner.types.value_type(element)?);
-            let delta = self.checked_byte_extent(offset, stride, FAT_MAX_EXTENT_BYTES, "S004")?;
-            return self.offset_full_pointer(self.get(pointer)?, delta, subtract, "S004");
+        let offset = self.get(index);
+        if self.fat(type_id) {
+            self.require_guard(GuardKind.PointerStep, GuardSite.Before);
+            let stride = self.owner.module.abi_size(self.owner.types.value_type(element));
+            let delta = self.checked_byte_extent(offset, stride, FAT_MAX_EXTENT_BYTES, "S004");
+            return self.offset_full_pointer(self.get(pointer), delta, subtract, "S004");
         }
         let delta = if subtract { self.builder.neg(offset, "") } else { offset };
         let indices = [delta];
-        Result<IrValue, CodegenError>.Ok(self.builder.gep(self.owner.types.value_type(element)?,
-            self.get(pointer)?, indices.as_slice(), false, ""))
+        self.builder.gep(self.owner.types.value_type(element),
+            self.get(pointer), indices.as_slice(), false, "")
     }
 
-    pub fn pointer_difference(left: ValueId, right: ValueId) -> Result<IrValue, CodegenError> {
+    pub fn pointer_difference(left: ValueId, right: ValueId) -> IrValue {
         let module = self.owner.module;
         let integer = module.int_type(64u32);
-        let type_id = self.cfg.value(left)?.type_id;
-        let element = self.pointed_type(type_id)?;
-        let size = module.abi_size(self.owner.types.value_type(element)?);
-        if size == 0u64 { return Result<IrValue, CodegenError>.Ok(module.const_int(integer, 0u64)); }
-        if self.fat(type_id)? {
-            self.require_guard(GuardKind.PointerDifference, GuardSite.Before)?;
-            let first = self.get(left)?;
-            let second = self.get(right)?;
+        let type_id = self.cfg.value(left).type_id;
+        let element = self.pointed_type(type_id);
+        let size = module.abi_size(self.owner.types.value_type(element));
+        if size == 0u64 { return module.const_int(integer, 0u64); }
+        if self.fat(type_id) {
+            self.require_guard(GuardKind.PointerDifference, GuardSite.Before);
+            let first = self.get(left);
+            let second = self.get(right);
             let same = self.builder.icmp(IntCompare.Eq, self.builder.extract_value(first, 0u32, ""), self.builder.extract_value(second, 0u32, ""), "");
             let same_pair = self.builder.icmp(IntCompare.Eq,
-                self.pointer_word(type_id, first)?, self.pointer_word(type_id, second)?, "");
+                self.pointer_word(type_id, first), self.pointer_word(type_id, second), "");
             let lhs_offset = self.pointer_offset_bytes(first);
             let rhs_offset = self.pointer_offset_bytes(second);
             let valid = self.builder.binary(BinaryOp.And, self.builder.binary(BinaryOp.And, same, same_pair, ""),
                 self.builder.binary(BinaryOp.And,
                 self.builder.icmp(IntCompare.Ule, lhs_offset, self.pointer_extent_bytes(first), ""),
                 self.builder.icmp(IntCompare.Ule, rhs_offset, self.pointer_extent_bytes(second), ""), ""), "");
-            self.checked(valid, "S005")?;
+            self.checked(valid, "S005");
             let bytes = self.builder.binary(BinaryOp.Sub, lhs_offset, rhs_offset, "");
             let stride = module.const_int(integer, size);
             let remainder = self.builder.binary(BinaryOp.Srem, bytes, stride, "");
-            self.checked(self.builder.icmp(IntCompare.Eq, remainder, self.integer(0u64), ""), "S005")?;
-            return Result<IrValue, CodegenError>.Ok(self.builder.binary(BinaryOp.Sdiv, bytes, stride, ""));
+            self.checked(self.builder.icmp(IntCompare.Eq, remainder, self.integer(0u64), ""), "S005");
+            return self.builder.binary(BinaryOp.Sdiv, bytes, stride, "");
         }
-        let lhs = self.builder.cast(CastOp.Ptrtoint, self.get(left)?, integer, "");
-        let rhs = self.builder.cast(CastOp.Ptrtoint, self.get(right)?, integer, "");
+        let lhs = self.builder.cast(CastOp.Ptrtoint, self.get(left), integer, "");
+        let rhs = self.builder.cast(CastOp.Ptrtoint, self.get(right), integer, "");
         let bytes = self.builder.binary(BinaryOp.Sub, lhs, rhs, "");
-        Result<IrValue, CodegenError>.Ok(self.builder.binary(BinaryOp.Sdiv, bytes, module.const_int(integer, size), ""))
+        self.builder.binary(BinaryOp.Sdiv, bytes, module.const_int(integer, size), "")
     }
 
-    pub fn index_address(type_id: TypeId, address: ValueId, element: TypeId, index: ValueId, bounds: IndexBounds&)
-    -> Result<IrValue, CodegenError> {
-        if self.owner.types.is_zst(type_id)? {
-            return Result<IrValue, CodegenError>.Ok(self.owner.module.const_null(self.owner.types.value_type(type_id)?));
+    pub fn index_address(type_id: TypeId, address: ValueId, element: TypeId, index: ValueId, bounds: IndexBounds&) -> IrValue {
+        if self.owner.types.is_zst(type_id) {
+            return self.owner.module.const_null(self.owner.types.value_type(type_id));
         }
-        let source_type = self.cfg.value(address)?.type_id;
-        let source = self.get(address)?;
-        let result_pointer = match self.owner.types.semantic_store().require(type_id)? { Pointer(_) => true, _ => false, };
-        let full_source = match self.owner.types.semantic_store().require(source_type)? { Pointer(_) => self.fat(source_type)?, _ => false, };
+        let source_type = self.cfg.value(address).type_id;
+        let source = self.get(address);
+        let result_pointer = match self.owner.types.semantic_store().require(type_id) { Pointer(_) => true, _ => false, };
+        let full_source = match self.owner.types.semantic_store().require(source_type) { Pointer(_) => self.fat(source_type), _ => false, };
         if full_source && result_pointer {
-            self.require_guard(GuardKind.IndexOffset, GuardSite.Before)?;
-            let stride = self.owner.module.abi_size(self.owner.types.value_type(element)?);
-            let delta = self.checked_byte_extent(self.get(index)?, stride, FAT_MAX_EXTENT_BYTES, "S002")?;
-            let result = self.offset_full_pointer(source, delta, false, "S002")?;
-            self.check_access_bounds(type_id, result, "S002")?;
-            return Result<IrValue, CodegenError>.Ok(result);
+            self.require_guard(GuardKind.IndexOffset, GuardSite.Before);
+            let stride = self.owner.module.abi_size(self.owner.types.value_type(element));
+            let delta = self.checked_byte_extent(self.get(index), stride, FAT_MAX_EXTENT_BYTES, "S002");
+            let result = self.offset_full_pointer(source, delta, false, "S002");
+            self.check_access_bounds(type_id, result, "S002");
+            return result;
         }
-        let indices = [self.get(index)?];
-        let base = self.pointer_data(source_type, source)?;
-        let pointer = self.builder.gep(self.owner.types.value_type(element)?, base, indices.as_slice(), false, "");
-        self.make_place_pointer(type_id, pointer, self.pointer_word(source_type, source)?)
+        let indices = [self.get(index)];
+        let base = self.pointer_data(source_type, source);
+        let pointer = self.builder.gep(self.owner.types.value_type(element), base, indices.as_slice(), false, "");
+        self.make_place_pointer(type_id, pointer, self.pointer_word(source_type, source))
     }
 
-    pub fn binary_value(op: BinaryOperator, left: ValueId, right: ValueId) -> Result<IrValue, CodegenError> {
-        let type_id = self.cfg.value(left)?.type_id;
-        if self.fat(type_id)? {
-            let first = self.get(left)?;
-            let second = self.get(right)?;
-            let pointer = match self.owner.types.semantic_store().require(type_id)? { Pointer(_) => true, _ => false, };
+    pub fn binary_value(op: BinaryOperator, left: ValueId, right: ValueId) -> IrValue {
+        let type_id = self.cfg.value(left).type_id;
+        if self.fat(type_id) {
+            let first = self.get(left);
+            let second = self.get(right);
+            let pointer = match self.owner.types.semantic_store().require(type_id) { Pointer(_) => true, _ => false, };
             let equal = self.builder.icmp(IntCompare.Eq, self.builder.extract_value(first, 0u32, ""), self.builder.extract_value(second, 0u32, ""), "");
             if op == BinaryOperator.Eq || op == BinaryOperator.Neq {
                 if pointer {
                     equal = self.builder.binary(BinaryOp.And, equal,
                         self.builder.icmp(IntCompare.Eq, self.pointer_offset_bytes(first), self.pointer_offset_bytes(second), ""), "");
                 }
-                return Result<IrValue, CodegenError>.Ok(if op == BinaryOperator.Neq { self.builder.not(equal, "") } else { equal });
+                return if op == BinaryOperator.Neq { self.builder.not(equal, "") } else { equal };
             }
-            self.require_guard(GuardKind.PointerOrder, GuardSite.Before)?;
+            self.require_guard(GuardKind.PointerOrder, GuardSite.Before);
             let same_pair = self.builder.icmp(IntCompare.Eq,
-                self.pointer_word(type_id, first)?, self.pointer_word(type_id, second)?, "");
-            self.checked(self.builder.binary(BinaryOp.And, equal, same_pair, ""), "S005")?;
+                self.pointer_word(type_id, first), self.pointer_word(type_id, second), "");
+            self.checked(self.builder.binary(BinaryOp.And, equal, same_pair, ""), "S005");
             let predicate = match op {
                 Lt => IntCompare.Ult, Leq => IntCompare.Ule, Gt => IntCompare.Ugt, Geq => IntCompare.Uge,
                 _ => @panic("invalid pointer comparison"),
             };
-            return Result<IrValue, CodegenError>.Ok(self.builder.icmp(predicate, self.pointer_offset_bytes(first), self.pointer_offset_bytes(second), ""));
+            return self.builder.icmp(predicate, self.pointer_offset_bytes(first), self.pointer_offset_bytes(second), "");
         }
         binary(&self.builder, self.owner.types, self.owner.module, op, type_id,
-            self.cfg.value(right)?.type_id, self.get(left)?, self.get(right)?)
+            self.cfg.value(right).type_id, self.get(left), self.get(right))
     }
 
-    pub fn array_repeat(result: ValueId, element: ValueId, count: u64) -> Result<IrValue, CodegenError> {
+    pub fn array_repeat(result: ValueId, element: ValueId, count: u64) -> IrValue {
         let module = self.owner.module;
-        let type_id = self.cfg.value(result)?.type_id;
-        let native = self.owner.types.value_type(type_id)?;
-        if self.owner.types.is_zst(type_id)? { return Result<IrValue, CodegenError>.Ok(module.const_null(native)); }
+        let type_id = self.cfg.value(result).type_id;
+        let native = self.owner.types.value_type(type_id);
+        if self.owner.types.is_zst(type_id) { return module.const_null(native); }
         let slot = **self.array_slots.get(&result).unwrap();
         let integer = module.int_type(64u32);
         let origin = self.builder.insertion_block();
@@ -158,29 +156,29 @@ impl FunctionLowering {
         self.builder.cond_br(condition, body, done);
         self.builder.position_at_end(body);
         let indices = [index];
-        let pointer = self.builder.gep(self.owner.types.value_type(self.cfg.value(element)?.type_id)?, slot, indices.as_slice(), false, "");
-        self.builder.store(self.get(element)?, pointer);
+        let pointer = self.builder.gep(self.owner.types.value_type(self.cfg.value(element).type_id), slot, indices.as_slice(), false, "");
+        self.builder.store(self.get(element), pointer);
         let next = self.builder.binary(BinaryOp.Add, index, module.const_int(integer, 1u64), "");
         self.builder.br(header);
         let values = [module.const_int(integer, 0u64), next];
         let blocks = [origin, body];
         self.builder.add_incoming(index, values.as_slice(), blocks.as_slice());
         self.builder.position_at_end(done);
-        Result<IrValue, CodegenError>.Ok(self.builder.load(native, slot, ""))
+        self.builder.load(native, slot, "")
     }
 
-    pub fn fill(destination: ValueId, element: ValueId, count: ValueId) -> Result<(), CodegenError> {
+    pub fn fill(destination: ValueId, element: ValueId, count: ValueId) {
         let module = self.owner.module;
         let integer = module.int_type(64u32);
-        let destination_type = self.cfg.value(destination)?.type_id;
-        let target = self.get(destination)?;
-        let native_element = self.owner.types.value_type(self.cfg.value(element)?.type_id)?;
-        let length = self.get(count)?;
-        if self.fat(destination_type)? {
-            let span = self.checked_byte_extent(length, module.abi_size(native_element), FAT_MAX_EXTENT_BYTES, "S002")?;
-            self.check_pointer_span(target, span, "S002")?;
+        let destination_type = self.cfg.value(destination).type_id;
+        let target = self.get(destination);
+        let native_element = self.owner.types.value_type(self.cfg.value(element).type_id);
+        let length = self.get(count);
+        if self.fat(destination_type) {
+            let span = self.checked_byte_extent(length, module.abi_size(native_element), FAT_MAX_EXTENT_BYTES, "S002");
+            self.check_pointer_span(target, span, "S002");
         }
-        let base = self.pointer_data(destination_type, target)?;
+        let base = self.pointer_data(destination_type, target);
         let origin = self.builder.insertion_block();
         let header = self.function.append_block("");
         let body = self.function.append_block("");
@@ -193,13 +191,12 @@ impl FunctionLowering {
         self.builder.position_at_end(body);
         let indices = [index];
         let pointer = self.builder.gep(native_element, base, indices.as_slice(), false, "");
-        self.builder.store(self.get(element)?, pointer);
+        self.builder.store(self.get(element), pointer);
         let next = self.builder.binary(BinaryOp.Add, index, module.const_int(integer, 1u64), "");
         self.builder.br(header);
         let values = [module.const_int(integer, 0u64), next];
         let blocks = [origin, body];
         self.builder.add_incoming(index, values.as_slice(), blocks.as_slice());
         self.builder.position_at_end(done);
-        Result<(), CodegenError>.Ok(())
     }
 }

@@ -43,14 +43,16 @@ host、telemetry、diagnostics 与 package 可被需要它的阶段使用
 
 ## 阶段错误与诊断
 
-阶段错误按变体携带足以生成诊断的位置和消息。阶段错误类型实现 `UserDiagnostic` 和 `Drop`。
+阶段错误按变体携带足以生成诊断的位置和消息。阶段错误类型实现 `UserDiagnostic` 和 `Drop`。只有存在实际错误出口时函数才返回 `Result<T, E>`；成功路径只产生正常值或已在内部检查处 panic 的自有函数直接返回 `T`，单位返回值省略标注。缺失项本身有业务含义时保留 `Option` 或 `bool`。
 
 - 错误联合类型按变体转发 `code`、`location`、`message` 和 `drop`，不要复制下层诊断逻辑。
 - 用户可见诊断码由 `DiagnosticCode` 统一定义；不要在消息文本里临时发明新的 `E`/`W` 编号。
 - warning 通过同步的 `DiagnosticReporter` 立即报告。阶段用户错误沿 `Result` 返回 `main`。`parse_args` 将命令行参数及日志规则错误作为 `CliError` 返回，`main` 渲染诊断并退出。日志规则错误报 `E602`。命令行的环境失败在执行该操作的位置触发 `@panic`，消息包含操作和原因。
+- 分析错误保持 `Result<..., AnalysisError>`。`TypeSizeProvider` 的 `size_of`/`align_of` 实现与 `BackendTypes` 的共享布局和表示计算保留 `Result<..., AnalysisError>` 内部契约（`lower`、`map_value`、`validate_fields`、`structure`、`enumeration` 及私有 `try_*` 查询），中端经尺寸服务得到诊断，后端递归布局复用同一实现；供后端直接消费的公开查询在遇到 `Err` 时以原始 `problem.message` 触发 `@panic`。后端不设独立错误类型；LLVM 产物生成与序列化错误继续通过 `LlvmError` 返回。
+- 去掉 `Result` 不得删除真实检查、guard、运行时安全分支、资源清理或内部不变量 panic。生成运行时安全检查的代码可直接返回，但其检查和失败码必须保留。
 - 不要根据诊断消息文本判断错误类别；需要分类时增加枚举变体或诊断码。
 
-诊断消息使用英文。诊断码和消息属于用户可见契约。无效编译内 ID 等内部不变量在发现处触发 `@panic`。
+诊断消息使用英文。诊断码和消息属于用户可见契约。无效编译内 ID、未完成或重复完成的类型定义、重复终结指令及缺失或未消费的 guard 等内部不变量在发现处触发 `@panic`。
 
 ## 编译器测试
 

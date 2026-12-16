@@ -104,9 +104,7 @@ fn drain(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&, entry: Op
         let finished = false;
         defer {
             if !finished {
-                match ctx.worklist.finish(type_id, true) {
-                    Ok(_) => {}, Err(problem) => problem.drop()
-                }
+                ctx.worklist.finish(type_id, true);
             }
         };
         let checked = match check_one(ctx, type_id, entry) {
@@ -115,7 +113,7 @@ fn drain(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&, entry: Op
         };
         procedures.push(checked);
 
-        ctx.worklist.finish(type_id, false)?;
+        ctx.worklist.finish(type_id, false);
         finished = true;
     }
 
@@ -148,23 +146,23 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
     let first_generic = 0u64;
     if let Some(recipe) = ctx.recipe_scopes.get(&procedure.definition) {
         let definition = ctx.types.definition(procedure.definition).unwrap();
-        first_generic = match definition.body()? {
+        first_generic = match definition.body() {
             Method(method) => method.inherited_generics,
             _ => @panic("recipe must be a method"),
         };
         // Substitute identities in the recipe environment without importing receiver parameter names.
-        lexical = ctx.symbols.create_scope(Option<ScopeId>.Some(*parent))?;
-        let substitutions = instance_substitutions(ctx, type_id)?;
+        lexical = ctx.symbols.create_scope(Option<ScopeId>.Some(*parent));
+        let substitutions = instance_substitutions(ctx, type_id);
         defer substitutions.drop();
         let bindings = ctx.symbols.scope(*recipe).unwrap().local_symbols();
         defer bindings.drop();
         for id in bindings {
             let binding = **ctx.symbols.get(*id).unwrap();
             binding.type_id = substitute(ctx.types, binding.type_id, &substitutions)?;
-            ctx.symbols.bind(lexical, binding.name, ctx.symbols.add(binding), false)?;
+            ctx.symbols.bind(lexical, binding.name, ctx.symbols.add(binding), false);
         }
     }
-    let scope = ctx.symbols.create_callable_scope(lexical, callable.result)?;
+    let scope = ctx.symbols.create_callable_scope(lexical, callable.result);
     let checker = ExprChecker.new(ctx, procedure.unit, scope);
     defer checker.drop();
     checker.ffi_allowed = callable.is_ffi;
@@ -188,14 +186,14 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
         None => {},
     }
 
-    match ctx.types.require(type_id)? {
+    match ctx.types.require(type_id) {
         Nominal(id, arguments) => {
             let header = *ctx.types.definition(*id).unwrap();
             let index = first_generic;
 
             while index < arguments.len() {
                 let generic = *header.generic(index).unwrap();
-                let name = match ctx.types.require(generic)? {
+                let name = match ctx.types.require(generic) {
                     Generic(name) => *name,
                     ConstGeneric(name, _) => *name,
                     SelfType(_) => ctx.names.intern("Self"),

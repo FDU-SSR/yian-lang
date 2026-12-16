@@ -36,7 +36,7 @@ impl ConstantEvaluator {
 
     // Dispatch determines evaluation order; arithmetic helpers never walk HIR.
     pub fn evaluate(id: HirId) -> Result<TypedConstant, AnalysisError> {
-        let node = self.hir.require(id)?;
+        let node = self.hir.require(id);
         let location = node.span;
         let type_id = node.type_id;
         let value = match &node.kind {
@@ -69,7 +69,7 @@ impl ConstantEvaluator {
         let value = match &node.kind {
             BoolLiteral(value) => ConstValue.Bool(*value),
             IntLiteral(value) => self.convert(ConstValue.Integer(*value), type_id, location)?,
-            FloatLiteral(value) => ConstValue.Float(round_float(*value, self.float_width(type_id)?)),
+            FloatLiteral(value) => ConstValue.Float(round_float(*value, self.float_width(type_id))),
             CharLiteral(value) => {
                 if *value > 0x10FFFF || (*value >= 0xD800 && *value <= 0xDFFF) {
                     return Result<TypedConstant, AnalysisError>.Err(failed(ConstEvalError.InvalidCast, location));
@@ -105,7 +105,7 @@ impl ConstantEvaluator {
         let element_value = self.evaluate(value.element)?.value;
         let transferred = false;
         defer { if !transferred { element_value.drop(); } };
-        let length_type = match self.types.require(type_id)? {
+        let length_type = match self.types.require(type_id) {
             Array(_, count) => *count,
             _ => @panic("repeat constant has no array type"),
         };
@@ -150,7 +150,7 @@ impl ConstantEvaluator {
     }
 
     fn array_length(length_type: TypeId, location: SourceSpan) -> Result<u64, AnalysisError> {
-        let literal = self.types.require(length_type)?;
+        let literal = self.types.require(length_type);
 
         match literal {
             LiteralValue(value, negative, _) => {
@@ -167,9 +167,9 @@ impl ConstantEvaluator {
     }
 
     fn type_literal(type_id: TypeId, location: SourceSpan) -> Result<TypedConstant, AnalysisError> {
-        match self.types.require(type_id)? {
+        match self.types.require(type_id) {
             LiteralValue(bits, negative, value_type) => {
-                let literal_type = self.types.require(*value_type)?;
+                let literal_type = self.types.require(*value_type);
                 let result = match literal_type {
                     Bool => ConstValue.Bool(*bits != 0),
                     _ => self.convert(ConstValue.Integer(IntegerValue.untyped(*bits, *negative)), *value_type, location)?,
@@ -218,7 +218,7 @@ impl ConstantEvaluator {
                     return Result<ConstValue, AnalysisError>.Err(failed(ConstEvalError.InvalidOperator, location));
                 }
 
-                ConstValue.Float(round_float(-*number, self.float_width(type_id)?))
+                ConstValue.Float(round_float(-*number, self.float_width(type_id)))
             },
             _ => return Result<ConstValue, AnalysisError>.Err(failed(ConstEvalError.InvalidOperator, location)),
         };
@@ -240,7 +240,7 @@ impl ConstantEvaluator {
         let right_transferred = false;
         defer { if !right_transferred { right.drop(); } };
         if binary.op == BinaryOperator.Eq || binary.op == BinaryOperator.Neq {
-            match self.types.require(self.hir.require(binary.left)?.type_id)? {
+            match self.types.require(self.hir.require(binary.left).type_id) {
                 FloatLiteral => {
                     let problem = failed(ConstEvalError.NotConstant, location);
                     return Result<ConstValue, AnalysisError>.Err(problem.with_message("comparison operands are not compile-time values"));
@@ -273,12 +273,12 @@ impl ConstantEvaluator {
         }
     }
 
-    fn float_width(type_id: TypeId) -> Result<u32, AnalysisError> {
-        let ty = self.types.require(type_id)?;
+    fn float_width(type_id: TypeId) -> u32 {
+        let ty = self.types.require(type_id);
 
         match ty {
-            Float(bits) => Result<u32, AnalysisError>.Ok(*bits),
-            FloatLiteral => Result<u32, AnalysisError>.Ok(64),
+            Float(bits) => *bits,
+            FloatLiteral => 64,
             _ => @panic("expected float type")
         }
     }
@@ -286,7 +286,7 @@ impl ConstantEvaluator {
     // Conversion transfers ownership; the result never aliases an input's arbitrary-precision digits.
     pub fn convert(value: ConstValue, target: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         defer value.drop();
-        let ty = self.types.require(target)?;
+        let ty = self.types.require(target);
         let integer_target = match ty {
             Integer(bits, signed) => Option<(u32, bool)>.Some((*bits, *signed)),
             CScalar(kind) => Option<(u32, bool)>.Some((kind.bits(), kind.is_signed())),
@@ -347,7 +347,7 @@ impl ConstantEvaluator {
                     _ => return Result<ConstValue, AnalysisError>.Err(not_constant(location, "float cast requires a numeric value"))
                 };
 
-                Result<ConstValue, AnalysisError>.Ok(ConstValue.Float(round_float(number, self.float_width(target)?)))
+                Result<ConstValue, AnalysisError>.Ok(ConstValue.Float(round_float(number, self.float_width(target))))
             },
             Bool => match &value {
                 Bool(v) => Result<ConstValue, AnalysisError>.Ok(ConstValue.Bool(*v)),
@@ -410,7 +410,7 @@ impl ConstantEvaluator {
                     return Result<ConstValue, AnalysisError>.Ok(ConstValue.Bool(result));
                 }
 
-                match float_binary(op, *a, *b, self.float_width(type_id)?) {
+                match float_binary(op, *a, *b, self.float_width(type_id)) {
                     Ok(value) => Result<ConstValue, AnalysisError>.Ok(ConstValue.Float(value)),
                     Err(error) => Result<ConstValue, AnalysisError>.Err(failed(error, location))
                 }

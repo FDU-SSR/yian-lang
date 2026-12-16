@@ -1,7 +1,6 @@
 from yianc.common.ids import HirId, PatternId;
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
-from yianc.diagnostics.model import AnalysisError;
 from std.collections.arena import Arena;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -35,16 +34,16 @@ impl HirStore {
         self.patterns.get(id.index)
     }
 
-    pub fn require(id: HirId) -> Result<HirNode&, AnalysisError> {
+    pub fn require(id: HirId) -> HirNode& {
         match self.get(id) {
-            Some(value) => Result<HirNode&, AnalysisError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid HIR ID")
         }
     }
 
-    pub fn require_pattern(id: PatternId) -> Result<PatternNode&, AnalysisError> {
+    pub fn require_pattern(id: PatternId) -> PatternNode& {
         match self.get_pattern(id) {
-            Some(value) => Result<PatternNode&, AnalysisError>.Ok(value),
+            Some(value) => value,
             None => @panic("invalid pattern ID")
         }
     }

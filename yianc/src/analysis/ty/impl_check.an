@@ -33,23 +33,23 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 
         match &record.trait_id {
             Some(trait_id) => {
-                let trait_definition = match ctx.types.require(*trait_id)? {
+                let trait_definition = match ctx.types.require(*trait_id) {
                     Nominal(definition, _) => *definition,
                     _ => return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Resolution, Option<SourceSpan>.Some(record.span), "impl target is not a trait")),
                 };
-                let trait_body = match ctx.types.complete_definition(trait_definition)? {
+                let trait_body = match ctx.types.complete_definition(trait_definition) {
                     Trait(value) => value,
                     _ => return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Resolution, Option<SourceSpan>.Some(record.span), "impl requires a trait definition")),
                 };
 
                 for entry in trait_body.entries() {
                     let required = *entry[1];
-                    let required_id = match ctx.types.require(required)? {
+                    let required_id = match ctx.types.require(required) {
                         Nominal(definition, _) => *definition,
                         _ => @panic("trait method has invalid identity"),
                     };
                     let required_header = *ctx.types.definition(required_id).unwrap();
-                    let required_body = match ctx.types.complete_definition(required_id)? {
+                    let required_body = match ctx.types.complete_definition(required_id) {
                         Method(value) => value,
                         _ => @panic("trait member is not a method"),
                     };
@@ -57,7 +57,7 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                     defer substitutions.drop();
                     let trait_header = *ctx.types.definition(trait_definition).unwrap();
 
-                    match ctx.types.require(*trait_id)? {
+                    match ctx.types.require(*trait_id) {
                         Nominal(_, arguments) => {
                             let generic = 0u64;
 
@@ -83,7 +83,7 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                             continue;
                         },
                     };
-                    let actual_id = match ctx.types.require(actual)? {
+                    let actual_id = match ctx.types.require(actual) {
                         Nominal(definition, _) => *definition,
                         _ => @panic("impl method has invalid identity"),
                     };
@@ -103,7 +103,7 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                         generic += 1;
                     }
 
-                    let actual_body = match ctx.types.complete_definition(actual_id)? {
+                    let actual_body = match ctx.types.complete_definition(actual_id) {
                         Method(value) => value,
                         _ => @panic("impl member is not a method"),
                     };

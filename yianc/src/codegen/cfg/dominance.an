@@ -1,6 +1,5 @@
 from yianc.codegen.cfg.ids import BlockId;
 from yianc.codegen.cfg.model import CfgFunction;
-from yianc.codegen.error import CodegenError;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
@@ -20,65 +19,62 @@ impl Drop for Dominance {
 }
 
 impl Dominance {
-    fn parent(id: BlockId) -> Result<BlockId, CodegenError> {
+    fn parent(id: BlockId) -> BlockId {
         match self.parents[id.index] {
-            Some(value) => Result<BlockId, CodegenError>.Ok(value),
+            Some(value) => value,
             None => @panic("reachable CFG block has no dominator"),
         }
     }
 
-    pub fn dominates(origin: BlockId, block: BlockId) -> Result<bool, CodegenError> {
+    pub fn dominates(origin: BlockId, block: BlockId) -> bool {
         if origin.index >= self.rank.len() || block.index >= self.rank.len() {
             @panic("invalid dominance query block");
         }
-        if origin == block { return Result<bool, CodegenError>.Ok(true); }
+        if origin == block { return true; }
         if !self.reachable[block.index] || !self.reachable[origin.index] {
-            return Result<bool, CodegenError>.Ok(false);
+            return false;
         }
 
         let current = block;
         while current != origin {
-            let parent = self.parent(current)?;
-            if parent == current { return Result<bool, CodegenError>.Ok(false); }
+            let parent = self.parent(current);
+            if parent == current { return false; }
             if self.rank[parent.index] >= self.rank[current.index] {
                 @panic("cyclic CFG dominator tree");
             }
             current = parent;
         }
-        Result<bool, CodegenError>.Ok(true)
+        true
     }
 
     // Every step moves toward the entry in reverse postorder.
-    fn meet(first: BlockId, second: BlockId) -> Result<BlockId, CodegenError> {
+    fn meet(first: BlockId, second: BlockId) -> BlockId {
         let left = first;
         let right = second;
         while left != right {
             if self.rank[left.index] > self.rank[right.index] {
-                left = self.parent(left)?;
+                left = self.parent(left);
             } elif self.rank[right.index] > self.rank[left.index] {
-                right = self.parent(right)?;
+                right = self.parent(right);
             } else {
                 @panic("inconsistent CFG traversal ranks");
             }
         }
-        Result<BlockId, CodegenError>.Ok(left)
+        left
     }
 }
 
-pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&)
--> Result<Dominance, CodegenError> {
+pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&) -> Dominance {
     let count = function.block_count();
     if count == 0u64 || predecessors.len() != count {
         @panic("invalid CFG predecessor table");
     }
     let facts = Dominance(Vec<bool>.new(), Vec<u64>.new(), Vec<Option<BlockId>>.new());
-    let accepted = false;
-    defer { if !accepted { facts.drop(); } };
     for index in 0u64..count {
         facts.reachable.push(false);
         facts.rank.push(0u64);
         facts.parents.push(Option<BlockId>.None);
-        for predecessor in predecessors[index] { function.block(*predecessor)?; }
+        for predecessor in predecessors[index] { function.block(*predecessor); }
     }
 
     let postorder = Vec<BlockId>.new();
@@ -93,7 +89,7 @@ pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&)
         if facts.reachable[id.index] { continue; }
         facts.reachable[id.index] = true;
         pending.push((id, true));
-        let terminator = match &function.block(id)?.terminator {
+        let terminator = match &function.block(id).terminator {
             Some(value) => value,
             None => @panic("CFG block has no terminator"),
         };
@@ -127,7 +123,7 @@ pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&)
             for predecessor in predecessors[block.index] {
                 if facts.parents[predecessor.index].is_none() { continue; }
                 parent = match parent {
-                    Some(current) => Option<BlockId>.Some(facts.meet(current, *predecessor)?),
+                    Some(current) => Option<BlockId>.Some(facts.meet(current, *predecessor)),
                     None => Option<BlockId>.Some(*predecessor),
                 };
             }
@@ -144,6 +140,5 @@ pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&)
             }
         }
     }
-    accepted = true;
-    Result<Dominance, CodegenError>.Ok(facts)
+    facts
 }

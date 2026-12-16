@@ -1,7 +1,6 @@
 from yianc.common.ids import NameId, SymbolId, ScopeId, TypeId;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from std.collections.hash_set import HashSet;
-from yianc.diagnostics.model import AnalysisError;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
@@ -118,7 +117,7 @@ impl SymbolSpace {
     }
 
     // Parents must already exist, so append-only creation cannot introduce cycles.
-    pub fn create_scope(parent: Option<ScopeId>) -> Result<ScopeId, AnalysisError> {
+    pub fn create_scope(parent: Option<ScopeId>) -> ScopeId {
         match parent {
             Some(id) => {
                 if self.scope(id).is_none() {
@@ -128,20 +127,20 @@ impl SymbolSpace {
             None => {},
         }
 
-        Result<ScopeId, AnalysisError>.Ok(self.add_scope(Scope.new(parent)))
+        self.add_scope(Scope.new(parent))
     }
 
     // The concrete result belongs to this function-body root; declaration scopes stay lexical.
-    pub fn create_callable_scope(parent: ScopeId, result: TypeId) -> Result<ScopeId, AnalysisError> {
+    pub fn create_callable_scope(parent: ScopeId, result: TypeId) -> ScopeId {
         if self.scope(parent).is_none() {
             @panic("invalid parent scope");
         }
 
-        Result<ScopeId, AnalysisError>.Ok(self.add_scope(Scope.callable(Option<ScopeId>.Some(parent), result)))
+        self.add_scope(Scope.callable(Option<ScopeId>.Some(parent), result))
     }
 
     // None means the scope is outside any callable; unit functions report Some(unit type).
-    pub fn return_type(scope: ScopeId) -> Result<Option<TypeId>, AnalysisError> {
+    pub fn return_type(scope: ScopeId) -> Option<TypeId> {
         let current = Option<ScopeId>.Some(scope);
 
         while current.is_some() {
@@ -154,24 +153,24 @@ impl SymbolSpace {
             let record = *self.scopes.get(id.index).unwrap();
 
             match record.kind {
-                Callable(result) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(result)),
+                Callable(result) => return Option<TypeId>.Some(result),
                 Lexical => {},
             }
 
             current = record.parent;
         }
 
-        Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+        Option<TypeId>.None
     }
 
     // A fresh declaration replaces the scope's current name mapping when the caller allows shadowing.
-    pub fn bind(scope: ScopeId, name: NameId, symbol: SymbolId, replace: bool) -> Result<bool, AnalysisError> {
+    pub fn bind(scope: ScopeId, name: NameId, symbol: SymbolId, replace: bool) -> bool {
         if self.get(symbol).is_none() {
             @panic("invalid symbol ID");
         }
 
         match self.scope(scope) {
-            Some(target) => Result<bool, AnalysisError>.Ok(target.bind(name, symbol, replace)),
+            Some(target) => target.bind(name, symbol, replace),
             None => @panic("invalid scope ID"),
         }
     }
@@ -200,7 +199,7 @@ impl SymbolSpace {
     }
 
     // A closure shares lexical type identities without granting access to uncaptured variables.
-    pub fn inherit_types(target: ScopeId, source: ScopeId) -> Result<(), AnalysisError> {
+    pub fn inherit_types(target: ScopeId, source: ScopeId) {
         let seen = HashSet<NameId>.new();
         defer seen.drop();
         let current = Option<ScopeId>.Some(source);
@@ -232,14 +231,12 @@ impl SymbolSpace {
                 let symbol = *self.get(symbol_id).unwrap();
 
                 if symbol.kind == SymbolKind.Type || symbol.kind == SymbolKind.Alias {
-                    self.bind(target, name, symbol_id, false)?;
+                    self.bind(target, name, symbol_id, false);
                 }
             }
 
             current = scope.parent;
         }
-
-        Result<(), AnalysisError>.Ok(())
     }
 }
 

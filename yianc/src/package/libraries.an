@@ -25,7 +25,7 @@ impl Libraries {
         let libraries = Self.new();
         rollback libraries.drop();
         if paths.len() != 0 {
-            let current = Compatibility.compute(target, config)?;
+            let current = Compatibility.compute(target, config);
             defer current.drop();
             for path in paths {
                 let library = Library.open(path)?;

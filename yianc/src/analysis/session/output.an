@@ -58,11 +58,11 @@ impl ProcTable {
         walk_pattern_children(&self.hir, node, visitor)
     }
 
-    pub fn require_expr(id: HirId) -> Result<HirNode&, AnalysisError> {
+    pub fn require_expr(id: HirId) -> HirNode& {
         self.hir.require(id)
     }
 
-    pub fn require_pattern(id: PatternId) -> Result<PatternNode&, AnalysisError> {
+    pub fn require_pattern(id: PatternId) -> PatternNode& {
         self.hir.require_pattern(id)
     }
 }

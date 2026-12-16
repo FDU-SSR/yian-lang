@@ -55,9 +55,9 @@ impl ExprChecker {
 
     // Owning aggregate lists are copied before rewriting IDs; loop exits are finalized during construction.
     pub fn convert(id: HirId, expected: TypeId) -> Result<Option<HirId>, AnalysisError> {
-        let node = *self.ctx.hir.require(id)?;
-        let actual = self.ctx.types.require(node.type_id)?;
-        let target = self.ctx.types.require(expected)?;
+        let node = *self.ctx.hir.require(id);
+        let actual = self.ctx.types.require(node.type_id);
+        let target = self.ctx.types.require(expected);
         // Context can type an addressed literal without changing a shared HIR node.
 
         match &node.kind {
@@ -98,7 +98,7 @@ impl ExprChecker {
                 }
                 // Pointer differences expose the same 64-bit pattern in either integer view.
                 if binary.op == BinaryOperator.Sub {
-                    let pointer_difference = match self.ctx.types.require(self.type_of(binary.left))? {
+                    let pointer_difference = match self.ctx.types.require(self.type_of(binary.left)) {
                         Pointer(_) => self.type_of(binary.left) == self.type_of(binary.right),
                         _ => false,
                     };
@@ -175,7 +175,7 @@ impl ExprChecker {
                             }
                         },
                         FunctionPointer(parameters, result) => {
-                            match &self.ctx.hir.require(unary.operand)?.kind {
+                            match &self.ctx.hir.require(unary.operand).kind {
                                 Ty => return self.convert_function_address(id, expected, parameters, *result),
                                 _ => {},
                             }
@@ -210,7 +210,7 @@ impl ExprChecker {
                     }
                     !self.ctx.raw_pointers && *inner == *value
                 },
-                Pointer(value) => match self.ctx.types.require(*inner)? {
+                Pointer(value) => match self.ctx.types.require(*inner) {
                     Array(element, _) => *element == *value, _ => false
                 },
                 _ => false,
@@ -337,7 +337,7 @@ impl ExprChecker {
             }
         }
 
-        let carrier_type = self.ctx.types.primitive(TypeData.Integer(carrier_bits, carrier_signed))?;
+        let carrier_type = self.ctx.types.primitive(TypeData.Integer(carrier_bits, carrier_signed));
         let width = *IntegerWidth.from_bits(carrier_bits).unwrap();
         let value = cast_integer(IntegerValue.untyped(magnitude, negative), width, carrier_signed);
         let carrier = self.node(node.span.span, carrier_type, false, HirKind.IntLiteral(value));
@@ -350,12 +350,12 @@ impl ExprChecker {
     }
 
     pub fn convert_function_address(id: HirId, expected: TypeId, parameters: Vec<TypeId>&, result: TypeId) -> Result<Option<HirId>, AnalysisError> {
-        let node = self.ctx.hir.require(id)?;
+        let node = self.ctx.hir.require(id);
         let operand = match &node.kind {
             Unary(value) => value.operand, _ => @panic("function address lacks an operand")
         };
         let template = self.type_of(operand);
-        let substitutions = instance_substitutions(self.ctx, template)?;
+        let substitutions = instance_substitutions(self.ctx, template);
         defer substitutions.drop();
         let callable = signature(self.ctx, template)?;
         defer callable.drop();

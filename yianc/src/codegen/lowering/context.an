@@ -4,7 +4,6 @@ from yianc.codegen.types import BackendTypes;
 from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, ValueKind, Operation, Terminator;
 from yianc.codegen.cfg.type_contract import assert_cfg_type;
-from yianc.codegen.error import CodegenError;
 from yianc.common.ids import HirId, TypeId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.common.text_pool import TextPool;
@@ -58,44 +57,42 @@ impl Lowering {
         self.function.add_value(type_id, ValueKind.Zero)
     }
 
-    pub fn emit(span: SourceSpan, type_id: TypeId, operation: Operation) -> Result<ValueId, CodegenError> {
+    pub fn emit(span: SourceSpan, type_id: TypeId, operation: Operation) -> ValueId {
         assert_cfg_type(self.types.semantic_store(), type_id);
         let block = match self.current {
             Some(value) => value,
             None => {
                 operation.drop();
-                return Result<ValueId, CodegenError>.Ok(self.zero(type_id));
+                return self.zero(type_id);
             },
         };
-        let result = self.function.append(block, span, Option<TypeId>.Some(type_id), operation)?;
-        Result<ValueId, CodegenError>.Ok(*result.unwrap())
+        let result = self.function.append(block, span, Option<TypeId>.Some(type_id), operation);
+        *result.unwrap()
     }
 
-    pub fn effect(span: SourceSpan, operation: Operation) -> Result<(), CodegenError> {
+    pub fn effect(span: SourceSpan, operation: Operation) {
         let block = match self.current {
             Some(value) => value,
             None => {
                 operation.drop();
-                return Result<(), CodegenError>.Ok(());
+                return;
             },
         };
-        self.function.append(block, span, Option<TypeId>.None, operation)?;
-        Result<(), CodegenError>.Ok(())
+        self.function.append(block, span, Option<TypeId>.None, operation);
     }
 
-    pub fn end(terminator: Terminator) -> Result<(), CodegenError> {
+    pub fn end(terminator: Terminator) {
         let block = match self.current {
             Some(value) => value,
             None => @panic("path has already exited"),
         };
-        self.function.terminate(block, terminator)?;
+        self.function.terminate(block, terminator);
         self.current = Option<BlockId>.None;
-        Result<(), CodegenError>.Ok(())
     }
 
-    pub fn bind(symbol: SymbolId) -> Result<LocalId, CodegenError> {
+    pub fn bind(symbol: SymbolId) -> LocalId {
         match self.locals.get(&symbol) {
-            Some(value) => return Result<LocalId, CodegenError>.Ok(*value),
+            Some(value) => return *value,
             None => {},
         }
         let record = match self.symbols.get(symbol) {
@@ -105,12 +102,12 @@ impl Lowering {
         assert_cfg_type(self.types.semantic_store(), record.type_id);
         let local = self.function.add_local(record.type_id);
         self.locals.insert(symbol, local);
-        Result<LocalId, CodegenError>.Ok(local)
+        local
     }
 
     // Exit values are computed by the caller before any deferred action runs.
-    pub fn clean_to(depth: u64) -> Result<(), CodegenError> {
-        if self.current.is_none() { return Result<(), CodegenError>.Ok(()); }
+    pub fn clean_to(depth: u64) {
+        if self.current.is_none() { return; }
         let scope = self.scopes.len();
         while scope > depth {
             scope -= 1u64;
@@ -118,17 +115,16 @@ impl Lowering {
             while action != 0 {
                 action -= 1u64;
                 let id = self.scopes[scope].actions[action];
-                self.expression(id)?;
-                if self.current.is_none() { return Result<(), CodegenError>.Ok(()); }
+                self.expression(id);
+                if self.current.is_none() { return; }
             }
         }
-        Result<(), CodegenError>.Ok(())
     }
 
-    pub fn finish(procedure: AnalyzedProcedure&) -> Result<(), CodegenError> {
-        let root = self.table.require_expr(procedure.root)?;
+    pub fn finish(procedure: AnalyzedProcedure&) {
+        let root = self.table.require_expr(procedure.root);
         // The root scope enters once before any parameter or local address is observed.
-        self.effect(root.span, Operation.ScopeEnter(ScopeId(0u64)))?;
+        self.effect(root.span, Operation.ScopeEnter(ScopeId(0u64)));
         let parameter_start = 0u64;
         let parameter_position = 0u64;
         match self.types.closure_environment(procedure.type_id) {
@@ -139,7 +135,7 @@ impl Lowering {
                 for capture in procedure.captures {
                     let symbol = self.symbols.get(capture[1]).unwrap();
                     let captured_ref = self.types.semantic_store().reference(symbol.type_id);
-                    let address = self.emit(root.span, captured_ref, Operation.FieldAddress(pointer, environment, index))?;
+                    let address = self.emit(root.span, captured_ref, Operation.FieldAddress(pointer, environment, index));
                     self.captured_places.insert(capture[1], address);
                     index += 1u64;
                 }
@@ -153,25 +149,24 @@ impl Lowering {
 
         for index in parameter_start..procedure.parameters.len() {
             let symbol = procedure.parameters[index];
-            let local = self.bind(symbol)?;
-            let type_id = self.function.local(local)?.type_id;
+            let local = self.bind(symbol);
+            let type_id = self.function.local(local).type_id;
             let parameter = self.function.add_value(type_id, ValueKind.Parameter(parameter_position));
-            self.effect(root.span, Operation.Store(local, parameter))?;
+            self.effect(root.span, Operation.Store(local, parameter));
             parameter_position += 1u64;
         }
 
-        let value = self.expression(procedure.root)?;
+        let value = self.expression(procedure.root);
         if self.current.is_some() {
-            let result = if self.types.is_zst(self.function.result_type)? {
+            let result = if self.types.is_zst(self.function.result_type) {
                 Option<ValueId>.None
             } else {
                 Option<ValueId>.Some(value)
             };
             // Exit values and deferred actions precede the logical frame exit.
-            self.effect(root.span, Operation.ScopeExit(ScopeId(0u64)))?;
-            self.end(Terminator.Return(result))?;
+            self.effect(root.span, Operation.ScopeExit(ScopeId(0u64)));
+            self.end(Terminator.Return(result));
         }
-        Result<(), CodegenError>.Ok(())
     }
 }
 
@@ -187,14 +182,12 @@ impl Drop for Lowering {
 }
 
 pub fn lower_module(table: ProcTable&, symbols: SymbolSpace&, types: BackendTypes&,
-    names: TextPool&) -> Result<CfgModule, CodegenError> {
+    names: TextPool&) -> CfgModule {
         let module = CfgModule.new(types.semantic_store(), table.entry);
-        let accepted = false;
-        defer { if !accepted { module.drop(); } };
         for i in 0u64..table.len() {
             let body = &table[i];
             let callable = body.type_id;
-            let signature = types.signature(callable)?;
+            let signature = types.signature(callable);
 
             let parameters = Vec<TypeId>.new();
             let start = 0u64;
@@ -216,16 +209,12 @@ pub fn lower_module(table: ProcTable&, symbols: SymbolSpace&, types: BackendType
             }
 
             let function = CfgFunction.new(callable, signature.result, parameters);
-            let owns_function = true;
-            defer { if owns_function { function.drop(); } };
             let lowering = Lowering.new(table, symbols, types, &function);
             defer lowering.drop();
-            lowering.finish(body)?;
+            lowering.finish(body);
             // Module receives the function after lowering has relinquished its borrowed state.
-            owns_function = false;
-            module.add(function)?;
+            module.add(function);
         }
 
-        accepted = true;
-        Result<CfgModule, CodegenError>.Ok(module)
+        module
     }

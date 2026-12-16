@@ -8,7 +8,7 @@ from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 
 // Symbolic nodes retain declaration identities until a concrete substitution makes them evaluable.
 pub fn const_unary(store: TypeSpace&, op: UnaryOperator, operand: TypeId, span: Option<SourceSpan>) -> Result<TypeId, AnalysisError> {
-    match store.require(operand)? {
+    match store.require(operand) {
         LiteralValue(bits, negative, type_id) => {
             let value = match integer_unary(op, IntegerValue.untyped(*bits, *negative)) {
                 Ok(value) => value,
@@ -21,8 +21,8 @@ pub fn const_unary(store: TypeSpace&, op: UnaryOperator, operand: TypeId, span: 
 }
 
 pub fn const_binary(store: TypeSpace&, op: BinaryOperator, left: TypeId, right: TypeId, span: Option<SourceSpan>) -> Result<TypeId, AnalysisError> {
-    match store.require(left)? {
-        LiteralValue(left_bits, left_negative, left_type) => match store.require(right)? {
+    match store.require(left) {
+        LiteralValue(left_bits, left_negative, left_type) => match store.require(right) {
             LiteralValue(right_bits, right_negative, _) => {
                 let value = match integer_binary(op, IntegerValue.untyped(*left_bits, *left_negative), IntegerValue.untyped(*right_bits, *right_negative)) {
                     Ok(value) => value,

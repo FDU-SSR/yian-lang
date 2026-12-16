@@ -22,21 +22,21 @@ impl ExprChecker {
     pub fn integer_literal(span: Span, magnitude: u64, negative: bool, suffix: IntSuffix) -> Result<HirId, AnalysisError> {
         let type_id = match &suffix {
             Unsuffixed => TypeId(INT_LITERAL_TYPE_ID),
-            I8 => self.ctx.types.primitive(TypeData.Integer(8, true))?,
-            I16 => self.ctx.types.primitive(TypeData.Integer(16, true))?,
-            I32 => self.ctx.types.primitive(TypeData.Integer(32, true))?,
-            I64 => self.ctx.types.primitive(TypeData.Integer(64, true))?,
-            U8 => self.ctx.types.primitive(TypeData.Integer(8, false))?,
-            U16 => self.ctx.types.primitive(TypeData.Integer(16, false))?,
-            U32 => self.ctx.types.primitive(TypeData.Integer(32, false))?,
+            I8 => self.ctx.types.primitive(TypeData.Integer(8, true)),
+            I16 => self.ctx.types.primitive(TypeData.Integer(16, true)),
+            I32 => self.ctx.types.primitive(TypeData.Integer(32, true)),
+            I64 => self.ctx.types.primitive(TypeData.Integer(64, true)),
+            U8 => self.ctx.types.primitive(TypeData.Integer(8, false)),
+            U16 => self.ctx.types.primitive(TypeData.Integer(16, false)),
+            U32 => self.ctx.types.primitive(TypeData.Integer(32, false)),
             U64 => TypeId(U64_TYPE_ID),
             Int => TypeId(I32_TYPE_ID),
-            Uint => self.ctx.types.primitive(TypeData.Integer(32, false))?,
+            Uint => self.ctx.types.primitive(TypeData.Integer(32, false)),
         };
         let integer = IntegerValue.untyped(magnitude, negative);
 
         if type_id != TypeId(INT_LITERAL_TYPE_ID) {
-            match self.ctx.types.require(type_id)? {
+            match self.ctx.types.require(type_id) {
                 Integer(bits, signed) => {
                     if !integer_fits(integer, *bits, *signed) {
                         return Result<HirId, AnalysisError>.Err(self.error(span, "integer literal is out of range for its suffix"));
@@ -57,12 +57,12 @@ impl ExprChecker {
             Float(value = value, ..) => {
                 let type_id = match &value.data.suffix {
                     Unsuffixed => TypeId(FLOAT_LITERAL_TYPE_ID),
-                    F16 => self.ctx.types.primitive(TypeData.Float(16))?,
-                    F32 => self.ctx.types.primitive(TypeData.Float(32))?,
+                    F16 => self.ctx.types.primitive(TypeData.Float(16)),
+                    F32 => self.ctx.types.primitive(TypeData.Float(32)),
                     F64 => TypeId(F64_TYPE_ID),
                     Float => TypeId(F64_TYPE_ID),
                 };
-                let number = match self.ctx.types.require(type_id)? {
+                let number = match self.ctx.types.require(type_id) {
                     Float(bits) => round_float(value.data.value, *bits),
                     _ => value.data.value,
                 };
@@ -87,7 +87,7 @@ impl ExprChecker {
     }
 
     pub fn type_item_node(span: Span, type_id: TypeId) -> Result<HirId, AnalysisError> {
-        match self.ctx.types.require(type_id)? {
+        match self.ctx.types.require(type_id) {
             Nominal(definition, _) => match self.ctx.types.definition(*definition).unwrap().header().kind {
                 Function | Method => {
                     if !has_generic(self.ctx.types, type_id) {
@@ -139,7 +139,7 @@ impl ExprChecker {
             Parameter => Result<HirId, AnalysisError>.Ok(self.node(span, type_id, true, HirKind.Var(symbol))),
             Function => self.type_item_node(span, type_id),
             Type => {
-                match self.ctx.types.require(type_id)? {
+                match self.ctx.types.require(type_id) {
                     LiteralValue(bits, negative, value_type) => {
                         if *value_type == TypeId(BOOL_TYPE_ID) {
                             return Result<HirId, AnalysisError>.Ok(self.node(span, *value_type, false, HirKind.BoolLiteral(*bits != 0)));
@@ -147,7 +147,7 @@ impl ExprChecker {
 
                         let integer = IntegerValue.untyped(*bits, *negative);
 
-                        match self.ctx.types.require(*value_type)? {
+                        match self.ctx.types.require(*value_type) {
                             Integer(width, signed) => {
                                 integer = cast_integer(integer, *IntegerWidth.from_bits(*width).unwrap(), *signed);
                             },

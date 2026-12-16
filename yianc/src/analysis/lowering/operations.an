@@ -67,7 +67,7 @@ impl ExprChecker {
                 match &self.ctx.hir.get(value).unwrap().kind {
                     Unary(unary) => {
                         if unary.op == UnaryOperator.Deref {
-                            match self.ctx.types.require(self.type_of(unary.operand))? {
+                            match self.ctx.types.require(self.type_of(unary.operand)) {
                                 Reference(_) => return Result<HirId, AnalysisError>.Ok(unary.operand),
                                 _ => {},
                             }
@@ -94,7 +94,7 @@ impl ExprChecker {
                     _ => self.ctx.types.pointer(type_id),
                 }
             },
-            Deref => match self.ctx.types.require(type_id)? {
+            Deref => match self.ctx.types.require(type_id) {
                 Pointer(inner) => *inner,
                 Reference(inner) => *inner,
                 CPointer(inner) => *inner,
@@ -136,7 +136,7 @@ impl ExprChecker {
         }
 
         if (op == BinaryOperator.Shl || op == BinaryOperator.Shr || op == BinaryOperator.ShlAssign || op == BinaryOperator.ShrAssign) && is_integer(self.ctx, lhs_type) && is_integer(self.ctx, rhs_type) {
-            if assignment && !self.ctx.hir.require(lhs)?.is_place {
+            if assignment && !self.ctx.hir.require(lhs).is_place {
                 return Result<HirId, AnalysisError>.Err(self.error(span, "shift assignment target must be an l-value"));
             }
 

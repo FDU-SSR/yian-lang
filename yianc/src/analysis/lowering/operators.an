@@ -59,7 +59,7 @@ impl ExprChecker {
         };
 
         if op == UnaryOperator.Deref {
-            match self.ctx.types.require(self.type_of(result))? {
+            match self.ctx.types.require(self.type_of(result)) {
                 Pointer(inner) => {
                     result = self.node(span, *inner, true, HirKind.Unary(Unary(UnaryOperator.Deref, result)));
                 },
@@ -108,7 +108,7 @@ impl ExprChecker {
         let result = self.call_values(span, method, &arguments, Option<HirId>.Some(borrowed), Option<Span>.None)?;
 
         if op == BinaryOperator.Index {
-            match self.ctx.types.require(self.type_of(result))? {
+            match self.ctx.types.require(self.type_of(result)) {
                 Reference(inner) => {
                     result = self.node(span, *inner, true, HirKind.Unary(Unary(UnaryOperator.Deref, result)));
                 },
@@ -125,6 +125,6 @@ impl ExprChecker {
 
         prefix.push(result);
         transferred = true;
-        Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(result), self.ctx.hir.require(result)?.is_place, HirKind.Block(Block(prefix))))
+        Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(result), self.ctx.hir.require(result).is_place, HirKind.Block(Block(prefix))))
     }
 }
