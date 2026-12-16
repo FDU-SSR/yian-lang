@@ -1,0 +1,6 @@
+name = "YianSafety"
+version = "0.1.0"
+defaultTargets = ["YianSafety"]
+
+[[lean_lib]]
+name = "YianSafety"
