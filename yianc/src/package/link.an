@@ -20,7 +20,6 @@ pub struct LinkInput {
 impl Drop for LinkInput {
     fn drop() {
         self.object.drop();
-        for path in self.libraries { path.drop(); }
         self.libraries.drop();
         match &self.native_c {
             Some(value) => value.drop(),
@@ -93,19 +92,13 @@ fn require_file(path: str, label: str) -> Result<(), Diagnostic> {
     Result<(), Diagnostic>.Ok(())
 }
 
-fn drop_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<PathBuf>, Diagnostic> {
     let raw = strings(data, name, "link descriptor", file)?;
-    defer drop_strings(&raw);
+    defer raw.drop();
     let output = Vec<PathBuf>.new();
     let transferred = false;
     defer {
         if !transferred {
-            for path in output { path.drop(); }
             output.drop();
         }
     };
@@ -214,7 +207,6 @@ impl LinkInput {
         let libraries = path_array(data, "libraries", file, base)?;
         defer {
             if !failed {
-                for path in libraries { path.drop(); }
                 libraries.drop();
             }
         };

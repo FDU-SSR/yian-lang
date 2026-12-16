@@ -3,8 +3,8 @@ from yianc.package.compat import Compatibility;
 from yianc.package.json_fields import string as json_string, unsigned as json_unsigned;
 from yianc.package.metadata import ArtifactKind, LibraryDependency, LibraryInstance, LibraryModule, LibraryNative, LibraryObject,
 allows_ffi as read_ffi, allows_restricted, artifact_entry, artifact_kind,
-compatibility as read_compatibility, definitions, dependencies as read_dependencies, drop_definitions,
-drop_dependencies, instances as read_instances, modules as read_modules, native as read_native,
+compatibility as read_compatibility, definitions, dependencies as read_dependencies,
+instances as read_instances, modules as read_modules, native as read_native,
 objects as read_objects, package_key, package_name;
 from std.core.fs import read, write_atomic;
 from std.core.hex import decode as hex_decode;
@@ -227,7 +227,7 @@ impl Library {
 
     pub fn validate_definitions() -> Result<(), Diagnostic> {
         let declared = definitions(self.metadata_object(), self.path())?;
-        drop_definitions(&declared);
+        declared.drop();
         Result<(), Diagnostic>.Ok(())
     }
 
@@ -293,7 +293,7 @@ impl Drop for Library {
         self.name.drop();
         self.key.drop();
         self.digest.drop();
-        drop_dependencies(&self.dependencies);
+        self.dependencies.drop();
         self.metadata_value.drop();
         self.ranges.drop();
         self.bytes.drop();
@@ -347,7 +347,6 @@ pub fn write_library(path: Path, metadata: Object&, sections: u8[][]) -> Result<
     defer lengths.drop();
     let digests = Vec<String>.new();
     defer {
-        for digest in digests { digest.drop(); }
         digests.drop();
     };
     let cursor = 0u64;

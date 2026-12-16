@@ -8,11 +8,6 @@ from std.core.fs import create_dir_all, write_string, write, remove_file, remove
 from std.core.io import IoErrorKind;
 from std.core.path import Path, PathBuf;
 
-fn release_paths(values: Vec<PathBuf>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
 fn main() {
     let names = TextPool.new();
     defer names.drop();
@@ -28,7 +23,7 @@ fn main() {
     defer { input_file.drop(); input_root.drop(); };
     let inputs = [input_file, input_root];
     let paths = *collect_sources(inputs.as_slice()).unwrap();
-    defer release_paths(&paths);
+    defer paths.drop();
     assert paths.len() == 4u64: "collection includes the explicit file and recursive sources";
     assert paths[0].as_str() == "/tmp/yian-bootstrap-sources/a.an": "the dot sorts before the path separator";
     assert paths[1].as_str() == "/tmp/yian-bootstrap-sources/a/b.an": "the nested file follows a.an";

@@ -133,11 +133,6 @@ impl Drop for QueryFile {
     }
 }
 
-fn release_files(files: Vec<QueryFile>&) {
-    for file in *files { file.drop(); }
-    files.drop();
-}
-
 fn release_specs(specs: Vec<QueryFileSpec>&) {
     for spec in *specs {
         spec.path.drop();
@@ -146,26 +141,6 @@ fn release_specs(specs: Vec<QueryFileSpec>&) {
         spec.tokens.drop();
     }
     specs.drop();
-}
-
-fn release_decls(decls: Vec<QueryDecl>&) {
-    for value in *decls { value.drop(); }
-    decls.drop();
-}
-
-fn release_occurrences(occurrences: Vec<QueryOccurrence>&) {
-    for value in *occurrences { value.drop(); }
-    occurrences.drop();
-}
-
-fn release_warnings(warnings: Vec<LspDiagnostic>&) {
-    for value in *warnings { value.drop(); }
-    warnings.drop();
-}
-
-fn release_file_map(map: HashMap<String, u64>&) {
-    for entry in map.entries() { entry[0].drop(); }
-    map.drop();
 }
 
 fn module_name_for_path(analysis: CompilerAnalysis&, file_path: Path) -> Option<String> {
@@ -415,9 +390,9 @@ impl QuerySnapshot {
             let spec = &file_specs[file_cursor];
             if spec.tokens.len() % 5u64 != 0u64 {
                 release_specs(&file_specs);
-                release_decls(&decls);
-                release_occurrences(&occurrences);
-                release_warnings(&warnings);
+                decls.drop();
+                occurrences.drop();
+                warnings.drop();
                 return Result<Self, String>.Err(String.from("cached token data is malformed"));
             }
             file_cursor += 1u64;
@@ -426,9 +401,9 @@ impl QuerySnapshot {
         while decl_cursor < decls.len() {
             if decls[decl_cursor].file >= file_specs.len() {
                 release_specs(&file_specs);
-                release_decls(&decls);
-                release_occurrences(&occurrences);
-                release_warnings(&warnings);
+                decls.drop();
+                occurrences.drop();
+                warnings.drop();
                 return Result<Self, String>.Err(String.from("cached declaration file is invalid"));
             }
             decl_cursor += 1u64;
@@ -437,18 +412,18 @@ impl QuerySnapshot {
         while occurrence_cursor < occurrences.len() {
             if occurrences[occurrence_cursor].file >= file_specs.len() {
                 release_specs(&file_specs);
-                release_decls(&decls);
-                release_occurrences(&occurrences);
-                release_warnings(&warnings);
+                decls.drop();
+                occurrences.drop();
+                warnings.drop();
                 return Result<Self, String>.Err(String.from("cached occurrence file is invalid"));
             }
             match occurrences[occurrence_cursor].target {
                 Some(target) => {
                     if target >= decls.len() {
                         release_specs(&file_specs);
-                        release_decls(&decls);
-                        release_occurrences(&occurrences);
-                        release_warnings(&warnings);
+                        decls.drop();
+                        occurrences.drop();
+                        warnings.drop();
                         return Result<Self, String>.Err(String.from("cached occurrence target is invalid"));
                     }
                 },
@@ -503,7 +478,7 @@ impl QuerySnapshot {
     static pub fn extract(index: SourceIndex&, analysis: CompilerAnalysis&) -> Result<Self, String> {
         let files = Vec<QueryFile>.new();
         let accepted = false;
-        defer { if !accepted { release_files(&files); } };
+        defer { if !accepted { files.drop(); } };
 
         let document_cursor = 0u64;
         while document_cursor < analysis.units.len() {
@@ -767,16 +742,11 @@ fn upper_bound_occurrences(file: QueryFile&, occurrences: Vec<QueryOccurrence>&,
 
 impl Drop for QuerySnapshot {
     fn drop() {
-        for file in self.files { file.drop(); }
         self.files.drop();
-        release_file_map(&self.files_by_path);
-        for declaration in self.decls { declaration.drop(); }
+        self.files_by_path.drop();
         self.decls.drop();
-        for occurrence in self.occurrences { occurrence.drop(); }
         self.occurrences.drop();
-        for reference in self.references { reference.drop(); }
         self.references.drop();
-        for warning in self.warnings { warning.drop(); }
         self.warnings.drop();
     }
 }

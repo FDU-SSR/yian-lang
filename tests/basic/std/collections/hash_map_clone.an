@@ -1,7 +1,6 @@
-// HashMap.clone() copies the table buffers the map itself manages; resources
-// owned by keys/values stay shared with the original. Insert/remove/index-writes
-// in one map never affect the other's table, and element cleanup stays with the
-// caller (a shared buffer is released exactly once).
+// HashMap.clone() allocates independent table storage. Keys and values that
+// implement Clone are cloned; others are copied bitwise. Container drop then
+// releases live elements that implement Drop.
 from std.collections.hash_map import HashMap;
 from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
@@ -36,8 +35,10 @@ impl Clone for SKey {
     }
 }
 
+struct Plain { value: i32 }
+
 fn main() {
-    // === 1: plain i64 map: clone starts equal and diverges independently ===
+    // Plain i64 map: clone starts equal and diverges independently.
     let m = HashMap<i64, i64>.new();
     for i in 0i64..5 {
         m.insert(i, i * 10);
@@ -56,27 +57,21 @@ fn main() {
     m.drop();
     c.drop();
 
-    // === 2: nested containers: the clone copies the map's own buffers, while the
-    // Vec/String buffers the elements own stay shared ===
+    // Nested containers: Vec and String elements are cloned deeply.
     let m2 = HashMap<i64, Vec<String>>.new();
-    let v1 = Vec<String>.new();
-    v1.push(String.from("one"));
-    m2.insert(1, v1);
+    m2.insert(1, Vec<String>.new());
+    m2[1].push(String.from("one"));
     m2.insert(2, Vec<String>.new());
     let c2 = m2.clone();
+    c2[1][0].push('!');
     c2[1].push(String.from("extra"));
     assert m2[1].len() == 1 && c2[1].len() == 2: "clone descriptors are independent";
-    assert c2[1][0] == "one" && c2[1][1] == "extra";
-
-    // Element buffers are shared with the original; release each buffer once via either copy, then table storage.
-    m2[1][0].drop();
-    c2[1][1].drop();
-    m2[1].drop();
-    m2[2].drop();
+    assert m2[1][0] == "one": "cloned String elements are independent";
+    assert c2[1][0] == "one!" && c2[1][1] == "extra";
     m2.drop();
     c2.drop();
 
-    // === 3: heap-backed keys: deep-copied, explicitly cleaned while reachable ===
+    // Heap-backed keys are cloned and each map drops its own keys.
     let key_drops: i32 = 0;
     let m3 = HashMap<SKey, i32>.with_capacity(4);
     m3.insert(SKey(tag=String.from("k1"), drops=&key_drops), 10);
@@ -87,26 +82,25 @@ fn main() {
     assert key_drops == 0: "cloning must not drop the original keys";
     assert c3.len() == 2;
 
-    // Key String buffers are shared: both copies see the same keys, but mutating keys through the clone
-    // could grow and release shared buffers, leaving the original dangling.
     let probe1 = SKey(tag=String.from("k1"), drops=&key_drops);
     let probe2 = SKey(tag=String.from("k2"), drops=&key_drops);
-    assert m3.contains(&probe1) && c3.contains(&probe1): "clone shares key storage";
+    assert m3.contains(&probe1) && c3.contains(&probe1): "cloned keys compare equal";
 
     assert m3.remove(&probe1);
-    assert key_drops == 0: "remove must not clean the original's stored key";
-
-    // Removed keys are no longer reachable through the map and are therefore not
-    // cleaned by the container. Explicitly clean the remaining keys and lookup
-    // values; c3 and m3 share key buffers, so clean each key once.
+    assert key_drops == 1: "remove drops the stored key";
+    c3.drop();
+    assert key_drops == 3: "clone drop releases cloned keys";
+    m3.drop();
+    assert key_drops == 4: "map drop releases remaining stored keys";
     probe1.drop();
     probe2.drop();
-    for key in c3 {
-        key.drop();
-    }
-    assert key_drops == 4: "reachable keys are cleaned only by explicit drop";
-    c3.drop();
-    assert key_drops == 4: "clone drop releases storage without dropping keys";
-    m3.drop();
-    assert key_drops == 4: "map drop releases storage without dropping keys";
+    assert key_drops == 6;
+
+    // Non-Clone values are copied bitwise and are not dropped by map drop.
+    let plain_map = HashMap<i64, Plain>.new();
+    plain_map.insert(1, Plain(5));
+    let plain_copy = plain_map.clone();
+    assert plain_copy[1].value == 5;
+    plain_map.drop();
+    plain_copy.drop();
 }

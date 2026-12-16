@@ -69,7 +69,6 @@ fn main() {
     if argv.len() > 1u64 { CALLS = u64(c_decimal(argv[1u64].as_str())); }
     let ROUNDS: u64 = 64;
     let base: u64 = 32 + argv.len();
-    for argument in &argv { argument.drop(); }
     argv.drop();
     let size: u64 = base + CALLS + 32;
     let p: Node[] = {

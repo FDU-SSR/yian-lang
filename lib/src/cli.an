@@ -21,16 +21,6 @@ pub typedef CliError = Error;
 pub typedef CliErrorKind = ErrorKind;
 pub typedef QueryError = Query;
 
-fn release_strings(values: Vec<String>&) {
-    let i = 0u64;
-    while i < values.len() { values[i].drop(); i += 1u64; }
-    values.drop();
-}
-fn release_values(values: Vec<ArgValue>&) {
-    let i = 0u64;
-    while i < values.len() { values[i].drop(); i += 1u64; }
-    values.drop();
-}
 fn letter(value: char) -> bool { (u32(value) >= 97u32 && u32(value) <= 122u32) || (u32(value) >= 65u32 && u32(value) <= 90u32) }
 fn declaration(name: str, text: str) -> CliError { CliError.new(CliErrorKind.Declaration, name, text) }
 
@@ -84,7 +74,7 @@ impl ArgumentSpec {
         if !self.arity.is_list() { return Result<Option<ArgValue>, CliError>.Ok(Option<ArgValue>.Some(self.checked(texts[0u64])?)); }
         let values = Vec<ArgValue>.new();
         let transferred = false;
-        defer { if !transferred { release_values(&values); } };
+        defer { if !transferred { values.drop(); } };
         let i = 0u64;
         while i < texts.len() { values.push(self.checked(texts[i])?); i += 1u64; }
         transferred = true;
@@ -94,12 +84,12 @@ impl ArgumentSpec {
 impl Drop for ArgumentSpec {
     fn drop() {
         self.name.drop();
-        release_strings(&self.longs);
+        self.longs.drop();
         self.shorts.drop();
         self.help.drop();
         self.metavar.drop();
-        release_strings(&self.defaults);
-        release_strings(&self.choices);
+        self.defaults.drop();
+        self.choices.drop();
         match self.constant.take() { Some(value) => value.drop(), None => {}, }
     }
 }
@@ -145,7 +135,7 @@ impl ArgumentBuilder {
     // Single-value Append defaults form a list; multi-value defaults form one group. An empty list adds no group.
     pub fn default_values(texts: str[]) -> Self {
         let spec = &self.parser.definitions[self.index];
-        release_strings(&spec.defaults);
+        spec.defaults.drop();
         spec.defaults = Vec<String>.new();
         let i = 0u64;
         while i < texts.len() { spec.defaults.push(String.from(texts[i])); i += 1u64; }
@@ -161,7 +151,7 @@ impl ArgumentBuilder {
     }
     pub fn choices(texts: str[]) -> Self {
         let spec = &self.parser.definitions[self.index];
-        release_strings(&spec.choices);
+        spec.choices.drop();
         spec.choices = Vec<String>.new();
         let i = 0u64;
         while i < texts.len() { spec.choices.push(String.from(texts[i])); i += 1u64; };
@@ -318,7 +308,7 @@ impl ArgumentParser {
             if spec.action == Action.Append && !spec.arity.is_list() {
                 let values = Vec<ArgValue>.new();
                 let transferred_values = false;
-                defer { if !transferred_values { release_values(&values); } };
+                defer { if !transferred_values { values.drop(); } };
                 let j = 0u64;
                 while j < spec.defaults.len() {
                     values.push(spec.checked(spec.defaults[j].as_str())?);
@@ -497,7 +487,7 @@ impl ArgumentParser {
     }
     pub fn parse_env() -> Result<ParseOutcome, CliError> {
         let owned = args();
-        defer release_strings(&owned);
+        defer owned.drop();
         let views = Vec<str>.new();
         defer views.drop();
         let i = 1u64;
@@ -622,8 +612,6 @@ impl Drop for ArgumentParser {
     fn drop() {
         self.program.drop();
         self.description.drop();
-        let i = 0u64;
-        while i < self.definitions.len() { self.definitions[i].drop(); i += 1u64; }
         self.definitions.drop();
         self.groups.drop();
     }

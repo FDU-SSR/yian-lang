@@ -186,10 +186,7 @@ fn collect_dir(path: Path, paths: Vec<PathBuf>&) -> Result<(), SourceCollectionE
 // Invalid inputs and filesystem errors stop collection.
 pub fn collect_sources(inputs: PathBuf[]) -> Result<Vec<PathBuf>, SourceCollectionError> {
     let paths = Vec<PathBuf>.new();
-    rollback {
-        for path in paths { path.drop(); }
-        paths.drop();
-    };
+    rollback paths.drop();
 
     for input in inputs {
         let path = input.as_str();

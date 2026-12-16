@@ -12,11 +12,6 @@ pub struct CompileOptions {
     pub log_file: Option<str>,
 }
 
-pub fn release_paths(values: Vec<PathBuf>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 pub fn write_diagnostic(item: Diagnostic&) {
     @eprint("error[");
     @eprint(f"{item.code()}");

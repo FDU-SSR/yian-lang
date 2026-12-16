@@ -1019,15 +1019,6 @@ fn run_file_checksum(path: str) -> i32 {
     code
 }
 
-fn drop_files(files: Vec<Vec<u8>>&) {
-    let index = 0u64;
-    while index < files.len() {
-        files[index].drop();
-        index += 1u64;
-    };
-    files.drop();
-}
-
 fn run_corpus(files: Vec<Vec<u8>>&, iterations: u64) -> i32 {
     let limits = limits_new();
     let hash: u64 = 0u64;
@@ -1111,7 +1102,7 @@ fn run_corpus_args(argv: Vec<String>&) -> i32 {
     if loaded == path_count {
         code = run_corpus(&files, iterations);
     }
-    drop_files(&files);
+    files.drop();
     code
 }
 
@@ -1132,9 +1123,6 @@ fn main() {
     } else {
         emit_stderr("usage: --inspect MODE --file PATH | --file PATH | --corpus PATH [PATH ...] [ITERATIONS]\n");
         code = 2i32;
-    }
-    for argument in &argv {
-        argument.drop();
     }
     argv.drop();
     if code != 0i32 {

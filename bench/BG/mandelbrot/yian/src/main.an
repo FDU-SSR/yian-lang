@@ -28,11 +28,6 @@ fn main() {
     if arguments.len() > 1u64 {
         scale = i32(c_decimal(arguments[1u64].as_str()));
     }
-    let index: u64 = 0u64;
-    while index < arguments.len() {
-        arguments[index].drop();
-        index += 1u64;
-    }
     arguments.drop();
     if scale <= 0 || scale > 2000 {
         exit(2);

@@ -66,9 +66,14 @@ impl<K, V> HashMap<K, V> {
                 self.raw.record_insert(index, h2);
                 return;
             } elif control == h2 && buckets[index].key == key {
-                // Duplicate key: keep the stored key and replace only the value.
-                // Both the incoming key and the replaced value are discarded
-                // without Drop; shallow copies may alias caller-owned storage.
+                // Duplicate key: keep the stored key, drop the replaced value and
+                // the incoming key, then replace the value.
+                comptime if @implements<V, Drop>() {
+                    buckets[index].value.drop();
+                }
+                comptime if @implements<K, Drop>() {
+                    key.drop();
+                }
                 buckets[index].value = value;
                 return;
             }
@@ -104,8 +109,18 @@ impl<K, V> HashMap<K, V> {
     }
 
     pub fn remove(key: K&) -> bool {
-        // Container removal does not release resources owned by either element.
-        self.remove_entry(key).is_some()
+        match self.remove_entry(key) {
+            Some(entry) => {
+                comptime if @implements<K, Drop>() {
+                    entry[0].drop();
+                }
+                comptime if @implements<V, Drop>() {
+                    entry[1].drop();
+                }
+                true
+            },
+            None => false,
+        }
     }
 
     pub fn contains(key: K&) -> bool {
@@ -182,6 +197,19 @@ impl<K, V> HashMap<K, V> {
     }
 
     pub fn clear() {
+        if self.raw.capacity != 0u64 {
+            let buckets = self.typed_buckets();
+            for i in 0..self.raw.capacity {
+                if is_occupied(self.raw.ctrls[i]) {
+                    comptime if @implements<K, Drop>() {
+                        buckets[i].key.drop();
+                    }
+                    comptime if @implements<V, Drop>() {
+                        buckets[i].value.drop();
+                    }
+                }
+            }
+        }
         self.raw.clear();
     }
 
@@ -210,15 +238,36 @@ impl<K, V> HashMap<K, V> {
 
 impl<K, V> Drop for HashMap<K, V> {
     fn drop() {
+        self.clear();
         self.raw.drop_storage(@sizeof<Bucket<K, V>>());
     }
 }
 
 impl<K, V> Clone for HashMap<K, V> {
-    // Copy only the two owned buffers (ctrls + buckets); do not recursively copy resources owned by K/V.
-    // Container clone has these semantics; callers explicitly clone keys and values when a deep copy is required.
+    // Allocate independent table storage. Clone keys and values when their types
+    // implement Clone; otherwise copy them bitwise.
     fn clone() -> Self {
-        Self(self.raw.clone_storage(@sizeof<Bucket<K, V>>()), self.hasher_builder)
+        if self.raw.capacity == 0u64 {
+            @runtime_fail("S002");
+        }
+        let result = Self.with_capacity_and_hasher(self.raw.capacity, self.hasher_builder);
+        let buckets = self.typed_buckets();
+        for i in 0..self.raw.capacity {
+            if is_occupied(self.raw.ctrls[i]) {
+                let key: K = comptime if @implements<K, Clone>() {
+                    buckets[i].key.clone()
+                } else {
+                    buckets[i].key
+                };
+                let value: V = comptime if @implements<V, Clone>() {
+                    buckets[i].value.clone()
+                } else {
+                    buckets[i].value
+                };
+                result.insert_absent(key, value);
+            }
+        }
+        result
     }
 }
 
@@ -452,21 +501,6 @@ impl RawTable {
             @memcpy(next.buckets + index * stride, self.buckets + old_index * stride, stride);
         }
         self.count_insert();
-    }
-
-    fn clone_storage(stride: u64) -> Self {
-        if self.capacity == 0 {
-            @runtime_fail("S002");
-        }
-        let ctrls = @alloc<u8>(self.capacity);
-        @memcpy(ctrls, self.ctrls, self.capacity);
-        let buckets = @dangling<u8>();
-        if stride != 0 {
-            let bytes = Self.bucket_bytes(self.capacity, stride);
-            buckets = @alloc<u8>(bytes);
-            @memcpy(buckets, self.buckets, bytes);
-        }
-        Self(buckets, ctrls, self.size, self.capacity, self.growth_left)
     }
 
     fn release(stride: u64) {

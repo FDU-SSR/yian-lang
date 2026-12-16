@@ -76,7 +76,6 @@ impl InputIdentity {
 impl Drop for InputIdentity {
     fn drop() {
         self.configuration.drop();
-        for file in self.files { file.drop(); }
         self.files.drop();
     }
 }

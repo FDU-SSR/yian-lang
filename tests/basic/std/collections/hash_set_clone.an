@@ -1,7 +1,5 @@
-// HashSet.clone() copies the table buffers the set itself manages; the String
-// buffers owned by the stored keys stay shared with the original. Removing in
-// one set never affects the other; element cleanup stays with the caller, and a
-// shared buffer is released exactly once.
+// HashSet.clone() and set operations clone elements when T implements Clone and
+// copy them bitwise otherwise. Removal, clear and drop release stored keys.
 from std.collections.hash_set import HashSet;
 from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
@@ -47,31 +45,38 @@ fn main() {
     assert drops == 0: "cloning must not drop the original elements";
     assert c.len() == 2;
 
-    // The clone owns independent key copies: removing from it keeps s intact.
     let probe_alpha = SKey(tag=String.from("alpha"), drops=&drops);
-    assert c.remove(&probe_alpha);
-    assert drops == 0: "clone remove must not clean the stored element";
-    assert s.contains(&probe_alpha): "original set unaffected by clone removal";
-
-    // Element String buffers are shared with the original; both copies see the same keys, but mutating
-    // elements through the clone could grow/release shared buffers and leave the original dangling.
     let probe_beta = SKey(tag=String.from("beta"), drops=&drops);
-    assert c.contains(&probe_beta) && s.contains(&probe_beta): "clone shares element storage";
+    assert c.remove(&probe_alpha);
+    assert drops == 1: "clone remove drops the cloned key";
+    assert s.contains(&probe_alpha): "original set unaffected by clone removal";
+    assert c.contains(&probe_beta) && s.contains(&probe_beta): "cloned keys compare equal";
 
     assert s.remove(&probe_alpha);
-    assert drops == 0: "original remove must not clean the stored element";
-
-    // Removed keys are no longer reachable through the sets.  Clean the remaining
-    // keys and lookup values explicitly before freeing table storage; s and c share key
-    // String buffers, so clean each key once.
+    assert drops == 2: "original remove drops its stored key";
+    c.drop();
+    assert drops == 3: "clone drop releases its remaining key";
+    s.drop();
+    assert drops == 4: "original drop releases its remaining key";
     probe_alpha.drop();
     probe_beta.drop();
-    for key in s {
-        key.drop();
-    }
-    assert drops == 3: "reachable keys are cleaned only by explicit drop";
-    s.drop();
-    assert drops == 3: "set drop releases storage without dropping keys";
-    c.drop();
-    assert drops == 3: "clone drop releases storage without dropping keys";
+    assert drops == 6;
+
+    // Set operations produce independently cloned elements.
+    let op_drops: i32 = 0;
+    let a = HashSet<SKey>.new();
+    a.insert(SKey(tag=String.from("x"), drops=&op_drops));
+    let b = HashSet<SKey>.new();
+    b.insert(SKey(tag=String.from("y"), drops=&op_drops));
+    let union = a.union(&b);
+    let intersection = a.intersection(&b);
+    let difference = a.difference(&b);
+    assert union.len() == 2 && intersection.len() == 0 && difference.len() == 1;
+    assert op_drops == 0;
+    union.drop();
+    intersection.drop();
+    difference.drop();
+    a.drop();
+    b.drop();
+    assert op_drops == 5: "each owned key is dropped once";
 }

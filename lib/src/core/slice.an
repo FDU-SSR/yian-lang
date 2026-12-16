@@ -104,9 +104,8 @@ impl<T> T[] {
         }
     }
 
-    // Clone the slice into a Vec
-    // Copy only the element buffer; do not recursively copy resources owned by elements. For deep copies,
-    // callers explicitly invoke clone() on elements.
+    // Copy the slice into a Vec. Elements that implement Clone are cloned; the
+    // others are copied bitwise.
     pub fn to_vec() -> Vec<T> {
         let vec = Vec<T>.with_capacity(self.len());
         vec.extend_from_slice(*self);

@@ -52,7 +52,6 @@ fn main() {
     let ROUNDS: i64 = 1024;  // bench-scale
     let argv = args();
     if argv.len() > 1u64 { ROUNDS = c_decimal(argv[1u64].as_str()); }
-    for argument in &argv { argument.drop(); }
     argv.drop();
     let payloads: Payload[] = {
         let extent: u64 = u64(ITEMS);

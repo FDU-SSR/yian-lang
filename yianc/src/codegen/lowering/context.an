@@ -172,8 +172,6 @@ impl Lowering {
 
 impl Drop for Lowering {
     fn drop() {
-        for scope in self.scopes { scope.drop(); }
-        for target in self.loops { target.drop(); }
         self.scopes.drop();
         self.loops.drop();
         self.locals.drop();

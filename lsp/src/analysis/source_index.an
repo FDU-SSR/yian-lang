@@ -384,7 +384,6 @@ impl Binder {
 
 impl Drop for Binder {
     fn drop() {
-        for frame in self.scopes { frame.drop(); }
         self.scopes.drop();
         self.skip.drop();
         self.pending_patterns.drop();
@@ -1210,18 +1209,27 @@ impl SourceIndex {
     }
 
     pub fn remove_covered_lexical() {
-        let kept: u64 = 0;
-        for index in 0u64..self.occurrences.len() {
-            let occurrence = &self.occurrences[index];
+        let old = self.occurrences.take();
+        let kept = Vec<Occurrence>.with_capacity(old.len());
+        while !old.is_empty() {
+            let occurrence = *old.pop().unwrap();
             if occurrence.lexical && self.covered_values.contains(&span_key(occurrence.source, occurrence.span)) {
                 occurrence.drop();
-                continue;
+            } else {
+                kept.push(occurrence);
             }
-            if kept != index { self.occurrences[kept] = *occurrence; }
-            kept += 1;
         }
-        // Retained records now own their strings in the compacted prefix.
-        self.occurrences.truncate(kept);
+        old.drop();
+        let left = 0u64;
+        let right = kept.len();
+        while right - left > 1u64 {
+            right -= 1u64;
+            let saved = kept[left];
+            kept[left] = kept[right];
+            kept[right] = saved;
+            left += 1u64;
+        }
+        self.occurrences = kept;
     }
 
     pub fn find_decl_at_span(source: UnitId, span: SourceSpan) -> Option<u64> {
@@ -1364,19 +1372,11 @@ impl SourceIndex {
 
 impl Drop for SourceIndex {
     fn drop() {
-        for occurrence in self.occurrences { occurrence.drop(); }
         self.occurrences.drop();
-        for decl in self.decls { decl.drop(); }
         self.decls.drop();
-        for path in self.paths { path.drop(); }
         self.paths.drop();
-        for tree in self.asts {
-            match tree { Some(value) => value.drop(), None => {}, }
-        }
         self.asts.drop();
-        for tokens in self.tokens { tokens.drop(); }
         self.tokens.drop();
-        for names in self.module_names { names.drop(); }
         self.module_names.drop();
         self.decl_keys.drop();
         self.decl_spans.drop();
@@ -1384,11 +1384,6 @@ impl Drop for SourceIndex {
         self.occurrence_keys.drop();
         self.covered_values.drop();
         self.std_root.drop();
-        for entry in self.module_paths {
-            entry[0].drop();
-            entry[1].drop();
-            entry[2].drop();
-        }
         self.module_paths.drop();
     }
 }

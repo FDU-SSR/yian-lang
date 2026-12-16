@@ -4,7 +4,6 @@ from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.source import SourceTable;
 from yianc.package.libraries import Libraries;
 from yianc.package.library import Library;
-from yianc.package.metadata import drop_modules;
 from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageKind, PackageMap, PackageSpec;
 from yianc.package.unit import UnitInput;
 from yianc.preprocess.resource import ResourceResolver;
@@ -56,7 +55,6 @@ pub fn validate_closure(roots: Vec<String>&, libraries: Libraries&, descriptor: 
 
     let adjacency = Vec<Vec<LibId>>.with_capacity(libraries.len());
     defer {
-        for edges in adjacency { edges.drop(); }
         adjacency.drop();
     };
     for entry in libraries.iter() {
@@ -168,7 +166,7 @@ fn add_library(packages: PackageMap&, library: Library&) -> Result<(), Diagnosti
         Ok(value) => value,
         Err(problem) => return Result<(), Diagnostic>.Err(problem),
     };
-    defer drop_modules(&modules);
+    defer modules.drop();
     let entry = artifact_entry(library)?;
     let failed = false;
     defer { if !failed { if let Some(value) = &entry { value.drop(); } } };
@@ -270,7 +268,6 @@ pub fn build_packages(unit: UnitInput&, libraries: Libraries&, resolver: Resourc
 pub fn collect_sources(packages: PackageMap&, names: TextPool&) -> Result<SourceTable, Diagnostic> {
     let paths = Vec<PathBuf>.new();
     defer {
-        for path in paths { path.drop(); }
         paths.drop();
     };
     let declared = packages.modules();

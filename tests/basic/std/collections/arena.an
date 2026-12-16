@@ -97,13 +97,14 @@ fn check_zst() {
 fn check_payload_ownership() {
     let drops = 0u64;
     let arena = Arena<Guard>.new();
-    let first = arena.alloc(Guard(&drops));
     arena.alloc(Guard(&drops));
-    first.drop();
-    assert drops == 1;
+    arena.alloc(Guard(&drops));
+    assert drops == 0;
     arena.clear();
+    assert drops == 2: "arena clear drops allocated payloads";
+    arena.alloc(Guard(&drops));
     arena.drop();
-    assert drops == 1;
+    assert drops == 3: "arena drop releases remaining payloads";
 }
 
 fn main() {

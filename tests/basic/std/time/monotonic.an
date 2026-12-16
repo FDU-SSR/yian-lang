@@ -106,14 +106,12 @@ fn case_cross_process_readings() {
 
     output.drop();
     command.drop();
-    for argument in arguments { argument.drop(); }
     arguments.drop();
 }
 
 fn main() {
     let arguments = args();
     let emit = arguments.len() > 1 && arguments[1].as_str() == "--emit-monotonic-nanos";
-    for argument in arguments { argument.drop(); }
     arguments.drop();
 
     if emit {

@@ -900,7 +900,6 @@ fn main() {
         let requested = i32(c_decimal(argv[1u64].as_str()));
         ITER = if requested > 0 { u64(requested) } else { 0u64 };
     }
-    for argument in &argv { argument.drop(); }
     argv.drop();
     // Two distinct C static marker addresses are shared by all work units.
     let voxel_marker: u8& = dyn 0u8;

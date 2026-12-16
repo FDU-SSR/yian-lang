@@ -1,6 +1,6 @@
 from std.core.ops import PartialEq;
 from std.core.path import PathBuf;
-from anx.diagnostics.model import Diagnostic, release_diagnostics;
+from anx.diagnostics.model import Diagnostic;
 
 derive(PartialEq)
 pub enum PackageKind { Bin, Lib, Hybrid }
@@ -46,10 +46,8 @@ impl NativeLLVM {
 impl Drop for NativeLLVM {
     fn drop() {
         let index = 0u64;
-        while index < self.components.len() { self.components[index].drop(); index += 1u64; }
         self.components.drop();
         index = 0u64;
-        while index < self.sources.len() { self.sources[index].drop(); index += 1u64; }
         self.sources.drop();
     }
 }
@@ -81,13 +79,10 @@ impl NativeC {
 impl Drop for NativeC {
     fn drop() {
         let index = 0u64;
-        while index < self.sources.len() { self.sources[index].drop(); index += 1u64; }
         self.sources.drop();
         index = 0u64;
-        while index < self.include_dirs.len() { self.include_dirs[index].drop(); index += 1u64; }
         self.include_dirs.drop();
         index = 0u64;
-        while index < self.archives.len() { self.archives[index].drop(); index += 1u64; }
         self.archives.drop();
     }
 }
@@ -139,10 +134,8 @@ impl Drop for Manifest {
         match self.entry.take() { Some(value) => value.drop(), None => {}, }
         self.version.drop();
         let index = 0u64;
-        while index < self.dependencies.len() { self.dependencies[index].drop(); index += 1u64; }
         self.dependencies.drop();
         index = 0u64;
-        while index < self.dev_dependencies.len() { self.dev_dependencies[index].drop(); index += 1u64; }
         self.dev_dependencies.drop();
         match self.native_llvm.take() { Some(value) => value.drop(), None => {}, }
         match self.native_c.take() { Some(value) => value.drop(), None => {}, }
@@ -167,6 +160,6 @@ impl ManifestReport {
 impl Drop for ManifestReport {
     fn drop() {
         match self.manifest.take() { Some(value) => value.drop(), None => {}, }
-        release_diagnostics(&self.diagnostics);
+        self.diagnostics.drop();
     }
 }

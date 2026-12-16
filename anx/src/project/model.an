@@ -1,6 +1,6 @@
 from std.core.path import PathBuf;
 from anx.manifest.model import NativeC, NativeLLVM, PackageKind;
-from anx.diagnostics.model import Diagnostic, release_diagnostics;
+from anx.diagnostics.model import Diagnostic;
 
 pub struct Package {
     name: String,
@@ -61,10 +61,8 @@ impl Drop for Package {
         self.source_root.drop();
         match self.entry.take() { Some(value) => value.drop(), None => {}, }
         let index = 0u64;
-        while index < self.dependencies.len() { self.dependencies[index].drop(); index += 1u64; }
         self.dependencies.drop();
         index = 0u64;
-        while index < self.dev_dependencies.len() { self.dev_dependencies[index].drop(); index += 1u64; }
         self.dev_dependencies.drop();
         match self.native_llvm.take() { Some(value) => value.drop(), None => {}, }
         match self.native_c.take() { Some(value) => value.drop(), None => {}, }
@@ -88,7 +86,6 @@ impl Drop for SourceFile {
         self.path.drop();
         self.package.drop();
         let index = 0u64;
-        while index < self.module.len() { self.module[index].drop(); index += 1u64; }
         self.module.drop();
     }
 }
@@ -132,7 +129,7 @@ impl Project {
     pub fn build_files() -> Vec<PathBuf> {
         let reachable = Vec<String>.new();
         let pending = Vec<String>.new();
-        defer { drop_names(&reachable); drop_names(&pending); };
+        defer { reachable.drop(); pending.drop(); };
         pending.push(String.from(self.root_package.as_str()));
         pending.push(String.from(self.std_package.as_str()));
 
@@ -183,7 +180,7 @@ impl LoadReport {
 impl Drop for LoadReport {
     fn drop() {
         match self.project.take() { Some(value) => value.drop(), None => {}, }
-        release_diagnostics(&self.diagnostics);
+        self.diagnostics.drop();
     }
 }
 
@@ -196,20 +193,12 @@ fn contains_name(names: Vec<String>&, name: str) -> bool {
     false
 }
 
-fn drop_names(names: Vec<String>&) {
-    let index = 0u64;
-    while index < names.len() { names[index].drop(); index += 1u64; }
-    names.drop();
-}
-
 impl Drop for Project {
     fn drop() {
         self.root_package.drop();
         let index = 0u64;
-        while index < self.packages.len() { self.packages[index].drop(); index += 1u64; }
         self.packages.drop();
         index = 0u64;
-        while index < self.files.len() { self.files[index].drop(); index += 1u64; }
         self.files.drop();
         self.std_package.drop();
     }

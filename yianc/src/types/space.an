@@ -406,20 +406,10 @@ impl TypeSpace {
 
 impl Drop for TypeSpace {
     fn drop() {
-        for entry in self.index.entries() {
-            entry[0].drop();
-        }
-
         self.index.drop();
         self.method_traits.drop();
 
-        for value in self.values {
-            value.drop();
-        }
 
-        for definition in self.definitions {
-            definition.drop();
-        }
 
         self.values.drop();
         self.definitions.drop();

@@ -3,7 +3,7 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import has_attr;
 from yianc.analysis.definition.registry import DefinitionKind;
 from yianc.analysis.lowering.checker import ExprChecker, ParameterPattern;
-from yianc.analysis.session.output import drop_procedures, AnalyzedProcedure;
+from yianc.analysis.session.output import AnalyzedProcedure;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
 from yianc.analysis.passes.entry import select_entry;
@@ -88,7 +88,7 @@ pub fn check_procedures(ctx: ResolutionContext&, check: bool,
             schedule(ctx, value)?;
         }
         let procedures = Vec<AnalyzedProcedure>.new();
-        defer drop_procedures(&procedures);
+        defer procedures.drop();
         drain(ctx, &procedures, entry)?;
         Result<(Vec<AnalyzedProcedure>, Option<TypeId>), AnalysisError>.Ok((procedures.take(), entry))
     }

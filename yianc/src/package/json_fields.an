@@ -112,7 +112,6 @@ pub fn strings(object: Object&, name: str, context: str, path: str) -> Result<Ve
         match item {
             String(text) => result.push(String.from(text.as_str())),
             _ => {
-                for item in result { item.drop(); }
                 result.drop();
                 let message = field_message(context, name, "must contain only strings");
                 defer message.drop();

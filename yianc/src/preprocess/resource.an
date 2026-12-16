@@ -23,15 +23,11 @@ impl ResourceResolver {
         let failed = false;
         defer {
             if !failed {
-                for package in packages { package.drop(); }
                 packages.drop();
             }
         };
         let modules = Vec<Vec<UnitModule>>.new();
-        rollback {
-            for group in modules { for module in group { module.drop(); } group.drop(); }
-            modules.drop();
-        };
+        rollback modules.drop();
         let package_index = 0u64;
         while package_index < packages.len() {
             let group = scan_modules(&packages[package_index].source_root)?;
@@ -75,9 +71,7 @@ impl ResourceResolver {
 
 impl Drop for ResourceResolver {
     fn drop() {
-        for package in self.packages { package.drop(); }
         self.packages.drop();
-        for group in self.modules { for module in group { module.drop(); } group.drop(); }
         self.modules.drop();
     }
 }
@@ -111,19 +105,16 @@ fn scan_modules(root: Path) -> Result<Vec<UnitModule>, Diagnostic> {
         },
     };
     let modules = Vec<UnitModule>.new();
-    rollback {
-        for module in modules { module.drop(); }
-        modules.drop();
-    };
+    rollback modules.drop();
     for path in paths {
         let name = match module_name(root.as_str(), path.as_str()) {
             Some(value) => String.from(value),
             None => @panic(f"resource module {path.as_str()} is outside its source root"),
         };
         let stored = String.from(path.as_str());
-        path.drop();
         modules.push(UnitModule(name, stored));
     }
+    paths.drop();
     commit;
     Result<Vec<UnitModule>, Diagnostic>.Ok(modules)
 }

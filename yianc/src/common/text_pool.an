@@ -68,9 +68,6 @@ impl Drop for TextPool {
     fn drop() {
         self.index.drop();
 
-        for text in self.texts {
-            text.drop();
-        }
 
         self.texts.drop();
     }

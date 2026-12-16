@@ -25,7 +25,6 @@ fn clean_function(function: CfgFunction&) {
     for index in 0u64..function.block_count() {
         let block = function.block(BlockId(index));
         if !reachable[index] {
-            for instruction in block.instructions { instruction.drop(); }
             block.instructions.drop();
             block.instructions = Vec<Instruction>.new();
             match block.terminator.take() { Some(value) => value.drop(), None => {}, }

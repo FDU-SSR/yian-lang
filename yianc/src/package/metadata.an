@@ -127,7 +127,7 @@ pub fn dependencies(metadata: Object&, path: str) -> Result<Vec<LibraryDependenc
     };
     let output = Vec<LibraryDependency>.new();
     let transferred = false;
-    defer { if !transferred { drop_dependencies(&output); } };
+    defer { if !transferred { output.drop(); } };
     for value in *values {
         let entry = match value {
             Object(item) => item,
@@ -144,11 +144,6 @@ pub fn dependencies(metadata: Object&, path: str) -> Result<Vec<LibraryDependenc
     }
     transferred = true;
     Result<Vec<LibraryDependency>, Diagnostic>.Ok(output)
-}
-
-pub fn drop_dependencies(values: Vec<LibraryDependency>&) {
-    for value in *values { value.drop(); }
-    values.drop();
 }
 
 pub struct LibraryModule {
@@ -206,7 +201,7 @@ pub fn modules(metadata: Object&, path: str) -> Result<Vec<LibraryModule>, Diagn
     };
     let output = Vec<LibraryModule>.new();
     let transferred = false;
-    defer { if !transferred { drop_modules(&output); } };
+    defer { if !transferred { output.drop(); } };
     for value in *values {
         let entry = match value {
             Object(item) => item,
@@ -248,11 +243,6 @@ fn duplicate_module(values: Vec<LibraryModule>&, path: str, source: str) -> bool
     false
 }
 
-pub fn drop_modules(values: Vec<LibraryModule>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 pub struct LibraryDefinition {
     pub key: String,
     pub kind: String,
@@ -280,7 +270,7 @@ pub fn definitions(metadata: Object&, path: str) -> Result<Vec<LibraryDefinition
     };
     let output = Vec<LibraryDefinition>.new();
     let transferred = false;
-    defer { if !transferred { drop_definitions(&output); } };
+    defer { if !transferred { output.drop(); } };
     for value in *values {
         let entry = match value {
             Object(item) => item,
@@ -306,11 +296,6 @@ fn duplicate_definition(values: Vec<LibraryDefinition>&, key: str) -> bool {
         if value.key.as_str() == key { return true; }
     }
     false
-}
-
-pub fn drop_definitions(values: Vec<LibraryDefinition>&) {
-    for value in *values { value.drop(); }
-    values.drop();
 }
 
 pub struct LibraryInstance {
@@ -350,10 +335,7 @@ pub fn instances(metadata: Object&, path: str) -> Result<Vec<LibraryInstance>, D
         None => return Result<Vec<LibraryInstance>, Diagnostic>.Err(invalid(path, "library instances are missing")),
     };
     let output = Vec<LibraryInstance>.new();
-    rollback {
-        for instance in output { instance.drop(); }
-        output.drop();
-    };
+    rollback output.drop();
     for value in *values {
         let entry = match value {
             Object(item) => item,
@@ -433,7 +415,6 @@ impl Drop for LibraryNative {
     fn drop() {
         self.objects.drop();
         self.archives.drop();
-        for component in self.components { component.drop(); }
         self.components.drop();
     }
 }

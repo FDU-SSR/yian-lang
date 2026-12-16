@@ -126,7 +126,6 @@ impl WorkerTrace {
         defer problems.drop();
         for index in self.logged_problems..problems.len() { log(config, "ERROR", &problems[index]); }
         self.logged_problems = problems.len();
-        for problem in problems { problem.drop(); }
     }
 
     fn event(config: Config&, name: str, time: u64, fields: Object&) {

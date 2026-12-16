@@ -107,10 +107,7 @@ impl SourceInfo {
 // describe one symbol; identical duplicates are accepted.
 fn import_instances(packages: PackageMap&, libraries: Libraries&) -> Result<Vec<LibraryInstance>, Diagnostic> {
     let result = Vec<LibraryInstance>.new();
-    rollback {
-        for instance in result { instance.drop(); }
-        result.drop();
-    };
+    rollback result.drop();
     let seen = HashMap<str, u64>.new();
     defer seen.drop();
     for entry in libraries.iter() {
@@ -129,10 +126,7 @@ fn import_instances(packages: PackageMap&, libraries: Libraries&) -> Result<Vec<
 fn append_instances(entry: Library&, result: Vec<LibraryInstance>&, seen: HashMap<str, u64>&)
 -> Result<(), Diagnostic> {
     let declared = entry.instances()?;
-    rollback {
-        for pending in declared { pending.drop(); }
-        declared.drop();
-    };
+    rollback declared.drop();
     while declared.len() != 0 {
         let instance = declared.remove(0);
         match seen.get(&instance.key.as_str()) {
@@ -166,7 +160,6 @@ impl Drop for SourceInfo {
         self.packages.drop();
         self.libraries.drop();
         self.instance_index.drop();
-        for instance in self.instances { instance.drop(); }
         self.instances.drop();
         match &self.root_key { Some(value) => value.drop(), None => {} }
     }

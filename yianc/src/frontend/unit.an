@@ -54,7 +54,6 @@ impl Index<UnitId, UnitData&> for UnitTable {
 
 impl Drop for UnitTable {
     fn drop() {
-        for unit in *self.units { unit.drop(); }
         self.units.drop();
     }
 }

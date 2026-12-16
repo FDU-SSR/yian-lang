@@ -264,7 +264,6 @@ impl ResolutionContext {
 
 impl Drop for ResolutionContext {
     fn drop() {
-        for tree in self.generated { tree.drop(); }
         self.generated.drop();
         self.recipe_scopes.drop();
         self.declarations_by_symbol.drop();
@@ -276,9 +275,6 @@ impl Drop for ResolutionContext {
         self.alias_stack.drop();
         self.constant_stack.drop();
 
-        for captures in self.closure_captures.values() {
-            captures.drop();
-        }
 
         self.closure_captures.drop();
         self.scopes.drop();

@@ -64,10 +64,26 @@ impl<T> Vec<T> {
     }
 
     // Append another Vec's elements to the end; the source remains unchanged.
-    // `other` may be this same Vec, so its data pointer is read only after
-    // `reserve`: growing moves the buffer that `other` pointed at before.
+    // Clone each element when T implements Clone, otherwise copy it bitwise.
+    // `other` may be this same Vec, so read its slice only after `reserve`:
+    // growing moves the buffer that `other` pointed at before.
     pub fn extend(other: Vec<T>&) {
-        self.raw_vec.extend(&other.raw_vec.data, other.raw_vec.len, @sizeof<T>());
+        let count = other.len();
+        if count == 0u64 {
+            return;
+        }
+        self.reserve(count);
+        let source = other.as_slice();
+        let index = 0u64;
+        while index < count {
+            let value: T = comptime if @implements<T, Clone>() {
+                source[index].clone()
+            } else {
+                source[index]
+            };
+            self.push(value);
+            index += 1u64;
+        }
     }
 
     // Pop an element from the end, returning None if empty
@@ -111,29 +127,43 @@ impl<T> Vec<T> {
         value
     }
 
-    // Extend the Vec with a slice
-    // Elements are copied bitwise, so a `T` that owns heap data ends up sharing
-    // it with the source; the container neither clones nor owns the elements.
+    // Extend the Vec with a slice. Clone each element when T implements Clone,
+    // otherwise copy it bitwise.
     // `slice` must not point into this Vec: `reserve` may move the buffer while
     // the slice keeps the address it was built with.
     pub fn extend_from_slice(slice: T[]) {
         let count = slice.len();
-        comptime if @sizeof<T>() == 0u64 {
-            self.raw_vec.len += count;
-        } else {
-            let source = @bitcast<u8*>(slice.ptr());
-            self.raw_vec.extend(&source, count, @sizeof<T>());
+        if count == 0u64 {
+            return;
+        }
+        self.reserve(count);
+        let index = 0u64;
+        while index < count {
+            let value: T = comptime if @implements<T, Clone>() {
+                slice[index].clone()
+            } else {
+                slice[index]
+            };
+            self.push(value);
+            index += 1u64;
         }
     }
 
-    // Shorten the Vec, keeping the first `len` elements
+    // Shorten the Vec, keeping the first `len` elements. Drop truncated elements
+    // when T implements Drop, then retain the backing allocation.
     pub fn truncate(len: u64) {
         if len > self.raw_vec.len {
             return;
         }
-
-        // Element cleanup is the caller's responsibility. The container only
-        // forgets the truncated range and retains the backing allocation.
+        comptime if @implements<T, Drop>() {
+            let old_len = self.raw_vec.len;
+            let index = len;
+            while index < old_len {
+                let slot = self.ptr() + index;
+                (*slot).drop();
+                index += 1u64;
+            }
+        }
         self.raw_vec.len = len;
     }
 
@@ -180,8 +210,8 @@ impl<T> Vec<T> {
     }
 }
 
-// Clone copies the element buffer the Vec itself manages; resources owned by the
-// elements are not cloned recursively (call clone() on them explicitly if needed).
+// Clone allocates an independent element buffer. Elements that implement Clone
+// are cloned; the others are copied bitwise.
 impl<T> Clone for Vec<T> {
     fn clone() -> Self {
         self.as_slice().to_vec()
@@ -237,10 +267,10 @@ impl<T> Add<Vec<T>, Vec<T>> for Vec<T> {
     }
 }
 
-// Implement Drop for Vec<T> to release the backing allocation. Elements are
-// not dropped by the container.
+// Drop releases live elements that implement Drop, then the backing allocation.
 impl<T> Drop for Vec<T> {
     fn drop() {
+        self.clear();
         self.raw_vec.reset(Self.empty_data());
     }
 }
@@ -382,18 +412,6 @@ impl RawVec {
         self.len = last;
     }
 
-    // Read the source pointer after reserve. In a self-extension, source
-    // refers to this descriptor's data field.
-    fn extend(source: u8*&, count: u64, stride: u64) {
-        if count == 0 {
-            return;
-        }
-        if stride != 0 {
-            self.reserve(count, stride);
-            @memcpy(self.data + self.len * stride, *source, count * stride);
-        }
-        self.len += count;
-    }
 }
 
 fn checked_length(len: u64, additional: u64) -> u64 {

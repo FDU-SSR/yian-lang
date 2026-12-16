@@ -52,14 +52,9 @@ impl CompilerAnalysis {
     }
 }
 
-fn release_diagnostics(values: Vec<LspDiagnostic>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 impl Drop for CompilerAnalysis {
     fn drop() {
-        match self.warnings.take() { Some(values) => release_diagnostics(&values), None => {}, }
+        match self.warnings.take() { Some(values) => values.drop(), None => {}, }
         self.output.drop();
         self.symbols.drop();
         self.units.drop();
@@ -91,7 +86,7 @@ impl CompilerFailure {
 
 impl Drop for CompilerFailure {
     fn drop() {
-        match self.diagnostics.take() { Some(values) => release_diagnostics(&values), None => {}, }
+        match self.diagnostics.take() { Some(values) => values.drop(), None => {}, }
     }
 }
 
@@ -186,7 +181,7 @@ fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: Tex
             let source_info = library_source_info(project, *name);
             defer source_info.drop();
             let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
-            defer release_diagnostics(&reporter.warnings);
+            defer reporter.warnings.drop();
             let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, names, &source_info, &config, &reporter);
             defer compilation.drop();
             let types = TypeSpace.new();
@@ -215,7 +210,7 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
         defer { if !source_info_transferred { source_info.drop(); } };
         let analysis_transferred = false;
         let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
-        defer { if !analysis_transferred { release_diagnostics(&reporter.warnings); } };
+        defer { if !analysis_transferred { reporter.warnings.drop(); } };
         let config = analysis_config(raw_pointers, OutputKind.Exe);
         defer config.drop();
         let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, names, &source_info, &config, &reporter);

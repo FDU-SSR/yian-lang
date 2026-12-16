@@ -21,11 +21,6 @@ pub struct DriverError {
     pub stderr: Vec<u8>,
 }
 
-fn release_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn copied(values: Vec<String>&) -> Vec<String> {
     let result = Vec<String>.new();
     for value in *values { result.push(String.from(value.as_str())); }
@@ -65,7 +60,7 @@ impl DriverError {
 impl Drop for DriverError {
     fn drop() {
         self.tool.drop();
-        release_strings(&self.arguments);
+        self.arguments.drop();
         self.message.drop();
         self.stdout.drop();
         self.stderr.drop();
@@ -101,7 +96,7 @@ pub fn split_flags(text: str) -> Result<Vec<String>, DriverError> {
     defer word.drop();
     let accepted = false;
     defer {
-        if !accepted { release_strings(&result); }
+        if !accepted { result.drop(); }
     };
     let quote = 0u8;
     let escaped = false;
@@ -196,7 +191,7 @@ struct NativeCSource {
 impl Drop for NativeCSource {
     fn drop() {
         self.path.drop();
-        release_strings(&self.include_dirs);
+        self.include_dirs.drop();
     }
 }
 
@@ -207,18 +202,17 @@ pub struct NativeObjectSet {
 
 impl Drop for NativeObjectSet {
     fn drop() {
-        release_strings(&self.objects);
-        release_strings(&self.archives);
+        self.objects.drop();
+        self.archives.drop();
     }
 }
 
 impl Drop for NativeInputs {
     fn drop() {
-        release_strings(&self.sources);
-        release_strings(&self.components);
-        for source in self.c_sources { source.drop(); }
+        self.sources.drop();
+        self.components.drop();
         self.c_sources.drop();
-        release_strings(&self.archives);
+        self.archives.drop();
     }
 }
 
@@ -279,7 +273,7 @@ fn select_compiler() -> Result<String, DriverError> {
     }
 
     let arguments = Vec<String>.new();
-    defer release_strings(&arguments);
+    defer arguments.drop();
     arguments.push(String.from("--version"));
     match execute("clang", &arguments) {
         Ok(output) => { output.drop(); Result<String, DriverError>.Ok(String.from("clang")) },
@@ -348,7 +342,7 @@ impl NativeDriver {
                     if !has_native_c_source(&inputs.c_sources, source.as_str()) {
                         let include_dirs = Vec<String>.new();
                         let kept = false;
-                        defer { if !kept { release_strings(&include_dirs); } };
+                        defer { if !kept { include_dirs.drop(); } };
                         for include in native.include_dirs {
                             unique(&include_dirs, include.as_str());
                         }
@@ -395,7 +389,7 @@ impl NativeDriver {
 
     fn validate_llvm() -> Result<(), DriverError> {
         let arguments = Vec<String>.new();
-        defer release_strings(&arguments);
+        defer arguments.drop();
         arguments.push(String.from("--version"));
         let version = text_query(&arguments)?;
         defer version.drop();
@@ -416,7 +410,7 @@ impl NativeDriver {
 
     fn validate_compiler() -> Result<(), DriverError> {
         let arguments = Vec<String>.new();
-        defer release_strings(&arguments);
+        defer arguments.drop();
         arguments.push(String.from("-dumpmachine"));
         let output = execute(self.compiler.as_str(), &arguments)?;
         defer output.drop();
@@ -437,7 +431,7 @@ impl NativeDriver {
         let objects = Vec<String>.new();
         let archives = copied(&inputs.archives);
         let accepted = false;
-        defer { if !accepted { release_strings(&objects); release_strings(&archives); } };
+        defer { if !accepted { objects.drop(); archives.drop(); } };
         if inputs.sources.is_empty() && inputs.components.is_empty() && inputs.c_sources.is_empty() {
             accepted = true;
             return Result<NativeObjectSet, DriverError>.Ok(NativeObjectSet(objects, archives));
@@ -446,12 +440,12 @@ impl NativeDriver {
         if !inputs.sources.is_empty() || !inputs.components.is_empty() {
             self.validate_llvm()?;
             let query = Vec<String>.new();
-            defer release_strings(&query);
+            defer query.drop();
             query.push(String.from("--cflags"));
             let text = text_query(&query)?;
             defer text.drop();
             let flags = split_flags(text.as_str())?;
-            defer release_strings(&flags);
+            defer flags.drop();
             let index = 0u64;
             for source in inputs.sources {
                 let name = String.from("native_llvm_");
@@ -463,7 +457,7 @@ impl NativeDriver {
                 let output = directory.join(name.as_str());
                 defer output.drop();
                 let arguments = copied(&flags);
-                defer release_strings(&arguments);
+                defer arguments.drop();
                 arguments.push(String.from("-O2"));
                 arguments.push(String.from("-fPIC"));
                 arguments.push(String.from("-c"));
@@ -487,7 +481,7 @@ impl NativeDriver {
             let output = directory.join(name.as_str());
             defer output.drop();
             let arguments = Vec<String>.new();
-            defer release_strings(&arguments);
+            defer arguments.drop();
             arguments.push(String.from("-O2"));
             arguments.push(String.from("-fPIC"));
             arguments.push(String.from("-std=c11"));
@@ -514,11 +508,11 @@ impl NativeDriver {
         defer inputs.drop();
         let flags = Vec<String>.new();
         let accepted = false;
-        defer { if !accepted { release_strings(&flags); } };
+        defer { if !accepted { flags.drop(); } };
         if !inputs.sources.is_empty() || !inputs.components.is_empty() {
             for option in ["--ldflags", "--libs", "--system-libs"] {
                 let arguments = Vec<String>.new();
-                defer release_strings(&arguments);
+                defer arguments.drop();
                 arguments.push(String.from(*option));
                 if *option == "--libs" {
                     for component in inputs.components {
@@ -546,7 +540,6 @@ impl NativeDriver {
         let transferred = false;
         defer {
             if !transferred {
-                for member in members { member.drop(); }
                 members.drop();
             }
         };
@@ -587,7 +580,7 @@ impl NativeDriver {
     pub fn link(directory: Path, object: Path, output: Path, level: OptLevel,
         libraries: String[], searches: PathBuf[]) -> Result<(), DriverError> {
             let sources = Vec<String>.new();
-            defer release_strings(&sources);
+            defer sources.drop();
             let source_root = self.root.join("runtime/src");
             defer source_root.drop();
             let listing = match Directory.open(&source_root) {
@@ -605,7 +598,7 @@ impl NativeDriver {
             }
             sort_by(sources.as_slice(), less);
             let arguments = Vec<String>.new();
-            defer release_strings(&arguments);
+            defer arguments.drop();
             let include = self.root.join("runtime/include");
             defer include.drop();
             let include_flag = String.from("-I");
@@ -622,7 +615,7 @@ impl NativeDriver {
             arguments.push(String.from("-o"));
             arguments.push(String.from(runtime_object.as_str()));
             self.run(&arguments)?;
-            release_strings(&arguments);
+            arguments.drop();
             arguments = Vec<String>.new();
             let archive = directory.join("runtime.a");
             defer archive.drop();
@@ -631,7 +624,7 @@ impl NativeDriver {
             arguments.push(String.from(runtime_object.as_str()));
             let archived = execute("llvm-ar", &arguments)?;
             archived.drop();
-            release_strings(&arguments);
+            arguments.drop();
             arguments = Vec<String>.new();
 
             let members_result = self.library_members(directory);
@@ -640,7 +633,6 @@ impl NativeDriver {
                 Err(problem) => return Result<(), DriverError>.Err(problem),
             };
             defer {
-                for member in members { member.drop(); }
                 members.drop();
             };
             let archive_indices = Vec<u64>.new();
@@ -653,7 +645,7 @@ impl NativeDriver {
             let native = self.native_objects(directory)?;
             defer native.drop();
             let flags = self.link_flags()?;
-            defer release_strings(&flags);
+            defer flags.drop();
             let destination = directory.join("output");
             defer destination.drop();
             arguments.push(String.from(object.as_str()));

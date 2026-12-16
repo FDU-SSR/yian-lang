@@ -26,11 +26,6 @@ impl Drop for AnalyzedProcedure {
     }
 }
 
-pub fn drop_procedures(procedures: Vec<AnalyzedProcedure>&) {
-    for procedure in *procedures { procedure.drop(); }
-    procedures.drop();
-}
-
 // A completed analysis transfers the checked procedures and their HIR together.
 pub struct ProcTable {
     procedures: Vec<AnalyzedProcedure>,
@@ -73,7 +68,7 @@ impl Index<u64, AnalyzedProcedure&> for ProcTable {
 
 impl Drop for ProcTable {
     fn drop() {
-        drop_procedures(&self.procedures);
+        self.procedures.drop();
         self.hir.drop();
     }
 }

@@ -8,7 +8,7 @@ from anx.diagnostics.model import AX_DEPENDENCY_CYCLE, AX_DEPENDENCY_MANIFEST_MI
 from anx.diagnostics.model import AX_DEPENDENCY_NAME_MISMATCH, AX_DEPENDENCY_PATH_MISSING;
 from anx.diagnostics.model import AX_DUPLICATE_PACKAGE, AX_ENTRY_MISMATCH;
 from anx.diagnostics.model import AX_NESTED_SOURCE_ROOTS, AX_NO_PROJECT_ROOT;
-from anx.diagnostics.model import Diagnostic, release_diagnostics;
+from anx.diagnostics.model import Diagnostic;
 from anx.manifest.load import read_manifest;
 from anx.manifest.model import Manifest, NativeC, NativeLLVM, PackageKind;
 from anx.project.model import LoadReport, Package, Project, SourceFile;
@@ -35,8 +35,8 @@ impl Drop for PackageRecord {
     fn drop() {
         self.manifest.drop();
         self.root.drop();
-        release_strings(&self.dependencies);
-        release_strings(&self.dev_dependencies);
+        self.dependencies.drop();
+        self.dev_dependencies.drop();
     }
 }
 
@@ -58,24 +58,6 @@ impl IndexedPath {
 }
 
 impl Drop for IndexedPath { fn drop() { self.path.drop(); } }
-
-fn release_strings(values: Vec<String>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn release_paths(values: Vec<PathBuf>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn release_records(values: Vec<PackageRecord>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
 
 fn less_text(left: str, right: str) -> bool {
     let a = left.as_slice();
@@ -166,7 +148,7 @@ fn merge_dependency_list(target: Vec<String>&, source: Vec<String>&) {
         index += 1u64;
     }
     sort_unique_names(target);
-    release_strings(source);
+    source.drop();
 }
 
 fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>,
@@ -255,7 +237,7 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
 
         rollback name.drop();
         let normal = Vec<String>.new();
-        rollback release_strings(&normal);
+        rollback normal.drop();
         let dependency_index = 0u64;
         while dependency_index < records[index].manifest.dependency_count() {
             let key = String.from(records[index].manifest.dependency(dependency_index).key());
@@ -271,7 +253,7 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
         cycle_order.push(String.from(records[index].manifest.name()));
 
         let development = Vec<String>.new();
-        rollback release_strings(&development);
+        rollback development.drop();
         let development_index = 0u64;
         while development_index < records[index].manifest.dev_dependency_count() {
             let key = String.from(records[index].manifest.dev_dependency(development_index).key());
@@ -283,8 +265,8 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
             development_index += 1u64;
         }
         sort_unique_names(&development);
-        release_strings(&records[index].dependencies);
-        release_strings(&records[index].dev_dependencies);
+        records[index].dependencies.drop();
+        records[index].dev_dependencies.drop();
         records[index].dependencies = normal;
         records[index].dev_dependencies = development;
         commit;
@@ -386,7 +368,7 @@ fn find_cycle_from(index: u64, records: Vec<PackageRecord>&, colors: Vec<u8>&,
                         }
                         cycle.push_str(" → ");
                         cycle.push_str(target_name);
-                        release_strings(&edges);
+                        edges.drop();
                         let popped = stack.pop();
                         match popped { Some(value) => value.drop(), None => {}, }
                         colors[index] = 2u8;
@@ -395,7 +377,7 @@ fn find_cycle_from(index: u64, records: Vec<PackageRecord>&, colors: Vec<u8>&,
                     if colors[target] == 0u8 {
                         match find_cycle_from(target, records, colors, stack) {
                             Some(cycle) => {
-                                release_strings(&edges);
+                                edges.drop();
                                 let popped = stack.pop();
                                 match popped { Some(value) => value.drop(), None => {}, }
                                 colors[index] = 2u8;
@@ -410,7 +392,7 @@ fn find_cycle_from(index: u64, records: Vec<PackageRecord>&, colors: Vec<u8>&,
             edge_index += 1u64;
         }
 
-        release_strings(&edges);
+        edges.drop();
         let popped = stack.pop();
         match popped { Some(value) => value.drop(), None => {}, }
         colors[index] = 2u8;
@@ -423,7 +405,7 @@ fn find_cycle(records: Vec<PackageRecord>&, order: Vec<String>&) -> Option<Strin
     while index < records.len() { colors.push(0u8); index += 1u64; }
     defer colors.drop();
     let stack = Vec<String>.new();
-    defer release_strings(&stack);
+    defer stack.drop();
     let root = 0u64;
     while root < order.len() {
         let root_index = match find_record(records, order[root].as_str()) {
@@ -726,7 +708,7 @@ fn manifest_exists(path: str) -> Result<bool, IoError> {
 pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoError> {
     let diagnostics = Vec<Diagnostic>.new();
     let returned = false;
-    defer { if !returned { release_diagnostics(&diagnostics); } };
+    defer { if !returned { diagnostics.drop(); } };
     let root_path = match canonicalize(Path.new(root)) {
         Ok(value) => value,
         Err(problem) => {
@@ -788,11 +770,11 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     };
 
     let records = Vec<PackageRecord>.new();
-    defer release_records(&records);
+    defer records.drop();
     let root_name = String.from(manifest.name());
     defer root_name.drop();
     let cycle_order = Vec<String>.new();
-    defer release_strings(&cycle_order);
+    defer cycle_order.drop();
     let accepted = visit_manifest(manifest, PathBuf.from(root_path.as_str()), Option<str>.None,
         &records, &cycle_order, &diagnostics)?;
     match accepted { Some(name) => name.drop(), None => {}, }
@@ -834,7 +816,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
 
     match find_cycle(&records, &cycle_order) {
         Some(cycle) => {
-            release_diagnostics(&diagnostics);
+            diagnostics.drop();
             let cycle_diagnostics = Vec<Diagnostic>.new();
             let hint = String.from("Remove one of the dependency edges in the cycle, or extract the shared code into a third package.");
             defer { hint.drop(); cycle.drop(); };
@@ -847,7 +829,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     }
 
     let layouts = Vec<Option<PackageLayout>>.new();
-    defer release_layouts(&layouts);
+    defer layouts.drop();
     let layout_index = 0u64;
     while layout_index < records.len() {
         layouts.push(build_layout(&records[layout_index], &diagnostics)?);
@@ -860,10 +842,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     }
 
     let packages = Vec<Package>.new();
-    rollback {
-        for package in packages { package.drop(); }
-        packages.drop();
-    };
+    rollback packages.drop();
     layout_index = 0u64;
     while layout_index < records.len() {
         match &layouts[layout_index] {
@@ -877,7 +856,6 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     add_nested_source_diagnostics(&packages, &diagnostics);
     let file_paths = Vec<IndexedPath>.new();
     defer {
-        for path in file_paths { path.drop(); }
         file_paths.drop();
     };
     let package_index = 0u64;
@@ -897,7 +875,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
             file_paths.push(IndexedPath.new(collected[path_index].as_str(), package_index));
             path_index += 1u64;
         }
-        release_paths(&collected);
+        collected.drop();
         package_index += 1u64;
     }
     let files = index_package_files(&packages, &file_paths);
@@ -907,15 +885,6 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     returned = true;
     commit;
     Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.Some(project), diagnostics))
-}
-
-fn release_layouts(layouts: Vec<Option<PackageLayout>>&) {
-    let index = 0u64;
-    while index < layouts.len() {
-        match layouts[index].take() { Some(value) => value.drop(), None => {}, }
-        index += 1u64;
-    }
-    layouts.drop();
 }
 
 fn add_nested_source_diagnostics(packages: Vec<Package>&, diagnostics: Vec<Diagnostic>&) {

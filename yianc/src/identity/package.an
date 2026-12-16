@@ -83,7 +83,6 @@ pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatib
     let root = info.root_name();
     let modules = Vec<ModuleBytes>.new();
     defer {
-        for module in modules { module.drop(); }
         modules.drop();
     };
     let index: u64 = 0;
@@ -156,7 +155,6 @@ fn append_native_tree(output: Vec<u8>&, root: Path) {
     defer walk.drop();
     let names = Vec<String>.new();
     defer {
-        for name in names { name.drop(); }
         names.drop();
     };
     for item in walk {

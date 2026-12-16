@@ -4,7 +4,7 @@ from yianc.codegen.session import Artifact;
 from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic;
 from yianc.frontend.artifact import encode_module;
-from yianc.frontend.definition_keys import DefinitionEntry, describe_into, release_definitions;
+from yianc.frontend.definition_keys import DefinitionEntry, describe_into;
 from yianc.frontend.unit import UnitTable;
 from yianc.identity.types import instance_key;
 from yianc.analysis.session.output import ProcTable;
@@ -84,7 +84,6 @@ pub fn publish_link(config: Config&, target: NativeTarget&, log: Option<Compiler
         defer libraries.drop();
         let roots = Vec<String>.new();
         defer {
-            for name in roots { name.drop(); }
             roots.drop();
         };
         for entry in libraries.iter() {
@@ -213,7 +212,6 @@ fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Result<Vec<PendingMo
                     Err(problem) => {
                         module_path.drop();
                         source.drop();
-                        for module in modules { module.drop(); }
                         modules.drop();
                         return Result<Vec<PendingModule>, Diagnostic>.Err(problem);
                     },
@@ -257,7 +255,6 @@ fn write_package(
     let root_package = info.root_package();
     let modules = collect_modules(info, units)?;
     defer {
-        for module in modules { module.drop(); }
         modules.drop();
     };
 
@@ -296,7 +293,7 @@ fn write_package(
     defer native_set.drop();
 
     let definitions = Vec<DefinitionEntry>.new();
-    defer release_definitions(&definitions);
+    defer definitions.drop();
     let index: u64 = 0;
     while index < modules.len() {
         describe_into(&definitions, package_key.as_str(), modules[index].path.as_str(),
@@ -420,7 +417,6 @@ fn write_package(
 
     let native_bytes = Vec<Vec<u8>>.new();
     defer {
-        for bytes in native_bytes { bytes.drop(); }
         native_bytes.drop();
     };
     let native = native_metadata(llvm, &native_set, &sections, &native_bytes, &section_values);

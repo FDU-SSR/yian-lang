@@ -1,0 +1,161 @@
+// Derived Clone copies Clone fields and shallow copies the rest; derived Drop
+// only drops fields that implement Drop. Arrays, tuples, Option and Result
+// follow the same field rules.
+
+struct Counted {
+    clones: i32*,
+    drops: i32*,
+}
+
+impl Clone for Counted {
+    fn clone() -> Self {
+        *self.clones += 1;
+        Counted(clones=self.clones, drops=self.drops)
+    }
+}
+
+impl Drop for Counted {
+    fn drop() { *self.drops += 1; }
+}
+
+struct Plain { value: i32 }
+
+derive(Clone, Drop)
+struct Mixed {
+    counted: Counted,
+    plain: Plain,
+    raw: i32*,
+}
+
+derive(Clone, Drop)
+enum Choice {
+    Empty,
+    Some { counted: Counted, plain: Plain },
+}
+
+derive(Clone, Drop)
+struct Wrapper<T> { value: T }
+
+fn main() {
+    let clones = 0;
+    let drops = 0;
+    let raw_value = 5;
+    let mixed = Mixed(
+        counted=Counted(clones=&clones, drops=&drops),
+        plain=Plain(3),
+        raw=&raw_value,
+    );
+    let mixed_copy = mixed.clone();
+    assert clones == 1: "derived clone calls Clone field";
+    assert mixed_copy.plain.value == 3;
+    assert mixed_copy.raw == &raw_value: "non-Clone field is shallow copied";
+    mixed.drop();
+    assert drops == 1: "derived drop calls Drop field";
+    mixed_copy.drop();
+    assert drops == 2;
+
+    let choice = Choice.Some(
+        counted=Counted(clones=&clones, drops=&drops),
+        plain=Plain(4),
+    );
+    let choice_copy = choice.clone();
+    assert clones == 2: "derived enum clone calls Clone payload";
+    let empty = Choice.Empty;
+    let empty_copy = empty.clone();
+    empty.drop();
+    empty_copy.drop();
+    assert drops == 2: "derived enum drop skips Empty";
+    choice.drop();
+    assert drops == 3: "derived enum drop calls Drop payload";
+    choice_copy.drop();
+    assert drops == 4;
+
+    let wrapped = Wrapper<Counted>(value=Counted(clones=&clones, drops=&drops));
+    let wrapped_copy = wrapped.clone();
+    assert clones == 3: "generic derived clone";
+    wrapped.drop();
+    assert drops == 5: "generic derived drop";
+    wrapped_copy.drop();
+    assert drops == 6;
+
+    let plain_wrap = Wrapper<Plain>(value=Plain(8));
+    let plain_wrap_copy = plain_wrap.clone();
+    assert plain_wrap_copy.value.value == 8: "generic non-Clone shallow copy";
+    plain_wrap.drop();
+    plain_wrap_copy.drop();
+
+    let maybe = Option<Counted>.Some(Counted(clones=&clones, drops=&drops));
+    let maybe_copy = maybe.clone();
+    assert clones == 4: "Option derive clone";
+    maybe.drop();
+    assert drops == 7: "Option derive drop";
+    maybe_copy.drop();
+    assert drops == 8;
+
+    let plain_maybe = Option<Plain>.Some(Plain(9));
+    let plain_maybe_copy = plain_maybe.clone();
+    assert plain_maybe_copy.unwrap().value == 9: "Option shallow clones non-Clone payload";
+    plain_maybe.drop();
+    plain_maybe_copy.drop();
+
+    let ok_result = Result<Counted, Plain>.Ok(Counted(clones=&clones, drops=&drops));
+    let ok_result_copy = ok_result.clone();
+    assert clones == 5: "Result derive clone";
+    ok_result.drop();
+    assert drops == 9;
+    ok_result_copy.drop();
+    assert drops == 10;
+
+    let err_result = Result<Counted, Plain>.Err(Plain(10));
+    let err_result_copy = err_result.clone();
+    assert err_result_copy.unwrap_err().value == 10: "Result shallow clones non-Clone error";
+    err_result.drop();
+    err_result_copy.drop();
+    assert drops == 10: "non-Drop Result error is skipped";
+
+    let arr: Counted[2] = [
+        Counted(clones=&clones, drops=&drops),
+        Counted(clones=&clones, drops=&drops),
+    ];
+    let arr_copy = arr.clone();
+    assert clones == 7: "array clone calls element clone";
+    arr.drop();
+    assert drops == 12: "array drop calls element drop";
+    arr_copy.drop();
+    assert drops == 14;
+
+    let plains: Plain[2] = [Plain(11), Plain(12)];
+    let plains_copy = plains.clone();
+    assert plains_copy[1].value == 12: "array shallow copies non-Clone elements";
+    plains.drop();
+    plains_copy.drop();
+
+    let tup: (Counted, Plain, i32*) = (
+        Counted(clones=&clones, drops=&drops),
+        Plain(13),
+        &raw_value,
+    );
+    let tup_copy = tup.clone();
+    assert clones == 8: "tuple clone calls Clone element";
+    assert tup_copy[0].clones == &clones && tup_copy[0].drops == &drops;
+    assert tup_copy[1].value == 13;
+    assert tup_copy[2] == &raw_value;
+    tup.drop();
+    assert drops == 15: "tuple drop calls Drop element";
+    tup_copy.drop();
+    assert drops == 16;
+
+    let one: (Counted,) = (Counted(clones=&clones, drops=&drops),);
+    let one_copy = one.clone();
+    assert clones == 9: "one-tuple clone";
+    one.drop();
+    assert drops == 17: "one-tuple drop";
+    one_copy.drop();
+    assert drops == 18;
+
+    assert @implements<Option<Plain>, Drop>(): "Option derives Drop without bounds";
+    assert @implements<Result<Plain, Plain>, Drop>(): "Result derives Drop without bounds";
+    assert @implements<Plain[2], Drop>(): "array implements Drop";
+    assert @implements<(Plain, Plain), Drop>(): "tuple implements Drop";
+    @println("derive drop clone pass");
+}

@@ -40,7 +40,6 @@ fn main() {
     let NODES: i64 = 4000000;  // bench-scale
     let argv = args();
     if argv.len() > 1u64 { NODES = c_decimal(argv[1u64].as_str()); }
-    for argument in &argv { argument.drop(); }
     argv.drop();
     let ROUNDS: i64 = 8;
     let head: Option<Node&> = Option<Node&>.None;

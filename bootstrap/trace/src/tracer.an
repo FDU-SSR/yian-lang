@@ -277,7 +277,6 @@ impl Drop for Tracer {
         if let Some(fields) = &self.metadata { fields.drop(); }
         self.stack.drop();
         self.summary.drop();
-        for message in self.messages { message.drop(); }
         self.messages.drop();
     }
 }

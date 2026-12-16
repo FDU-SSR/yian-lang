@@ -242,9 +242,6 @@ impl SymbolSpace {
 
 impl Drop for SymbolSpace {
     fn drop() {
-        for scope in self.scopes {
-            scope.drop();
-        }
 
         self.scopes.drop();
         self.symbols.drop();

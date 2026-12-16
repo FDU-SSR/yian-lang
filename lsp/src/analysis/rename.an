@@ -174,10 +174,7 @@ fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryD
         let occurrences = Vec<RenameOccurrence>.new();
         defer occurrences.drop();
         let edits = Vec<Value>.new();
-        rollback {
-            for edit in edits { edit.drop(); }
-            edits.drop();
-        };
+        rollback edits.drop();
         let found = false;
         let collision = false;
         let after_as = false;

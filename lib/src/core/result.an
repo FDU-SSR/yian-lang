@@ -1,9 +1,10 @@
 from std.core.option import Option;
 from std.core.clone import Clone;
+from std.core.drop import Drop;
 from std.core.fmt import Format, Formatter, FormatSpec;
 from std.core.io import IoError;
 
-derive(Clone)
+derive(Clone, Drop)
 pub enum Result<T, E> {
     Ok { val: T },
     Err { msg: E },
@@ -68,7 +69,6 @@ impl<T, E> Result<T, E> {
         }
     }
 }
-
 
 impl<T, E> Format for Result<T, E> if T: Format, E: Format {
     fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {

@@ -77,7 +77,6 @@ fn collect_tree(root: Path, suffix: str, relative: Vec<String>&) {
 fn append_tree(root: Path, suffix: str, output: Vec<u8>&) {
     let relative = Vec<String>.new();
     defer {
-        for name in relative { name.drop(); }
         relative.drop();
     };
     collect_tree(root, suffix, &relative);

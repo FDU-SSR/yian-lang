@@ -51,13 +51,7 @@ impl HirStore {
 
 impl Drop for HirStore {
     fn drop() {
-        for node in self.nodes {
-            node.drop();
-        }
 
-        for pattern in self.patterns {
-            pattern.drop();
-        }
 
         self.nodes.drop();
         self.patterns.drop();

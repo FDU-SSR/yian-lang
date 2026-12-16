@@ -23,27 +23,12 @@ struct Options {
 
 impl Drop for Options {
     fn drop() {
-        for path in self.paths { path.drop(); }
         self.paths.drop();
         match &self.stdin_path {
             Some(value) => value.drop(),
             None => {},
         }
     }
-}
-
-fn release_arguments(arguments: Vec<String>&) {
-    for argument in *arguments { argument.drop(); }
-    arguments.drop();
-}
-
-fn release_paths(paths: Vec<PathBuf>&) {
-    for path in *paths { path.drop(); }
-    paths.drop();
-}
-
-fn release_option(value: Option<String>&) {
-    match value { Some(item) => item.drop(), None => {}, }
 }
 
 fn usage_error(message: str) -> Result<Options, i32> {
@@ -63,8 +48,8 @@ fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
     let transferred = false;
     defer {
         if !transferred {
-            release_paths(&paths);
-            release_option(&stdin_path);
+            paths.drop();
+            stdin_path.drop();
         }
     };
 
@@ -176,7 +161,7 @@ fn run_sources(options: Options&) -> i32 {
         Ok(value) => value,
         Err(problem) => @panic(f"collect source files {problem.path.as_str()}: {problem.error.msg()}"),
     };
-    defer release_paths(&paths);
+    defer paths.drop();
     if paths.is_empty() {
         @eprintln("yian-fmt: no source files were selected");
         return EXIT_USAGE;
@@ -240,11 +225,11 @@ pub fn run() -> i32 {
     let options = match parse_options(&arguments) {
         Ok(value) => value,
         Err(code) => {
-            release_arguments(&arguments);
+            arguments.drop();
             return code;
         },
     };
-    release_arguments(&arguments);
+    arguments.drop();
     defer options.drop();
     match &options.mode {
         Stdin => run_stdin(&options),

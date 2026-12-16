@@ -82,7 +82,6 @@ impl Drop for Invocation {
         self.report_path.drop();
         self.report_status.drop();
         self.profiling_state.drop();
-        for timing in self.timings { timing.drop(); }
         self.timings.drop();
     }
 }
@@ -120,16 +119,6 @@ pub struct BuildProfile {
     next_ordinal: u64,
     state: u8,
     warned_report_dir: bool,
-}
-
-fn release_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
-fn release_compiler_timings(values: Vec<CompilerPhase>&) {
-    for value in *values { value.drop(); }
-    values.drop();
 }
 
 fn leaf(path: str) -> String {
@@ -240,7 +229,7 @@ fn same_parent(left: Option<u64>, right: Option<u64>) -> bool {
 fn aggregate_spans(spans: Vec<CompilerSpan>&) -> Result<Vec<CompilerPhase>, String> {
     sort_by(spans.as_slice(), earlier_span);
     let rows = Vec<CompilerPhase>.new();
-    defer release_compiler_timings(&rows);
+    defer rows.drop();
     let mapped = Vec<u64>.with_capacity(spans.len());
     defer mapped.drop();
     let last_id: u64 = 0;
@@ -899,10 +888,7 @@ impl Drop for BuildProfile {
         self.project_root.drop();
         self.run_id.drop();
         self.run_dir.drop();
-        for timing in self.timings { timing.drop(); }
-        for invocation in self.invocations { invocation.drop(); }
-        for total in self.pass_totals { total.drop(); }
-        release_strings(&self.telemetry_errors);
+        self.telemetry_errors.drop();
         self.timings.drop();
         self.active.drop();
         self.trace.drop();

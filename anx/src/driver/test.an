@@ -31,7 +31,7 @@ impl Drop for ProjectTest {
         self.expected_substring.drop();
         self.expected_output.drop();
         match self.expected_exit_code.take() { Some(_) => {}, None => {}, }
-        release_strings(&self.arguments);
+        self.arguments.drop();
         self.stdin.drop();
     }
 }
@@ -40,30 +40,6 @@ struct TestFailure { name: String, detail: String }
 
 impl Drop for TestFailure {
     fn drop() { self.name.drop(); self.detail.drop(); }
-}
-
-fn release_strings(values: Vec<String>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn release_paths(values: Vec<PathBuf>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn release_tests(values: Vec<ProjectTest>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn release_failures(values: Vec<TestFailure>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
 }
 
 fn remove_tree(directory: Path) {
@@ -309,7 +285,7 @@ fn discover_tests(root: str) -> Vec<ProjectTest> {
             @panic(f"discover tests {tests_root.as_str()}: {problem.error.msg()}");
         },
     };
-    defer release_paths(&sources);
+    defer sources.drop();
 
     let output_root = Path.new(tests_root.as_str()).join("output");
     defer output_root.drop();
@@ -613,7 +589,7 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
             failure_index += 1u64;
         };
         let failed = failures.len() != 0u64;
-        release_failures(&failures);
+        failures.drop();
         if failed { 1i32 } else { 0i32 }
     }
 
@@ -626,7 +602,7 @@ pub fn run(project: Project&, mode: PointerMode, optimization: Option<u8>, relea
     let tests_root = Path.new(root).join("tests");
     defer tests_root.drop();
     let tests = discover_tests(root);
-    defer release_tests(&tests);
+    defer tests.drop();
     if tests.is_empty() {
         @print("No tests found under ");
         @println(f"{tests_root.as_str()}");

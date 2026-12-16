@@ -14,7 +14,6 @@ from yianc.frontend.unit import UnitTable;
 from yianc.frontend.lex.token import Token;
 from yianc.frontend.artifact import decode_module;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
-from yianc.package.metadata import drop_modules;
 from json.write import JsonWriter;
 from std.core.path import Path, PathBuf;
 from std.core.iter import Iterator;
@@ -44,7 +43,7 @@ impl FrontendDriver {
                     return Result<(), FrontendStageError>.Err(FrontendStageError.Input(problem));
                 },
             };
-            defer drop_modules(&declared);
+            defer declared.drop();
             for module in declared {
                 let path = String.from(name);
                 defer path.drop();
@@ -84,13 +83,8 @@ impl FrontendDriver {
         defer observation.drop();
         if dump.is_some() { observation.begin_array(); }
 
-        // Each counter marks the prefix whose contents have already transferred.
         let scanned = Vec<Vec<Token>>.with_capacity(count);
-        let parsed_count = 0u64;
-        defer {
-            for i in parsed_count..scanned.len() { scanned[i].drop(); }
-            scanned.drop();
-        };
+        defer scanned.drop();
         for i in 0u64..count {
             let file = self.sources.file(UnitId(i));
             let result = Lexer.new(file.text(), names).run();
@@ -119,30 +113,23 @@ impl FrontendDriver {
             }
         }
 
-        let parsed = Vec<AstTree>.with_capacity(count);
+        let units = UnitTable.new();
+        rollback units.drop();
         for i in 0u64..count {
-            parsed_count += 1;
-            let file = self.sources.file(UnitId(i));
+            let id = UnitId(i);
+            let file = self.sources.file(id);
             let source_path = file.path();
             let result = parse_source(scanned[i], names, file.text(), source_path.as_str());
             match result {
-                Ok(tree) => parsed.push(tree),
+                Ok(tree) => units.add(id, *file, tree),
                 Err(problem) => {
                     defer problem.drop();
-                    let source = SourceSpan(UnitId(i), problem.span());
+                    let source = SourceSpan(id, problem.span());
                     let diagnostic = ParseDiagnostic(parse_code(problem.message()), source, String.from(problem.message()));
                     return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Parse(diagnostic));
                 },
             }
         }
-
-        let units = UnitTable.new();
-        rollback units.drop();
-        for i in 0u64..count {
-            let id = UnitId(i);
-            units.add(id, *self.sources.file(id), parsed[i]);
-        }
-        parsed.clear();
         self.append_artifacts(&units)?;
 
         for i in 0u64..count {

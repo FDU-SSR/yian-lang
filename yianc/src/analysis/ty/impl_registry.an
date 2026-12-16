@@ -28,9 +28,6 @@ impl Drop for ImplRecord {
     fn drop() {
         self.generics.drop();
 
-        for condition in self.conditions {
-            condition.drop();
-        }
 
         self.conditions.drop();
         self.methods.drop();
@@ -82,15 +79,9 @@ impl ImplRegistry {
 
 impl Drop for ImplRegistry {
     fn drop() {
-        for ids in self.targets.values() {
-            ids.drop();
-        }
 
         self.targets.drop();
 
-        for record in self.records {
-            record.drop();
-        }
 
         self.records.drop();
     }

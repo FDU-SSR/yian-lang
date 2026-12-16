@@ -191,7 +191,6 @@ fn main() {
         let requested = i32(c_decimal(argv[1u64].as_str()));
         ITER = if requested > 0 { u64(requested) } else { 0u64 };
     }
-    for argument in &argv { argument.drop(); }
     argv.drop();
     let iter: u64 = 0;
     while iter < ITER {

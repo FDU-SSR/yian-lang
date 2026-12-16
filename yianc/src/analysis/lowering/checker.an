@@ -73,9 +73,6 @@ impl Drop for LoopContext {
 
 impl Drop for ExprChecker {
     fn drop() {
-        for loop_context in self.loops {
-            loop_context.drop();
-        }
 
         self.loops.drop();
     }

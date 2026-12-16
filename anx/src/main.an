@@ -2,7 +2,7 @@ from std.core.env import args;
 from std.core.fs import remove_dir, remove_file, resolve;
 from std.core.path import Path, PathBuf;
 from std.cli import ArgumentParser, Action, ArgMatches, Nargs, ParseOutcome, ValueType, CliError;
-from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic, release_diagnostics;
+from anx.diagnostics.model import AX_NO_PROJECT_ROOT, Diagnostic;
 from anx.driver.build import compile_project, project_kind, run_executable;
 from anx.driver.fmt import format_project;
 from anx.driver.new import scaffold;
@@ -16,20 +16,8 @@ from anx.project.load import discover, load;
 from anx.project.model import LoadReport, Project;
 from anx.project.paths import standard_library_package_root;
 
-fn release_args(values: Vec<String>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
 fn help_text() -> str {
     "Usage: anx <command> [options]\n\nCommands:\n  new <name>              Create a package\n  build [project]         Build an executable or library package\n  run [project]           Build and run a package\n  check [project]         Check a package\n  test [project]          Run package tests\n  fmt [project]           Format package sources\n  graph [project]         Show the dependency graph\n"
-}
-
-fn release_strings(values: Vec<String>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
 }
 
 fn argument_views(argv: Vec<String>&, start: u64, end: u64) -> Vec<str> {
@@ -392,7 +380,7 @@ fn graph_command(argv: Vec<String>&) -> i32 {
 
 fn build_dispatch(argv: Vec<String>&, command: str) -> i32 {
     let program_arguments = Vec<String>.new();
-    defer release_strings(&program_arguments);
+    defer program_arguments.drop();
     let start = 2u64;
     let end = argv.len();
     if command == "run" {
@@ -437,6 +425,6 @@ fn run(argv: Vec<String>&) -> i32 {
 fn main() {
     let arguments = args();
     let status = run(&arguments);
-    release_args(&arguments);
+    arguments.drop();
     if status != 0i32 { exit(status); }
 }

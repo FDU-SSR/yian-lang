@@ -20,7 +20,6 @@ impl Drop for ResourcePackage {
     fn drop() {
         self.name.drop();
         self.source_root.drop();
-        for dependency in self.dependencies { dependency.drop(); }
         self.dependencies.drop();
     }
 }
@@ -243,10 +242,7 @@ pub fn load(manifest: Path) -> Result<Vec<ResourcePackage>, Diagnostic> {
         },
     }
     let packages = Vec<ResourcePackage>.new();
-    rollback {
-        for package in packages { package.drop(); }
-        packages.drop();
-    };
+    rollback packages.drop();
     add_package(manifest, context, &packages)?;
     commit;
     Result<Vec<ResourcePackage>, Diagnostic>.Ok(packages)

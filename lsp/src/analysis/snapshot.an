@@ -49,11 +49,6 @@ fn elapsed_ns(started: Option<u64>&, finished: Option<u64>&) -> i64 {
     }
 }
 
-fn release_documents(documents: Vec<SourceDocument>&) {
-    for document in *documents { document.drop(); }
-    documents.drop();
-}
-
 fn copy_documents(documents: Vec<SourceDocument>&) -> Vec<SourceDocument> {
     let result = Vec<SourceDocument>.with_capacity(documents.len());
     for document in *documents {
@@ -85,7 +80,7 @@ impl Snapshot {
             let accepted = false;
             defer {
                 if !accepted {
-                    release_documents(&owned);
+                    owned.drop();
                     identity.drop();
                 }
             };
@@ -145,7 +140,7 @@ impl Snapshot {
                     semantic.drop();
                     index.drop();
                     analysis.drop();
-                    release_documents(&owned);
+                    owned.drop();
                     let snapshot = Self(revision=revision, topology_revision=topology_revision,
                         configuration_identity=String.from(configuration_identity),
                         identity=identity,
@@ -260,9 +255,7 @@ impl Drop for Snapshot {
         match &self.state {
             Ready(query) => query.drop(),
             Failed(owned, diagnostics) => {
-                for diagnostic in *diagnostics { diagnostic.drop(); }
                 diagnostics.drop();
-                for document in *owned { document.drop(); }
                 owned.drop();
             },
         }

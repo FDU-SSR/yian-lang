@@ -124,13 +124,6 @@ fn same_local_state(left: HashMap<LocalId, ValueId>&, right: HashMap<LocalId, Va
     true
 }
 
-fn release_local_states(states: Vec<Option<HashMap<LocalId, ValueId>>>&) {
-    for state in *states {
-        match state { Some(value) => value.drop(), None => {}, }
-    }
-    states.drop();
-}
-
 fn merge_local_states(left: HashMap<LocalId, ValueId>&, right: HashMap<LocalId, ValueId>&)
 -> HashMap<LocalId, ValueId> {
     let result = HashMap<LocalId, ValueId>.new();
@@ -174,10 +167,10 @@ fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
         }
     }
     let rows = predecessors(function);
-    defer release_rows(&rows);
+    defer rows.drop();
     let count = function.block_count();
     let states = Vec<Option<HashMap<LocalId, ValueId>>>.new();
-    defer release_local_states(&states);
+    defer states.drop();
     for index in 0u64..count { states.push(Option<HashMap<LocalId, ValueId>>.None); }
     let round = 0u64;
     let converged = false;
@@ -312,18 +305,6 @@ fn word_of(function: CfgFunction&, id: ValueId, stable: HashMap<LocalId, ValueId
     word_inner(function, id, stable, loads, &visiting)
 }
 
-fn release_states(states: Vec<Option<HashMap<WordKey, Option<CheckLocation>>>>&) {
-    for state in *states {
-        match state { Some(value) => value.drop(), None => {}, }
-    }
-    states.drop();
-}
-
-fn release_rows(rows: Vec<Vec<BlockId>>&) {
-    for row in *rows { row.drop(); }
-    rows.drop();
-}
-
 fn predecessors(function: CfgFunction&) -> Vec<Vec<BlockId>> {
     let rows = Vec<Vec<BlockId>>.new();
     for index in 0u64..function.block_count() { rows.push(Vec<BlockId>.new()); }
@@ -419,12 +400,6 @@ fn intersect(preds: Vec<BlockId>&, states: Vec<Option<HashMap<WordKey, Option<Ch
     current
 }
 
-fn release_summary_inputs(edges: HashMap<TypeId, Vec<TypeId>>&, own: HashMap<TypeId, bool>&) {
-    for entry in edges.entries() { entry[1].drop(); }
-    edges.drop();
-    own.drop();
-}
-
 fn summary_kills(summaries: HashMap<TypeId, bool>&, callable: TypeId) -> bool {
     match summaries.get(&callable) {
         Some(value) => *value,
@@ -512,7 +487,7 @@ fn compute_summaries(module: CfgModule&) -> HashMap<TypeId, bool> {
             summaries.insert(function.callable, true);
         }
     }
-    release_summary_inputs(&edges, &own);
+    edges.drop(); own.drop();
     summaries
 }
 
@@ -706,7 +681,6 @@ struct BlockResult {
 impl Drop for BlockResult {
     fn drop() {
         self.out_state.drop();
-        for row in self.decisions { row.drop(); }
         self.decisions.drop();
     }
 }
@@ -833,10 +807,10 @@ fn analyze_function(function: CfgFunction&, types: BackendTypes&, dominance: Dom
     let loads = reaching_loads(function);
     defer loads.drop();
     let rows = predecessors(function);
-    defer release_rows(&rows);
+    defer rows.drop();
     let count = function.block_count();
     let states = Vec<Option<HashMap<WordKey, Option<CheckLocation>>>>.new();
-    defer release_states(&states);
+    defer states.drop();
     for index in 0u64..count { states.push(Option<HashMap<WordKey, Option<CheckLocation>>>.None); }
     let converged = false;
     let round = 0u64;
@@ -915,7 +889,7 @@ pub fn eliminate_checks(module: CfgModule&, types: BackendTypes&, options: CfgPa
         for index in 0u64..module.len() {
             let function = *module.function(FunctionId(index)).unwrap();
             let rows = predecessors(function);
-            defer release_rows(&rows);
+            defer rows.drop();
             let dominance = dominators(function, &rows);
             defer dominance.drop();
             hoist_loops(function, types, &rows, &dominance);

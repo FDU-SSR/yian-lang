@@ -122,11 +122,7 @@ impl Drop for Value {
     fn drop() {
         match self {
             String(value) => value.drop(),
-            Array(values) => {
-                let i: u64 = 0;
-                while i < values.len() { values[i].drop(); i += 1; }
-                values.drop();
-            },
+            Array(values) => values.drop(),
             Object(value) => value.drop(),
             _ => {},
         };

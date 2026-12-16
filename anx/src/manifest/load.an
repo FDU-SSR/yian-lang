@@ -4,8 +4,7 @@ from std.core.io import File, OpenMode, Read, IoError, IoErrorKind;
 from std.core.fmt import ToString;
 from toml.parse import Document, NodeId, NodeKind, ParseError, parse, array_len;
 from toml.parse import array_child, boolean_value, integer_u64, node_kind, string_value, table_child, table_entry, table_len;
-from anx.diagnostics.model import AX_BAD_MANIFEST, Diagnostic, release_diagnostics;
-from anx.diagnostics.model import release_diagnostics;
+from anx.diagnostics.model import AX_BAD_MANIFEST, Diagnostic;
 from anx.manifest.model import DependencySpec, Manifest, ManifestReport, NativeC, NativeLLVM, PackageKind;
 
 const MANIFEST_NAME: str = "package.anx";
@@ -176,7 +175,7 @@ fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manife
         let valid_major = major == 22u64;
 
         let components = Vec<String>.new();
-        rollback release_strings(&components);
+        rollback components.drop();
         let components_ok = match table_child(document, llvm_id, "components") {
             Some(array_id) => {
                 if !is_array(document, array_id) { false } else {
@@ -204,7 +203,7 @@ fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manife
         };
 
         let sources = Vec<PathBuf>.new();
-        rollback release_paths(&sources);
+        rollback sources.drop();
         let sources_ok = match table_child(document, llvm_id, "sources") {
             Some(array_id) => {
                 if !is_array(document, array_id) { false } else {
@@ -363,11 +362,11 @@ fn read_native_c(document: Document&, root: NodeId, package_root: str, manifest_
         }
 
         let sources = Vec<PathBuf>.new();
-        rollback release_paths(&sources);
+        rollback sources.drop();
         let include_dirs = Vec<PathBuf>.new();
-        rollback release_paths(&include_dirs);
+        rollback include_dirs.drop();
         let archives = Vec<PathBuf>.new();
-        rollback release_paths(&archives);
+        rollback archives.drop();
         let sources_ok = read_native_c_paths(document, native_c_id, "sources", package_root, ".c", false, false, &sources)?;
         let include_dirs_ok = read_native_c_paths(document, native_c_id, "include-dirs", package_root, "", true, false, &include_dirs)?;
         let archives_ok = read_native_c_paths(document, native_c_id, "archives", package_root, ".a", false, true, &archives)?;
@@ -380,18 +379,6 @@ fn read_native_c(document: Document&, root: NodeId, package_root: str, manifest_
         commit;
         Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.Some(NativeC.new(sources, include_dirs, archives)))
     }
-
-fn release_strings(values: Vec<String>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
-fn release_paths(values: Vec<PathBuf>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
 
 fn diagnostic(items: Vec<Diagnostic>&, code: str, message: str, path: str, hint: Option<str>) {
     items.push(Diagnostic.new(code, message, Option<str>.Some(path), hint));
@@ -696,11 +683,11 @@ pub fn read_manifest(path: str) -> Result<ManifestReport, IoError> {
     defer { name.drop(); kind_value.drop(); version.drop(); };
     rollback {
         match entry { Some(value) => value.drop(), None => {}, }
-        release_dependency_specs(&dependencies);
-        release_dependency_specs(&dev_dependencies);
+        dependencies.drop();
+        dev_dependencies.drop();
     };
     let returned = false;
-    defer { if !returned { release_diagnostics(&diagnostics); } };
+    defer { if !returned { diagnostics.drop(); } };
     let native_llvm = read_native_llvm(&document, root, package_root.as_str(), path,
         ffi_allowed, &diagnostics)?;
     rollback { if let Some(value) = &native_llvm { value.drop(); } };
@@ -717,10 +704,4 @@ pub fn read_manifest(path: str) -> Result<ManifestReport, IoError> {
         dependencies, dev_dependencies, ffi_allowed, restricted_allowed, native_llvm, native_c);
     commit;
     Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.Some(manifest), diagnostics))
-}
-
-fn release_dependency_specs(items: Vec<DependencySpec>&) {
-    let index = 0u64;
-    while index < items.len() { items[index].drop(); index += 1u64; }
-    items.drop();
 }

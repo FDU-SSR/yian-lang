@@ -104,7 +104,6 @@ impl Libraries {
 impl Drop for Libraries {
     fn drop() {
         self.index.drop();
-        for entry in self.entries { entry.drop(); }
         self.entries.drop();
     }
 }

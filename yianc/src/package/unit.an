@@ -44,13 +44,9 @@ impl Drop for UnitInput {
             Some(value) => value.drop(),
             None => {},
         }
-        for module in self.modules { module.drop(); }
         self.modules.drop();
-        for dependency in self.dependencies { dependency.drop(); }
         self.dependencies.drop();
-        for path in self.libraries { path.drop(); }
         self.libraries.drop();
-        for name in self.known_packages { name.drop(); }
         self.known_packages.drop();
         match &self.native_c {
             Some(value) => value.drop(),
@@ -113,7 +109,7 @@ impl UnitInput {
             },
         };
         let failed = false;
-        defer { if !failed { for module in modules { module.drop(); } modules.drop(); } };
+        defer { if !failed { modules.drop(); } };
 
         let entry = match data.get("entry") {
             None => Option<String>.None,
@@ -153,15 +149,15 @@ impl UnitInput {
                 return Result<Self, Diagnostic>.Err(problem);
             },
         };
-        defer { if !failed { drop_strings(&dependencies); } };
+        defer { if !failed { dependencies.drop(); } };
         unique_names(&dependencies, file, "dependency")?;
 
         let libraries = path_array(data, "libraries", file, base)?;
-        defer { if !failed { for value in libraries { value.drop(); } libraries.drop(); } };
+        defer { if !failed { libraries.drop(); } };
         unique_paths(&libraries, file)?;
 
         let known_packages = string_array(data, "knownPackages", file)?;
-        defer { if !failed { drop_strings(&known_packages); } };
+        defer { if !failed { known_packages.drop(); } };
 
         let allows_ffi = optional_bool(data, "ffi", file)?;
         let allows_restricted = optional_bool(data, "allowRestricted", file)?;
@@ -219,10 +215,7 @@ impl UnitInput {
         let failed = false;
         defer { if !failed { name.drop(); } };
         let modules = Vec<UnitModule>.new();
-        rollback {
-            for module in modules { module.drop(); }
-            modules.drop();
-        };
+        rollback modules.drop();
         for path in *paths {
             let text = path.as_str();
             let canonical = match path.canonicalize() {
@@ -287,11 +280,6 @@ fn invalid(path: str, message: str) -> Diagnostic {
     Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
 }
 
-fn drop_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn description_base(path: Path) -> Path {
     match path.parent() {
         Some(value) => value,
@@ -338,12 +326,11 @@ fn string_array(data: Object&, name: str, file: str) -> Result<Vec<String>, Diag
 
 fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<PathBuf>, Diagnostic> {
     let raw = string_array(data, name, file)?;
-    defer drop_strings(&raw);
+    defer raw.drop();
     let output = Vec<PathBuf>.new();
     let transferred = false;
     defer {
         if !transferred {
-            for path in output { path.drop(); }
             output.drop();
         }
     };
@@ -389,10 +376,7 @@ fn modules_field(data: Object&, file: str, base: Path) -> Result<Vec<UnitModule>
         },
     };
     let output = Vec<UnitModule>.new();
-    rollback {
-        for module in output { module.drop(); }
-        output.drop();
-    };
+    rollback output.drop();
     if values.is_empty() {
         return Result<Vec<UnitModule>, Diagnostic>.Err(invalid(file, "unit modules must not be empty"));
     }

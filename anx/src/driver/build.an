@@ -10,7 +10,7 @@ from anx.manifest.model import NativeC, NativeLLVM, PackageKind;
 from anx.project.model import LoadReport, Package, Project;
 from anx.project.paths import standard_library_package_root;
 from anx.driver.profile import BuildProfile, InvocationHandle;
-from anx.driver.options import CompileOptions, release_paths, write_diagnostic, profile_begin, profile_finish, status_code;
+from anx.driver.options import CompileOptions, write_diagnostic, profile_begin, profile_finish, status_code;
 from yianc.common.canonical import append_tagged, append_u64;
 from json.write import JsonWriter;
 
@@ -95,11 +95,6 @@ pub fn project_kind(start: str) -> Option<PackageKind> {
     Option<PackageKind>.Some(manifest.kind())
 }
 
-fn release_names(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn contains_name(names: Vec<String>&, name: str) -> bool {
     let index = 0u64;
     while index < names.len() {
@@ -136,7 +131,7 @@ fn build_order(project: Project&, roots: String[]) -> Vec<String> {
     for name in roots {
         order_from(project, name.as_str(), &seen, &order);
     }
-    release_names(&seen);
+    seen.drop();
     order
 }
 
@@ -154,7 +149,7 @@ fn project_package_names(project: Project&) -> Vec<String> {
 fn unit_known_packages(project: Project&, unit: str) -> Vec<String> {
     let roots = [String.from(unit)];
     let order = build_order(project, roots.as_slice());
-    defer release_names(&order);
+    defer order.drop();
     let names = Vec<String>.new();
     let index = 0u64;
     while index < project.package_count() {
@@ -179,11 +174,6 @@ impl Drop for Artifact {
     }
 }
 
-fn release_artifacts(values: Vec<Artifact>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn find_artifact(artifacts: Vec<Artifact>&, name: str) -> Option<u64> {
     let index = 0u64;
     while index < artifacts.len() {
@@ -206,7 +196,7 @@ fn package_sources(project: Project&, name: str) -> Vec<PathBuf> {
 
 fn closure_libraries(project: Project&, dependencies: Vec<String>&, artifacts: Vec<Artifact>&) -> Result<Vec<PathBuf>, String> {
     let order = build_order(project, dependencies.as_slice());
-    defer release_names(&order);
+    defer order.drop();
     let libraries = Vec<PathBuf>.new();
     for name in order {
         match find_artifact(artifacts, name.as_str()) {
@@ -215,7 +205,7 @@ fn closure_libraries(project: Project&, dependencies: Vec<String>&, artifacts: V
                 let message = String.from("dependency artifact is missing for '");
                 message.push_str(name.as_str());
                 message.push('\'');
-                release_paths(&libraries);
+                libraries.drop();
                 return Result<Vec<PathBuf>, String>.Err(message);
             },
         }
@@ -833,7 +823,7 @@ fn action_key(project: Project&, package: Package&, action: str,
         for name in *dependencies { append_tagged(&output, "dependency", name.as_str()); }
 
         let order = build_order(project, dependencies.as_slice());
-        defer release_names(&order);
+        defer order.drop();
         append_number(&output, "closure-count", order.len());
         for name in *order {
             append_tagged(&output, "closure", name.as_str());
@@ -939,16 +929,16 @@ fn confirm_unchanged(project_start: str, name: str, action: str,
         };
         let package = project.package(index);
         let dependencies = Vec<String>.new();
-        defer release_names(&dependencies);
+        defer dependencies.drop();
         let dependency_index = 0u64;
         while dependency_index < package.dependency_count() {
             dependencies.push(String.from(package.dependency(dependency_index)));
             dependency_index += 1u64;
         }
         let sources = package_sources(&project, name);
-        defer release_paths(&sources);
+        defer sources.drop();
         let known = unit_known_packages(&project, name);
-        defer release_names(&known);
+        defer known.drop();
         let actual = match action_key(&project, package, action, &dependencies, &known, &sources, artifacts, options, compatibility) {
             Ok(value) => value,
             Err(message) => return Result<(), String>.Err(message),
@@ -1182,9 +1172,9 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
 
         let roots = [String.from(root.name())];
         let order = build_order(&project, roots.as_slice());
-        defer release_names(&order);
+        defer order.drop();
         let artifacts = Vec<Artifact>.new();
-        defer release_artifacts(&artifacts);
+        defer artifacts.drop();
 
         let index = 0u64;
         while index < order.len() {
@@ -1199,7 +1189,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                 },
             };
             let dependencies = Vec<String>.new();
-            defer release_names(&dependencies);
+            defer dependencies.drop();
             let dependency_index = 0u64;
             while dependency_index < package.dependency_count() {
                 dependencies.push(String.from(package.dependency(dependency_index)));
@@ -1214,7 +1204,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                     return false;
                 },
             };
-            defer release_paths(&libraries);
+            defer libraries.drop();
             let number = index.to_string();
             defer number.drop();
             let descriptor_name = String.new();
@@ -1225,9 +1215,9 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
             let descriptor = temp.join(descriptor_name.as_str());
             defer descriptor.drop();
             let sources = package_sources(&project, name);
-            defer release_paths(&sources);
+            defer sources.drop();
             let known = unit_known_packages(&project, name);
-            defer release_names(&known);
+            defer known.drop();
 
             if check {
                 let action = if name == root.name() { "check" } else { "check-library" };
@@ -1291,7 +1281,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                     Ok(value) => value,
                     Err(message) => { @eprint("error: "); @eprintln(f"{message.as_str()}"); message.drop(); return false; },
                 };
-                defer release_paths(&link_libraries);
+                defer link_libraries.drop();
                 let link_name = String.new();
                 defer link_name.drop();
                 link_name.push_str("link-");
@@ -1303,7 +1293,7 @@ pub fn compile_project(start: str, command: str, options: CompileOptions&,
                 let executable = temp.join("program");
                 defer executable.drop();
                 let no_sources = Vec<PathBuf>.new();
-                defer release_paths(&no_sources);
+                defer no_sources.drop();
                 match invoke(compiler.as_str(), root.root(), &link, "link",
                     Option<PathBuf>.Some(PathBuf.from(executable.as_str())), &no_sources, options, profile, false) {
                         Ok(_) => {},
@@ -1466,14 +1456,14 @@ impl TestLibraries {
                 if !ready {
                     remove_tree(&directory);
                     directory.drop();
-                    release_names(&dependencies);
+                    dependencies.drop();
                 }
             };
 
             let order = build_order(project, dependencies.as_slice());
-            defer release_names(&order);
+            defer order.drop();
             let artifacts = Vec<Artifact>.new();
-            defer release_artifacts(&artifacts);
+            defer artifacts.drop();
 
             let cache = match open_cache(compiler.as_str(), root.root(), options) {
                 Some(value) => Option<BuildCache>.Some(value),
@@ -1497,7 +1487,7 @@ impl TestLibraries {
                     },
                 };
                 let package_dependencies = Vec<String>.new();
-                defer release_names(&package_dependencies);
+                defer package_dependencies.drop();
                 let dependency_index = 0u64;
                 while dependency_index < package.dependency_count() {
                     package_dependencies.push(String.from(package.dependency(dependency_index)));
@@ -1507,7 +1497,7 @@ impl TestLibraries {
                     Ok(value) => value,
                     Err(message) => return Result<Self, String>.Err(message),
                 };
-                defer release_paths(&libraries);
+                defer libraries.drop();
                 let number = index.to_string();
                 defer number.drop();
                 let descriptor_name = String.new();
@@ -1518,9 +1508,9 @@ impl TestLibraries {
                 let descriptor = directory.join(descriptor_name.as_str());
                 defer descriptor.drop();
                 let sources = package_sources(project, name);
-                defer release_paths(&sources);
+                defer sources.drop();
                 let known = unit_known_packages(project, name);
-                defer release_names(&known);
+                defer known.drop();
                 write_unit(package, &package_dependencies, &libraries, &known, &sources, true, &descriptor);
                 let output_name = String.new();
                 defer output_name.drop();
@@ -1578,11 +1568,11 @@ impl TestLibraries {
             let descriptor = work.join("test.json");
             defer descriptor.drop();
             let known = project_package_names(project);
-            defer release_names(&known);
+            defer known.drop();
             write_test_unit(root, &self.dependencies, &self.libraries, &known, &source_root,
                 source.as_str(), &descriptor);
             let sources = Vec<PathBuf>.new();
-            defer release_paths(&sources);
+            defer sources.drop();
             sources.push(PathBuf.from(source.as_str()));
 
             match &executable {
@@ -1612,7 +1602,7 @@ impl TestLibraries {
                     let include_native = root.kind() == PackageKind.Bin;
                     write_link(root, PathBuf.from(object.as_str()), &self.libraries, include_native, &link);
                     let no_sources = Vec<PathBuf>.new();
-                    defer release_paths(&no_sources);
+                    defer no_sources.drop();
                     let linked = invoke(compiler.as_str(), root.root(), &link, "link",
                         Option<PathBuf>.Some(PathBuf.from(path.as_str())), &no_sources, options,
                         Option<BuildProfile&>.None, true);
@@ -1654,8 +1644,8 @@ impl Drop for TestLibraries {
     fn drop() {
         remove_tree(&self.directory);
         self.directory.drop();
-        release_names(&self.dependencies);
-        release_paths(&self.libraries);
+        self.dependencies.drop();
+        self.libraries.drop();
     }
 }
 

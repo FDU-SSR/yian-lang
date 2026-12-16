@@ -1,19 +1,16 @@
 // String keys work in hash containers without any wrapper: method lookup
 // auto-derefs String to str via Deref<str>, so hashing resolves to the
-// str Hash impl (same bytes String's PartialEq compares). Re-inserting
-// the same variable exercises the duplicate branch, which discards the
-// incoming shallow copy without drop so the stored key never dangles.
+// str Hash impl (same bytes String's PartialEq compares). Duplicate inserts
+// drop the incoming key; the stored key is dropped on remove or container drop.
 from std.collections.hash_map import HashMap;
 from std.collections.hash_set import HashSet;
 
 fn main() {
     let m = HashMap<String, i32>.new();
 
-    // Same-variable duplicate insert: the incoming copy shares the stored
-    // key's buffer and is discarded without drop, so len stays 1.
     let alpha = String.from("alpha");
     m.insert(alpha, 10);
-    m.insert(alpha, 20);
+    m.insert(String.from("alpha"), 20);
     assert m.len() == 1: "duplicate insert replaces the value only";
     assert **m.get(&alpha).unwrap() == 20: "replaced value is visible";
 
@@ -25,21 +22,17 @@ fn main() {
     assert m.remove(&other): "remove finds the deref-hashed key";
     assert m.len() == 0 && !m.contains(&other);
     m.drop();
-    alpha.drop();
     other.drop();
-    // The map removed its bucket without dropping the stored key.  Both the
-    // original alias and the independent lookup value remain caller-owned.
 
     let s = HashSet<String>.new();
     let beta = String.from("beta");
     assert s.insert(beta);
-    assert !s.insert(beta): "same-variable duplicate insert returns false";
+    assert !s.insert(String.from("beta")): "duplicate insert returns false";
     assert s.len() == 1;
     let beta2 = String.from("beta");
     assert s.contains(&beta2): "content-equivalent String found in the set";
     assert s.remove(&beta2): "remove discards the stored element and returns true";
     assert !s.contains(&beta2) && s.is_empty();
     s.drop();
-    beta.drop();
     beta2.drop();
 }

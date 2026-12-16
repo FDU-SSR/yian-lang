@@ -51,7 +51,6 @@ impl<T> QueryCache<T> {
 
 impl<T> Drop for QueryCache<T> if T: Drop {
     fn drop() {
-        for record in self.records { record.drop(); }
         self.index.drop();
         self.records.drop();
     }

@@ -5,8 +5,8 @@ from std.core.option import Option;
 from std.core.iter import Iterator, IntoIterator;
 
 // Chunks never grow after receiving nodes. References survive further allocations.
-// The arena owns storage only; callers release element payloads before clear/drop.
 // The owner must not be shallow-copied and independently cleared or dropped.
+// Clear and drop release elements that implement Drop before freeing storage.
 pub struct Arena<T> {
     raw: RawArena,
 }
@@ -38,8 +38,18 @@ impl<T> Arena<T> {
         slot
     }
 
-    // All issued references and iterators expire here; payloads are not dropped.
+    // All issued references and iterators expire here. Drop elements that
+    // implement Drop before freeing storage.
     pub fn clear() {
+        comptime if @implements<T, Drop>() {
+            let index = 0u64;
+            while index < self.raw.count {
+                let (root, offset) = self.raw.locate(index);
+                let slot = Self.slot(root, offset);
+                (*slot).drop();
+                index += 1u64;
+            }
+        }
         self.raw.clear(@sizeof<T>());
     }
 

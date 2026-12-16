@@ -231,21 +231,6 @@ fn cache_matches_inputs(document: Object&, documents: Vec<SourceDocument>&) -> b
     true
 }
 
-fn release_decls(decls: Vec<QueryDecl>&) {
-    for value in *decls { value.drop(); }
-    decls.drop();
-}
-
-fn release_occurrences(occurrences: Vec<QueryOccurrence>&) {
-    for value in *occurrences { value.drop(); }
-    occurrences.drop();
-}
-
-fn release_warnings(warnings: Vec<LspDiagnostic>&) {
-    for value in *warnings { value.drop(); }
-    warnings.drop();
-}
-
 fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
     let values = match field_value(document, "decls") {
         Some(value) => match value.as_array() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declarations are malformed")) },
@@ -253,7 +238,7 @@ fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
     };
     let decls = Vec<QueryDecl>.new();
     let accepted = false;
-    defer { if !accepted { release_decls(&decls); } };
+    defer { if !accepted { decls.drop(); } };
     for value in *values {
         let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration is malformed")) };
         let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration file is missing")) };
@@ -290,7 +275,7 @@ fn parse_occurrences(document: Object&) -> Result<Vec<QueryOccurrence>, String> 
     };
     let occurrences = Vec<QueryOccurrence>.new();
     let accepted = false;
-    defer { if !accepted { release_occurrences(&occurrences); } };
+    defer { if !accepted { occurrences.drop(); } };
     for value in *values {
         let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence is malformed")) };
         let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence file is missing")) };
@@ -324,7 +309,7 @@ fn parse_warnings(document: Object&) -> Result<Vec<LspDiagnostic>, String> {
     };
     let warnings = Vec<LspDiagnostic>.new();
     let accepted = false;
-    defer { if !accepted { release_warnings(&warnings); } };
+    defer { if !accepted { warnings.drop(); } };
     for value in *values {
         let record = match value.as_object() { Some(items) => items, None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning is malformed")) };
         let path = match field_string(record, "path") { Some(item) => String.from(item), None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning path is missing")) };
@@ -503,7 +488,6 @@ pub fn load(path: str, identity: CacheIdentity&, config_sha256: str,
     let occurrences = match parse_occurrences(root) {
         Ok(value) => value, Err(problem) => {
             problem.drop();
-            for item in decls { item.drop(); }
             decls.drop();
             return Option<QuerySnapshot>.None;
         }
@@ -511,9 +495,7 @@ pub fn load(path: str, identity: CacheIdentity&, config_sha256: str,
     let warnings = match parse_warnings(root) {
         Ok(value) => value, Err(problem) => {
             problem.drop();
-            for item in decls { item.drop(); }
             decls.drop();
-            for item in occurrences { item.drop(); }
             occurrences.drop();
             return Option<QuerySnapshot>.None;
         }
@@ -521,11 +503,8 @@ pub fn load(path: str, identity: CacheIdentity&, config_sha256: str,
     let specs = match build_specs(root, documents) {
         Some(value) => value,
         None => {
-            for item in decls { item.drop(); }
             decls.drop();
-            for item in occurrences { item.drop(); }
             occurrences.drop();
-            for item in warnings { item.drop(); }
             warnings.drop();
             return Option<QuerySnapshot>.None;
         },

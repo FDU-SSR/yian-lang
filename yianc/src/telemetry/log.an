@@ -129,7 +129,6 @@ impl CompilerLog {
 
 impl Drop for CompilerLog {
     fn drop() {
-        for rule in self.rules { rule.drop(); }
         self.rules.drop();
         self.file.drop();
     }

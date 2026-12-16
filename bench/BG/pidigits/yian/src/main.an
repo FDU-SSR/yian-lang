@@ -30,11 +30,6 @@ fn main() {
         digits = i32(c_decimal(arguments[1u64].as_str()));
     }
 
-    let index: u64 = 0u64;
-    while index < arguments.len() {
-        arguments[index].drop();
-        index += 1u64;
-    }
     arguments.drop();
 
     let status: i32 = run(digits);

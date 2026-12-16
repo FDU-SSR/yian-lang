@@ -58,9 +58,6 @@ struct LoopFrame {
 
 impl Drop for LoopFrame {
     fn drop() {
-        for exit in self.exits {
-            exit.drop();
-        }
 
         self.exits.drop();
     }
@@ -88,9 +85,6 @@ struct FieldKey {
 
 impl Drop for AssignmentChecker {
     fn drop() {
-        for frame in self.loops {
-            frame.drop();
-        }
 
         self.loops.drop();
         self.deferred.drop();

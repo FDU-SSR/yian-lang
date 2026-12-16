@@ -434,12 +434,6 @@ fn bare_key_byte(value: u8) -> bool {
     (value >= b'a' && value <= b'z') || (value >= b'A' && value <= b'Z') ||
     digit(value) || value == b'_' || value == b'-'
 }
-fn drop_strings(values: Vec<String>&) {
-    let index = 0u64;
-    while index < values.len() { values[index].drop(); index += 1u64; }
-    values.drop();
-}
-
 impl Parser {
     static fn new(source: str) -> Self {
         let document = Document.new();
@@ -909,7 +903,7 @@ impl Parser {
 
     fn key_path() -> Result<Vec<String>, ParseError> {
         let keys = Vec<String>.new();
-        defer drop_strings(&keys);
+        defer keys.drop();
         keys.push(self.key()?);
         loop {
             self.horizontal_space();
@@ -1018,7 +1012,7 @@ impl Parser {
         if array_header { self.next(); self.next(); } else { self.next(); }
         self.horizontal_space();
         let keys = self.key_path()?;
-        defer drop_strings(&keys);
+        defer keys.drop();
         self.horizontal_space();
         if array_header {
             self.expect(b']', "expected ']]' after table header")?;
@@ -1097,7 +1091,7 @@ impl Parser {
         if self.consume(b'}') { self.table_mut(table_id).close(); return Result<NodeId, ParseError>.Ok(table_id); }
         loop {
             let keys = self.key_path()?;
-            defer drop_strings(&keys);
+            defer keys.drop();
             self.horizontal_space();
             self.expect(b'=', "expected '=' in inline table")?;
             self.horizontal_space();
@@ -1212,7 +1206,7 @@ impl Parser {
                 self.current = self.parse_header(array_header)?;
             } else {
                 let keys = self.key_path()?;
-                defer drop_strings(&keys);
+                defer keys.drop();
                 self.horizontal_space();
                 self.expect(b'=', "expected '=' after key")?;
                 let value = self.parse_value()?;

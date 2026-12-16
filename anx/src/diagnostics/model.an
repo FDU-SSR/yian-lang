@@ -41,12 +41,3 @@ impl Drop for Diagnostic {
         match self.hint.take() { Some(value) => value.drop(), None => {}, }
     }
 }
-
-pub fn release_diagnostics(items: Vec<Diagnostic>&) {
-    let index = 0u64;
-    while index < items.len() {
-        items[index].drop();
-        index += 1u64;
-    }
-    items.drop();
-}

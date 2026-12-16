@@ -8,12 +8,80 @@ pub trait Drop {
     fn drop();
 
     derive struct fn drop() {
-        $(self.$field.drop();)*
+        $(comptime if @implements<$type, Drop>() {
+            self.$field.drop();
+        })*
     }
 
     derive enum fn drop() {
         match self {
-            $($variant($($fresh(value)),*) => { $((*$fresh(value)).drop();)* },)*
+            $($variant($($fresh(value)),*) => {
+                $(comptime if @implements<$type, Drop>() {
+                    (*$fresh(value)).drop();
+                })*
+            },)*
+        }
+    }
+}
+
+impl<T, const N: u64> Drop for T[N] {
+    fn drop() {
+        comptime if @implements<T, Drop>() {
+            let index: u64 = 0;
+            while index < N {
+                (*self)[index].drop();
+                index += 1u64;
+            }
+        }
+    }
+}
+
+impl<T1> Drop for (T1,) {
+    fn drop() {
+        comptime if @implements<T1, Drop>() {
+            (*self)[0].drop();
+        }
+    }
+}
+
+impl<T1, T2> Drop for (T1, T2) {
+    fn drop() {
+        comptime if @implements<T1, Drop>() {
+            (*self)[0].drop();
+        }
+        comptime if @implements<T2, Drop>() {
+            (*self)[1].drop();
+        }
+    }
+}
+
+impl<T1, T2, T3> Drop for (T1, T2, T3) {
+    fn drop() {
+        comptime if @implements<T1, Drop>() {
+            (*self)[0].drop();
+        }
+        comptime if @implements<T2, Drop>() {
+            (*self)[1].drop();
+        }
+        comptime if @implements<T3, Drop>() {
+            (*self)[2].drop();
+        }
+    }
+}
+
+impl<T1, T2, T3, T4> Drop for (T1, T2, T3, T4) {
+    fn drop() {
+        comptime if @implements<T1, Drop>() {
+            (*self)[0].drop();
+        }
+        comptime if @implements<T2, Drop>() {
+            (*self)[1].drop();
+        }
+        comptime if @implements<T3, Drop>() {
+            (*self)[2].drop();
+        }
+        comptime if @implements<T4, Drop>() {
+            (*self)[3].drop();
         }
     }
 }

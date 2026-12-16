@@ -86,7 +86,6 @@ impl Documents {
 
 impl Drop for Documents {
     fn drop() {
-        for entry in self.entries { entry.drop(); }
         self.entries.drop();
     }
 }

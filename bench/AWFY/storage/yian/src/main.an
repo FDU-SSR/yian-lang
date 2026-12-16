@@ -124,7 +124,6 @@ fn main() {
         let requested = i32(c_decimal(argv[1u64].as_str()));
         ITER = if requested > 0 { u64(requested) } else { 0u64 };
     }
-    for argument in &argv { argument.drop(); }
     argv.drop();
     // The static counter is shared across work units; Random stays automatic.
     let count: i32& = dyn 0i32;

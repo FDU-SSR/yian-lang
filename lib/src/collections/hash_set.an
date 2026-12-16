@@ -27,9 +27,9 @@ impl<T> HashSet<T> {
 
     pub fn insert(value: T) -> bool {
         if self.map.contains(&value) {
-            // Duplicate: discard the incoming copy WITHOUT drop — it may be a
-            // caller-side shallow copy aliasing the stored element's storage
-            // (re-inserting the same variable is use-after-free otherwise).
+            comptime if @implements<T, Drop>() {
+                value.drop();
+            }
             return false;
         }
         self.map.insert(value, ());
@@ -56,23 +56,52 @@ impl<T> HashSet<T> {
         self.map.clear()
     }
 
-    // Result sets own their tables only; elements are shallow copies.
+    // Result sets own independent tables. Clone elements when T implements
+    // Clone; otherwise copy them bitwise.
     pub fn union(other: Self&) -> Self {
         let result = Self.with_capacity(self.len() + other.len());
-        for value in *self { result.insert(*value); }
-        for value in *other { result.insert(*value); }
+        for value in *self {
+            result.insert(comptime if @implements<T, Clone>() {
+                value.clone()
+            } else {
+                *value
+            });
+        }
+        for value in *other {
+            result.insert(comptime if @implements<T, Clone>() {
+                value.clone()
+            } else {
+                *value
+            });
+        }
         result
     }
 
     pub fn intersection(other: Self&) -> Self {
         let result = Self.with_capacity(self.len());
-        for value in *self { if other.contains(value) { result.insert(*value); } }
+        for value in *self {
+            if other.contains(value) {
+                result.insert(comptime if @implements<T, Clone>() {
+                    value.clone()
+                } else {
+                    *value
+                });
+            }
+        }
         result
     }
 
     pub fn difference(other: Self&) -> Self {
         let result = Self.with_capacity(self.len());
-        for value in *self { if !other.contains(value) { result.insert(*value); } }
+        for value in *self {
+            if !other.contains(value) {
+                result.insert(comptime if @implements<T, Clone>() {
+                    value.clone()
+                } else {
+                    *value
+                });
+            }
+        }
         result
     }
 

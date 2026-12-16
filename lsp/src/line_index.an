@@ -156,10 +156,6 @@ impl LineIndex {
 impl Drop for LineIndex {
     fn drop() {
         let row = 0u64;
-        while row < self.lines.len() {
-            self.lines[row].drop();
-            row += 1u64;
-        }
         self.lines.drop();
     }
 }

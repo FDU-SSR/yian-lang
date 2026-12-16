@@ -7,7 +7,7 @@ from yianc.analysis.hir.store import HirStore;
 from yianc.analysis.dump import hir_dump;
 from yianc.analysis.ty.impl_registry import ImplRegistry;
 from yianc.analysis.symbol.scope import SymbolSpace;
-from yianc.analysis.session.output import drop_procedures, ProcTable;
+from yianc.analysis.session.output import ProcTable;
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.declarations import collect_declarations;
 from yianc.analysis.resolution.imports import resolve_imports;
@@ -102,7 +102,7 @@ impl MiddleEndDriver {
         };
         defer {
             if !transferred {
-                drop_procedures(&procedures);
+                procedures.drop();
             }
         };
         at_stage(normalize_address_storage(&context, &procedures), AnalysisStage.TypeCheck)?;

@@ -60,18 +60,13 @@ fn string_array(value: Value&) -> Result<Vec<String>, Diagnostic> {
     };
     let strings = Vec<String>.new();
     let transferred = false;
-    defer { if !transferred { drop_strings(&strings); } };
+    defer { if !transferred { strings.drop(); } };
     for value in *values {
         let entry = text(value)?;
         strings.push(String.from(entry));
     }
     transferred = true;
     Result<Vec<String>, Diagnostic>.Ok(strings)
-}
-
-fn drop_strings(strings: Vec<String>&) {
-    for value in *strings { value.drop(); }
-    strings.drop();
 }
 
 fn has_path(values: Vec<PathBuf>&, path: str) -> bool {
@@ -110,10 +105,10 @@ fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
             Some(value) => value,
         };
         let raw = string_array(value)?;
-        defer drop_strings(&raw);
+        defer raw.drop();
         let output = Vec<PathBuf>.new();
         let transferred = false;
-        defer { if !transferred { release_paths(&output); } };
+        defer { if !transferred { output.drop(); } };
         for input in raw {
             let path = input.as_str();
             if path == "" || Path.new(path).is_absolute() || (suffix != "" && !path.ends_with(suffix)) {
@@ -148,11 +143,6 @@ fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
         transferred = true;
         Result<Vec<PathBuf>, Diagnostic>.Ok(output)
     }
-
-fn release_paths(values: Vec<PathBuf>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
 
 fn parse_native_c(data: Object&, package_root: Path, allows_ffi: bool) -> Result<Option<NativeC>, Diagnostic> {
     let value = match data.get("nativeC") {
@@ -235,7 +225,7 @@ fn parse_native_llvm(data: Object&, package_root: Path, allows_ffi: bool) -> Res
     let transferred = false;
     defer { if !transferred { native.drop(); } };
     let components = string_array(field(native_data, "components")?)?;
-    defer drop_strings(&components);
+    defer components.drop();
     if components.len() == 0 {
         return Result<Option<NativeLLVM>, Diagnostic>.Err(invalid("nativeLLVM requires components"));
     }

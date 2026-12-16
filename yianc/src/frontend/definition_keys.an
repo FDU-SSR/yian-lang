@@ -24,11 +24,6 @@ impl Drop for DefinitionEntry {
     }
 }
 
-pub fn release_definitions(values: Vec<DefinitionEntry>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn definition_key(package_key: str, module: str, kind: str, node: u64, member: u64) -> String {
     let output = Vec<u8>.new();
     defer output.drop();

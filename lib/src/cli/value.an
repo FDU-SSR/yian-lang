@@ -50,11 +50,7 @@ impl Drop for ArgValue {
     fn drop() {
         match self {
             Text(value) => value.drop(),
-            List(values) => {
-                let i = 0u64;
-                while i < values.len() { values[i].drop(); i += 1u64; }
-                values.drop();
-            },
+            List(values) => values.drop(),
             _ => {},
         }
     }
@@ -172,7 +168,6 @@ impl ArgMatches {
             match value {
                 Text(text) => strings.push(String.from(text.as_str())),
                 _ => {
-                    for text in strings { text.drop(); }
                     strings.drop();
                     return Result<Option<Vec<String>>, QueryError>.Err(QueryError.WrongType);
                 },
@@ -192,7 +187,6 @@ impl ArgMatches {
             match value {
                 Text(text) => paths.push(PathBuf.from(text.as_str())),
                 _ => {
-                    for path in paths { path.drop(); }
                     paths.drop();
                     return Result<Option<Vec<PathBuf>>, QueryError>.Err(QueryError.WrongType);
                 },
@@ -203,8 +197,6 @@ impl ArgMatches {
 }
 impl Drop for ArgMatches {
     fn drop() {
-        let i = 0u64;
-        while i < self.entries.len() { self.entries[i].drop(); i += 1u64; }
         self.entries.drop();
     }
 }

@@ -260,7 +260,6 @@ impl Drop for Terminator {
 
 impl Drop for BasicBlock {
     fn drop() {
-        for instruction in self.instructions { instruction.drop(); }
         self.instructions.drop();
         match self.terminator.take() { Some(value) => value.drop(), None => {}, }
     }
@@ -401,7 +400,6 @@ impl CfgFunction {
 
 impl Drop for CfgFunction {
     fn drop() {
-        for block in self.blocks { block.drop(); }
         self.parameters.drop();
         match &self.fat_plan { Some(value) => value.drop(), None => {}, }
         self.scopes.drop();
@@ -456,7 +454,6 @@ impl CfgModule {
 
 impl Drop for CfgModule {
     fn drop() {
-        for function in self.functions { function.drop(); }
         self.index.drop();
         self.functions.drop();
         self.representations.drop();

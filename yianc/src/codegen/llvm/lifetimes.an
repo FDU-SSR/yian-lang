@@ -43,7 +43,6 @@ impl LifetimePlan {
 
 impl Drop for LifetimePlan {
     fn drop() {
-        for group in self.markers { group.drop(); }
         self.markers.drop();
         self.escaped.drop();
         self.used_locals.drop();
@@ -448,7 +447,6 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> LifetimePlan {
 
     used.drop();
     defined.drop();
-    for group in local_events { group.drop(); }
     local_events.drop();
     live_in.drop();
     live_out.drop();
@@ -456,7 +454,6 @@ pub fn build(cfg: CfgFunction&, sizes: TypeSizeProvider&) -> LifetimePlan {
     derived.drop();
     value_used.drop();
     value_defined.drop();
-    for group in value_events { group.drop(); }
     value_events.drop();
     value_in.drop();
     value_out.drop();

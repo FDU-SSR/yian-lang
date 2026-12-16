@@ -1,5 +1,7 @@
-// HashMap storage operations never drop keys or values.  Resource cleanup is
-// explicit and must happen while an element is still reachable.
+// HashMap owns its entries: replacement, duplicate keys, remove, clear and drop
+// release elements that implement Drop. Returned entries stay caller-owned.
+//
+// Expected output: 0
 from std.collections.hash_map import HashMap;
 from std.core.hash import Hash, Murmur3Hasher;
 from std.core.ops import PartialEq;
@@ -36,25 +38,25 @@ fn main() {
 
     map.insert(1, Guard(10, &drops));
     map.insert(1, Guard(11, &drops));
-    assert drops == 0: "replacement must not drop the old value";
+    assert drops == 1: "replacement drops the old value";
     assert (**map.get(&1).unwrap()).value == 11;
 
     for i in 2i32..20 {
         map.insert(i, Guard(i, &drops));
     }
-    assert drops == 0: "resize must not drop transferred entries";
+    assert drops == 1: "resize must not drop transferred entries";
     assert map.len() == 19;
 
     assert map.remove(&5);
-    assert drops == 0: "remove must not drop the removed value";
+    assert drops == 2: "remove drops the removed value";
     map.clear();
-    assert drops == 0: "clear must not drop remaining values";
+    assert drops == 20: "clear drops remaining values";
 
     map.insert(100, Guard(100, &drops));
     map.drop();
-    assert drops == 0: "map drop releases storage without dropping entries";
+    assert drops == 21: "map drop releases live values";
     map.drop();
-    assert drops == 0;
+    assert drops == 21;
     assert map.len() == 0: "released map has empty logical state";
     assert map.is_empty();
     assert map.get(&100).is_none();
@@ -63,20 +65,26 @@ fn main() {
     map.clear();
     assert map.len() == 0;
 
-    // Duplicate incoming keys are discarded without drop (the same variable may
-    // be re-inserted safely); remove and final drop leave stored keys untouched.
+    // Duplicate incoming keys are dropped when their type implements Drop;
+    // the stored key stays until remove or container drop.
     let key_drops: i32 = 0;
     let kmap = HashMap<KGuard, i32>.with_capacity(4);
     let k = KGuard(1, &key_drops);
     kmap.insert(k, 100);
     kmap.insert(k, 200);
-    kmap.insert(k, 300);
-    assert key_drops == 0: "duplicate incoming key is discarded, never dropped";
+    kmap.insert(KGuard(1, &key_drops), 300);
+    assert key_drops == 2: "duplicate incoming keys are dropped";
     assert kmap.len() == 1;
     assert **kmap.get(&k).unwrap() == 300;
 
     assert kmap.remove(&k);
-    assert key_drops == 0: "remove must not drop the stored key";
+    assert key_drops == 3: "remove drops the stored key";
     kmap.drop();
-    assert key_drops == 0;
+    assert key_drops == 3;
+
+    let key_drop_only: i32 = 0;
+    let kmap2 = HashMap<KGuard, i32>.new();
+    kmap2.insert(KGuard(1, &key_drop_only), 1);
+    kmap2.drop();
+    assert key_drop_only == 1: "map drop releases stored keys";
 }

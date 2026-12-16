@@ -3,11 +3,6 @@ from std.core.path import Path;
 from std.time import Instant;
 from lsp_protocol.uri import uri_to_path;
 
-fn release_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
 fn normalize(path: str) -> String {
     match resolve(Path.new(path)) {
         Ok(value) => {
@@ -66,15 +61,10 @@ impl Drop for RouteUnit {
     fn drop() {
         self.key.drop();
         self.root.drop();
-        release_strings(&self.files);
-        release_strings(&self.roots);
-        release_strings(&self.manifests);
+        self.files.drop();
+        self.roots.drop();
+        self.manifests.drop();
     }
-}
-
-fn release_units(units: Vec<RouteUnit>&) {
-    for unit in *units { unit.drop(); }
-    units.drop();
 }
 
 fn file_key(candidate: str) -> String {
@@ -96,7 +86,7 @@ impl WorkspaceUnits {
     }
 
     pub fn set_units(units: Vec<RouteUnit>) {
-        release_units(&self.units);
+        self.units.drop();
         self.units = units;
     }
 
@@ -256,7 +246,7 @@ impl WorkspaceUnits {
 
 impl Drop for WorkspaceUnits {
     fn drop() {
-        release_units(&self.units);
+        self.units.drop();
         match self.standard_library_root.take() { Some(value) => value.drop(), None => {}, }
     }
 }
@@ -403,7 +393,6 @@ impl UnitRevisions {
 
 impl Drop for UnitRevisions {
     fn drop() {
-        for entry in self.entries { entry.drop(); }
         self.entries.drop();
     }
 }

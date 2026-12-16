@@ -2,11 +2,12 @@
 // It is used to represent an optional value that may || may ! be present.
 
 from std.core.clone import Clone;
+from std.core.drop import Drop;
 from std.core.fmt import Format, Formatter, FormatSpec;
 from std.core.result import Result;
 from std.core.io import IoError;
 
-derive(Clone)
+derive(Clone, Drop)
 pub enum Option<T> {
     None,
     Some { val: T },
@@ -76,7 +77,6 @@ impl<T> Option<T> {
         }
     }
 }
-
 
 impl<T> Format for Option<T> if T: Format {
     fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {

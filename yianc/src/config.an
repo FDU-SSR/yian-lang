@@ -104,10 +104,7 @@ impl InputConfig {
     static fn from_matches(arg_matches: ArgMatches&) -> Result<Self, CliError> {
         let print_compatibility = *arg_matches.get_bool("print-compatibility").unwrap().unwrap();
         let paths = *arg_matches.get_paths("inputs").unwrap().unwrap();
-        rollback {
-            for path in paths { path.drop(); }
-            paths.drop();
-        };
+        rollback paths.drop();
 
         let unit = *arg_matches.get_path("unit").unwrap();
         let link = *arg_matches.get_path("link").unwrap();
@@ -152,7 +149,6 @@ impl InputConfig {
 
 impl Drop for InputConfig {
     fn drop() {
-        for path in self.paths { path.drop(); }
         self.paths.drop();
         if let Some(path) = &self.unit { path.drop(); }
         if let Some(path) = &self.link { path.drop(); }
@@ -250,10 +246,7 @@ impl OutputConfig {
         let path = directory.join(name);
         rollback path.drop();
         let libraries = if check { Vec<String>.new() } else { *arg_matches.get_strings("link-lib").unwrap().unwrap() };
-        rollback {
-            for library in libraries { library.drop(); }
-            libraries.drop();
-        };
+        rollback libraries.drop();
         for library in libraries {
             let valid = !library.is_empty() && !library.starts_with("-");
             for current in library.chars() {
@@ -274,8 +267,6 @@ impl Drop for OutputConfig {
     fn drop() {
         self.directory.drop();
         self.path.drop();
-        for library in self.link_libraries { library.drop(); }
-        for directory in self.link_searches { directory.drop(); }
         self.link_libraries.drop();
         self.link_searches.drop();
     }
@@ -317,10 +308,7 @@ impl DebugConfig {
 
     static fn parse_log_rules(spec: str) -> Result<Vec<LogRule>, CliError> {
         let rules = Vec<LogRule>.new();
-        rollback {
-            for rule in rules { rule.drop(); }
-            rules.drop();
-        };
+        rollback rules.drop();
 
         for entry in spec.split(",") {
             let entry = entry.trim();
@@ -340,7 +328,6 @@ impl Drop for DebugConfig {
         if let Some(path) = &self.dump { path.drop(); }
         if let Some(path) = &self.profile_output { path.drop(); }
         if let Some(path) = &self.log_file { path.drop(); }
-        for rule in self.log_rules { rule.drop(); }
         self.log_rules.drop();
     }
 }

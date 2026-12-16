@@ -772,7 +772,7 @@ fn parse_open_paths(value: Value&) -> Result<Vec<PathBuf>, String> {
         None => return Result<Vec<PathBuf>, String>.Err(failure("open_uris must be an array")),
     };
     let paths = Vec<PathBuf>.new();
-    rollback release_paths(&paths);
+    rollback paths.drop();
 
     for item in *array {
         let uri = match item {
@@ -793,21 +793,6 @@ fn parse_open_paths(value: Value&) -> Result<Vec<PathBuf>, String> {
 
     commit;
     Result<Vec<PathBuf>, String>.Ok(paths)
-}
-
-fn release_paths(paths: Vec<PathBuf>&) {
-    for path in *paths { path.drop(); }
-    paths.drop();
-}
-
-fn release_documents(documents: Vec<SourceDocument>&) {
-    for document in *documents { document.drop(); }
-    documents.drop();
-}
-
-fn release_string_paths(paths: Vec<String>&) {
-    for path in *paths { path.drop(); }
-    paths.drop();
 }
 
 fn collect_standalone_paths(std_root: str, source_path: str) -> Result<Vec<PathBuf>, String> {
@@ -857,8 +842,8 @@ fn project_roots(project: Project&) -> Vec<String> {
         }
         name.drop();
     }
-    release_string_paths(&pending);
-    release_string_paths(&visited);
+    pending.drop();
+    visited.drop();
     roots
 }
 
@@ -886,8 +871,8 @@ fn project_manifests(project: Project&) -> Vec<String> {
         }
         name.drop();
     }
-    release_string_paths(&pending);
-    release_string_paths(&visited);
+    pending.drop();
+    visited.drop();
     paths
 }
 
@@ -896,7 +881,6 @@ fn project_files(project: Project&) -> Vec<String> {
     let files = project.build_files();
     for path in files {
         if !string_contains(&paths, path.as_str()) { paths.push(String.from(path.as_str())); }
-        path.drop();
     }
     files.drop();
     paths
@@ -1218,16 +1202,11 @@ impl Drop for ProjectUnit {
         self.key.drop();
         match self.project.take() { Some(value) => value.drop(), None => {}, }
         self.diagnostics.drop();
-        release_string_paths(&self.files);
-        release_string_paths(&self.roots);
-        release_string_paths(&self.manifests);
+        self.files.drop();
+        self.roots.drop();
+        self.manifests.drop();
         match self.snapshot.take() { Some(value) => value.drop(), None => {}, }
     }
-}
-
-fn release_project_units(units: Vec<ProjectUnit>&) {
-    for unit in *units { unit.drop(); }
-    units.drop();
 }
 
 fn project_key(root: str) -> String {
@@ -1313,7 +1292,6 @@ fn filter_unit_diagnostics(groups: Object&, unit_key: str, routes: WorkspaceUnit
             Some(value) => value.drop(),
             None => {},
         }
-        uri.drop();
     }
     removals.drop();
 }
@@ -1419,7 +1397,7 @@ fn analyze_project_unit(unit: ProjectUnit&, open: Vec<PathBuf>&, routes: Workspa
     raw_pointers: bool, std_root: str, cache_identity: Option<CacheIdentity&>,
     revisions: Option<Object&>, topology: u64) -> Result<UnitAnalysis, String> {
         let open_paths = project_open_paths(open, unit.key.as_str(), routes);
-        defer release_paths(&open_paths);
+        defer open_paths.drop();
         let unit_revision_value = match revisions {
             Some(values) => unit_revision(values, unit.key.as_str(), 0u64),
             None => 0u64,
@@ -1436,13 +1414,13 @@ fn analyze_project_unit(unit: ProjectUnit&, open: Vec<PathBuf>&, routes: Workspa
 
         let project = match &unit.project { Some(value) => value, None => @panic("project analysis requires a project") };
         let project_paths = project.build_files();
-        defer release_paths(&project_paths);
+        defer project_paths.drop();
         let names = TextPool.new();
         defer names.drop();
         let sources = load_sources(&project_paths, &names)?;
         defer sources.drop();
         let project_documents = snapshot_documents(&sources);
-        defer release_documents(&project_documents);
+        defer project_documents.drop();
         let package_identity = String.new();
         defer package_identity.drop();
         let identity_text = package_identity_text(project);
@@ -1451,7 +1429,7 @@ fn analyze_project_unit(unit: ProjectUnit&, open: Vec<PathBuf>&, routes: Workspa
         let package_map = package_map_from_project(project);
         let manifest_paths = Vec<String>.new();
         for path in unit.manifests { manifest_paths.push(String.from(path.as_str())); }
-        defer release_string_paths(&manifest_paths);
+        defer manifest_paths.drop();
         let configuration_identity = match semantic_input_identity(unit.key.as_str(), "project",
             raw_pointers, std_root, package_identity.as_str(), &manifest_paths) {
                 Ok(value) => value,
@@ -1615,9 +1593,9 @@ impl WorkerState {
 
     fn refresh_projects(open: Vec<PathBuf>&, reload: bool) -> Result<(), String> {
         let roots = open_project_roots(open);
-        defer release_string_paths(&roots);
+        defer roots.drop();
         let next = Vec<ProjectUnit>.new();
-        rollback { release_project_units(&next); };
+        rollback next.drop();
         for root in *roots {
             let old_index = find_project_root(&self.projects, root.as_str());
             let previous = Option<ProjectUnit>.None;
@@ -1641,7 +1619,7 @@ impl WorkerState {
             let loaded = load_project_unit(root.as_str(), self.std_root.as_str(), previous_snapshot)?;
             next.push(loaded);
         }
-        release_project_units(&self.projects);
+        self.projects.drop();
         self.projects = next;
         commit;
         Result<(), String>.Ok(())
@@ -1773,7 +1751,7 @@ impl WorkerState {
             None => return Result<Value, String>.Err(failure("worker/sync open_uris are missing")),
         };
         let open = parse_open_paths(open_uris)?;
-        defer release_paths(&open);
+        defer open.drop();
 
         let project_started = timing_now();
         self.refresh_projects(&open, refresh_all)?;
@@ -1859,13 +1837,13 @@ impl WorkerState {
                     Ok(value) => value,
                     Err(message) => return Result<Value, String>.Err(message),
                 };
-                defer release_paths(&paths);
+                defer paths.drop();
                 let names = TextPool.new();
                 defer names.drop();
                 let sources = load_sources(&paths, &names)?;
                 defer sources.drop();
                 let documents = snapshot_documents(&sources);
-                defer release_documents(&documents);
+                defer documents.drop();
                 let no_manifests = Vec<String>.new();
                 let identity_result = semantic_input_identity(key, "standalone", self.raw_pointers,
                     self.std_root.as_str(), "", &no_manifests);
@@ -1908,7 +1886,6 @@ impl WorkerState {
                     let single = Vec<PathBuf>.new();
                     single.push(PathBuf.from(input.as_str()));
                     defer {
-                        for path in single { path.drop(); }
                         single.drop();
                     };
                     let unit = match UnitInput.from_sources(&single, resolver.root_name()) {
@@ -2267,8 +2244,7 @@ fn report_cache_error(message: str) {
 
 impl Drop for WorkerState {
     fn drop() {
-        release_project_units(&self.projects);
-        for item in self.standalone_snapshots { item.drop(); }
+        self.projects.drop();
         self.standalone_snapshots.drop();
         match self.cache_identity.take() { Some(value) => value.drop(), None => {}, }
         self.std_root.drop();

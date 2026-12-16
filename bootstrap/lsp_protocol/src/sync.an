@@ -138,7 +138,6 @@ impl DidChangeParams {
             match ContentChangeEvent.from_json(change) {
                 Some(value) => decoded.push(value),
                 None => {
-                    for item in decoded { item.drop(); }
                     decoded.drop();
                     document.drop();
                     return Option<Self>.None;
@@ -210,7 +209,6 @@ impl DidChangeWatchedFilesParams {
             match FileEvent.from_json(change) {
                 Some(value) => decoded.push(value),
                 None => {
-                    for item in decoded { item.drop(); }
                     decoded.drop();
                     return Option<Self>.None;
                 },
@@ -225,7 +223,6 @@ impl Drop for DidOpenParams { fn drop() { self.text_document.drop(); } }
 impl Drop for DidChangeParams {
     fn drop() {
         self.text_document.drop();
-        for change in self.content_changes { change.drop(); }
         self.content_changes.drop();
     }
 }
@@ -239,7 +236,6 @@ impl Drop for FileEvent { fn drop() { self.uri.drop(); } }
 impl Drop for DidCloseParams { fn drop() { self.text_document.drop(); } }
 impl Drop for DidChangeWatchedFilesParams {
     fn drop() {
-        for change in self.changes { change.drop(); }
         self.changes.drop();
     }
 }

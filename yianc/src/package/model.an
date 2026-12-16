@@ -47,9 +47,6 @@ pub struct NativeC {
 
 impl Drop for NativeC {
     fn drop() {
-        for source in self.sources { source.drop(); }
-        for path in self.include_dirs { path.drop(); }
-        for archive in self.archives { archive.drop(); }
         self.sources.drop();
         self.include_dirs.drop();
         self.archives.drop();
@@ -58,13 +55,7 @@ impl Drop for NativeC {
 
 impl Drop for NativeLLVM {
     fn drop() {
-        for component in self.components {
-            component.drop();
-        }
 
-        for source in self.sources {
-            source.drop();
-        }
 
         self.components.drop();
         self.sources.drop();
@@ -93,9 +84,6 @@ impl Drop for PackageSpec {
             None => {}
         }
 
-        for dependency in self.dependencies {
-            dependency.drop();
-        }
 
         self.dependencies.drop();
 
@@ -300,14 +288,9 @@ fn location_key(location: ModuleLocation&) -> str {
 
 impl Drop for PackageMap {
     fn drop() {
-        for package in self.packages {
-            package.drop();
-        }
 
         self.packages.drop();
-        for module in self.modules { module.drop(); }
         self.modules.drop();
-        for (_, names) in self.module_names.entries() { names.drop(); }
         self.module_names.drop();
         self.module_owners.drop();
         self.root.drop();

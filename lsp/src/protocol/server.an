@@ -181,16 +181,6 @@ fn has_unchanged_text(documents: Documents&, uri: str) -> bool {
     document.analyzed_source_matches(current.as_str())
 }
 
-fn release_strings(values: Vec<String>&) {
-    for value in *values { value.drop(); }
-    values.drop();
-}
-
-fn release_route_units(units: Vec<RouteUnit>&) {
-    for unit in *units { unit.drop(); }
-    units.drop();
-}
-
 fn byte_buffer(length: u64) -> Vec<u8> {
     let result = Vec<u8>.with_capacity(length);
     for _ in 0u64..length { result.push(0u8); }
@@ -484,7 +474,6 @@ impl ServerState {
                 let roots = self.workspace_units.source_roots();
                 for root in roots {
                     Self.append_watcher_pattern(&bases, &patterns, root.as_str(), "**/*.an")?;
-                    root.drop();
                 }
                 roots.drop();
                 let manifests = self.workspace_units.manifest_paths();
@@ -496,7 +485,6 @@ impl ServerState {
                         },
                         None => {},
                     }
-                    manifest.drop();
                 }
                 manifests.drop();
                 let standard_library = self.workspace_units.standard_library_path();
@@ -547,16 +535,16 @@ impl ServerState {
             index += 1u64;
         }
         if same {
-            release_strings(&bases);
-            release_strings(&patterns);
+            bases.drop();
+            patterns.drop();
             return Result<(), IoError>.Ok(());
         }
 
         let had_registration = self.watchers_registered || self.watcher_pending_id.is_some();
         match self.watcher_pending_id.take() { Some(_) => {}, None => {}, }
         if had_registration { self.send_watcher_unregistration()?; }
-        release_strings(&self.watcher_bases);
-        release_strings(&self.watcher_patterns);
+        self.watcher_bases.drop();
+        self.watcher_patterns.drop();
         self.watcher_bases = bases;
         self.watcher_patterns = patterns;
         self.watchers_registered = false;
@@ -1574,7 +1562,6 @@ impl ServerState {
                     }
                 }
             }
-            event.drop();
         }
         decoded.drop();
         if standard_library_changed { self.update_all_units()?; }
@@ -1854,7 +1841,7 @@ impl ServerState {
                 String.from("worker sync result is missing route_units")),
         };
         let units = Vec<RouteUnit>.new();
-        rollback { release_route_units(&units); };
+        rollback units.drop();
         for item in *values {
             let fields = match item.as_object() {
                 Some(value) => value,
@@ -1895,7 +1882,7 @@ impl ServerState {
         let next_units = match Self.route_units_from_json(object) {
             Ok(value) => value,
             Err(message) => {
-                release_strings(&old_keys);
+                old_keys.drop();
                 message.drop();
                 return Result<(), IoError>.Err(process_error("worker sync result has invalid route_units"));
             },
@@ -1919,7 +1906,7 @@ impl ServerState {
             new_key.drop();
             doc_index += 1u64;
         }
-        release_strings(&old_keys);
+        old_keys.drop();
         self.ensure_unit_revisions();
         Result<(), IoError>.Ok(())
     }
@@ -2471,18 +2458,15 @@ impl Drop for ServerState {
         self.worker_decoder.drop();
         self.client_output.drop();
         self.worker_output.drop();
-        for pending in self.pending { pending.drop(); }
         self.pending.drop();
-        for request in self.deferred { request.drop(); }
         self.deferred.drop();
         self.documents.drop();
-        for diagnostic in self.published_diagnostics { diagnostic.drop(); }
         self.published_diagnostics.drop();
         self.poller.drop();
         self.workspace_units.drop();
         self.unit_revisions.drop();
-        release_strings(&self.watcher_bases);
-        release_strings(&self.watcher_patterns);
+        self.watcher_bases.drop();
+        self.watcher_patterns.drop();
         self.child.drop();
     }
 }
