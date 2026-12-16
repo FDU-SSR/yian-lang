@@ -201,7 +201,7 @@ impl PackageMap {
 }
 
 impl PackageMap {
-    // 查询
+    // Queries
     pub fn root_name() -> str { self.root.as_str() }
 
     pub fn packages() -> PackageSpec[] { self.packages.as_slice() }

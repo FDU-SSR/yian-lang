@@ -64,7 +64,7 @@ impl Drop for UnitInput {
 }
 
 impl UnitInput {
-    // 构造
+    // Construction
     static pub fn from_descriptor(path: Path) -> Result<Self, Diagnostic> {
         let file = path.as_str();
         let content = match read_to_string(path) {
@@ -270,7 +270,7 @@ impl UnitInput {
             Vec<PathBuf>.new(), Vec<String>.new(), false, false, Option<NativeC>.None, Option<NativeLLVM>.None))
     }
 
-    // 修改
+    // Mutation
     pub fn take_native() -> (Option<NativeC>, Option<NativeLLVM>) {
         let native_c = self.native_c;
         self.native_c = Option<NativeC>.None;
@@ -279,7 +279,7 @@ impl UnitInput {
         (native_c, native_llvm)
     }
 
-    // 查询
+    // Queries
     pub fn modules() -> UnitModule[] { self.modules.as_slice() }
 }
 

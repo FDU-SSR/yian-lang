@@ -267,7 +267,6 @@ fn test_roundtrip() {
             }
             assert body.data.stmts.len() == 7u64: "function statement count";
 
-            // let label = "中😀";
             match &statement_expr(&body.data.stmts[0u64]).data {
                 VarDecl(name = binding, var_type = binding_type, init_expr = init_expr, ..) => {
                     assert binding.data.name.as_str() == "label": "string binding name";

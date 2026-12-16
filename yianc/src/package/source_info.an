@@ -18,7 +18,7 @@ pub struct SourceInfo {
 }
 
 impl SourceInfo {
-    // 构造
+    // Construction
     // The two inputs are validated before ownership moves into the result; a rejected set
     // stays with the caller, whose rollback releases it.
     static pub fn new(packages: PackageMap, libraries: Libraries) -> Result<Self, Diagnostic> {
@@ -29,13 +29,13 @@ impl SourceInfo {
         Result<Self, Diagnostic>.Ok(info)
     }
 
-    // 修改
+    // Mutation
     pub fn set_root_key(key: String) {
         if let Some(value) = &self.root_key { value.drop(); }
         self.root_key = Option<String>.Some(key);
     }
 
-    // 查询
+    // Queries
     fn build_instance_index() {
         for (index, instance) in self.instances.into_iter().enumerate() {
             self.instance_index.insert(instance.key.as_str(), index);

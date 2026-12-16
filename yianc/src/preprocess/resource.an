@@ -15,7 +15,7 @@ pub struct ResourceResolver {
 }
 
 impl ResourceResolver {
-    // 构造
+    // Construction
     static pub fn load(root: Path) -> Result<Self, Diagnostic> {
         let manifest = root.join("lib/package.anx");
         defer manifest.drop();
@@ -46,7 +46,7 @@ impl ResourceResolver {
         Result<Self, Diagnostic>.Ok(Self(packages, modules, root_index))
     }
 
-    // 查询
+    // Queries
     pub fn packages() -> ResourcePackage[] { self.packages.as_slice() }
 
     pub fn package(name: str) -> Option<ResourcePackage&> {

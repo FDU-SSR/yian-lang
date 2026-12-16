@@ -16,8 +16,8 @@ from _toolchain.native import NativeToolError, resolve_native
 
 SOURCE = "fn main(){let (a,b)=(1,2);}\n"
 EXPECTED = "fn main() { let (a, b) = (1, 2); }\n"
-UNICODE_SOURCE = "// 注释\r\nfn main(){}\r\n"
-UNICODE_EXPECTED = "// 注释\nfn main() {}\n"
+UNICODE_SOURCE = "// café\r\nfn main(){}\r\n"
+UNICODE_EXPECTED = "// café\nfn main() {}\n"
 
 
 def _formatter_binary() -> Path:

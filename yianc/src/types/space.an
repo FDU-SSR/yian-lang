@@ -359,7 +359,7 @@ impl TypeSpace {
         self.definitions.get(id.index)
     }
 
-    // 查询
+    // Queries
     // Debug output: one line per definition with its source module and declaration row.
     pub fn dump(path: Path, units: UnitTable&, info: SourceInfo&, names: TextPool&) {
         let index = 0u64;

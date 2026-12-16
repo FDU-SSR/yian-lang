@@ -5,7 +5,7 @@ from std.core.ops import Index;
 fn main() {
     let names = TextPool.new();
     defer names.drop();
-    let tokens = *Lexer.new("\"中😀\" x\n  y\r\nz // 中😀\rw\n", &names).run().unwrap();
+    let tokens = *Lexer.new("\"é😀\" x\n  y\r\nz // é😀\rw\n", &names).run().unwrap();
     defer tokens.drop();
     assert tokens[0].span.start.row == 0 && tokens[0].span.start.column == 0: "initial position";
     assert tokens[0].span.end.column == 4: "codepoints not UTF-8 bytes or UTF-16 units";

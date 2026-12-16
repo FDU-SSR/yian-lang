@@ -83,7 +83,7 @@ impl SymbolSpace {
 
     pub fn symbol_at(index: u64) -> Option<Symbol&> { self.symbols.get(index) }
 
-    // 查询
+    // Queries
     // Debug output: one line per symbol with its kind, unit and declared name.
     pub fn dump(path: Path, names: TextPool&) {
         let index = 0u64;
