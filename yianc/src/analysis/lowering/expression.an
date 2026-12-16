@@ -250,7 +250,10 @@ impl ExprChecker {
                     Bool(value) => if *value {
                         self.block_expected(*then_branch, expected)
                     } else {
-                        self.block_expected(*else_branch, expected)
+                        match *else_branch {
+                            Some(block) => self.block_expected(block, expected),
+                            None => Result<HirId, AnalysisError>.Ok(self.empty_hir_block(span)),
+                        }
                     },
                     _ => Result<HirId, AnalysisError>.Err(self.error(span, "compile-time condition requires a boolean")),
                 }

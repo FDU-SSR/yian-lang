@@ -19,9 +19,7 @@ impl ResourceResolver {
     static pub fn load(root: Path) -> Result<Self, Diagnostic> {
         let manifest = root.join("lib/package.anx");
         defer manifest.drop();
-        let context = String.from(manifest.as_str());
-        defer context.drop();
-        let packages = load_manifest(&manifest, context.as_str())?;
+        let packages = load_manifest(&manifest)?;
         let failed = false;
         defer {
             if !failed {

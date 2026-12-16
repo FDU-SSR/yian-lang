@@ -62,4 +62,13 @@ fn main() {
         9u64
     };
     assert fallback == 9: "unselected branch type";
+
+    let marker = 0u64;
+    comptime if @implements<Node, Visit>() {
+        marker = 1u64;
+    }
+    assert marker == 1u64: "selected comptime if without else";
+    comptime if @implements<Wrap<u16>, Visit<u16>>() {
+        @panic("unselected comptime if without else");
+    }
 }

@@ -83,7 +83,8 @@ class AstVisitor:
             case AST.ComptimeIf():
                 self.visit_expr(expr.condition)
                 self.visit_expr(expr.then_branch)
-                self.visit_expr(expr.else_branch)
+                if expr.else_branch is not None:
+                    self.visit_expr(expr.else_branch)
             case AST.For():
                 self.visit_expr(expr.iterable)
                 self.visit_pattern(expr.pattern)
@@ -343,7 +344,8 @@ class AstRewriter:
             case AST.ComptimeIf():
                 expr.condition = self.rewrite_expr(expr.condition)
                 expr.then_branch = self.rewrite_block(expr.then_branch)
-                expr.else_branch = self.rewrite_block(expr.else_branch)
+                if expr.else_branch is not None:
+                    expr.else_branch = self.rewrite_block(expr.else_branch)
             case AST.For():
                 expr.iterable = self.rewrite_expr(expr.iterable)
                 expr.pattern = self.rewrite_pattern(expr.pattern)

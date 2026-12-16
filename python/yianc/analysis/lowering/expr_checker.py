@@ -913,8 +913,11 @@ class ExprChecker:
 
     def lower_comptime_if(self, stmt: AST.ComptimeIf) -> HIR.Block:
         cond_expr = self.coerce(self.value(stmt.condition), TypeCtx.bool_id)
-        branch = stmt.then_branch if self.__ctx.evaluate_comptime_condition(cond_expr) else stmt.else_branch
-        return self.check_block(branch)
+        if self.__ctx.evaluate_comptime_condition(cond_expr):
+            return self.check_block(stmt.then_branch)
+        if stmt.else_branch is None:
+            return HIR.Block(span=stmt.span, stmts=[], type_id=TypeCtx.void_id, is_place=False)
+        return self.check_block(stmt.else_branch)
 
     def lower_loop(self, stmt: AST.Loop) -> HIR.Loop:
         loop_frame = LoopFrame(span=stmt.span)

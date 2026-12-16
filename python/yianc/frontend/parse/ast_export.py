@@ -202,10 +202,12 @@ class AstTreeFormatter(TreeFormatter):
         return res
 
     def __export_comptime_if(self, stmt: AST.ComptimeIf, guides: list[bool], is_last: bool) -> str:
+        has_else = stmt.else_branch is not None
         res = self.render_line(guides, is_last, "ComptimeIf")
         res += self.__export_expr_child("Condition", stmt.condition, guides, is_last, False)
-        res += self.__export_block_child("Then", stmt.then_branch, guides, is_last, False)
-        res += self.__export_block_child("Else", stmt.else_branch, guides, is_last, True)
+        res += self.__export_block_child("Then", stmt.then_branch, guides, is_last, not has_else)
+        if stmt.else_branch is not None:
+            res += self.__export_block_child("Else", stmt.else_branch, guides, is_last, True)
         return res
 
     def __export_compile_config(self, expr: AST.CompileConfig, guides: list[bool], is_last: bool) -> str:

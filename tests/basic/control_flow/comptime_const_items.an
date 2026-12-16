@@ -208,6 +208,17 @@ fn case_constant_index() {
     assert safe == 1: "short-circuited out-of-bounds index is not evaluated";
 }
 
+fn case_comptime_without_else() {
+    let executed = false;
+    comptime if true {
+        executed = true;
+    }
+    assert executed: "selected comptime if without else";
+    comptime if false {
+        @panic("unselected comptime if without else");
+    }
+}
+
 fn main() {
     case_builtin_widths();
     case_array_constants();
@@ -215,4 +226,5 @@ fn main() {
     case_constant_items_and_arguments();
     case_comptime_constant_operations();
     case_nested_pointer_mode_selection();
+    case_comptime_without_else();
 }

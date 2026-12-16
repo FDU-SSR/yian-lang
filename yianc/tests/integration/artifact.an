@@ -54,8 +54,8 @@ fn test_roundtrip() {
     };
     defer bytes.drop();
     assert bytes.len() > HEADER_BYTES: "encoded section has a body";
-    assert bytes[4] == 7u8: "YAST 7 version byte";
-    assert bytes[5] == 0u8 && bytes[6] == 0u8 && bytes[7] == 0u8: "little-endian version";
+    let version = u32(bytes[4]) | (u32(bytes[5]) << 8u32) | (u32(bytes[6]) << 16u32) | (u32(bytes[7]) << 24u32);
+    assert version == FORMAT_VERSION: "little-endian module format version";
 
     let decoded_names = TextPool.new();
     defer decoded_names.drop();
@@ -659,10 +659,10 @@ fn test_corruption() {
     defer bytes.drop();
 
     let original_version = bytes[4];
-    bytes[4] = 6u8;
+    bytes[4] = original_version + 1u8;
     check_decode_error(bytes.as_slice(), &names, "artifact: unsupported format version");
     bytes[4] = original_version;
-    assert bytes[4] == 7u8: "restored version";
+    assert bytes[4] == u8(FORMAT_VERSION): "restored version";
 
     let original_magic = bytes[0];
     bytes[0] = 0u8;
@@ -750,6 +750,5 @@ fn main() {
     test_roundtrip();
     test_corruption();
     test_depth();
-    assert FORMAT_VERSION == 7u32: "module format version";
     @println("artifact probes ok");
 }

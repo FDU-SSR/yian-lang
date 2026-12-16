@@ -4,7 +4,7 @@ from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.ast.node import Program;
 from yianc.frontend.artifact.yast import Decode, Decoder;
 
-// Rebuild an independent module tree from a YAST 7 section, interning text into names.
+// Rebuild an independent module tree from a YAST section, interning text into names.
 pub fn decode_module(bytes: u8[], names: TextPool&) -> Result<AstTree, Diagnostic> {
     let decoder = Decoder.open(bytes, names)?;
     defer decoder.drop();

@@ -540,6 +540,12 @@ fn condition(parser: Parser&) -> Option<Condition> {
     Option<Condition>.Some(val=Condition.Let(value=parser.alloc(LetCondition(data=LetConditionData(value=value, pattern=pattern), span=span))))
 }
 
+fn optional_else_block(parser: Parser&) -> Option<Block&> {
+    if !parser.at_keyword(KeywordKind.Else) { return Option<Block&>.None; }
+    parser.advance();
+    parse_block(parser)
+}
+
 fn if_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.If);
     let cond = condition(parser)?;
@@ -554,11 +560,7 @@ fn if_expr(parser: Parser&) -> Option<Expr> {
         branches.push(ElifBranch(data=ElifBranchData(condition=branch_cond, body=body), span=branch_span));
     }
 
-    let no = Option<Block&>.None;
-    if parser.at_keyword(KeywordKind.Else) {
-        parser.advance();
-        no = parse_block(parser);
-    }
+    let no = optional_else_block(parser);
     parser.ready()?;
 
     Option<Expr>.Some(val=Expr(data=ExprData.If(condition=cond, then_branch=yes, elif_branches=parser.alloc_slice(&branches), else_branch=no), span=span))
@@ -571,10 +573,9 @@ fn comptime_if(parser: Parser&) -> Option<Expr> {
 
     let cond = parse_expr(parser)?;
     let yes = parse_block(parser)?;
-    parser.take_keyword(KeywordKind.Else);
+    let no = optional_else_block(parser);
     parser.ready()?;
 
-    let no = parse_block(parser)?;
     Option<Expr>.Some(val=Expr(data=ExprData.ComptimeIf(condition=cond, then_branch=yes, else_branch=no), span=span))
 }
 

@@ -779,11 +779,7 @@ class ExprParser:
             else:
                 break
 
-        else_branch: AST.Block | None = None
-        next_token = self.__stream.peek()
-        if isinstance(next_token, Tok.Keyword) and next_token.kind == Tok.KeywordKind.Else:
-            self.__stream.consume_keyword(Tok.KeywordKind.Else)
-            else_branch = self.parse_block()
+        else_branch = self.__parse_optional_else()
 
         return AST.If(span=span, condition=condition, then_branch=then_branch, elif_branches=elif_branches, else_branch=else_branch)
 
@@ -796,13 +792,19 @@ class ExprParser:
             return AST.LetCondition(span=span, pattern=pattern, value=self.parse_expr())
         return self.parse_expr()
 
+    def __parse_optional_else(self) -> AST.Block | None:
+        next_token = self.__stream.peek()
+        if isinstance(next_token, Tok.Keyword) and next_token.kind == Tok.KeywordKind.Else:
+            self.__stream.consume_keyword(Tok.KeywordKind.Else)
+            return self.parse_block()
+        return None
+
     def __parse_comptime_if(self) -> AST.ComptimeIf:
         span = self.__stream.consume_keyword(Tok.KeywordKind.Comptime).span
         self.__stream.consume_keyword(Tok.KeywordKind.If)
         condition = self.parse_expr()
         then_branch = self.parse_block()
-        self.__stream.consume_keyword(Tok.KeywordKind.Else)
-        else_branch = self.parse_block()
+        else_branch = self.__parse_optional_else()
         return AST.ComptimeIf(
             span=span,
             condition=condition,

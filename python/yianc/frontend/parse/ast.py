@@ -431,10 +431,11 @@ class ComptimeIf(ExpressionSyntax):
     span: SrcSpan
     condition: Expr
     then_branch: Block
-    else_branch: Block
+    else_branch: Block | None
 
     def __repr__(self) -> str:
-        return f"comptime if {self.condition} {{ ... }} else {{ ... }}"
+        else_str = " else { ... }" if self.else_branch is not None else ""
+        return f"comptime if {self.condition} {{ ... }}{else_str}"
 
 
 @dataclass

@@ -21,7 +21,7 @@ impl ExprChecker {
         }
     }
 
-    fn empty_hir_block(span: Span) -> HirId {
+    pub fn empty_hir_block(span: Span) -> HirId {
         let previous = self.scope;
         self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;

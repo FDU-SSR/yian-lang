@@ -5,7 +5,7 @@ from yianc.diagnostics.model import Diagnostic;
 from yianc.frontend.artifact.format import ByteWriter, ByteReader, invalid, MAGIC, FORMAT_VERSION, HEADER_BYTES;
 from yianc.frontend.source import Position, Span;
 
-// YAST 7 module-tree protocol.
+// YAST module-tree protocol.
 //   4 bytes magic 'YAST', 4 bytes little-endian version, then one encoded Program.
 // Struct fields follow declaration order with no count; enum values write a u32
 // declaration ordinal followed by the active payload fields; slices write a u64
@@ -38,7 +38,7 @@ pub const MAX_DEPTH: u64 = 160;
 pub const ALLOC_BUDGET_FACTOR: u64 = 8;
 pub const ALLOC_BUDGET_CAP: u64 = 64 * 1024 * 1024;
 
-// Write the fixed YAST 7 header before the root Program encoding.
+// Write the fixed YAST header before the root Program encoding.
 pub fn write_header(writer: ByteWriter&) {
     let index = 0u64;
     while index < 4u64 {
@@ -157,7 +157,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    // Validate the YAST 7 header and position the reader at the root Program.
+    // Validate the YAST header and position the reader at the root Program.
     static pub fn open(bytes: u8[], names: TextPool&) -> Result<Self, Diagnostic> {
         if bytes.len() < HEADER_BYTES {
             return Result<Self, Diagnostic>.Err(invalid("section is shorter than the header"));

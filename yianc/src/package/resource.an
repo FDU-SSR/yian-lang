@@ -228,11 +228,11 @@ fn add_package(manifest: Path, context: str, packages: Vec<ResourcePackage>&) ->
 }
 
 // The returned list starts with the manifest's own package; dependencies follow it.
-pub fn load(manifest: Path, context: str) -> Result<Vec<ResourcePackage>, Diagnostic> {
+pub fn load(manifest: Path) -> Result<Vec<ResourcePackage>, Diagnostic> {
+    let context = manifest.as_str();
     match metadata(manifest) {
         Ok(info) => if !info.is_file() {
-            return Result<Vec<ResourcePackage>, Diagnostic>.Err(input_error(context,
-                "the resource library manifest is not a file"));
+            return Result<Vec<ResourcePackage>, Diagnostic>.Err(input_error(context, "the resource library manifest is not a file"));
         },
         Err(problem) => {
             defer problem.drop();

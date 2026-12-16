@@ -3,7 +3,7 @@ from yianc.frontend.ast.node import Program;
 from yianc.frontend.artifact.yast import Encode, Encoder;
 from yianc.diagnostics.model import Diagnostic;
 
-// Serialize the module tree rooted at tree.root as one YAST 7 section. The encoder
+// Serialize the module tree rooted at tree.root as one YAST section. The encoder
 // enforces the decoder's depth and allocation limits before returning bytes.
 pub fn encode_module(tree: AstTree&) -> Result<Vec<u8>, Diagnostic> {
     let writer = Encoder.new();

@@ -371,7 +371,7 @@ pub enum ExprData {
     VarDecl { name: Identifier&, var_type: TypeSyntax&, init_expr: Option<Expr&> },
     PatternLet { binding: PatternLet& },
     If { condition: Condition, then_branch: Block&, elif_branches: ElifBranch[], else_branch: Option<Block&> },
-    ComptimeIf { condition: Expr&, then_branch: Block&, else_branch: Block& },
+    ComptimeIf { condition: Expr&, then_branch: Block&, else_branch: Option<Block&> },
     For { pattern: Pattern&, iterable: Expr&, body: Block& },
     While { condition: Condition, body: Block& },
     Loop { body: Block& },
