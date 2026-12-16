@@ -1,5 +1,5 @@
 from yianc.analysis.resolution.context import ResolutionContext, DeclarationState;
-from yianc.analysis.resolution.types import resolve_type, resolve_alias, fill_defaults;
+from yianc.analysis.resolution.types import resolve_type, resolve_alias, validate_defaults;
 from yianc.analysis.resolution.declarations import has_attr;
 from yianc.analysis.resolution.methods import resolve_trait;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
@@ -116,11 +116,7 @@ pub fn resolve_definitions(ctx: ResolutionContext&) -> Result<(), AnalysisError>
     }
 
     // Every default is validated before any definition body or call site uses one.
-    index = 0;
-    while index < ctx.len() {
-        resolve_defaults(ctx, index)?;
-        index += 1;
-    }
+    validate_defaults(ctx)?;
 
     index = 0;
     while index < ctx.len() {
@@ -325,35 +321,4 @@ fn resolve_annotations(ctx: ResolutionContext&, index: u64) -> Result<(), Analys
         _ => {},
     }
     Result<(), AnalysisError>.Ok(())
-}
-
-// Defaults are resolved for every declaration, including ones no call site instantiates.
-fn resolve_defaults(ctx: ResolutionContext&, index: u64) -> Result<(), AnalysisError> {
-    let declaration = ctx.declaration(index);
-    let generics = match &declaration.item.data {
-        StructDef(generics = values, ..) => values,
-        EnumDef(generics = values, ..) => values,
-        TraitDef(generics = values, ..) => values,
-        Alias(generics = values, ..) => values,
-        _ => return Result<(), AnalysisError>.Ok(()),
-    };
-    let parameters = Vec<TypeId>.new();
-    defer parameters.drop();
-
-    for generic in *generics {
-        let name = match generic {
-            Type(value = value, ..) => value.data.name,
-            Constant(value = value, ..) => value.data.name,
-        };
-        let interned = ctx.names.intern(name.data.name.as_str());
-        let symbol = match ctx.symbols.lookup(declaration.scope, interned) {
-            Some(value) => value,
-            None => @panic("generic parameter has no symbol"),
-        };
-        parameters.push(ctx.symbols.get(symbol).unwrap().type_id);
-    }
-
-    let substitutions = HashMap<TypeId, TypeId>.new();
-    defer substitutions.drop();
-    fill_defaults(ctx, &parameters, &substitutions, ctx.span(declaration.unit, declaration.item.span))
 }

@@ -104,28 +104,31 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
     let parent = ctx.scopes[unit.id];
     let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(parent));
     let generic_ids = collect_generics(ctx, unit, scope, generics)?;
+    let ids = generic_ids.as_slice();
     let definition = match nominal {
         Some(value) => Option<DefId>.Some(ctx.types.register(DefinitionHeader(value, name_id, ctx.span(unit, item.span), unit), generic_ids)),
-        None => {
+        None => Option<DefId>.None,
+    };
+    rollback {
+        if definition.is_none() {
             generic_ids.drop();
-            Option<DefId>.None
-        },
+        }
     };
 
     let type_id = match definition {
         Some(id) => {
             ctx.callable_scopes.insert(id, scope);
-            let ids = Vec<TypeId>.new();
-            defer ids.drop();
+            let instance_ids = Vec<TypeId>.new();
+            defer instance_ids.drop();
             let record = *ctx.types.definition(id).unwrap();
             let index = 0u64;
 
             while index < record.generic_count() {
-                ids.push(*record.generic(index).unwrap());
+                instance_ids.push(*record.generic(index).unwrap());
                 index += 1;
             }
 
-            ctx.types.instance(id, &ids)?
+            ctx.types.instance(id, &instance_ids)?
         },
         None => if external {
             ctx.types.opaque(name_id, ctx.span(unit, item.span))
@@ -143,7 +146,7 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
             Option<SourceSpan>.Some(ctx.span(unit, name.span)), "Duplicate symbol name: ", name.data.name.as_str(), ""));
     }
 
-    ctx.add(Declaration(item, unit, scope, symbol, definition, DeclarationState.Declared));
+    ctx.add(Declaration(item, unit, scope, symbol, definition, DeclarationState.Declared), generics, ids);
     Result<(), AnalysisError>.Ok(())
 }
 

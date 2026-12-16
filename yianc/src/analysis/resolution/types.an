@@ -1,4 +1,4 @@
-from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState;
+from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState, DefaultState;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.types.model import TypeData, NominalKind;
 from yianc.types.substitution import substitute;
@@ -138,88 +138,85 @@ fn check_default_parameters(ctx: ResolutionContext&, declaration: Declaration&, 
     Result<(), AnalysisError>.Err(ctx.error(declaration.unit, span, DiagnosticCode.GenericArguments, message.as_str()))
 }
 
-fn resolve_parameter_default(ctx: ResolutionContext&, declaration: Declaration&, generics: GenericParam[],
-    parameter: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
-    let index = 0u64;
-    while index < generics.len() {
-        let found = match &generics[index] {
-            Type(value = value, ..) => *value,
-            Constant(..) => {
-                index += 1;
-                continue;
-            },
-        };
-        let syntax = match &found.data.default_type {
-            Some(value) => *value,
-            None => {
-                index += 1;
-                continue;
-            },
-        };
-        let generic = parameter_type_id(ctx, declaration, found.data.name);
-        if generic != parameter {
-            index += 1;
-            continue;
-        }
-
-        ensure_self(ctx, declaration);
-        ctx.generic_defaults.insert(generic, Option<TypeId>.None);
-        let template = match resolve_type(ctx, declaration.unit, declaration.scope, syntax) {
-            Ok(value) => value,
-            Err(problem) => {
-                ctx.generic_defaults.remove(&generic);
-                return Result<Option<TypeId>, AnalysisError>.Err(problem);
-            },
-        };
-        if let Err(problem) = check_default_parameters(ctx, declaration, generics, index, template) {
-            ctx.generic_defaults.remove(&generic);
-            return Result<Option<TypeId>, AnalysisError>.Err(problem);
-        }
-        ctx.generic_defaults.insert(generic, Option<TypeId>.Some(template));
-        return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(template));
+fn default_of(ctx: ResolutionContext&, parameter: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
+    let entry = match ctx.default_for(parameter) {
+        Some(value) => value,
+        None => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None),
+    };
+    match &entry.state {
+        DefaultState.Resolved(value = value) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value)),
+        DefaultState.Resolving => return Result<Option<TypeId>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments,
+            Option<SourceSpan>.Some(span), "circular generic parameter default")),
+        DefaultState.Pending => {},
     }
 
-    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+    let syntax = match &entry.generics[entry.index] {
+        Type(value = value, ..) => match &value.data.default_type {
+            Some(value) => *value,
+            None => @panic("generic parameter default has no syntax"),
+        },
+        Constant(..) => @panic("a constant parameter has no default"),
+    };
+    entry.state = DefaultState.Resolving;
+    ensure_self(ctx, entry.declaration);
+    let template = match resolve_type(ctx, entry.declaration.unit, entry.declaration.scope, syntax) {
+        Ok(value) => value,
+        Err(problem) => {
+            entry.state = DefaultState.Pending;
+            return Result<Option<TypeId>, AnalysisError>.Err(problem);
+        },
+    };
+    if let Err(problem) = check_default_parameters(ctx, entry.declaration, entry.generics, entry.index, template) {
+        entry.state = DefaultState.Pending;
+        return Result<Option<TypeId>, AnalysisError>.Err(problem);
+    }
+    entry.state = DefaultState.Resolved(template);
+    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(template))
 }
 
-fn default_of(ctx: ResolutionContext&, parameter: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
-    match ctx.generic_defaults.get(&parameter) {
-        Some(Some(value)) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value)),
-        Some(None) => return Result<Option<TypeId>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments,
-            Option<SourceSpan>.Some(span), "circular generic parameter default")),
-        None => {},
+fn apply_default(ctx: ResolutionContext&, parameter: TypeId, substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan)
+    -> Result<(), AnalysisError> {
+    if substitutions.contains(&parameter) {
+        return Result<(), AnalysisError>.Ok(());
     }
+    let template = match default_of(ctx, parameter, span)? {
+        Some(value) => value,
+        None => return Result<(), AnalysisError>.Ok(()),
+    };
+    substitutions.insert(parameter, substitute(ctx.types, template, substitutions)?);
+    Result<(), AnalysisError>.Ok(())
+}
 
-    let index = 0u64;
-    while index < ctx.len() {
-        let declaration = ctx.declaration(index);
-        let found = match &declaration.item.data {
-            StructDef(generics = generics, ..) => resolve_parameter_default(ctx, declaration, *generics, parameter, span)?,
-            EnumDef(generics = generics, ..) => resolve_parameter_default(ctx, declaration, *generics, parameter, span)?,
-            TraitDef(generics = generics, ..) => resolve_parameter_default(ctx, declaration, *generics, parameter, span)?,
-            Alias(generics = generics, ..) => resolve_parameter_default(ctx, declaration, *generics, parameter, span)?,
-            _ => Option<TypeId>.None,
+pub fn validate_defaults(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
+    let substitutions = HashMap<TypeId, TypeId>.new();
+    defer substitutions.drop();
+    let owner = Option<SymbolId>.None;
+    let order = ctx.default_parameters();
+    let position = 0u64;
+
+    while position < order.len() {
+        let parameter = order[position];
+        let entry = ctx.default_for(parameter).unwrap();
+        let declaration = entry.declaration;
+        let changed = match owner {
+            Some(value) => value != declaration.symbol,
+            None => true,
         };
-        match &found {
-            Some(value) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value)),
-            None => {},
+        if changed {
+            owner = Option<SymbolId>.Some(declaration.symbol);
+            substitutions.clear();
         }
-        index += 1;
+        let span = ctx.span(declaration.unit, declaration.item.span);
+        apply_default(ctx, parameter, &substitutions, span)?;
+        position += 1;
     }
 
-    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+    Result<(), AnalysisError>.Ok(())
 }
 
 pub fn fill_defaults(ctx: ResolutionContext&, parameters: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan) -> Result<(), AnalysisError> {
     for parameter in *parameters {
-        if substitutions.contains(&parameter) {
-            continue;
-        }
-        let template = match default_of(ctx, *parameter, span)? {
-            Some(value) => value,
-            None => continue,
-        };
-        substitutions.insert(*parameter, substitute(ctx.types, template, substitutions)?);
+        apply_default(ctx, *parameter, substitutions, span)?;
     }
 
     Result<(), AnalysisError>.Ok(())
@@ -373,7 +370,6 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
         if ids.len() != 0 {
             for parameter in *parameters {
                 if !substitutions.contains(&parameter) {
-                    let declaration = *ctx.for_symbol(symbol).unwrap();
                     let name = match &declaration.item.data {
                         Alias(name = name, ..) => name,
                         _ => @panic("invalid generic alias"),

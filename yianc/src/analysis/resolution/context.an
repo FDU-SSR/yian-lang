@@ -14,7 +14,7 @@ from yianc.analysis.constant.evaluate import ConstantEvaluator;
 from yianc.types.space import TypeSpace;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.frontend.unit import UnitTable;
-from yianc.frontend.ast.node import Item;
+from yianc.frontend.ast.node import Item, GenericParam;
 from yianc.frontend.source import Span;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.model import ModuleLocation, PackageSpec;
@@ -44,6 +44,19 @@ pub struct Declaration {
     pub state: DeclarationState,
 }
 
+pub enum DefaultState {
+    Pending,
+    Resolving,
+    Resolved { value: TypeId },
+}
+
+pub struct GenericDefault {
+    pub declaration: Declaration&,
+    pub generics: GenericParam[],
+    pub index: u64,
+    pub state: DefaultState,
+}
+
 // The context borrows shared compilation tables and driver-owned semantic registries.
 pub struct ResolutionContext {
     pub units: UnitTable&,
@@ -61,13 +74,15 @@ pub struct ResolutionContext {
     pub program: bool,
     pub scopes: Vec<ScopeId>,
     declarations: Arena<Declaration>,
+    declarations_by_symbol: HashMap<SymbolId, Declaration&>,
     pub generated: Vec<AstTree>,
     pub recipe_scopes: HashMap<DefId, ScopeId>,
     pub callable_scopes: HashMap<DefId, ScopeId>,
     pub constants: HashMap<SymbolId, HirId>,
     pub closure_captures: HashMap<DefId, Vec<SymbolId>>,
     pub evaluator: ConstantEvaluator,
-    pub generic_defaults: HashMap<TypeId, Option<TypeId>>,
+    generic_defaults: HashMap<TypeId, GenericDefault>,
+    default_order: Vec<TypeId>,
     pub alias_stack: Vec<SymbolId>,
     pub constant_stack: Vec<SymbolId>,
     reporter: Option<DiagnosticReporter&>,
@@ -120,9 +135,10 @@ impl ResolutionContext {
 
             Self(units, source_info, names, types, symbols, hir,
                 permissions, definitions, worklist, impls, raw_pointers, false, scopes,
-                Arena<Declaration>.new(), Vec<AstTree>.new(), HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
-                HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, Option<TypeId>>.new(), Vec<SymbolId>.new(),
-                Vec<SymbolId>.new(), reporter)
+                Arena<Declaration>.new(), HashMap<SymbolId, Declaration&>.new(), Vec<AstTree>.new(),
+                HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
+                HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, GenericDefault>.new(),
+                Vec<TypeId>.new(), Vec<SymbolId>.new(), Vec<SymbolId>.new(), reporter)
         }
 
     pub fn span(unit: UnitId, span: Span) -> SourceSpan {
@@ -141,8 +157,23 @@ impl ResolutionContext {
         match self.reporter { Some(reporter) => reporter.report(&warning), None => {}, }
     }
 
-    pub fn add(declaration: Declaration) {
-        self.declarations.alloc(declaration);
+    pub fn add(declaration: Declaration, generics: GenericParam[], ids: TypeId[]) {
+        let stored = self.declarations.alloc(declaration);
+        self.declarations_by_symbol.insert(stored.symbol, stored);
+        let index = 0u64;
+        while index < generics.len() {
+            match &generics[index] {
+                Type(value = value, ..) => {
+                    if value.data.default_type.is_some() {
+                        let parameter = ids[index];
+                        self.generic_defaults.insert(parameter, GenericDefault(stored, generics, index, DefaultState.Pending));
+                        self.default_order.push(parameter);
+                    }
+                },
+                Constant(..) => {},
+            }
+            index += 1;
+        }
     }
 
     pub fn len() -> u64 {
@@ -154,13 +185,18 @@ impl ResolutionContext {
     }
 
     pub fn for_symbol(symbol: SymbolId) -> Option<Declaration&> {
-        for declaration in self.declarations {
-            if declaration.symbol == symbol {
-                return Option<Declaration&>.Some(declaration);
-            }
+        match self.declarations_by_symbol.get(&symbol) {
+            Some(value) => Option<Declaration&>.Some(*value),
+            None => Option<Declaration&>.None,
         }
+    }
 
-        Option<Declaration&>.None
+    pub fn default_for(parameter: TypeId) -> Option<GenericDefault&> {
+        self.generic_defaults.get(&parameter)
+    }
+
+    pub fn default_parameters() -> TypeId[] {
+        self.default_order.as_slice()
     }
 
     // Source and artifact packages share one module lookup; the result keeps the location.
@@ -231,6 +267,9 @@ impl Drop for ResolutionContext {
         for tree in self.generated { tree.drop(); }
         self.generated.drop();
         self.recipe_scopes.drop();
+        self.declarations_by_symbol.drop();
+        self.generic_defaults.drop();
+        self.default_order.drop();
         self.declarations.drop();
         self.callable_scopes.drop();
         self.constants.drop();
@@ -242,7 +281,6 @@ impl Drop for ResolutionContext {
         }
 
         self.closure_captures.drop();
-        self.generic_defaults.drop();
         self.scopes.drop();
     }
 }
