@@ -116,15 +116,10 @@ impl ExprChecker {
             Block(block) => {
                 if block.stmts.len() != 0 && (node.type_id == TypeId(ERROR_TYPE_ID) || contextual_coercion_matches(self.ctx, id, expected)?) {
                     let statements = block.stmts.clone();
-                    let transferred = false;
-                    defer {
-                        if !transferred {
-                            statements.drop();
-                        }
-                    };
+                    rollback statements.drop();
                     let last = statements.len() - 1;
                     statements[last] = self.coerce(statements[last], expected)?;
-                    transferred = true;
+                    commit;
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Block(Block(statements)))));
                 }
             },
@@ -138,18 +133,13 @@ impl ExprChecker {
             Match(match_node) => {
                 if node.type_id == TypeId(ERROR_TYPE_ID) || contextual_coercion_matches(self.ctx, id, expected)? {
                     let arms = Vec<MatchArm>.new();
-                    let transferred = false;
-                    defer {
-                        if !transferred {
-                            arms.drop();
-                        }
-                    };
+                    rollback arms.drop();
 
                     for arm in match_node.arms {
                         arms.push(MatchArm(arm.span, arm.pattern, arm.guard, self.coerce(arm.body, expected)?, arm.origin));
                     }
 
-                    transferred = true;
+                    commit;
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Match(Match(match_node.value, arms, match_node.is_ref)))));
                 }
             },
@@ -233,12 +223,7 @@ impl ExprChecker {
                     }
 
                     let values = Vec<HirId>.new();
-                    let transferred = false;
-                    defer {
-                        if !transferred {
-                            values.drop();
-                        }
-                    };
+                    rollback values.drop();
                     let index = 0u64;
 
                     while index < elements.len() {
@@ -246,7 +231,7 @@ impl ExprChecker {
                         index += 1;
                     }
 
-                    transferred = true;
+                    commit;
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Tuple(Tuple(values)))));
                 },
                 _ => {},
@@ -260,18 +245,13 @@ impl ExprChecker {
                     }
 
                     let values = Vec<HirId>.new();
-                    let transferred = false;
-                    defer {
-                        if !transferred {
-                            values.drop();
-                        }
-                    };
+                    rollback values.drop();
 
                     for value in array.elements {
                         values.push(self.coerce(*value, *element)?);
                     }
 
-                    transferred = true;
+                    commit;
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Array(HirArray(*element, values)))));
                 },
                 _ => {},

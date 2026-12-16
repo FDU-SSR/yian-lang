@@ -73,11 +73,10 @@ impl ArgumentSpec {
         }
         if !self.arity.is_list() { return Result<Option<ArgValue>, CliError>.Ok(Option<ArgValue>.Some(self.checked(texts[0u64])?)); }
         let values = Vec<ArgValue>.new();
-        let transferred = false;
-        defer { if !transferred { values.drop(); } };
+        rollback values.drop();
         let i = 0u64;
         while i < texts.len() { values.push(self.checked(texts[i])?); i += 1u64; }
-        transferred = true;
+        commit;
         Result<Option<ArgValue>, CliError>.Ok(Option<ArgValue>.Some(ArgValue.List(values)))
     }
 }
@@ -299,23 +298,21 @@ impl ArgumentParser {
     }
     fn initial() -> Result<ArgMatches, CliError> {
         let result = ArgMatches(entries=Vec<MatchEntry>.new());
-        let transferred = false;
-        defer { if !transferred { result.drop(); } };
+        rollback result.drop();
         let i = 0u64;
         while i < self.definitions.len() {
             let spec = &self.definitions[i];
             let value = Option<ArgValue>.None;
             if spec.action == Action.Append && !spec.arity.is_list() {
                 let values = Vec<ArgValue>.new();
-                let transferred_values = false;
-                defer { if !transferred_values { values.drop(); } };
+                rollback values.drop();
                 let j = 0u64;
                 while j < spec.defaults.len() {
                     values.push(spec.checked(spec.defaults[j].as_str())?);
                     j += 1u64;
                 }
                 value = Option<ArgValue>.Some(ArgValue.List(values));
-                transferred_values = true;
+                commit;
                 result.entries.push(MatchEntry(name=String.from(spec.name.as_str()), value=value, supplied=false));
                 i += 1u64;
                 continue;
@@ -337,7 +334,7 @@ impl ArgumentParser {
             result.entries.push(MatchEntry(name=String.from(spec.name.as_str()), value=value, supplied=false));
             i += 1u64;
         }
-        transferred = true;
+        commit;
         Result<ArgMatches, CliError>.Ok(result)
     }
     fn apply(arg_matches: ArgMatches&, index: u64, value: Option<ArgValue>) -> Result<(), CliError> {
@@ -394,8 +391,7 @@ impl ArgumentParser {
     pub fn parse_args(argv: str[]) -> Result<ParseOutcome, CliError> {
         self.validate()?;
         let arg_matches = self.initial()?;
-        let transferred = false;
-        defer { if !transferred { arg_matches.drop(); } };
+        rollback arg_matches.drop();
         let positions = Vec<u64>.new();
         defer positions.drop();
         let i = 0u64;
@@ -482,7 +478,7 @@ impl ArgumentParser {
             }
             i += 1u64;
         }
-        transferred = true;
+        commit;
         Result<ParseOutcome, CliError>.Ok(ParseOutcome.Parsed(arg_matches))
     }
     pub fn parse_env() -> Result<ParseOutcome, CliError> {

@@ -300,12 +300,7 @@ impl ExprChecker {
                 }
 
                 let patterns = Vec<PatternId>.new();
-                let accepted = false;
-                defer {
-                    if !accepted {
-                        patterns.drop();
-                    }
-                };
+                rollback patterns.drop();
                 let index = 0u64;
 
                 while index < elements.len() {
@@ -313,7 +308,7 @@ impl ExprChecker {
                     index += 1;
                 }
 
-                accepted = true;
+                commit;
                 PatternKind.TuplePattern(TuplePattern(patterns))
             },
             ConstructPattern(name = name, qualifier = qualifier, arguments = arguments, rest = rest, ..) => {
@@ -356,12 +351,9 @@ impl ExprChecker {
 
                             let fields = Vec<(u64, PatternId)>.new();
                             let field_spans = Vec<Option<SourceSpan>>.new();
-                            let accepted = false;
-                            defer {
-                                if !accepted {
-                                    fields.drop();
-                                    field_spans.drop();
-                                }
+                            rollback {
+                                fields.drop();
+                                field_spans.drop();
                             };
 
                             match arguments {
@@ -413,7 +405,7 @@ impl ExprChecker {
                                 },
                             }
 
-                            accepted = true;
+                            commit;
                             selected = Option<PatternId>.Some(self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(*variant, Option<Vec<(u64, PatternId)>>.Some(fields), self.variant_span(name), Option<Vec<Option<SourceSpan>>>.Some(field_spans)))));
                         }
 
@@ -430,12 +422,9 @@ impl ExprChecker {
 
                         let fields = Vec<(u64, PatternId)>.new();
                         let field_spans = Vec<Option<SourceSpan>>.new();
-                        let accepted = false;
-                        defer {
-                            if !accepted {
-                                fields.drop();
-                                field_spans.drop();
-                            }
+                        rollback {
+                            fields.drop();
+                            field_spans.drop();
                         };
 
                         match arguments {
@@ -490,7 +479,7 @@ impl ExprChecker {
                             return Result<PatternId, AnalysisError>.Err(self.error(span, "structure pattern omits fields without rest"));
                         }
 
-                        accepted = true;
+                        commit;
                         PatternKind.StructPattern(StructPattern(fields, field_spans))
                     },
                     _ => return Result<PatternId, AnalysisError>.Err(self.error(span, "pattern type is not an aggregate")),
@@ -502,12 +491,7 @@ impl ExprChecker {
                 let first = HashMap<NameId, SymbolId>.new();
                 defer first.drop();
                 let patterns = Vec<PatternId>.new();
-                let accepted = false;
-                defer {
-                    if !accepted {
-                        patterns.drop();
-                    }
-                };
+                rollback patterns.drop();
 
                 for alternative in *alternatives {
                     self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
@@ -557,7 +541,7 @@ impl ExprChecker {
                     }
                 }
 
-                accepted = true;
+                commit;
                 PatternKind.OrPattern(OrPattern(patterns))
             },
             RangePattern(bounds = bounds, ..) => {
@@ -583,12 +567,9 @@ impl ExprChecker {
                 };
                 let before = Vec<PatternId>.new();
                 let after = Vec<PatternId>.new();
-                let accepted = false;
-                defer {
-                    if !accepted {
-                        before.drop();
-                        after.drop();
-                    }
+                rollback {
+                    before.drop();
+                    after.drop();
                 };
 
                 for pattern in *prefix {
@@ -599,7 +580,7 @@ impl ExprChecker {
                     after.push(self.pattern(pattern, element, borrowed)?);
                 }
 
-                accepted = true;
+                commit;
                 PatternKind.SequencePattern(SequencePattern(before, after, *rest))
             },
         };

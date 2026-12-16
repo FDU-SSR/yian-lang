@@ -17,12 +17,7 @@ from yianc.types.space import ERROR_TYPE_ID, UNIT_TYPE_ID;
 
 pub fn parameters(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: SyntaxParameter[]) -> Result<Vec<Parameter>, AnalysisError> {
     let result = Vec<Parameter>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            result.drop();
-        }
-    };
+    rollback result.drop();
 
     let parameter_index = 0u64;
 
@@ -71,7 +66,7 @@ pub fn parameters(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax:
         parameter_index += 1;
     }
 
-    accepted = true;
+    commit;
     Result<Vec<Parameter>, AnalysisError>.Ok(result)
 }
 
@@ -152,12 +147,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
         },
         StructDef(attrs = attrs, fields = fields, ..) => {
             let values = Vec<StructField>.new();
-            let accepted = false;
-            defer {
-                if !accepted {
-                    values.drop();
-                }
-            };
+            rollback values.drop();
 
             for field in *fields {
                 if field.data.attrs.len() > 1 || (field.data.attrs.len() == 1 && field.data.attrs[0].data.kind != AttrKind.Pub) {
@@ -186,17 +176,12 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                 values.push(StructField(name, type_id, access, values.len(), Option<SourceSpan>.Some(ctx.span(unit, field.data.name.span))));
             }
 
-            accepted = true;
+            commit;
             ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Struct(AggregateDefinition(values, HashMap<NameId, TypeId>.new())));
         },
         EnumDef(attrs = attrs, variants = variants, ..) => {
             let values = Vec<EnumVariant>.new();
-            let accepted = false;
-            defer {
-                if !accepted {
-                    values.drop();
-                }
-            };
+            rollback values.drop();
 
             for variant in *variants {
                 let name = ctx.names.intern(variant.data.name.data.name.as_str());
@@ -208,12 +193,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                 }
 
                 let payloads = Vec<StructField>.new();
-                let moved = false;
-                defer {
-                    if !moved {
-                        payloads.drop();
-                    }
-                };
+                rollback payloads.drop();
 
                 for field in variant.data.fields {
                     let field_name = ctx.names.intern(field.data.name.data.name.as_str());
@@ -247,15 +227,14 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                     }
 
                     let identity = ctx.types.register(DefinitionHeader(NominalKind.Struct, name, ctx.span(unit, variant.span), unit), arguments.clone());
-                    moved = true;
-                    ctx.types.finish_definition(identity, DefinitionBody.Struct(AggregateDefinition(payloads, HashMap<NameId, TypeId>.new())));
+                    ctx.types.finish_definition(identity, DefinitionBody.Struct(AggregateDefinition(payloads.take(), HashMap<NameId, TypeId>.new())));
                     payload = Option<TypeId>.Some(ctx.types.instance(identity, &arguments)?);
                 }
 
                 values.push(EnumVariant(name, payload, values.len(), Option<SourceSpan>.Some(ctx.span(unit, variant.data.name.span))));
             }
 
-            accepted = true;
+            commit;
             ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Enum(EnumDefinition(values, HashMap<NameId, TypeId>.new())));
         },
         TraitDef(..) => {
@@ -272,12 +251,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             for function in *functions {
                 if ctx.names.intern(function.data.name.data.name.as_str()) == symbol.name {
                     let values = Vec<Parameter>.new();
-                    let accepted = false;
-                    defer {
-                        if !accepted {
-                            values.drop();
-                        }
-                    };
+                    rollback values.drop();
 
                     for parameter in function.data.params {
                         let name = ctx.names.intern(parameter.data.name.data.name.as_str());
@@ -289,7 +263,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                         Some(value) => resolve_type(ctx, unit, scope, *value)?,
                         None => TypeId(UNIT_TYPE_ID),
                     };
-                    accepted = true;
+                    commit;
                     ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Function(CallableDefinition(values, result, Option<TypeId>.None, false, true, true, true, false, false, 0)));
                 }
             }

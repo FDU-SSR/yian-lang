@@ -19,19 +19,14 @@ pub fn struct_fields(store: TypeSpace&, type_id: TypeId) -> Result<Vec<StructFie
         _ => @panic("expected a structure definition"),
     };
     let fields = Vec<StructField>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            fields.drop();
-        }
-    };
+    rollback fields.drop();
 
     for field in body.fields {
         fields.push(StructField(field.name, substitute(store, field.type_id, &substitutions)?,
             field.access, field.index, field.span));
     }
 
-    accepted = true;
+    commit;
     Result<Vec<StructField>, AnalysisError>.Ok(fields)
 }
 
@@ -47,12 +42,7 @@ pub fn enum_variants(store: TypeSpace&, type_id: TypeId) -> Result<Vec<EnumVaria
         _ => @panic("expected an enumeration definition"),
     };
     let variants = Vec<EnumVariant>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            variants.drop();
-        }
-    };
+    rollback variants.drop();
 
     for variant in body.variants {
         let payload = match &variant.payload {
@@ -62,6 +52,6 @@ pub fn enum_variants(store: TypeSpace&, type_id: TypeId) -> Result<Vec<EnumVaria
         variants.push(EnumVariant(variant.name, payload, variant.discriminant, variant.span));
     }
 
-    accepted = true;
+    commit;
     Result<Vec<EnumVariant>, AnalysisError>.Ok(variants)
 }

@@ -61,12 +61,7 @@ fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[],
 // Generic names bind into a child scope before any annotation is resolved.
 pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generics: GenericParam[]) -> Result<Vec<TypeId>, AnalysisError> {
     let ids = Vec<TypeId>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            ids.drop();
-        }
-    };
+    rollback ids.drop();
 
     for generic in generics {
         let name = match generic {
@@ -89,7 +84,7 @@ pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, g
         ids.push(type_id);
     }
 
-    accepted = true;
+    commit;
     Result<Vec<TypeId>, AnalysisError>.Ok(ids)
 }
 

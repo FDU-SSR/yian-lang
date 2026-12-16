@@ -265,10 +265,8 @@ fn empty_scalar_event(mark: Mark) -> Event {
 
 fn append_tag_directive(parser: Parser&, handle: Vec<u8>, prefix: Vec<u8>,
         allow_duplicates: bool, mark: Mark) -> Result<(), i32> {
-    let handle_moved = false;
-    let prefix_moved = false;
-    defer { if !handle_moved { handle.drop(); } };
-    defer { if !prefix_moved { prefix.drop(); } };
+    rollback handle.drop();
+    rollback prefix.drop();
     let index = 0u64;
     while index < parser.tag_directives.len() {
         if bytes_equal(parser.tag_directives[index].handle, handle) {
@@ -281,16 +279,14 @@ fn append_tag_directive(parser: Parser&, handle: Vec<u8>, prefix: Vec<u8>,
         index += 1u64;
     };
     parser.tag_directives.push(TagDirective(handle=handle, prefix=prefix));
-    handle_moved = true;
-    prefix_moved = true;
+    commit;
     Result<(), i32>.Ok(val=())
 }
 
 fn process_directives(parser: Parser&) -> Result<(Option<VersionDirective>, Vec<TagDirective>), i32> {
     let version: Option<VersionDirective> = Option<VersionDirective>.None;
     let tags: Vec<TagDirective> = Vec<TagDirective>.new();
-    let tags_moved = false;
-    defer { if !tags_moved { release_tags(&tags); } };
+    rollback release_tags(&tags);
     loop {
         let token = require_token(parser)?;
         let kind: TokenKind = token.kind;
@@ -325,10 +321,8 @@ fn process_directives(parser: Parser&) -> Result<(Option<VersionDirective>, Vec<
         } else {
             let handle: Vec<u8> = Vec<u8>.new();
             let prefix: Vec<u8> = Vec<u8>.new();
-            let handle_moved = false;
-            let prefix_moved = false;
-            defer { if !handle_moved { handle.drop(); } };
-            defer { if !prefix_moved { prefix.drop(); } };
+            rollback handle.drop();
+            rollback prefix.drop();
             match &taken.data {
                 TokenData.TagDirective(value) => {
                     handle = value.handle;
@@ -340,8 +334,7 @@ fn process_directives(parser: Parser&) -> Result<(Option<VersionDirective>, Vec<
             let prefix_copy = copy_bytes(&prefix);
             append_tag_directive(parser, handle_copy, prefix_copy, false, start)?;
             tags.push(TagDirective(handle=handle, prefix=prefix));
-            handle_moved = true;
-            prefix_moved = true;
+            commit;
         }
     };
     // The default directives are active for the document but are not part of
@@ -360,7 +353,7 @@ fn process_directives(parser: Parser&) -> Result<(Option<VersionDirective>, Vec<
     secondary_prefix.extend_from_slice("tag:yaml.org,2002:".as_slice());
     append_tag_directive(parser, secondary_handle, secondary_prefix, true, default_mark)?;
     let result: Vec<TagDirective> = tags;
-    tags_moved = true;
+    commit;
     Result<(Option<VersionDirective>, Vec<TagDirective>), i32>.Ok(
         val=(version, result))
 }
@@ -420,8 +413,7 @@ fn parse_document_start(parser: Parser&, implicit: bool) -> Result<(), i32> {
     if kind != TokenKind.StreamEnd {
         let start: Mark = token.start;
         let (version, tags) = process_directives(parser)?;
-        let tags_moved = false;
-        defer { if !tags_moved { release_tags(&tags); } };
+        rollback release_tags(&tags);
         let current = require_token(parser)?;
         if current.kind != TokenKind.DocumentStart {
             return fail_unit(set_parser_error(
@@ -431,7 +423,7 @@ fn parse_document_start(parser: Parser&, implicit: bool) -> Result<(), i32> {
         push_state(parser, ParserState.DocumentEnd);
         parser.state = ParserState.DocumentContent;
         skip_token(parser)?;
-        tags_moved = true;
+        commit;
         return ok_event(parser, make_event(
             EventKind.DocumentStart, start, end_mark,
             EventData.DocumentStart(version=version, tags=tags, implicit=false)));
@@ -499,8 +491,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
     let tag_suffix: Option<Vec<u8>> = Option<Vec<u8>>.None;
     let tag: Option<Vec<u8>> = Option<Vec<u8>>.None;
     let mut_tag_mark: Mark = zero_mark();
-    let properties_moved = false;
-    defer { if !properties_moved { release_properties(&anchor, &tag_handle, &tag_suffix, &tag); } };
+    rollback release_properties(&anchor, &tag_handle, &tag_suffix, &tag);
 
     if kind == TokenKind.Anchor {
         let taken: Token = empty_value_token();
@@ -610,7 +601,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             implicit=implicit,
             style=CollectionStyle.Block,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.SequenceStart, mut_start, end_mark, data));
     }
@@ -638,7 +628,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             quoted_implicit=quoted_implicit,
             style=style,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.Scalar, mut_start, end_mark, data));
     }
@@ -651,7 +640,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             implicit=implicit,
             style=CollectionStyle.Flow,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.SequenceStart, mut_start, end_mark, data));
     }
@@ -664,7 +652,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             implicit=implicit,
             style=CollectionStyle.Flow,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.MappingStart, mut_start, end_mark, data));
     }
@@ -677,7 +664,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             implicit=implicit,
             style=CollectionStyle.Block,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.SequenceStart, mut_start, end_mark, data));
     }
@@ -690,7 +676,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             implicit=implicit,
             style=CollectionStyle.Block,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.MappingStart, mut_start, end_mark, data));
     }
@@ -705,7 +690,6 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             quoted_implicit=false,
             style=ScalarStyle.Plain,
         );
-        properties_moved = true;
         return ok_event(parser, make_event(
             EventKind.Scalar, mut_start, mut_end, data));
     }
@@ -736,10 +720,6 @@ fn tag_is_bang(tag: Option<Vec<u8>>&) -> bool {
 }
 
 fn join_bytes(head: Vec<u8>, tail: Vec<u8>) -> Vec<u8> {
-    let head_moved = false;
-    let tail_moved = false;
-    defer { if !head_moved { head.drop(); } };
-    defer { if !tail_moved { tail.drop(); } };
     let result: Vec<u8> = Vec<u8>.with_capacity(head.len() + tail.len());
     let index = 0u64;
     while index < head.len() {
@@ -751,8 +731,8 @@ fn join_bytes(head: Vec<u8>, tail: Vec<u8>) -> Vec<u8> {
         result.push(tail[index]);
         index += 1u64;
     };
-    head_moved = true;
-    tail_moved = true;
+    head.drop();
+    tail.drop();
     result
 }
 

@@ -347,12 +347,7 @@ impl ExprChecker {
         self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
         defer self.scope = previous;
         let statements = Vec<HirId>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                statements.drop();
-            }
-        };
+        rollback statements.drop();
 
         for pattern in *patterns {
             statements.push(self.parameter_pattern(pattern)?);
@@ -398,7 +393,7 @@ impl ExprChecker {
             }
         }
 
-        accepted = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(block.span, result, false, HirKind.Block(HirBlock(statements))))
     }
 }

@@ -531,8 +531,7 @@ pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: 
     let visited = HashSet<TypeId>.new();
     defer visited.drop();
     let path = Vec<DerefStep>.new();
-    let complete = false;
-    defer { if !complete { path.drop(); } };
+    rollback path.drop();
     let candidates = Vec<MethodCandidate>.new();
     defer candidates.drop();
 
@@ -574,7 +573,7 @@ pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: 
         }
     }
 
-    complete = true;
+    commit;
     Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.Some(path))
 }
 

@@ -165,8 +165,7 @@ fn register_anchor(parser: Parser&, document: Document&, aliases: Vec<Anchor>&,
         index: u64, anchor: Option<Vec<u8>>) -> Result<(), ParserError> {
     match anchor {
         Some(name) => {
-            let name_moved = false;
-            defer { if !name_moved { name.drop(); } };
+            rollback name.drop();
             let node_mark: Mark = document.nodes[index - 1u64].start;
             let position = 0u64;
             while position < aliases.len() {
@@ -182,7 +181,7 @@ fn register_anchor(parser: Parser&, document: Document&, aliases: Vec<Anchor>&,
                 position += 1u64;
             };
             aliases.push(Anchor(name=name, node=i32(index), mark=node_mark));
-            name_moved = true;
+            commit;
             Result<(), ParserError>.Ok(val=())
         },
         None => Result<(), ParserError>.Ok(val=()),

@@ -55,12 +55,9 @@ impl ExprChecker {
         let field_spans = Vec<Option<SourceSpan>>.new();
         let substitutions = instance_substitutions(self.ctx, type_id);
         defer substitutions.drop();
-        let accepted = false;
-        defer {
-            if !accepted {
-                values.drop();
-                field_spans.drop();
-            }
+        rollback {
+            values.drop();
+            field_spans.drop();
         };
         let index = 0u64;
 
@@ -166,7 +163,7 @@ impl ExprChecker {
             index += 1;
         }
 
-        accepted = true;
+        commit;
         let owned_name = match name_span {
             Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)),
             None => Option<SourceSpan>.None,
@@ -220,12 +217,9 @@ impl ExprChecker {
 
             let values = Vec<(NameId, HirId)>.new();
             let field_spans = Vec<Option<SourceSpan>>.new();
-            let accepted = false;
-            defer {
-                if !accepted {
-                    values.drop();
-                    field_spans.drop();
-                }
+            rollback {
+                values.drop();
+                field_spans.drop();
             };
             let index = 0u64;
 
@@ -317,7 +311,7 @@ impl ExprChecker {
                 Some(payload) => Option<TypeId>.Some(substitute(self.ctx.types, *payload, &substitutions)?), None => Option<TypeId>.None
             };
             let concrete_variant = EnumVariant(variant.name, payload, variant.discriminant, variant.span);
-            accepted = true;
+            commit;
             return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(span, instance, false,
                 HirKind.VariantConstruct(VariantConstruct(instance, concrete_variant,
                     Option<Vec<(NameId, HirId)>>.Some(values),

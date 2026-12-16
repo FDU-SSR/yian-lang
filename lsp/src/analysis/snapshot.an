@@ -77,16 +77,13 @@ impl Snapshot {
         raw_pointers: bool, std_root: str, project: bool) -> Result<Self, String> {
             let owned = copy_documents(documents);
             let identity = InputIdentity.build(configuration_identity, documents);
-            let accepted = false;
-            defer {
-                if !accepted {
-                    owned.drop();
-                    identity.drop();
-                }
+            rollback {
+                owned.drop();
+                identity.drop();
             };
 
             let strict_started = timing_now();
-            match compiler_analyze(sources, names, source_info, raw_pointers, std_root, project) {
+            let result = match compiler_analyze(sources, names, source_info, raw_pointers, std_root, project) {
                 Err(failure) => {
                     let strict_finished = timing_now();
                     let diagnostics = failure.take_diagnostics();
@@ -99,8 +96,7 @@ impl Snapshot {
                         semantic_started=Option<u64>.None, semantic_finished=Option<u64>.None,
                         query_started=Option<u64>.None, query_finished=Option<u64>.None,
                         state=SnapshotState.Failed(documents=owned, diagnostics=diagnostics));
-                    accepted = true;
-                    return Result<Self, String>.Ok(snapshot);
+                    Result<Self, String>.Ok(snapshot)
                 },
                 Ok(analysis) => {
                     let strict_finished = timing_now();
@@ -149,10 +145,11 @@ impl Snapshot {
                         semantic_started=semantic_started, semantic_finished=semantic_finished,
                         query_started=query_started, query_finished=query_finished,
                         state=SnapshotState.Ready(query=query));
-                    accepted = true;
                     Result<Self, String>.Ok(snapshot)
                 },
-            }
+            };
+            commit;
+            result
         }
 
     // Cache restoration already owns extracted text and token data. It performs no

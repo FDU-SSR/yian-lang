@@ -59,13 +59,12 @@ fn string_array(value: Value&) -> Result<Vec<String>, Diagnostic> {
         _ => return Result<Vec<String>, Diagnostic>.Err(invalid("expected an array of strings")),
     };
     let strings = Vec<String>.new();
-    let transferred = false;
-    defer { if !transferred { strings.drop(); } };
+    rollback strings.drop();
     for value in *values {
         let entry = text(value)?;
         strings.push(String.from(entry));
     }
-    transferred = true;
+    commit;
     Result<Vec<String>, Diagnostic>.Ok(strings)
 }
 
@@ -107,8 +106,7 @@ fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
         let raw = string_array(value)?;
         defer raw.drop();
         let output = Vec<PathBuf>.new();
-        let transferred = false;
-        defer { if !transferred { output.drop(); } };
+        rollback output.drop();
         for input in raw {
             let path = input.as_str();
             if path == "" || Path.new(path).is_absolute() || (suffix != "" && !path.ends_with(suffix)) {
@@ -140,7 +138,7 @@ fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
             }
             output.push(PathBuf.from(canonical.as_str()));
         }
-        transferred = true;
+        commit;
         Result<Vec<PathBuf>, Diagnostic>.Ok(output)
     }
 
@@ -161,15 +159,14 @@ fn parse_native_c(data: Object&, package_root: Path, allows_ffi: bool) -> Result
         }
     }
     let native = NativeC(Vec<PathBuf>.new(), Vec<PathBuf>.new(), Vec<PathBuf>.new());
-    let transferred = false;
-    defer { if !transferred { native.drop(); } };
+    rollback native.drop();
     native.sources = parse_paths(native_data, "sources", package_root, ".c", false, false)?;
     native.include_dirs = parse_paths(native_data, "includeDirs", package_root, "", true, false)?;
     native.archives = parse_paths(native_data, "archives", package_root, ".a", false, true)?;
     if native.sources.is_empty() && native.archives.is_empty() {
         return Result<Option<NativeC>, Diagnostic>.Err(invalid("nativeC requires a source or archive"));
     }
-    transferred = true;
+    commit;
     Result<Option<NativeC>, Diagnostic>.Ok(Option<NativeC>.Some(native))
 }
 
@@ -222,8 +219,7 @@ fn parse_native_llvm(data: Object&, package_root: Path, allows_ffi: bool) -> Res
     let native_data = object(value)?;
     validate_native_header(native_data)?;
     let native = NativeLLVM(22, Vec<String>.new(), Vec<PathBuf>.new());
-    let transferred = false;
-    defer { if !transferred { native.drop(); } };
+    rollback native.drop();
     let components = string_array(field(native_data, "components")?)?;
     defer components.drop();
     if components.len() == 0 {
@@ -234,7 +230,7 @@ fn parse_native_llvm(data: Object&, package_root: Path, allows_ffi: bool) -> Res
         native.components.push(String.from(component.as_str()));
     }
     native.sources = parse_paths(native_data, "sources", package_root, ".c", false, false)?;
-    transferred = true;
+    commit;
     Result<Option<NativeLLVM>, Diagnostic>.Ok(Option<NativeLLVM>.Some(native))
 }
 

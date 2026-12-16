@@ -80,8 +80,7 @@ impl UnitInput {
                 return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not valid JSON"));
             },
         };
-        let transferred = false;
-        defer { if !transferred { document.drop(); } };
+        rollback document.drop();
         let data = match &document {
             Object(value) => value,
             _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit descriptor is not an object")),
@@ -108,8 +107,7 @@ impl UnitInput {
                 return Result<Self, Diagnostic>.Err(problem);
             },
         };
-        let failed = false;
-        defer { if !failed { modules.drop(); } };
+        rollback modules.drop();
 
         let entry = match data.get("entry") {
             None => Option<String>.None,
@@ -132,7 +130,7 @@ impl UnitInput {
                 },
             },
         };
-        defer { if !failed { if let Some(value) = &entry { value.drop(); } } };
+        rollback { if let Some(value) = &entry { value.drop(); } };
         if kind != PackageKind.Lib && entry.is_none() {
             name.drop();
             return Result<Self, Diagnostic>.Err(invalid(file, "unit program target requires an entry"));
@@ -149,15 +147,15 @@ impl UnitInput {
                 return Result<Self, Diagnostic>.Err(problem);
             },
         };
-        defer { if !failed { dependencies.drop(); } };
+        rollback dependencies.drop();
         unique_names(&dependencies, file, "dependency")?;
 
         let libraries = path_array(data, "libraries", file, base)?;
-        defer { if !failed { libraries.drop(); } };
+        rollback libraries.drop();
         unique_paths(&libraries, file)?;
 
         let known_packages = string_array(data, "knownPackages", file)?;
-        defer { if !failed { known_packages.drop(); } };
+        rollback known_packages.drop();
 
         let allows_ffi = optional_bool(data, "ffi", file)?;
         let allows_restricted = optional_bool(data, "allowRestricted", file)?;
@@ -181,7 +179,7 @@ impl UnitInput {
                 _ => return Result<Self, Diagnostic>.Err(invalid(file, "unit nativeRoot must be a string")),
             },
         };
-        defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
+        rollback { if let Some(value) = &native_root { value.drop(); } };
 
         let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
         if has_native && native_root.is_none() {
@@ -192,12 +190,11 @@ impl UnitInput {
             None => Path.new("."),
         };
         let native_c = load_native_c(data, root, allows_ffi)?;
-        defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
+        rollback { if let Some(value) = &native_c { value.drop(); } };
         let native_llvm = load_native_llvm(data, root, allows_ffi)?;
-        defer { if !failed { if let Some(value) = &native_llvm { value.drop(); } } };
+        rollback { if let Some(value) = &native_llvm { value.drop(); } };
 
-        failed = true;
-        transferred = true;
+        commit;
         Result<Self, Diagnostic>.Ok(Self(name, kind, entry, modules, dependencies, libraries,
             known_packages, allows_ffi, allows_restricted, native_c, native_llvm))
     }
@@ -212,8 +209,7 @@ impl UnitInput {
             Some(value) => String.from(value),
             None => return Result<Self, Diagnostic>.Err(invalid(first, "standalone source file has no name")),
         };
-        let failed = false;
-        defer { if !failed { name.drop(); } };
+        rollback name.drop();
         let modules = Vec<UnitModule>.new();
         rollback modules.drop();
         for path in *paths {
@@ -258,7 +254,6 @@ impl UnitInput {
         };
         let entry = Option<String>.Some(String.from(stem));
         commit;
-        failed = true;
         Result<Self, Diagnostic>.Ok(Self(name, PackageKind.Bin, entry, modules, dependencies,
             Vec<PathBuf>.new(), Vec<String>.new(), false, false, Option<NativeC>.None, Option<NativeLLVM>.None))
     }
@@ -328,12 +323,7 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
     let raw = string_array(data, name, file)?;
     defer raw.drop();
     let output = Vec<PathBuf>.new();
-    let transferred = false;
-    defer {
-        if !transferred {
-            output.drop();
-        }
-    };
+    rollback output.drop();
     for value in raw {
         if value.as_slice().len() == 0 {
             return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(file, "unit library path must not be empty"));
@@ -346,7 +336,7 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
         };
         output.push(path);
     }
-    transferred = true;
+    commit;
     Result<Vec<PathBuf>, Diagnostic>.Ok(output)
 }
 

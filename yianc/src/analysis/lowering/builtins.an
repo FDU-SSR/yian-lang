@@ -113,12 +113,9 @@ impl ExprChecker {
 
         let types = Vec<TypeId>.new();
         let values = Vec<HirId>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                types.drop();
-                values.drop();
-            }
+        rollback {
+            types.drop();
+            values.drop();
         };
 
         for syntax in type_args {
@@ -322,7 +319,7 @@ impl ExprChecker {
                 @panic("formatting builtins lower through lower_format");
             },
         };
-        accepted = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Builtin(Builtin(kind, types, values))))
     }
 }

@@ -39,27 +39,12 @@ impl ExprChecker {
         let descriptions = Vec<CapturedVar>.new();
         let fields = Vec<StructField>.new();
         let captured_symbols = Vec<SymbolId>.new();
-        let values_moved = false;
-        let types_moved = false;
-        let fields_moved = false;
-        let symbols_moved = false;
-        defer {
-            if !values_moved {
-                values.drop();
-            }
-
-            if !types_moved {
-                descriptions.drop();
-                parameter_types.drop();
-            }
-
-            if !fields_moved {
-                fields.drop();
-            }
-
-            if !symbols_moved {
-                captured_symbols.drop();
-            }
+        rollback {
+            values.drop();
+            descriptions.drop();
+            parameter_types.drop();
+            fields.drop();
+            captured_symbols.drop();
         };
         let result = match return_type {
             Some(value) => self.local_type(*value)?, None => TypeId(UNIT_TYPE_ID)
@@ -92,8 +77,7 @@ impl ExprChecker {
         let environment_name = self.ctx.names.intern(environment_text.as_str());
         let location = self.ctx.span(self.unit, span);
         let environment_definition = self.ctx.types.register(DefinitionHeader(NominalKind.Struct, environment_name, location, self.unit), empty.clone());
-        fields_moved = true;
-        self.ctx.types.finish_definition(environment_definition, DefinitionBody.Struct(AggregateDefinition(fields, HashMap<NameId, TypeId>.new())));
+        self.ctx.types.finish_definition(environment_definition, DefinitionBody.Struct(AggregateDefinition(fields.take(), HashMap<NameId, TypeId>.new())));
         let environment = self.ctx.types.instance(environment_definition, &empty)?;
         let call_text = closure_name(span, "closure_call");
         defer call_text.drop();
@@ -102,13 +86,10 @@ impl ExprChecker {
         self.ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(parameter_types.clone(), result, Option<TypeId>.None, false, false, false, false, false, false, 0)));
         let call_type = self.ctx.types.instance(definition, &empty)?;
         self.ctx.callable_scopes.insert(definition, scope);
-        symbols_moved = true;
-        self.ctx.closure_captures.insert(definition, captured_symbols);
+        self.ctx.closure_captures.insert(definition, captured_symbols.take());
         self.ctx.definitions.register(Procedure(definition, call_type, self.unit, body, DefinitionKind.Closure, syntax_parameters));
         schedule(self.ctx, call_type)?;
-        types_moved = true;
-        let type_id = self.ctx.types.closure(descriptions, parameter_types, result, location, Option<TypeId>.Some(environment), Option<TypeId>.Some(call_type));
-        values_moved = true;
-        Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Closure(Closure(values))))
+        let type_id = self.ctx.types.closure(descriptions.take(), parameter_types.take(), result, location, Option<TypeId>.Some(environment), Option<TypeId>.Some(call_type));
+        Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Closure(Closure(values.take()))))
     }
 }

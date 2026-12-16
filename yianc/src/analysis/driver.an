@@ -79,8 +79,7 @@ impl MiddleEndDriver {
         self.classify_sources();
         at_stage(check_restricted(self.units, &self.permissions), AnalysisStage.Restricted)?;
         let hir = HirStore.new();
-        let transferred = false;
-        defer { if !transferred { hir.drop(); } };
+        rollback hir.drop();
         let context = ResolutionContext.new(self.units, self.compilation.source_info, self.compilation.names, self.types,
             self.symbols, &hir, &self.permissions, &self.definitions,
             &self.worklist, &self.impls, self.compilation.config.raw_mode, self.sizes,
@@ -100,11 +99,7 @@ impl MiddleEndDriver {
             Ok(value) => value,
             Err(problem) => return Result<ProcTable, AnalysisError>.Err(problem.with_stage(AnalysisStage.TypeCheck)),
         };
-        defer {
-            if !transferred {
-                procedures.drop();
-            }
-        };
+        rollback procedures.drop();
         at_stage(normalize_address_storage(&context, &procedures), AnalysisStage.TypeCheck)?;
         at_stage(finalize_hir_types(&context, &procedures), AnalysisStage.TypeCheck)?;
         at_stage(check_coverage(&context, &procedures), AnalysisStage.Coverage)?;
@@ -112,7 +107,7 @@ impl MiddleEndDriver {
             at_stage(check_assignment(&context, procedure), AnalysisStage.Assignment)?;
         }
 
-        transferred = true;
+        commit;
         let table = ProcTable.new(procedures, hir, entry);
         if let Some(directory) = &self.compilation.config.debug.dump {
             if let Err(problem) = directory.create_dir_all() {

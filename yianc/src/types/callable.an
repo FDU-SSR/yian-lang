@@ -61,12 +61,7 @@ pub fn store_signature(store: TypeSpace&, type_id: TypeId) -> Result<CallableSig
         _ => @panic("definition is not callable"),
     };
     let parameters = Vec<Parameter>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            parameters.drop();
-        }
-    };
+    rollback parameters.drop();
 
     for parameter in body.parameters {
         parameters.push(Parameter(parameter.name, substitute(store, parameter.type_id, &substitutions)?, parameter.span));
@@ -78,6 +73,6 @@ pub fn store_signature(store: TypeSpace&, type_id: TypeId) -> Result<CallableSig
         None => Option<TypeId>.None,
     };
 
-    accepted = true;
+    commit;
     Result<CallableSignature, AnalysisError>.Ok(CallableSignature(id, parameters, result, receiver, body.is_static, body.is_header, body.is_ffi))
 }

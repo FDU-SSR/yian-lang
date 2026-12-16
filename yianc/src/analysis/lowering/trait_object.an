@@ -37,12 +37,7 @@ impl ExprChecker {
         }
 
         let implementations = Vec<TypeId>.new();
-        let transferred = false;
-        defer {
-            if !transferred {
-                implementations.drop();
-            }
-        };
+        rollback implementations.drop();
 
         for method in required {
             let definition = match self.ctx.types.require(*method) {
@@ -60,7 +55,7 @@ impl ExprChecker {
             implementations.push(implementation);
         }
 
-        transferred = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(node.span.span, expected, false, HirKind.TraitObjectCoerce(TraitObjectCoerce(id, concrete, trait_id, implementations))))
     }
 
@@ -83,12 +78,7 @@ impl ExprChecker {
                 }
 
                 let args = Vec<HirId>.new();
-                let accepted = false;
-                defer {
-                    if !accepted {
-                        args.drop();
-                    }
-                };
+                rollback args.drop();
                 let index = 0u64;
 
                 while index < values.len() {
@@ -96,7 +86,7 @@ impl ExprChecker {
                     index += 1;
                 }
 
-                accepted = true;
+                commit;
                 return Result<HirId, AnalysisError>.Ok(self.node(span, callable.result, false, HirKind.TraitObjectMethodCall(TraitObjectMethodCall(receiver, trait_id, *method, slot, args, match name_span { Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)), None => Option<SourceSpan>.None }))));
             }
 

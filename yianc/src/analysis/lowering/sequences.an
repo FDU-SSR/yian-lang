@@ -33,12 +33,7 @@ impl ExprChecker {
         let values = Vec<HirId>.new();
         let types = Vec<TypeId>.new();
         defer types.drop();
-        let accepted = false;
-        defer {
-            if !accepted {
-                values.drop();
-            }
-        };
+        rollback values.drop();
 
         let targets = Option<Vec<TypeId>&>.None;
         if let Some(target) = expected {
@@ -71,7 +66,7 @@ impl ExprChecker {
                 break;
             }
         }
-        accepted = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Tuple(HirTuple(values))))
     }
 
@@ -81,12 +76,7 @@ impl ExprChecker {
         }
 
         let values = Vec<HirId>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                values.drop();
-            }
-        };
+        rollback values.drop();
         let target = self.array_element_context(expected);
         let element_type = match target { Some(value) => value, None => TypeId(NEVER_TYPE_ID) };
         let pending = expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID);
@@ -124,7 +114,7 @@ impl ExprChecker {
 
         let length = self.ctx.types.literal(values.len(), false, TypeId(U64_TYPE_ID));
         let type_id = if element_type == TypeId(ERROR_TYPE_ID) { element_type } else { self.ctx.types.array(element_type, length) };
-        accepted = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Array(HirArray(element_type, values))))
     }
 

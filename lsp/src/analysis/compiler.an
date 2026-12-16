@@ -206,11 +206,9 @@ fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: Tex
 // Convert diagnostics against the worker's captured source table.
 pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: SourceInfo,
     raw_pointers: bool, std_root: str, project: bool) -> Result<CompilerAnalysis, CompilerFailure> {
-        let source_info_transferred = false;
-        defer { if !source_info_transferred { source_info.drop(); } };
-        let analysis_transferred = false;
+        rollback source_info.drop();
         let reporter = LspReporter(input_sources, Vec<LspDiagnostic>.new());
-        defer { if !analysis_transferred { reporter.warnings.drop(); } };
+        rollback reporter.warnings.drop();
         let config = analysis_config(raw_pointers, OutputKind.Exe);
         defer config.drop();
         let compilation = Session.new(Option<CompilerLog>.None, Option<Tracer>.None, names, &source_info, &config, &reporter);
@@ -223,7 +221,7 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
                 return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
             },
         };
-        defer { if !analysis_transferred { units.drop(); } };
+        rollback units.drop();
 
         let target = match NativeTarget.new(compilation.config.opt.level) {
             Ok(value) => value,
@@ -239,16 +237,14 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
 
         // The root's semantic tables and HIR supply the editor indexes.
         let types = dyn TypeSpace.new();
-        defer { if !analysis_transferred { types.drop(); del types; } };
+        rollback { types.drop(); del types; };
         let symbols = SymbolSpace.new();
-        defer { if !analysis_transferred { symbols.drop(); } };
+        rollback symbols.drop();
         let codegen = CodegenSession.new(&*types, &compilation, &target);
-        let codegen_live = true;
-        defer { if codegen_live { codegen.drop(); } };
+        rollback codegen.drop();
 
         let middle = MiddleEndDriver.new(&units, &*types, &symbols, &codegen, &compilation);
-        let middle_live = true;
-        defer { if middle_live { middle.drop(); } };
+        rollback middle.drop();
         let result = match middle.run() {
             Ok(value) => value,
             Err(error) => {
@@ -265,14 +261,11 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
             source_cursor += 1u64;
         }
         middle.drop();
-        middle_live = false;
 
         // Release the codegen session before transferring the type table.
         codegen.drop();
-        codegen_live = false;
         let analysis = CompilerAnalysis(units, source_info, project, names, symbols, stdlib, result,
             Option<Vec<LspDiagnostic>>.Some(reporter.warnings), types);
-        source_info_transferred = true;
-        analysis_transferred = true;
+        commit;
         Result<CompilerAnalysis, CompilerFailure>.Ok(analysis)
     }

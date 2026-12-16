@@ -477,8 +477,7 @@ impl QuerySnapshot {
     // analysis and indexes after this returns.
     static pub fn extract(index: SourceIndex&, analysis: CompilerAnalysis&) -> Result<Self, String> {
         let files = Vec<QueryFile>.new();
-        let accepted = false;
-        defer { if !accepted { files.drop(); } };
+        rollback files.drop();
 
         let document_cursor = 0u64;
         while document_cursor < analysis.units.len() {
@@ -576,7 +575,7 @@ impl QuerySnapshot {
 
         let warnings = analysis.take_warnings();
 
-        accepted = true;
+        commit;
         Result<Self, String>.Ok(Self(files=files, files_by_path=files_by_path, decls=decls,
             occurrences=occurrences, references=references, warnings=warnings))
     }

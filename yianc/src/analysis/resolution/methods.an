@@ -57,12 +57,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     defer own_generics.drop();
     annotations(ctx, unit, scope, syntax.data.generics, false)?;
     let generics = previous.clone();
-    let accepted = false;
-    defer {
-        if !accepted {
-            generics.drop();
-        }
-    };
+    rollback generics.drop();
 
     for generic in own_generics {
         generics.push(*generic);
@@ -76,7 +71,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     }
 
     let definition = ctx.types.register(DefinitionHeader(NominalKind.Method, name, name_span, unit), generics);
-    accepted = true;
+    commit;
     ctx.callable_scopes.insert(definition, scope);
     let args = Vec<TypeId>.new();
     defer args.drop();
@@ -141,12 +136,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
     generics.push(receiver);
 
     let methods = HashMap<NameId, TypeId>.new();
-    let transferred = false;
-    defer {
-        if !transferred {
-            methods.drop();
-        }
-    };
+    rollback methods.drop();
 
     match &declaration.item.data {
         TraitDef(items = items, ..) => {
@@ -173,7 +163,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
         _ => @panic("invalid trait syntax"),
     }
 
-    transferred = true;
+    commit;
     ctx.types.finish_definition(definition, DefinitionBody.Trait(methods));
     Result<(), AnalysisError>.Ok(())
 }
@@ -203,13 +193,10 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
             let generic_ids = collect_generics(ctx, unit, scope, generics)?;
             let methods = HashMap<NameId, TypeId>.new();
             let obligations = Vec<ImplCondition>.new();
-            let accepted = false;
-            defer {
-                if !accepted {
-                    generic_ids.drop();
-                    methods.drop();
-                    obligations.drop();
-                }
+            rollback {
+                generic_ids.drop();
+                methods.drop();
+                obligations.drop();
             };
             annotations(ctx, unit, scope, generics, false)?;
             let receiver = resolve_type(ctx, unit, scope, target)?;
@@ -227,18 +214,13 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 };
                 let condition_type = ctx.symbols.get(symbol).unwrap().type_id;
                 let traits = Vec<TypeId>.new();
-                let moved = false;
-                defer {
-                    if !moved {
-                        traits.drop();
-                    }
-                };
+                rollback traits.drop();
 
                 for syntax in condition.data.traits {
                     traits.push(resolve_trait_use(ctx, unit, scope, syntax, condition_type)?);
                 }
 
-                moved = true;
+                commit;
                 obligations.push(ImplCondition(condition_type, traits));
             }
 
@@ -252,7 +234,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                     ctx.types.bind_method_trait(definition, owner);
                 }
             }
-            accepted = true;
+            commit;
             ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, methods));
         },
         _ => {},

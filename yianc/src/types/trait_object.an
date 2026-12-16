@@ -64,12 +64,7 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
         Trait(methods) => methods, _ => @panic("trait object target is not a trait")
     };
     let result = Vec<TypeId>.new();
-    let transferred = false;
-    defer {
-        if !transferred {
-            result.drop();
-        }
-    };
+    rollback result.drop();
     let substitutions = store_substitutions(store, trait_id);
     defer substitutions.drop();
     let trait_header = *store.definition(definition).unwrap();
@@ -118,7 +113,7 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
         result.push(substitute(store, *method, &substitutions)?);
     }
 
-    transferred = true;
+    commit;
     Result<Vec<TypeId>, AnalysisError>.Ok(result)
 }
 

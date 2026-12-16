@@ -352,8 +352,7 @@ impl Lowering {
         }
         let join = self.function.add_block();
         let incoming = Vec<(ValueId, BlockId)>.new();
-        let transferred = false;
-        defer { if !transferred { incoming.drop(); } };
+        rollback incoming.drop();
         for arm in value.arms {
             let body = self.function.add_block();
             let next = self.function.add_block();
@@ -384,7 +383,7 @@ impl Lowering {
             return self.zero(node.type_id);
         }
         if self.types.is_zst(node.type_id) { return self.zero(node.type_id); }
-        transferred = true;
+        commit;
         self.emit(node.span, node.type_id, Operation.Phi(incoming))
     }
 }

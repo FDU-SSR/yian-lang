@@ -81,12 +81,7 @@ impl ExprChecker {
         }
 
         let prefix = Vec<HirId>.new();
-        let transferred = false;
-        defer {
-            if !transferred {
-                prefix.drop();
-            }
-        };
+        rollback prefix.drop();
         let receiver = left;
         let name = self.ctx.names.intern(spelling);
         let reference = self.ctx.types.reference(self.type_of(receiver));
@@ -124,7 +119,7 @@ impl ExprChecker {
         }
 
         prefix.push(result);
-        transferred = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(result), self.ctx.hir.require(result).is_place, HirKind.Block(Block(prefix))))
     }
 }

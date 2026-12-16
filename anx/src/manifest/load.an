@@ -228,12 +228,11 @@ fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manife
                                     defer unresolved.drop();
                                     match resolve_native_path(&unresolved)? {
                                         Some(resolved) => {
-                                            let stored = false;
-                                            defer { if !stored { resolved.drop(); } };
+                                            rollback resolved.drop();
                                             if within_directory(package_root, resolved.as_str()) &&
                                             native_path_exists(&resolved, false)? {
                                                 sources.push(resolved);
-                                                stored = true;
+                                                resolved = PathBuf.new();
                                             } else {
                                                 valid = false;
                                             }
@@ -304,8 +303,7 @@ fn read_native_c_paths(document: Document&, native_c_id: NodeId, key: str, packa
                 Some(path) => path,
                 None => { valid = false; item += 1u64; continue; },
             };
-            let stored = false;
-            defer { if !stored { resolved.drop(); } };
+            rollback resolved.drop();
             if within_directory(root.as_str(), resolved.as_str()) &&
             native_path_exists(&resolved, directory)? &&
             (!archive || normal_archive(resolved.as_str())?) {
@@ -319,7 +317,7 @@ fn read_native_c_paths(document: Document&, native_c_id: NodeId, key: str, packa
                     valid = false;
                 } else {
                     output.push(resolved);
-                    stored = true;
+                    resolved = PathBuf.new();
                 }
             } else {
                 valid = false;
@@ -686,8 +684,7 @@ pub fn read_manifest(path: str) -> Result<ManifestReport, IoError> {
         dependencies.drop();
         dev_dependencies.drop();
     };
-    let returned = false;
-    defer { if !returned { diagnostics.drop(); } };
+    rollback diagnostics.drop();
     let native_llvm = read_native_llvm(&document, root, package_root.as_str(), path,
         ffi_allowed, &diagnostics)?;
     rollback { if let Some(value) = &native_llvm { value.drop(); } };
@@ -695,9 +692,8 @@ pub fn read_manifest(path: str) -> Result<ManifestReport, IoError> {
         ffi_allowed, &diagnostics)?;
     rollback { if let Some(value) = &native_c { value.drop(); } };
 
-    returned = true;
     if !name_ok || !kind_ok {
-        return Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.None, diagnostics));
+        return Result<ManifestReport, IoError>.Ok(ManifestReport.new(Option<Manifest>.None, diagnostics.take()));
     }
 
     let manifest = Manifest.new(name.as_str(), *kind.unwrap(), entry, version.as_str(),

@@ -426,16 +426,13 @@ impl AssignmentChecker {
                 self.loops.push(LoopFrame(Vec<FlowState>.new(), self.deferred.len()));
                 let local = state.snapshot();
                 defer local.drop();
-                let completed = false;
-                defer {
-                    if !completed {
-                        let frame = *self.loops.pop().unwrap();
-                        frame.drop();
-                    }
+                rollback {
+                    let frame = *self.loops.pop().unwrap();
+                    frame.drop();
                 };
                 self.visit(*body, &local)?;
                 let frame = *self.loops.pop().unwrap();
-                completed = true;
+                commit;
                 defer frame.drop();
                 state.reachable = false;
 

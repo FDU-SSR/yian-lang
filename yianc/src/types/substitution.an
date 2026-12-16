@@ -48,18 +48,13 @@ pub fn substitute(store: TypeSpace&, type_id: TypeId, substitutions: HashMap<Typ
 
 pub fn substitute_list(store: TypeSpace&, values: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&) -> Result<Vec<TypeId>, AnalysisError> {
     let result = Vec<TypeId>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            result.drop();
-        }
-    };
+    rollback result.drop();
 
     for value in *values {
         result.push(substitute(store, *value, substitutions)?);
     }
 
-    accepted = true;
+    commit;
     Result<Vec<TypeId>, AnalysisError>.Ok(result)
 }
 

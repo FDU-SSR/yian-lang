@@ -250,14 +250,11 @@ impl Command {
         }
         defer yian_process_drop(result);
         let stdout = captured(result, 0i32)?;
-        let accepted = false;
-        defer {
-            if !accepted { stdout.drop(); }
-        };
+        rollback stdout.drop();
         let stderr = captured(result, 1i32)?;
         let signaled = 0i32;
         let code = yian_process_status(result, @ffi_addr(&signaled));
-        accepted = true;
+        commit;
         Result<ProcessOutput, IoError>.Ok(ProcessOutput(if signaled != 0 {
                 ExitStatus.Signaled(code)
             } else {

@@ -109,12 +109,7 @@ impl ExprChecker {
         }
 
         let values = Vec<HirId>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                values.drop();
-            }
-        };
+        rollback values.drop();
         let index = 0u64;
 
         while index < args.len() {
@@ -126,7 +121,7 @@ impl ExprChecker {
             index += 1;
         }
 
-        accepted = true;
+        commit;
         Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Invoke(Invoke(target, values))))
     }
 
@@ -232,12 +227,7 @@ impl ExprChecker {
         }
 
         let values = arguments.clone();
-        let accepted = false;
-        defer {
-            if !accepted {
-                values.drop();
-            }
-        };
+        rollback values.drop();
         let substitutions = instance_substitutions(self.ctx, type_id);
         defer substitutions.drop();
         // Concrete arguments constrain generics before unsuffixed literals choose defaults.
@@ -316,7 +306,7 @@ impl ExprChecker {
             schedule(self.ctx, instance)?;
         }
 
-        accepted = true;
+        commit;
         let owned_name = match name_span {
             Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)),
             None => Option<SourceSpan>.None,

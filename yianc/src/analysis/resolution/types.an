@@ -237,12 +237,7 @@ fn bind_arguments(ctx: ResolutionContext&, definition: DefId, explicit: Vec<Type
     let header = *ctx.types.definition(definition).unwrap();
     let count = header.generic_count();
     let arguments = Vec<TypeId>.new();
-    let accepted = false;
-    defer {
-        if !accepted {
-            arguments.drop();
-        }
-    };
+    rollback arguments.drop();
 
     if explicit.len() > count {
         let subject = String.from("Type '");
@@ -291,7 +286,7 @@ fn bind_arguments(ctx: ResolutionContext&, definition: DefId, explicit: Vec<Type
         index += 1;
     }
 
-    accepted = true;
+    commit;
     Result<GenericBinding, AnalysisError>.Ok(GenericBinding(arguments=arguments, complete=complete))
 }
 
@@ -620,22 +615,31 @@ fn evaluate_const_tree(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, ex
         },
         BinaryConstExpr(op = op, left = left, right = right, ..) => {
             let lhs = evaluate_const_tree(ctx, unit, scope, *left)?;
-            let lhs_taken = false;
-            defer { if !lhs_taken { match &lhs { Some(value) => value.drop(), None => {}, } } };
+            rollback lhs.drop();
             let rhs = evaluate_const_tree(ctx, unit, scope, *right)?;
-            let rhs_taken = false;
-            defer { if !rhs_taken { match &rhs { Some(value) => value.drop(), None => {}, } } };
+            rollback rhs.drop();
             let a = match &lhs { Some(value) => value, None => return Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.None), };
             let b = match &rhs { Some(value) => value, None => return Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.None), };
             let type_id = if a.type_id == b.type_id { a.type_id } elif compatible(ctx, a.type_id, b.type_id) { b.type_id } elif compatible(ctx, b.type_id, a.type_id) { a.type_id } else { return Result<Option<ConstInteger>, AnalysisError>.Err(ctx.error(unit, expr.span, DiagnosticCode.TypeMismatch, "type-level operands have incompatible types")); };
-            lhs_taken = true;
-            let a_value = ctx.evaluator.convert(a.value, type_id, location)?;
-            let consumed = false;
-            defer { if !consumed { a_value.drop(); } };
-            rhs_taken = true;
-            let b_value = ctx.evaluator.convert(b.value, type_id, location)?;
-            consumed = true;
-            let result = ctx.evaluator.binary(*op, a_value, b_value, type_id, location)?;
+            let a_value = match &lhs {
+                Some(value) => {
+                    let input = value.value;
+                    lhs = Option<ConstInteger>.None;
+                    Option<ConstValue>.Some(ctx.evaluator.convert(input, type_id, location)?)
+                },
+                None => return Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.None),
+            };
+            rollback a_value.drop();
+            let b_value = match &rhs {
+                Some(value) => {
+                    let input = value.value;
+                    rhs = Option<ConstInteger>.None;
+                    Option<ConstValue>.Some(ctx.evaluator.convert(input, type_id, location)?)
+                },
+                None => return Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.None),
+            };
+            rollback b_value.drop();
+            let result = ctx.evaluator.binary(*op, *a_value.take().unwrap(), *b_value.take().unwrap(), type_id, location)?;
             Result<Option<ConstInteger>, AnalysisError>.Ok(Option<ConstInteger>.Some(ConstInteger(result, type_id)))
         },
     }

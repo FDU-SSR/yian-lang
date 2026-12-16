@@ -48,8 +48,7 @@ impl Lowering {
         let join = self.function.add_block();
         self.end(Terminator.Branch(condition, yes, no));
         let incoming = Vec<(ValueId, BlockId)>.new();
-        let transferred = false;
-        defer { if !transferred { incoming.drop(); } };
+        rollback incoming.drop();
 
         self.current = Option<BlockId>.Some(yes);
         let then_value = self.expression(value.then_branch);
@@ -83,7 +82,7 @@ impl Lowering {
             return self.zero(node.type_id);
         }
 
-        transferred = true;
+        commit;
         self.emit(node.span, node.type_id, Operation.Phi(incoming))
     }
 
@@ -126,8 +125,7 @@ impl Lowering {
         self.expression(body);
         if self.current.is_some() { self.end(Terminator.Jump(head)); }
         let target = *self.loops.pop().unwrap();
-        let transferred = false;
-        defer { if !transferred { target.drop(); } };
+        rollback target.drop();
         self.current = Option<BlockId>.Some(exit);
 
         if target.incoming.is_empty() {
@@ -138,7 +136,7 @@ impl Lowering {
             return self.zero(node.type_id);
         }
 
-        transferred = true;
+        commit;
         self.emit(node.span, node.type_id, Operation.Phi(target.incoming))
     }
 

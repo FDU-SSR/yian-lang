@@ -20,12 +20,7 @@ impl ResourceResolver {
         let manifest = root.join("lib/package.anx");
         defer manifest.drop();
         let packages = load_manifest(&manifest)?;
-        let failed = false;
-        defer {
-            if !failed {
-                packages.drop();
-            }
-        };
+        rollback packages.drop();
         let modules = Vec<Vec<UnitModule>>.new();
         rollback modules.drop();
         let package_index = 0u64;
@@ -34,7 +29,6 @@ impl ResourceResolver {
             modules.push(group);
             package_index += 1u64;
         }
-        failed = true;
         commit;
         let root_index = 0u64;
         Result<Self, Diagnostic>.Ok(Self(packages, modules, root_index))

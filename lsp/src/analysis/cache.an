@@ -237,8 +237,7 @@ fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
         None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declarations are missing")),
     };
     let decls = Vec<QueryDecl>.new();
-    let accepted = false;
-    defer { if !accepted { decls.drop(); } };
+    rollback decls.drop();
     for value in *values {
         let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration is malformed")) };
         let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration file is missing")) };
@@ -264,7 +263,7 @@ fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
         let type_hint = match field_string(record, "hint") { Some(item) => Option<String>.Some(String.from(item)), None => Option<String>.None };
         decls.push(QueryDecl(file=file, span=span, kind=kind, name=name, owner=owner, type_text=type_text, detail=detail, type_hint=type_hint));
     }
-    accepted = true;
+    commit;
     Result<Vec<QueryDecl>, String>.Ok(val=decls)
 }
 
@@ -274,8 +273,7 @@ fn parse_occurrences(document: Object&) -> Result<Vec<QueryOccurrence>, String> 
         None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrences are missing")),
     };
     let occurrences = Vec<QueryOccurrence>.new();
-    let accepted = false;
-    defer { if !accepted { occurrences.drop(); } };
+    rollback occurrences.drop();
     for value in *values {
         let record = match value.as_object() { Some(items) => items, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence is malformed")) };
         let file = match field_u64(record, "file") { Some(item) => item, None => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence file is missing")) };
@@ -298,7 +296,7 @@ fn parse_occurrences(document: Object&) -> Result<Vec<QueryOccurrence>, String> 
             target=target, kind=kind, is_declaration=declaration,
             type_text=type_text, signature=signature));
     }
-    accepted = true;
+    commit;
     Result<Vec<QueryOccurrence>, String>.Ok(val=occurrences)
 }
 
@@ -308,8 +306,7 @@ fn parse_warnings(document: Object&) -> Result<Vec<LspDiagnostic>, String> {
         None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warnings are missing")),
     };
     let warnings = Vec<LspDiagnostic>.new();
-    let accepted = false;
-    defer { if !accepted { warnings.drop(); } };
+    rollback warnings.drop();
     for value in *values {
         let record = match value.as_object() { Some(items) => items, None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning is malformed")) };
         let path = match field_string(record, "path") { Some(item) => String.from(item), None => return Result<Vec<LspDiagnostic>, String>.Err(String.from("cached warning path is missing")) };
@@ -319,7 +316,7 @@ fn parse_warnings(document: Object&) -> Result<Vec<LspDiagnostic>, String> {
         warnings.push(LspDiagnostic(DiagnosticCode.UnreachablePattern, message,
             Option<String>.Some(path), Option<Span>.Some(Span(start=start, end=end))));
     }
-    accepted = true;
+    commit;
     Result<Vec<LspDiagnostic>, String>.Ok(val=warnings)
 }
 
@@ -446,8 +443,7 @@ fn build_specs(root: Object&, documents: Vec<SourceDocument>&) -> Option<Vec<Que
     };
     if inputs.len() != documents.len() { return Option<Vec<QueryFileSpec>>.None; }
     let specs = Vec<QueryFileSpec>.new();
-    let accepted = false;
-    defer { if !accepted { release_specs(&specs); } };
+    rollback release_specs(&specs);
     let cursor = 0u64;
     while cursor < documents.len() {
         let record = match inputs[cursor].as_object() { Some(value) => value, None => return Option<Vec<QueryFileSpec>>.None };
@@ -466,7 +462,7 @@ fn build_specs(root: Object&, documents: Vec<SourceDocument>&) -> Option<Vec<Que
             module_name=module, tokens=tokens));
         cursor += 1u64;
     }
-    accepted = true;
+    commit;
     Option<Vec<QueryFileSpec>>.Some(specs)
 }
 

@@ -103,15 +103,14 @@ impl ConstantEvaluator {
 
     fn repeat_value(value: HirArrayRepeat&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         let element_value = self.evaluate(value.element)?.value;
-        let transferred = false;
-        defer { if !transferred { element_value.drop(); } };
+        rollback element_value.drop();
         let length_type = match self.types.require(type_id) {
             Array(_, count) => *count,
             _ => @panic("repeat constant has no array type"),
         };
         let length = self.array_length(length_type, location)?;
         let element = dyn element_value;
-        transferred = true;
+        commit;
         Result<ConstValue, AnalysisError>.Ok(ConstValue.ArrayRepeat(element, length))
     }
 
@@ -228,29 +227,28 @@ impl ConstantEvaluator {
 
     fn evaluate_binary(binary: Binary&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         let left = self.evaluate(binary.left)?.value;
-        let transferred = false;
-        defer { if !transferred { left.drop(); } };
+        rollback left.drop();
 
-        if binary.op == BinaryOperator.LogicalAnd || binary.op == BinaryOperator.LogicalOr {
-            transferred = true;
-            return self.logical(binary.op, left, binary.right, location);
-        }
-
-        let right = self.evaluate(binary.right)?.value;
-        let right_transferred = false;
-        defer { if !right_transferred { right.drop(); } };
-        if binary.op == BinaryOperator.Eq || binary.op == BinaryOperator.Neq {
-            match self.types.require(self.hir.require(binary.left).type_id) {
-                FloatLiteral => {
-                    let problem = failed(ConstEvalError.NotConstant, location);
-                    return Result<ConstValue, AnalysisError>.Err(problem.with_message("comparison operands are not compile-time values"));
-                },
-                _ => {},
+        let result = if binary.op == BinaryOperator.LogicalAnd || binary.op == BinaryOperator.LogicalOr {
+            self.logical(binary.op, left, binary.right, location)
+        } else {
+            let right = self.evaluate(binary.right)?.value;
+            rollback right.drop();
+            if binary.op == BinaryOperator.Eq || binary.op == BinaryOperator.Neq {
+                match self.types.require(self.hir.require(binary.left).type_id) {
+                    FloatLiteral => {
+                        let problem = failed(ConstEvalError.NotConstant, location);
+                        return Result<ConstValue, AnalysisError>.Err(problem.with_message("comparison operands are not compile-time values"));
+                    },
+                    _ => {},
+                }
             }
-        }
-        transferred = true;
-        right_transferred = true;
-        self.binary(binary.op, left, right, type_id, location)
+            let value = self.binary(binary.op, left, right, type_id, location);
+            commit;
+            value
+        };
+        commit;
+        result
     }
 
     // Do not evaluate the right operand until the left operand requires it.

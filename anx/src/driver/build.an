@@ -1091,8 +1091,7 @@ fn publish_library(root: str, name: str, temp_library: PathBuf, artifacts: Vec<A
             Err(problem) => @panic(f"create dependency staging directory in {deps_root.as_str()}: {problem.msg()}"),
         };
         defer stage.drop();
-        let published = false;
-        defer { if !published { remove_tree(&stage); } };
+        rollback remove_tree(&stage);
         for artifact in *artifacts {
             let leaf = String.from(artifact.name.as_str());
             defer leaf.drop();
@@ -1102,7 +1101,7 @@ fn publish_library(root: str, name: str, temp_library: PathBuf, artifacts: Vec<A
             copy_artifact(&artifact.path, &target);
         };
         match rename(&stage, &final) {
-            Ok(_) => { published = true; },
+            Ok(_) => {},
             Err(problem) => {
                 if problem.kind() != IoErrorKind.AlreadyExists && problem.kind() != IoErrorKind.DirectoryNotEmpty {
                     @panic(f"publish dependency directory {final.as_str()}: {problem.msg()}");
@@ -1115,9 +1114,9 @@ fn publish_library(root: str, name: str, temp_library: PathBuf, artifacts: Vec<A
                 if !raced { @panic(f"publish dependency directory {final.as_str()}: destination is not a directory"); }
                 verify_published(&final, artifacts)?;
                 remove_tree(&stage);
-                published = true;
             },
         }
+        commit;
     } else {
         verify_published(&final, artifacts)?;
     }
@@ -1451,13 +1450,10 @@ impl TestLibraries {
             let dependencies = Vec<String>.new();
             test_dependencies(root, &dependencies);
             let directory = test_work_directory(root.root());
-            let ready = false;
-            defer {
-                if !ready {
-                    remove_tree(&directory);
-                    directory.drop();
-                    dependencies.drop();
-                }
+            rollback {
+                remove_tree(&directory);
+                directory.drop();
+                dependencies.drop();
             };
 
             let order = build_order(project, dependencies.as_slice());
@@ -1539,7 +1535,7 @@ impl TestLibraries {
 
             let libraries = Vec<PathBuf>.new();
             for artifact in artifacts { libraries.push(PathBuf.from(artifact.path.as_str())); }
-            ready = true;
+            commit;
             Result<Self, String>.Ok(TestLibraries(directory=directory, dependencies=dependencies, libraries=libraries))
         }
 

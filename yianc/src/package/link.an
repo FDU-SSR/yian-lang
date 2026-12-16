@@ -96,12 +96,7 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
     let raw = strings(data, name, "link descriptor", file)?;
     defer raw.drop();
     let output = Vec<PathBuf>.new();
-    let transferred = false;
-    defer {
-        if !transferred {
-            output.drop();
-        }
-    };
+    rollback output.drop();
     for value in raw {
         if value.as_slice().len() == 0 {
             return Result<Vec<PathBuf>, Diagnostic>.Err(invalid(file, "link library path must not be empty"));
@@ -132,7 +127,7 @@ fn path_array(data: Object&, name: str, file: str, base: Path) -> Result<Vec<Pat
         }
         output.push(path);
     }
-    transferred = true;
+    commit;
     Result<Vec<PathBuf>, Diagnostic>.Ok(output)
 }
 
@@ -180,8 +175,7 @@ impl LinkInput {
                 return Result<Self, Diagnostic>.Err(invalid(file, "link descriptor is not valid JSON"));
             },
         };
-        let transferred = false;
-        defer { if !transferred { document.drop(); } };
+        rollback document.drop();
         let data = match &document {
             Object(value) => value,
             _ => return Result<Self, Diagnostic>.Err(invalid(file, "link descriptor is not an object")),
@@ -201,15 +195,10 @@ impl LinkInput {
             object.drop();
             return Result<Self, Diagnostic>.Err(problem);
         }
-        let failed = false;
-        defer { if !failed { object.drop(); } };
+        rollback object.drop();
 
         let libraries = path_array(data, "libraries", file, base)?;
-        defer {
-            if !failed {
-                libraries.drop();
-            }
-        };
+        rollback libraries.drop();
         let allows_ffi = optional_boolean(data, "ffi", "link descriptor", file)?;
 
         let native_root = match data.get("nativeRoot") {
@@ -235,7 +224,7 @@ impl LinkInput {
                 _ => return Result<Self, Diagnostic>.Err(invalid(file, "link nativeRoot must be a string")),
             },
         };
-        defer { if !failed { if let Some(value) = &native_root { value.drop(); } } };
+        rollback { if let Some(value) = &native_root { value.drop(); } };
 
         let has_native = data.get("nativeC").is_some() || data.get("nativeLLVM").is_some();
         if has_native && native_root.is_none() {
@@ -246,11 +235,10 @@ impl LinkInput {
             None => Path.new("."),
         };
         let native_c = load_native_c(data, root, allows_ffi)?;
-        defer { if !failed { if let Some(value) = &native_c { value.drop(); } } };
+        rollback { if let Some(value) = &native_c { value.drop(); } };
         let native_llvm = load_native_llvm(data, root, allows_ffi)?;
 
-        failed = true;
-        transferred = true;
+        commit;
         Result<Self, Diagnostic>.Ok(Self(object, libraries, allows_ffi, native_c, native_llvm))
     }
 }

@@ -753,8 +753,7 @@ impl SourceIndex {
             std_root=String.from(std_root),
             module_paths=Vec<(String, String, String)>.new(),
         );
-        let completed = false;
-        defer { if !completed { index.drop(); } };
+        rollback index.drop();
 
         let unit_index = 0u64;
         while unit_index < units.len() {
@@ -824,7 +823,7 @@ impl SourceIndex {
             source_index += 1u64;
         }
 
-        completed = true;
+        commit;
         Result<Self, String>.Ok(index)
     }
 

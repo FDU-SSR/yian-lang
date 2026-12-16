@@ -300,12 +300,9 @@ fn create_atomic_temporary(path: Path, data: u8[]) -> Result<(), IoError> {
         Ok(value) => value,
         Err(error) => return Result<(), IoError>.Err(msg=error),
     };
-    let complete = false;
-    defer {
-        if !complete {
-            file.drop();
-            match remove_file(path) { Ok(_) => {}, Err(problem) => problem.drop(), }
-        }
+    rollback {
+        file.drop();
+        match remove_file(path) { Ok(_) => {}, Err(problem) => problem.drop(), }
     };
     match file.write_all(data) {
         Ok(_) => {},
@@ -323,7 +320,7 @@ fn create_atomic_temporary(path: Path, data: u8[]) -> Result<(), IoError> {
             return Result<(), IoError>.Err(msg=result);
         },
     }
-    complete = true;
+    commit;
     Result<(), IoError>.Ok(val=())
 }
 pub fn write_string(path: Path, data: str) -> Result<(), IoError> { write(path, data.as_slice()) }

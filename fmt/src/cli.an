@@ -45,12 +45,9 @@ fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
     let write = false;
     let check = false;
     let separated = false;
-    let transferred = false;
-    defer {
-        if !transferred {
-            paths.drop();
-            stdin_path.drop();
-        }
+    rollback {
+        paths.drop();
+        stdin_path.drop();
     };
 
     let index = 1u64;
@@ -130,7 +127,7 @@ fn parse_options(arguments: Vec<String>&) -> Result<Options, i32> {
         mode = if check { Mode.Check } elif write { Mode.Write } else { Mode.Print };
     }
 
-    transferred = true;
+    commit;
     Result<Options, i32>.Ok(Options(mode, paths, stdin_path))
 }
 

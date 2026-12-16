@@ -94,10 +94,7 @@ pub fn split_flags(text: str) -> Result<Vec<String>, DriverError> {
     let result = Vec<String>.new();
     let word = Vec<u8>.new();
     defer word.drop();
-    let accepted = false;
-    defer {
-        if !accepted { result.drop(); }
-    };
+    rollback result.drop();
     let quote = 0u8;
     let escaped = false;
     let started = false;
@@ -138,7 +135,7 @@ pub fn split_flags(text: str) -> Result<Vec<String>, DriverError> {
         return Result<Vec<String>, DriverError>.Err(DriverError.new("llvm-config", "unterminated quoting in native flags"));
     }
     if started { result.push(flag_word(&word)?); }
-    accepted = true;
+    commit;
     Result<Vec<String>, DriverError>.Ok(result)
 }
 
@@ -296,15 +293,13 @@ impl NativeDriver {
                 Ok(value) => value,
                 Err(problem) => return Result<Self, DriverError>.Err(io_error("runtime", problem)),
             };
-            let accepted = false;
-            defer { if !accepted { root.drop(); } };
+            rollback root.drop();
             let compiler = select_compiler()?;
-            accepted = true;
             let driver = Self(root, compiler, native_c, native_llvm, libraries);
-            let ready = false;
-            defer { if !ready { driver.drop(); } };
+            root = PathBuf.new();
+            rollback driver.drop();
             driver.validate_compiler()?;
-            ready = true;
+            commit;
             Result<Self, DriverError>.Ok(driver)
         }
 
@@ -318,8 +313,7 @@ impl NativeDriver {
     fn native_inputs() -> Result<NativeInputs, DriverError> {
         let inputs = NativeInputs(sources=Vec<String>.new(), components=Vec<String>.new(),
             c_sources=Vec<NativeCSource>.new(), archives=Vec<String>.new());
-        let accepted = false;
-        defer { if !accepted { inputs.drop(); } };
+        rollback inputs.drop();
 
         match self.native_llvm {
             Some(native) => {
@@ -341,13 +335,12 @@ impl NativeDriver {
                 for source in native.sources {
                     if !has_native_c_source(&inputs.c_sources, source.as_str()) {
                         let include_dirs = Vec<String>.new();
-                        let kept = false;
-                        defer { if !kept { include_dirs.drop(); } };
+                        rollback include_dirs.drop();
                         for include in native.include_dirs {
                             unique(&include_dirs, include.as_str());
                         }
                         inputs.c_sources.push(NativeCSource(String.from(source.as_str()), include_dirs));
-                        kept = true;
+                        commit;
                     }
                 }
                 for archive in native.archives {
@@ -383,7 +376,7 @@ impl NativeDriver {
                     DriverError.new("native source", "source is declared as both LLVM and generic C"));
             }
         }
-        accepted = true;
+        commit;
         Result<NativeInputs, DriverError>.Ok(inputs)
     }
 
@@ -430,11 +423,10 @@ impl NativeDriver {
         defer inputs.drop();
         let objects = Vec<String>.new();
         let archives = copied(&inputs.archives);
-        let accepted = false;
-        defer { if !accepted { objects.drop(); archives.drop(); } };
+        rollback objects.drop();
+        rollback archives.drop();
         if inputs.sources.is_empty() && inputs.components.is_empty() && inputs.c_sources.is_empty() {
-            accepted = true;
-            return Result<NativeObjectSet, DriverError>.Ok(NativeObjectSet(objects, archives));
+            return Result<NativeObjectSet, DriverError>.Ok(NativeObjectSet(objects.take(), archives.take()));
         }
 
         if !inputs.sources.is_empty() || !inputs.components.is_empty() {
@@ -499,7 +491,7 @@ impl NativeDriver {
             c_index += 1u64;
         }
 
-        accepted = true;
+        commit;
         Result<NativeObjectSet, DriverError>.Ok(NativeObjectSet(objects, archives))
     }
 
@@ -507,8 +499,7 @@ impl NativeDriver {
         let inputs = self.native_inputs()?;
         defer inputs.drop();
         let flags = Vec<String>.new();
-        let accepted = false;
-        defer { if !accepted { flags.drop(); } };
+        rollback flags.drop();
         if !inputs.sources.is_empty() || !inputs.components.is_empty() {
             for option in ["--ldflags", "--libs", "--system-libs"] {
                 let arguments = Vec<String>.new();
@@ -523,13 +514,14 @@ impl NativeDriver {
                 let text = text_query(&arguments)?;
                 defer text.drop();
                 let words = split_flags(text.as_str())?;
-                // The strings transfer to flags; only the source container storage is released.
-                for word in words { flags.push(*word); }
+                while !words.is_empty() {
+                    flags.push(words.remove(0));
+                }
                 words.drop();
             }
         }
 
-        accepted = true;
+        commit;
         Result<Vec<String>, DriverError>.Ok(flags)
     }
 
@@ -537,12 +529,7 @@ impl NativeDriver {
     // Extract validated YIAN and native members from the artifact set into the link directory.
     fn library_members(directory: Path) -> Result<Vec<PathBuf>, DriverError> {
         let members = Vec<PathBuf>.new();
-        let transferred = false;
-        defer {
-            if !transferred {
-                members.drop();
-            }
-        };
+        rollback members.drop();
         for library in self.libraries {
             let name = library.name();
             let declared = match library.objects() {
@@ -573,7 +560,7 @@ impl NativeDriver {
                 members.push(write_member(directory, "library-archive-", name, index, ".a", *bytes)?);
             }
         }
-        transferred = true;
+        commit;
         Result<Vec<PathBuf>, DriverError>.Ok(members)
     }
 

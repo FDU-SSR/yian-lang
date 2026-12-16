@@ -986,8 +986,7 @@ fn scan_directive(scanner: Scanner&, token: Token&) -> Result<(), i32> {
     let start_mark: Mark = scanner.reader.mark;
     skip(scanner);
     let name = scan_directive_name(scanner, start_mark)?;
-    let name_moved = false;
-    defer { if !name_moved { name.drop(); } };
+    defer name.drop();
     if name.len() == 4u64 && name[0u64] == 89u8 && name[1u64] == 65u8
             && name[2u64] == 77u8 && name[3u64] == 76u8 {
         let major: i32 = 0i32;
@@ -1005,16 +1004,13 @@ fn scan_directive(scanner: Scanner&, token: Token&) -> Result<(), i32> {
     if name.len() == 3u64 && name[0u64] == 84u8 && name[1u64] == 65u8 && name[2u64] == 71u8 {
         let handle: Vec<u8> = Vec<u8>.new();
         let prefix: Vec<u8> = Vec<u8>.new();
-        let handle_moved = false;
-        let prefix_moved = false;
-        defer { if !handle_moved { handle.drop(); } };
-        defer { if !prefix_moved { prefix.drop(); } };
+        rollback handle.drop();
+        rollback prefix.drop();
         scan_tag_directive_value(scanner, start_mark, &handle, &prefix)?;
         let end_mark: Mark = scanner.reader.mark;
         finish_directive_line(scanner, start_mark)?;
         let directive = TagDirective(handle=handle, prefix=prefix);
-        handle_moved = true;
-        prefix_moved = true;
+        commit;
         return ok_token(token, Token(
             kind=TokenKind.TagDirective,
             start=start_mark,
@@ -1067,8 +1063,7 @@ fn finish_directive_line(scanner: Scanner&, start_mark: Mark) -> Result<(), i32>
 
 fn scan_directive_name(scanner: Scanner&, start_mark: Mark) -> Result<Vec<u8>, i32> {
     let name: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { name.drop(); } };
+    rollback name.drop();
     if scanner.reader.unread < 1u64 {
         cache(scanner, 1u64)?;
     }
@@ -1095,7 +1090,7 @@ fn scan_directive_name(scanner: Scanner&, start_mark: Mark) -> Result<Vec<u8>, i
         ));
     }
     let result: Vec<u8> = name;
-    moved = true;
+    commit;
     Result<Vec<u8>, i32>.Ok(val=result)
 }
 
@@ -1167,8 +1162,7 @@ fn scan_tag_directive_value(scanner: Scanner&, start_mark: Mark, handle: Vec<u8>
         }
     };
     let handle_value = scan_tag_handle(scanner, true, start_mark)?;
-    let handle_moved = false;
-    defer { if !handle_moved { handle_value.drop(); } };
+    rollback handle_value.drop();
     if scanner.reader.unread < 1u64 {
         cache(scanner, 1u64)?;
     }
@@ -1188,8 +1182,7 @@ fn scan_tag_directive_value(scanner: Scanner&, start_mark: Mark, handle: Vec<u8>
     };
     let empty: u8[] = "".as_slice();
     let prefix_value = scan_tag_uri(scanner, true, true, empty, start_mark)?;
-    let prefix_moved = false;
-    defer { if !prefix_moved { prefix_value.drop(); } };
+    rollback prefix_value.drop();
     if scanner.reader.unread < 1u64 {
         cache(scanner, 1u64)?;
     }
@@ -1203,8 +1196,7 @@ fn scan_tag_directive_value(scanner: Scanner&, start_mark: Mark, handle: Vec<u8>
     };
     *handle = handle_value;
     *prefix = prefix_value;
-    handle_moved = true;
-    prefix_moved = true;
+    commit;
     Result<(), i32>.Ok(val=())
 }
 
@@ -1222,8 +1214,7 @@ fn scan_anchor(scanner: Scanner&, kind: TokenKind, token: Token&) -> Result<(), 
     let start_mark: Mark = scanner.reader.mark;
     skip(scanner);
     let value: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { value.drop(); } };
+    rollback value.drop();
     if scanner.reader.unread < 1u64 {
         cache(scanner, 1u64)?;
     }
@@ -1243,7 +1234,7 @@ fn scan_anchor(scanner: Scanner&, kind: TokenKind, token: Token&) -> Result<(), 
             "did not find expected alphabetic or numeric character",
         ));
     }
-    moved = true;
+    commit;
     let data: TokenData = if kind == TokenKind.Anchor {
         TokenData.Anchor(value=value)
     } else {
@@ -1256,10 +1247,8 @@ fn scan_tag(scanner: Scanner&, token: Token&) -> Result<(), i32> {
     let start_mark: Mark = scanner.reader.mark;
     let handle: Vec<u8> = Vec<u8>.new();
     let suffix: Vec<u8> = Vec<u8>.new();
-    let handle_moved = false;
-    let suffix_moved = false;
-    defer { if !handle_moved { handle.drop(); } };
-    defer { if !suffix_moved { suffix.drop(); } };
+    rollback handle.drop();
+    rollback suffix.drop();
     if scanner.reader.unread < 2u64 {
         cache(scanner, 2u64)?;
     }
@@ -1269,8 +1258,7 @@ fn scan_tag(scanner: Scanner&, token: Token&) -> Result<(), i32> {
         skip(scanner);
         let empty: u8[] = "".as_slice();
         let verbatim = scan_tag_uri(scanner, true, false, empty, start_mark)?;
-        let verbatim_moved = false;
-        defer { if !verbatim_moved { verbatim.drop(); } };
+        rollback verbatim.drop();
         if !check(scanner, 62u8) {
             return fail_unit(set_scanner_error(
                 scanner,
@@ -1280,39 +1268,30 @@ fn scan_tag(scanner: Scanner&, token: Token&) -> Result<(), i32> {
             ));
         }
         skip(scanner);
-        suffix = verbatim;
-        verbatim_moved = true;
+        suffix = verbatim.take();
     } else {
         // The tag has either the '!suffix' or the '!handle!suffix' form.
         let scanned_handle = scan_tag_handle(scanner, false, start_mark)?;
-        let scanned_moved = false;
-        defer { if !scanned_moved { scanned_handle.drop(); } };
+        rollback scanned_handle.drop();
         if scanned_handle.len() > 1u64 && scanned_handle[0u64] == 33u8
                 && scanned_handle[scanned_handle.len() - 1u64] == 33u8 {
             let empty: u8[] = "".as_slice();
             let scanned_suffix = scan_tag_uri(scanner, false, false, empty, start_mark)?;
-            handle = scanned_handle;
-            suffix = scanned_suffix;
-            scanned_moved = true;
-            suffix_moved = true;
+            rollback scanned_suffix.drop();
+            handle = scanned_handle.take();
+            suffix = scanned_suffix.take();
         } else {
             let scanned_suffix = scan_tag_uri(scanner, false, false, scanned_handle.as_slice(), start_mark)?;
-            let scanned_suffix_moved = false;
-            defer { if !scanned_suffix_moved { scanned_suffix.drop(); } };
+            rollback scanned_suffix.drop();
             let bang: Vec<u8> = Vec<u8>.with_capacity(2u64);
             bang.push(33u8);
             if scanned_suffix.len() == 0u64 {
-                handle = scanned_suffix;
+                handle = scanned_suffix.take();
                 suffix = bang;
             } else {
                 handle = bang;
-                suffix = scanned_suffix;
+                suffix = scanned_suffix.take();
             }
-            handle_moved = true;
-            suffix_moved = true;
-            scanned_suffix_moved = true;
-            scanned_moved = true;
-            scanned_handle.drop();
         }
     }
     if scanner.reader.unread < 1u64 {
@@ -1329,8 +1308,7 @@ fn scan_tag(scanner: Scanner&, token: Token&) -> Result<(), i32> {
         }
     }
     let end_mark: Mark = scanner.reader.mark;
-    handle_moved = true;
-    suffix_moved = true;
+    commit;
     ok_token(token, Token(
         kind=TokenKind.Tag,
         start=start_mark,
@@ -1341,8 +1319,7 @@ fn scan_tag(scanner: Scanner&, token: Token&) -> Result<(), i32> {
 
 fn scan_tag_handle(scanner: Scanner&, directive: bool, start_mark: Mark) -> Result<Vec<u8>, i32> {
     let handle: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { handle.drop(); } };
+    rollback handle.drop();
     if scanner.reader.unread < 1u64 {
         cache(scanner, 1u64)?;
     }
@@ -1376,7 +1353,7 @@ fn scan_tag_handle(scanner: Scanner&, directive: bool, start_mark: Mark) -> Resu
         ));
     }
     let result: Vec<u8> = handle;
-    moved = true;
+    commit;
     Result<Vec<u8>, i32>.Ok(val=result)
 }
 
@@ -1394,8 +1371,7 @@ fn tag_uri_char(scanner: Scanner&, uri_char: bool) -> bool {
 
 fn scan_tag_uri(scanner: Scanner&, uri_char: bool, directive: bool, head: u8[], start_mark: Mark) -> Result<Vec<u8>, i32> {
     let uri: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { uri.drop(); } };
+    rollback uri.drop();
     let length: u64 = head.len();
     if head.len() > 1u64 {
         let index = 1u64;
@@ -1428,7 +1404,7 @@ fn scan_tag_uri(scanner: Scanner&, uri_char: bool, directive: bool, head: u8[], 
         ));
     }
     let result: Vec<u8> = uri;
-    moved = true;
+    commit;
     Result<Vec<u8>, i32>.Ok(val=result)
 }
 
@@ -1547,8 +1523,7 @@ fn scan_block_scalar(scanner: Scanner&, literal: bool, token: Token&) -> Result<
     let string: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
     let leading_break: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
     let trailing_breaks: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { string.drop(); } };
+    rollback string.drop();
     defer { leading_break.drop(); };
     defer { trailing_breaks.drop(); };
     let start_mark: Mark = scanner.reader.mark;
@@ -1682,7 +1657,7 @@ fn scan_block_scalar(scanner: Scanner&, literal: bool, token: Token&) -> Result<
     if mut_chomping == 1i32 {
         join(&string, &trailing_breaks);
     }
-    moved = true;
+    commit;
     let style: ScalarStyle = if literal { ScalarStyle.Literal } else { ScalarStyle.Folded };
     ok_token(token, Token(
         kind=TokenKind.Scalar,
@@ -1719,8 +1694,7 @@ fn scan_flow_scalar(scanner: Scanner&, single: bool, token: Token&) -> Result<()
     let leading_break: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
     let trailing_breaks: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
     let whitespaces: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { string.drop(); } };
+    rollback string.drop();
     defer { leading_break.drop(); };
     defer { trailing_breaks.drop(); };
     defer { whitespaces.drop(); };
@@ -1935,7 +1909,7 @@ fn scan_flow_scalar(scanner: Scanner&, single: bool, token: Token&) -> Result<()
     };
     skip(scanner);
     let end_mark: Mark = scanner.reader.mark;
-    moved = true;
+    commit;
     let style: ScalarStyle = if single { ScalarStyle.SingleQuoted } else { ScalarStyle.DoubleQuoted };
     ok_token(token, Token(
         kind=TokenKind.Scalar,
@@ -1950,8 +1924,7 @@ fn scan_plain_scalar(scanner: Scanner&, token: Token&) -> Result<(), i32> {
     let leading_break: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
     let trailing_breaks: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
     let whitespaces: Vec<u8> = Vec<u8>.with_capacity(INITIAL_STRING_SIZE);
-    let moved = false;
-    defer { if !moved { string.drop(); } };
+    rollback string.drop();
     defer { leading_break.drop(); };
     defer { trailing_breaks.drop(); };
     defer { whitespaces.drop(); };
@@ -2091,7 +2064,7 @@ fn scan_plain_scalar(scanner: Scanner&, token: Token&) -> Result<(), i32> {
     if leading_blanks {
         scanner.simple_key_allowed = true;
     }
-    moved = true;
+    commit;
     ok_token(token, Token(
         kind=TokenKind.Scalar,
         start=start_mark,

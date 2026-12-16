@@ -101,12 +101,7 @@ fn drain(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&, entry: Op
                 break;
             },
         };
-        let finished = false;
-        defer {
-            if !finished {
-                ctx.worklist.finish(type_id, true);
-            }
-        };
+        rollback ctx.worklist.finish(type_id, true);
         let checked = match check_one(ctx, type_id, entry) {
             Ok(value) => value,
             Err(problem) => return Result<(), AnalysisError>.Err(problem),
@@ -114,7 +109,7 @@ fn drain(ctx: ResolutionContext&, procedures: Vec<AnalyzedProcedure>&, entry: Op
         procedures.push(checked);
 
         ctx.worklist.finish(type_id, false);
-        finished = true;
+        commit;
     }
 
     Result<(), AnalysisError>.Ok(())
@@ -168,12 +163,9 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
     checker.ffi_allowed = callable.is_ffi;
     let parameters = Vec<SymbolId>.new();
     let captures = Vec<(NameId, SymbolId)>.new();
-    let transferred = false;
-    defer {
-        if !transferred {
-            parameters.drop();
-            captures.drop();
-        }
+    rollback {
+        parameters.drop();
+        captures.drop();
     };
 
     match ctx.closure_captures.get(&procedure.definition) {
@@ -254,6 +246,6 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
         },
     };
     root = checker.coerce(root, callable.result)?;
-    transferred = true;
+    commit;
     Result<AnalyzedProcedure, AnalysisError>.Ok(AnalyzedProcedure(procedure.definition, type_id, parameters, root, procedure.unit, captures))
 }

@@ -280,12 +280,7 @@ impl CoverageChecker {
 
     fn constructors(type_id: TypeId, matrix: Vec<Row>&, query: Cell) -> Result<Vec<Constructor>, AnalysisError> {
         let result = Vec<Constructor>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                result.drop();
-            }
-        };
+        rollback result.drop();
 
         match self.ctx.types.require(type_id) {
             Reference(inner) => return self.constructors(*inner, matrix, query),
@@ -301,12 +296,7 @@ impl CoverageChecker {
                     Enum(body) => {
                         for variant in body.variants {
                             let fields = Vec<TypeId>.new();
-                            let moved = false;
-                            defer {
-                                if !moved {
-                                    fields.drop();
-                                }
-                            };
+                            rollback fields.drop();
                             let descriptors = payload_fields(self.ctx, variant.payload);
                             defer descriptors.drop();
 
@@ -314,25 +304,18 @@ impl CoverageChecker {
                                 fields.push(substitute(self.ctx.types, field.type_id, &substitutions)?);
                             }
 
-                            result.push(Constructor(ConstructorKind.Variant(variant.discriminant), fields));
-                            moved = true;
+                            result.push(Constructor(ConstructorKind.Variant(variant.discriminant), fields.take()));
                         }
                     },
                     Struct(body) => {
                         let fields = Vec<TypeId>.new();
-                        let moved = false;
-                        defer {
-                            if !moved {
-                                fields.drop();
-                            }
-                        };
+                        rollback fields.drop();
 
                         for field in body.fields {
                             fields.push(substitute(self.ctx.types, field.type_id, &substitutions)?);
                         }
 
-                        result.push(Constructor(ConstructorKind.Structure, fields));
-                        moved = true;
+                        result.push(Constructor(ConstructorKind.Structure, fields.take()));
                     },
                     _ => {
                         result.push(Constructor(ConstructorKind.Other, Vec<TypeId>.new()));
@@ -409,7 +392,7 @@ impl CoverageChecker {
             },
         }
 
-        accepted = true;
+        commit;
         Result<Vec<Constructor>, AnalysisError>.Ok(result)
     }
 
@@ -517,12 +500,7 @@ impl CoverageChecker {
     fn specialize(cell: Cell, type_id: TypeId, constructor: Constructor&) -> Option<Row> {
         let cell = self.peel(cell);
         let fields = Vec<Cell>.new();
-        let accepted = false;
-        defer {
-            if !accepted {
-                fields.drop();
-            }
-        };
+        rollback fields.drop();
         let index = 0u64;
 
         while index < constructor.fields.len() {
@@ -531,8 +509,7 @@ impl CoverageChecker {
         }
 
         if cell.is_none() {
-            accepted = true;
-            return Option<Row>.Some(Row(fields));
+            return Option<Row>.Some(Row(fields.take()));
         }
 
         let pattern = self.ctx.hir.require_pattern(*cell.unwrap());
@@ -633,8 +610,7 @@ impl CoverageChecker {
             return Option<Row>.None;
         }
 
-        accepted = true;
-        Option<Row>.Some(Row(fields))
+        Option<Row>.Some(Row(fields.take()))
     }
 
     // Constructor specialization keeps columns correlated, including nested tuple and enum payloads.
@@ -891,8 +867,7 @@ impl CoverageChecker {
         }
 
         let label = String.new();
-        let transferred = false;
-        defer { if !transferred { label.drop(); } };
+        rollback label.drop();
         match &constructor.kind {
             Boolean(value) => label.push_str(if *value { "true" } else { "false" }),
             Variant(index) => match self.ctx.types.require(type_id) {
@@ -924,8 +899,6 @@ impl CoverageChecker {
             Scalar(interval) => {
                 let key = match interval.low { Finite(value) => value, _ => @panic("scalar witness has no finite lower bound"), };
                 if type_id == TypeId(CHAR_TYPE_ID) {
-                    transferred = true;
-                    label.drop();
                     return character_label(key);
                 }
                 let bits = 64u32;
@@ -954,7 +927,7 @@ impl CoverageChecker {
             }
             label.push_str(")");
         }
-        transferred = true;
+        commit;
         label
     }
 }
@@ -1050,12 +1023,7 @@ impl HirVisitor for CoverageChecker {
                     let cells = Vec<Cell>.new();
                     cells.push(Cell.Some(arm.pattern));
                     let row = Row(cells);
-                    let moved = false;
-                    defer {
-                        if !moved {
-                            row.drop();
-                        }
-                    };
+                    rollback row.drop();
 
                     if arm.origin == MatchArmOrigin.Condition {
                         let empty = Vec<Row>.new();
@@ -1078,7 +1046,7 @@ impl HirVisitor for CoverageChecker {
                         side_effect_seen = true;
                     } elif !side_effect_seen {
                         rows.push(row);
-                        moved = true;
+                        row = Row(Vec<Cell>.new());
                     }
                 }
 

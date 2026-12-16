@@ -707,8 +707,7 @@ fn manifest_exists(path: str) -> Result<bool, IoError> {
 
 pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoError> {
     let diagnostics = Vec<Diagnostic>.new();
-    let returned = false;
-    defer { if !returned { diagnostics.drop(); } };
+    rollback diagnostics.drop();
     let root_path = match canonicalize(Path.new(root)) {
         Ok(value) => value,
         Err(problem) => {
@@ -723,8 +722,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
             defer { message.drop(); resolved.drop(); problem.drop(); };
             add_diagnostic(&diagnostics, AX_NO_PROJECT_ROOT, message.as_str(),
                 Option<str>.Some(resolved.as_str()), Option<str>.None);
-            returned = true;
-            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
         },
     };
     defer root_path.drop();
@@ -737,8 +735,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
         defer message.drop();
         add_diagnostic(&diagnostics, AX_BAD_MANIFEST, message.as_str(),
             Option<str>.Some(implicit_manifest.as_str()), Option<str>.None);
-        returned = true;
-        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
     }
 
     let root_manifest_path = manifest_path_for(root_path.as_str());
@@ -751,8 +748,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
         defer message.drop();
         add_diagnostic(&diagnostics, AX_NO_PROJECT_ROOT, message.as_str(),
             Option<str>.Some(root_path.as_str()), Option<str>.None);
-        returned = true;
-        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
     }
 
     let report = read_manifest(root_manifest_path.as_str())?;
@@ -764,8 +760,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
         Some(value) => value,
         None => {
             sort_diagnostics(&diagnostics);
-            returned = true;
-            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
         },
     };
 
@@ -789,8 +784,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
         Some(value) => value,
         None => {
             sort_diagnostics(&diagnostics);
-            returned = true;
-            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+            return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
         },
     };
     let std_name = String.from(implicit.name());
@@ -800,8 +794,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     let joined = match imported { Some(name) => { name.drop(); true }, None => false };
     if !joined {
         sort_diagnostics(&diagnostics);
-        returned = true;
-        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
     }
 
     // Every package outside the resource closure gains one implicit direct edge.
@@ -822,7 +815,6 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
             defer { hint.drop(); cycle.drop(); };
             add_diagnostic(&cycle_diagnostics, AX_DEPENDENCY_CYCLE, cycle.as_str(),
                 Option<str>.Some(root_manifest_path.as_str()), Option<str>.Some(hint.as_str()));
-            returned = true;
             return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, cycle_diagnostics));
         },
         None => {},
@@ -837,8 +829,7 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
     }
     if layouts[0].is_none() {
         sort_diagnostics(&diagnostics);
-        returned = true;
-        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics));
+        return Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.None, diagnostics.take()));
     }
 
     let packages = Vec<Package>.new();
@@ -882,7 +873,6 @@ pub fn load(root: str, implicit_package_root: Path) -> Result<LoadReport, IoErro
 
     let project = Project.new(root_name.as_str(), packages, files, std_name.as_str());
     sort_diagnostics(&diagnostics);
-    returned = true;
     commit;
     Result<LoadReport, IoError>.Ok(LoadReport.new(Option<Project>.Some(project), diagnostics))
 }
