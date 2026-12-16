@@ -12,7 +12,8 @@ from jsonrpc.message import Message, ProtocolError, RequestId, RpcError, encode,
 from lsp.config import Config;
 from lsp.formatting import document_edits;
 from lsp.workspace.documents import Documents, OpenDocument;
-from lsp.workspace.units import UnitRevisions, WorkspaceUnits;
+from lsp.workspace.units import RouteUnit, UnitRevisions, WorkspaceUnits;
+from anx.project.load import discover;
 from lsp_protocol.sync import DidOpenParams, DidChangeParams, DidSaveParams, DidCloseParams;
 from lsp_protocol.sync import DidChangeWatchedFilesParams, FileChangeType;
 from lsp_protocol.uri import path_to_uri, uri_to_path;
@@ -150,7 +151,6 @@ struct ServerState {
     input_closed: bool,
     startup_deadline: Instant,
     exit_status: i32,
-    workspace_root: Option<String>,
     // The server entry point owns this writer.
     trace: Option<Tracer&>,
 }
@@ -184,6 +184,11 @@ fn has_unchanged_text(documents: Documents&, uri: str) -> bool {
 fn release_strings(values: Vec<String>&) {
     for value in *values { value.drop(); }
     values.drop();
+}
+
+fn release_route_units(units: Vec<RouteUnit>&) {
+    for unit in *units { unit.drop(); }
+    units.drop();
 }
 
 fn byte_buffer(length: u64) -> Vec<u8> {
@@ -366,7 +371,6 @@ impl ServerState {
             input_closed=false,
             startup_deadline=startup_deadline,
             exit_status=1i32,
-            workspace_root=Option<String>.None,
             trace=trace,
         );
         let _ = output.fd();
@@ -456,18 +460,34 @@ impl ServerState {
         let patterns = Vec<String>.new();
         if self.supports_relative_watchers {
             if !self.workspace_units.routes_known() {
-                if let Some(root) = &self.workspace_root {
-                    Self.append_watcher_pattern(&bases, &patterns, root.as_str(), "**/*.an")?;
-                    Self.append_watcher_pattern(&bases, &patterns, root.as_str(), "**/package.anx")?;
+                let index = 0u64;
+                while index < self.documents.len() {
+                    match uri_to_path(self.documents.at(index).uri.as_str()) {
+                        Ok(path) => {
+                            let source = Path.new(path.as_str());
+                            match source.parent() {
+                                Some(parent) => {
+                                    Self.append_watcher_pattern(&bases, &patterns,
+                                        parent.as_str(), "**/*.an")?;
+                                    Self.append_watcher_pattern(&bases, &patterns,
+                                        parent.as_str(), "package.anx")?;
+                                },
+                                None => {},
+                            }
+                            path.drop();
+                        },
+                        Err(problem) => { let _ = problem.kind; },
+                    }
+                    index += 1u64;
                 }
             } else {
-                let roots = self.workspace_units.primary_source_roots();
+                let roots = self.workspace_units.source_roots();
                 for root in roots {
                     Self.append_watcher_pattern(&bases, &patterns, root.as_str(), "**/*.an")?;
                     root.drop();
                 }
                 roots.drop();
-                let manifests = self.workspace_units.primary_manifest_paths();
+                let manifests = self.workspace_units.manifest_paths();
                 for manifest in manifests {
                     let path = Path.new(manifest.as_str());
                     match path.parent() {
@@ -497,6 +517,8 @@ impl ServerState {
                                     Some(parent) => {
                                         Self.append_watcher_pattern(&bases, &patterns,
                                             parent.as_str(), "**/*.an")?;
+                                        Self.append_watcher_pattern(&bases, &patterns,
+                                            parent.as_str(), "package.anx")?;
                                     },
                                     None => {},
                                 }
@@ -509,10 +531,9 @@ impl ServerState {
                     index += 1u64;
                 }
             }
-        } elif let Some(root) = &self.workspace_root {
+        } else {
             Self.append_legacy_watcher(&bases, &patterns, "**/*.an");
             Self.append_legacy_watcher(&bases, &patterns, "**/package.anx");
-            let _ = root;
         }
 
         let same = bases.len() == self.watcher_bases.len() &&
@@ -770,66 +791,6 @@ impl ServerState {
         }
     }
 
-    static fn workspace_root(params: Option<Value&>) -> Option<String> {
-        let object = match params {
-            Some(value) => match value.as_object() {
-                Some(object) => object,
-                None => return Option<String>.None,
-            },
-            None => return Option<String>.None,
-        };
-
-        let root = Option<String>.None;
-        match object.get("workspaceFolders") {
-            Some(value) => match value.as_array() {
-                Some(folders) => {
-                    for folder in *folders {
-                        let folder_object = match folder.as_object() {
-                            Some(value) => value,
-                            None => continue,
-                        };
-                        let uri = match folder_object.get("uri") {
-                            Some(value) => match value.as_string() {
-                                Some(uri) => uri,
-                                None => continue,
-                            },
-                            None => continue,
-                        };
-                        match uri_to_path(uri) {
-                            Ok(path) => { root = Option<String>.Some(path); break; },
-                            Err(problem) => { let _ = problem.kind; },
-                        }
-                    }
-                },
-                None => {},
-            },
-            None => {},
-        }
-        if root.is_some() { return root; }
-
-        match object.get("rootUri") {
-            Some(value) => match value.as_string() {
-                Some(uri) => return match uri_to_path(uri) {
-                    Ok(path) => Option<String>.Some(path),
-                    Err(problem) => { let _ = problem.kind; Option<String>.None },
-                },
-                None => match value {
-                    Null => {},
-                    _ => return Option<String>.None,
-                },
-            },
-            None => {},
-        }
-
-        match object.get("rootPath") {
-            Some(value) => match value.as_string() {
-                Some(path) if path.as_slice().len() != 0u64 => Option<String>.Some(String.from(path)),
-                _ => Option<String>.None,
-            },
-            None => Option<String>.None,
-        }
-    }
-
     static fn manifest_uri(uri: str) -> bool {
         match uri_to_path(uri) {
             Ok(path) => {
@@ -849,6 +810,36 @@ impl ServerState {
                 result
             },
             Err(problem) => { let _ = problem.kind; false },
+        }
+    }
+
+    static fn project_root_for_path(path: str) -> Option<String> {
+        let source = Path.new(path);
+        let parent = match source.parent() {
+            Some(value) => value,
+            None => return Option<String>.None,
+        };
+        match discover(parent.as_str()) {
+            Some(root) => {
+                let text = String.from(root.as_str());
+                root.drop();
+                Option<String>.Some(text)
+            },
+            None => Option<String>.None,
+        }
+    }
+
+    static fn project_root_for_uri(uri: str) -> Option<String> {
+        match uri_to_path(uri) {
+            Ok(path) => {
+                let found = Self.project_root_for_path(path.as_str());
+                path.drop();
+                found
+            },
+            Err(problem) => {
+                let _ = problem.kind;
+                Option<String>.None
+            },
         }
     }
 
@@ -887,7 +878,6 @@ impl ServerState {
     }
 
     fn ensure_unit_revisions() {
-        self.unit_revisions.ensure("primary");
         let index = 0u64;
         while index < self.documents.len() {
             let uri = self.documents.at(index).uri.as_str();
@@ -917,18 +907,12 @@ impl ServerState {
         }
     }
 
-    fn sync_open_uris(unit_key: str, refresh_all: bool) -> Value {
+    fn sync_open_uris() -> Value {
         let result = Vec<Value>.new();
         let index = 0u64;
         while index < self.documents.len() {
             let uri = &self.documents.at(index).uri;
-            if refresh_all {
-                result.push(Value.String(uri.clone()));
-            } else {
-                let key = self.workspace_units.key_for_uri(uri.as_str());
-                defer key.drop();
-                if key.as_str() == unit_key { result.push(Value.String(uri.clone())); }
-            }
+            result.push(Value.String(uri.clone()));
             index += 1u64;
         }
         Value.Array(result)
@@ -964,11 +948,7 @@ impl ServerState {
         put(&payload, "unit_key", Value.String(String.from(unit_key)));
         put(&payload, "unit_revision", Value.Number(Number.Unsigned(unit_revision)));
         put(&payload, "refresh_all", Value.Boolean(refresh_all));
-        match &self.workspace_root {
-            Some(value) => put(&payload, "workspace_root", Value.String(value.clone())),
-            None => put(&payload, "workspace_root", Value.Null),
-        }
-        put(&payload, "open_uris", self.sync_open_uris(unit_key, refresh_all));
+        put(&payload, "open_uris", self.sync_open_uris());
         let unit_revisions = Object.new();
         if refresh_all {
             let index = 0u64;
@@ -992,8 +972,22 @@ impl ServerState {
             }
     }
 
-    fn queue_current_sync() -> Result<(), IoError> {
-        self.queue_sync("primary")
+    fn queue_topology_sync() -> Result<(), IoError> {
+        let index = 0u64;
+        let key = String.new();
+        while index < self.documents.len() {
+            let candidate = self.workspace_units.key_for_uri(self.documents.at(index).uri.as_str());
+            if candidate.as_str().as_slice().len() != 0u64 {
+                key.drop();
+                key = candidate;
+                break;
+            }
+            candidate.drop();
+            index += 1u64;
+        }
+        let result = self.queue_sync(key.as_str());
+        key.drop();
+        result
     }
 
     fn has_current_analysis(unit_key: str) -> bool { self.unit_revisions.is_current(unit_key) }
@@ -1001,7 +995,7 @@ impl ServerState {
     fn schedule_due_work() -> Result<(), IoError> {
         if !self.worker_initialized || self.sync_in_flight { return Result<(), IoError>.Ok(()); }
         if self.topology_pending {
-            if !self.topology_retry_blocked { self.queue_sync("primary")?; }
+            if !self.topology_retry_blocked { self.queue_topology_sync()?; }
             return Result<(), IoError>.Ok(());
         }
         let now = Instant.now()?;
@@ -1304,20 +1298,37 @@ impl ServerState {
     }
 
     fn update_revision(unit_key: str, topology: bool) -> Result<(), IoError> {
-        let refresh = self.has_current_analysis(unit_key) ||
-        (topology && self.has_current_analysis("primary"));
+        let refresh = if topology {
+            let found = false;
+            let index = 0u64;
+            while index < self.unit_revisions.count() {
+                if self.has_current_analysis(self.unit_revisions.key_at(index)) { found = true; break; }
+                index += 1u64;
+            }
+            found
+        } else {
+            self.has_current_analysis(unit_key)
+        };
         self.revision += 1u64;
         self.topology_retry_blocked = false;
-        if topology {
-            self.mark_topology_change();
-        }
+        if topology { self.mark_topology_change(); }
         self.ensure_unit_revisions();
         let deadline = Instant.now()?;
-        self.unit_revisions.mark_changed(unit_key, deadline);
-        self.invalidate_unit_requests(unit_key)?;
-        if topology && unit_key != "primary" {
-            self.unit_revisions.mark_changed("primary", deadline);
-            self.invalidate_unit_requests("primary")?;
+        if unit_key.as_slice().len() != 0u64 {
+            self.unit_revisions.mark_changed(unit_key, deadline);
+            self.invalidate_unit_requests(unit_key)?;
+        }
+        if topology {
+            let index = 0u64;
+            while index < self.unit_revisions.count() {
+                let key = String.from(self.unit_revisions.key_at(index));
+                if key.as_str() != unit_key {
+                    self.unit_revisions.mark_changed(key.as_str(), deadline);
+                    self.invalidate_unit_requests(key.as_str())?;
+                }
+                key.drop();
+                index += 1u64;
+            }
         }
         if refresh { self.refresh_decorations()?; }
         Result<(), IoError>.Ok(())
@@ -1355,37 +1366,69 @@ impl ServerState {
         let document = decoded.text_document;
         defer document.drop();
         self.documents.set(document.uri.as_str(), document.text.as_str());
-        if self.workspace_units.is_primary_file_uri(document.uri.as_str()) {
-            self.schedule_primary_documents()?;
-        } else {
-            self.schedule_disk_input(document.uri.as_str())?;
-        }
+        self.schedule_input(document.uri.as_str(), true)?;
         self.register_file_watchers()
     }
 
+    fn first_open_key_for_project(root: str) -> Option<String> {
+        let index = 0u64;
+        while index < self.documents.len() {
+            let uri = self.documents.at(index).uri.as_str();
+            let found = Self.project_root_for_uri(uri);
+            let equal = match &found {
+                Some(value) => value.as_str() == root,
+                None => false,
+            };
+            match found { Some(value) => value.drop(), None => {}, }
+            if equal { return Option<String>.Some(self.workspace_units.key_for_uri(uri)); }
+            index += 1u64;
+        }
+        Option<String>.None
+    }
+
     // Known project files are already inputs. A view change only updates the open-document set.
-    fn schedule_primary_documents() -> Result<(), IoError> {
-        self.unit_revisions.set_deadline("primary", Option<Instant>.Some(Instant.now()?));
+    fn schedule_unit_documents(unit_key: str) -> Result<(), IoError> {
+        self.unit_revisions.set_deadline(unit_key, Option<Instant>.Some(Instant.now()?));
         Result<(), IoError>.Ok(())
     }
 
-    fn schedule_disk_input(uri: str) -> Result<(), IoError> {
-        let path = match uri_to_path(uri) {
-            Ok(value) => value,
-            Err(_) => return Result<(), IoError>.Ok(()),
-        };
-        defer path.drop();
-        let discovers_primary_member = self.workspace_units.routes_known() &&
-        Self.source_path_uri(uri) &&
-        self.workspace_units.is_primary_path(path.as_str()) &&
-        !self.workspace_units.is_primary_file_uri(uri);
-        let topology = (!self.workspace_units.routes_known() && Self.source_path_uri(uri)) ||
-        discovers_primary_member ||
-        (Self.manifest_uri(uri) && self.workspace_units.is_primary_uri(uri));
-        if topology { return self.update_revision("primary", true); }
+    fn schedule_input(uri: str, opened: bool) -> Result<(), IoError> {
+        let source = Self.source_path_uri(uri);
+        let manifest = Self.manifest_uri(uri);
+        if !source && !manifest { return Result<(), IoError>.Ok(()); }
         let key = self.workspace_units.key_for_uri(uri);
         defer key.drop();
+        if !self.workspace_units.routes_known() {
+            return self.update_revision(key.as_str(), true);
+        }
+        let discovered = Self.project_root_for_uri(uri);
+        defer { match &discovered { Some(value) => value.drop(), None => {}, } };
+        let loaded_own = match &discovered {
+            Some(root) => self.workspace_units.project_key_for_root(root.as_str()).is_some(),
+            None => false,
+        };
+        let routed = self.workspace_units.is_route_key(key.as_str());
+        if manifest {
+            if routed || discovered.is_some() {
+                return self.update_revision(key.as_str(), true);
+            }
+            return Result<(), IoError>.Ok(());
+        }
+        if !loaded_own && discovered.is_some() {
+            return self.update_revision(key.as_str(), true);
+        }
+        if routed {
+            if self.workspace_units.is_route_file_uri(uri) {
+                if opened { return self.schedule_unit_documents(key.as_str()); }
+                return self.update_revision(key.as_str(), false);
+            }
+            return self.update_revision(key.as_str(), true);
+        }
         self.update_revision(key.as_str(), false)
+    }
+
+    fn schedule_disk_input(uri: str) -> Result<(), IoError> {
+        self.schedule_input(uri, false)
     }
 
     fn process_did_change(params: Option<Value>) -> Result<(), IoError> {
@@ -1427,8 +1470,8 @@ impl ServerState {
         put(&clear, "diagnostics", empty_array());
         self.notification("textDocument/publishDiagnostics", Value.Object(clear))?;
         self.remove_published_diagnostic(uri.as_str());
-        let result = if key.as_str() == "primary" {
-            self.schedule_primary_documents()
+        let result = if self.workspace_units.is_route_key(key.as_str()) {
+            self.schedule_unit_documents(key.as_str())
         } else {
             self.update_revision(key.as_str(), false)
         };
@@ -1486,25 +1529,49 @@ impl ServerState {
         for event in decoded.changes {
             let uri = event.uri.as_str();
             let standard_library = self.workspace_units.is_standard_library_uri(uri);
-            let primary = self.workspace_units.is_primary_uri(uri);
             let manifest = Self.manifest_uri(uri);
             let source = Self.source_path_uri(uri);
             let open = self.documents.find(uri).is_some();
             if standard_library {
                 standard_library_changed = true;
-            } elif primary && (manifest || source) {
-                let topology = manifest || (source &&
-                    (event.kind.value() == 1u64 || event.kind.value() == 3u64));
-                if topology || !has_unchanged_text(&self.documents, uri) {
-                    let key = String.from("primary");
-                    self.update_revision(key.as_str(), topology)?;
-                    key.drop();
-                }
-            } elif open && source {
-                if !has_unchanged_text(&self.documents, uri) {
-                    let key = self.workspace_units.key_for_uri(uri);
-                    self.update_revision(key.as_str(), false)?;
-                    key.drop();
+            } elif source || manifest {
+                let key = self.workspace_units.key_for_uri(uri);
+                defer key.drop();
+                let routed = self.workspace_units.is_route_key(key.as_str());
+                if manifest {
+                    if routed {
+                        self.update_revision(key.as_str(), true)?;
+                    } else {
+                        let discovered = Self.project_root_for_uri(uri);
+                        let owner = match &discovered {
+                            Some(root) => self.first_open_key_for_project(root.as_str()),
+                            None => Option<String>.None,
+                        };
+                        match discovered { Some(value) => value.drop(), None => {}, }
+                        if let Some(owner_key) = owner {
+                            let result = self.update_revision(owner_key.as_str(), true);
+                            owner_key.drop();
+                            result?;
+                        }
+                    }
+                } elif source {
+                    if routed {
+                        let topology = event.kind.value() == 1u64 || event.kind.value() == 3u64;
+                        if topology || !has_unchanged_text(&self.documents, uri) {
+                            self.update_revision(key.as_str(), topology)?;
+                        }
+                    } elif open {
+                        let discovered = Self.project_root_for_uri(uri);
+                        let loaded_own = match &discovered {
+                            Some(root) => self.workspace_units.project_key_for_root(root.as_str()).is_some(),
+                            None => false,
+                        };
+                        let topology = discovered.is_some() && !loaded_own;
+                        match discovered { Some(value) => value.drop(), None => {}, }
+                        if topology || !has_unchanged_text(&self.documents, uri) {
+                            self.update_revision(key.as_str(), topology)?;
+                        }
+                    }
                 }
             }
             event.drop();
@@ -1592,13 +1659,6 @@ impl ServerState {
                 if self.initialized {
                     return self.error(id, -32600i64, "initialize may only be requested once");
                 }
-                self.workspace_root = Self.workspace_root(match &params {
-                    Some(value) => Option<Value&>.Some(value),
-                    None => Option<Value&>.None,
-                });
-                // The worker may have synchronized before this root arrived; routing based on
-                // the previous state must be replaced by a complete input refresh.
-                if self.workspace_root.is_some() { self.mark_topology_change(); }
                 self.supports_watchers = match &params {
                     Some(value) => Self.client_supports_watchers(Option<Value&>.Some(value)),
                     None => false,
@@ -1622,7 +1682,7 @@ impl ServerState {
                 if let Some(value) = params { value.drop(); }
                 self.initialized = true;
                 self.success(id, self.initialize_result(prepare_rename))?;
-                if self.worker_initialized { self.queue_current_sync()?; }
+                if self.worker_initialized { self.queue_topology_sync()?; }
                 Result<(), IoError>.Ok(())
             },
             "shutdown" => {
@@ -1783,6 +1843,48 @@ impl ServerState {
         Result<(), IoError>.Ok(())
     }
 
+    static fn route_units_from_json(object: Object&) -> Result<Vec<RouteUnit>, String> {
+        let values = match object.get("route_units") {
+            Some(value) => match value.as_array() {
+                Some(items) => items,
+                None => return Result<Vec<RouteUnit>, String>.Err(
+                    String.from("worker route_units must be an array")),
+            },
+            None => return Result<Vec<RouteUnit>, String>.Err(
+                String.from("worker sync result is missing route_units")),
+        };
+        let units = Vec<RouteUnit>.new();
+        rollback { release_route_units(&units); };
+        for item in *values {
+            let fields = match item.as_object() {
+                Some(value) => value,
+                None => return Result<Vec<RouteUnit>, String>.Err(
+                    String.from("worker route unit must be an object")),
+            };
+            let key = match field_string(fields, "key") {
+                Some(value) => String.from(value),
+                None => return Result<Vec<RouteUnit>, String>.Err(
+                    String.from("worker route unit is missing key")),
+            };
+            let root = match field_string(fields, "root") {
+                Some(value) => String.from(value),
+                None => {
+                    key.drop();
+                    return Result<Vec<RouteUnit>, String>.Err(
+                        String.from("worker route unit is missing root"));
+                },
+            };
+            let files = Self.strings_from_json(fields.get("files"));
+            let roots = Self.strings_from_json(fields.get("roots"));
+            let manifests = Self.strings_from_json(fields.get("manifests"));
+            units.push(RouteUnit.new(key.as_str(), root.as_str(), files, roots, manifests));
+            key.drop();
+            root.drop();
+        }
+        commit;
+        Result<Vec<RouteUnit>, String>.Ok(units)
+    }
+
     fn replace_routes(object: Object&) -> Result<(), IoError> {
         let old_keys = Vec<String>.with_capacity(self.documents.len());
         let index = 0u64;
@@ -1790,35 +1892,27 @@ impl ServerState {
             old_keys.push(self.workspace_units.key_for_uri(self.documents.at(index).uri.as_str()));
             index += 1u64;
         }
-        self.workspace_units.set_primary_files(Self.strings_from_json(match object.get("primary_files") {
-            Some(value) => Option<Value&>.Some(value),
-            None => Option<Value&>.None,
-        }));
-        self.workspace_units.set_primary_roots(Self.strings_from_json(match object.get("primary_roots") {
-            Some(value) => Option<Value&>.Some(value),
-            None => Option<Value&>.None,
-        }));
-        self.workspace_units.set_primary_manifests(Self.strings_from_json(match object.get("primary_manifests") {
-            Some(value) => Option<Value&>.Some(value),
-            None => Option<Value&>.None,
-        }));
+        let next_units = match Self.route_units_from_json(object) {
+            Ok(value) => value,
+            Err(message) => {
+                release_strings(&old_keys);
+                message.drop();
+                return Result<(), IoError>.Err(process_error("worker sync result has invalid route_units"));
+            },
+        };
+        self.workspace_units.set_units(next_units);
         match field_string(object, "standard_library_root") {
             Some(root) => self.workspace_units.set_standard_library_root(root),
             None => {},
         }
         self.workspace_units.set_routes_known();
 
-        let now = Instant.now()?;
         let doc_index = 0u64;
         while doc_index < self.documents.len() {
             let old_key = &old_keys[doc_index];
             let uri = self.documents.at(doc_index).uri.as_str();
             let new_key = self.workspace_units.key_for_uri(uri);
             if old_key.as_str() != new_key.as_str() {
-                if old_key.as_str() != "primary" {
-                    self.unit_revisions.mark_changed(old_key.as_str(), now);
-                    self.invalidate_unit_requests(old_key.as_str())?;
-                }
                 self.clear_published_uri(uri)?;
             }
             self.unit_revisions.ensure(new_key.as_str());
@@ -1843,26 +1937,26 @@ impl ServerState {
         false
     }
 
-    fn prune_closed_standalone_units() {
+    fn prune_closed_units() -> Result<(), IoError> {
         let index = self.unit_revisions.count();
         while index != 0u64 {
             index -= 1u64;
             let key = String.from(self.unit_revisions.key_at(index));
-            if key.as_str().starts_with("file:") {
-                let active = false;
-                for document in 0u64..self.documents.len() {
-                    let document_key = self.workspace_units.key_for_uri(
-                        self.documents.at(document).uri.as_str());
-                    if document_key.as_str() == key.as_str() { active = true; }
-                    document_key.drop();
-                    if active { break; }
-                }
-                if !active && !self.has_pending_unit_work(key.as_str()) {
-                    self.unit_revisions.remove(key.as_str());
-                }
+            let active = false;
+            for document in 0u64..self.documents.len() {
+                let document_key = self.workspace_units.key_for_uri(
+                    self.documents.at(document).uri.as_str());
+                if document_key.as_str() == key.as_str() { active = true; }
+                document_key.drop();
+                if active { break; }
+            }
+            if !active && !self.has_pending_unit_work(key.as_str()) {
+                self.clear_unit_diagnostics(key.as_str())?;
+                self.unit_revisions.remove(key.as_str());
             }
             key.drop();
         }
+        Result<(), IoError>.Ok(())
     }
 
     fn publish_unit_diagnostics(unit_key: str, diagnostics: Object&) -> Result<(), IoError> {
@@ -1937,7 +2031,7 @@ impl ServerState {
                     if !was_current || !reused { refresh = true; }
                 }
             }
-            if routes_current && sync_current { self.prune_closed_standalone_units(); }
+            if routes_current && sync_current { self.prune_closed_units()?; }
             if refresh { self.refresh_decorations()?; }
             Result<(), IoError>.Ok(())
         }
@@ -1970,7 +2064,7 @@ impl ServerState {
                 match pending.kind {
                     Initialize => {
                         self.worker_initialized = true;
-                        if self.initialized { self.queue_current_sync()?; }
+                        if self.initialized { self.queue_topology_sync()?; }
                     },
                     Synchronize => {
                         self.sync_in_flight = false;
@@ -2025,13 +2119,14 @@ impl ServerState {
                     },
                     Synchronize => {
                         self.sync_in_flight = false;
-                        if self.unit_revisions.revision(pending.unit_key.as_str()) == pending.unit_revision {
+                        if pending.unit_key.as_slice().len() != 0u64 &&
+                        self.unit_revisions.revision(pending.unit_key.as_str()) == pending.unit_revision {
                             self.unit_revisions.set_deadline(pending.unit_key.as_str(), Option<Instant>.None);
                         }
                         // A rejected synchronization leaves the worker on its previous routing
                         // state; only a complete input refresh can recover it.
                         self.mark_topology_change();
-                        if pending.unit_key.as_str() == "primary" { self.topology_retry_blocked = true; }
+                        self.topology_retry_blocked = true;
                         @eprint("[yian-lsp ERROR] worker sync failed: ");
                         @eprintln(f"{message.as_str()}");
                         self.flush_deferred(false, pending.unit_key.as_str(), pending.unit_revision)?;
@@ -2388,7 +2483,6 @@ impl Drop for ServerState {
         self.unit_revisions.drop();
         release_strings(&self.watcher_bases);
         release_strings(&self.watcher_patterns);
-        match &self.workspace_root { Some(value) => value.drop(), None => {}, }
         self.child.drop();
     }
 }

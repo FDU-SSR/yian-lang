@@ -14,7 +14,7 @@ from lsp.analysis.rename import rename as rename_symbol;
 from lsp.analysis.source_index import DeclKind;
 from lsp.config import Config;
 from lsp.line_index import LineIndex;
-from lsp.workspace.units import WorkspaceUnits;
+from lsp.workspace.units import WorkspaceUnits, RouteUnit;
 from lsp_protocol.types import Position, Range, ReferenceParams, TextDocumentIdentifier, TextDocumentPositionParams;
 from lsp_protocol.uri import path_to_uri, uri_to_path;
 from std.collections.hash_map import HashMap;
@@ -925,14 +925,6 @@ fn snapshot_documents(sources: SourceTable&) -> Vec<SourceDocument> {
     documents
 }
 
-fn primary_open_paths(open: Vec<PathBuf>&, routes: WorkspaceUnits&) -> Vec<PathBuf> {
-    let result = Vec<PathBuf>.new();
-    for path in *open {
-        if routes.is_primary_path(path.as_str()) { result.push(PathBuf.from(path.as_str())); }
-    }
-    result
-}
-
 fn unit_revision(revisions: Object&, key: str, fallback: u64) -> u64 {
     match field_u64(revisions, key) {
         Some(value) => value,
@@ -1194,16 +1186,404 @@ fn diagnostics_from_result(result: Value) -> Object {
     groups
 }
 
+struct ProjectUnit {
+    root: String,
+    key: String,
+    project: Option<Project>,
+    invalid: bool,
+    diagnostics: Value,
+    files: Vec<String>,
+    roots: Vec<String>,
+    manifests: Vec<String>,
+    snapshot: Option<Snapshot>,
+}
+
+impl ProjectUnit {
+    fn route_unit() -> RouteUnit {
+        let files = Vec<String>.new();
+        for path in self.files { files.push(String.from(path.as_str())); }
+        let roots = Vec<String>.new();
+        for path in self.roots { roots.push(String.from(path.as_str())); }
+        let manifests = Vec<String>.new();
+        for path in self.manifests { manifests.push(String.from(path.as_str())); }
+        RouteUnit.new(self.key.as_str(), self.root.as_str(), files, roots, manifests)
+    }
+
+    fn take_snapshot() -> Option<Snapshot> { self.snapshot.take() }
+}
+
+impl Drop for ProjectUnit {
+    fn drop() {
+        self.root.drop();
+        self.key.drop();
+        match self.project.take() { Some(value) => value.drop(), None => {}, }
+        self.diagnostics.drop();
+        release_string_paths(&self.files);
+        release_string_paths(&self.roots);
+        release_string_paths(&self.manifests);
+        match self.snapshot.take() { Some(value) => value.drop(), None => {}, }
+    }
+}
+
+fn release_project_units(units: Vec<ProjectUnit>&) {
+    for unit in *units { unit.drop(); }
+    units.drop();
+}
+
+fn project_key(root: str) -> String {
+    let key = String.from("project:");
+    key.push_str(root);
+    key
+}
+
+fn is_project_path(path: str) -> bool {
+    path.ends_with(".an") || path.ends_with("/package.anx") || path == "package.anx"
+}
+
+fn project_root_for_path(path: str) -> Option<String> {
+    let source = Path.new(path);
+    let parent = match source.parent() {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    match discover(parent.as_str()) {
+        Some(found) => {
+            let text = String.from(found.as_str());
+            found.drop();
+            Option<String>.Some(text)
+        },
+        None => Option<String>.None,
+    }
+}
+
+fn open_project_roots(open: Vec<PathBuf>&) -> Vec<String> {
+    let roots = Vec<String>.new();
+    for path in *open {
+        if !is_project_path(path.as_str()) { continue; }
+        let candidate = match project_root_for_path(path.as_str()) {
+            Some(value) => value,
+            None => continue,
+        };
+        if !string_contains(&roots, candidate.as_str()) {
+            roots.push(candidate);
+        } else {
+            candidate.drop();
+        }
+    }
+    roots
+}
+
+fn find_project_root(units: Vec<ProjectUnit>&, root: str) -> Option<u64> {
+    let index = 0u64;
+    while index < units.len() {
+        if units[index].root.as_str() == root { return Option<u64>.Some(index); }
+        index += 1u64;
+    }
+    Option<u64>.None
+}
+
+fn project_open_paths(open: Vec<PathBuf>&, key: str, routes: WorkspaceUnits&) -> Vec<PathBuf> {
+    let result = Vec<PathBuf>.new();
+    for path in *open {
+        let routed = routes.key_for_path(path.as_str());
+        defer routed.drop();
+        if routed.as_str() == key { result.push(PathBuf.from(path.as_str())); }
+    }
+    result
+}
+
+fn filter_unit_diagnostics(groups: Object&, unit_key: str, routes: WorkspaceUnits&) {
+    let removals = Vec<String>.new();
+    let iterator = groups.iter();
+    while let Some((uri, _)) = iterator.next() {
+        match uri_to_path(uri) {
+            Ok(path) => {
+                let owner = routes.key_for_path(path.as_str());
+                if routes.is_route_key(owner.as_str()) && owner.as_str() != unit_key {
+                    removals.push(String.from(uri));
+                }
+                owner.drop();
+                path.drop();
+            },
+            Err(problem) => { let _ = problem.kind; },
+        }
+    }
+    for uri in removals {
+        match groups.remove(uri.as_str()) {
+            Some(value) => value.drop(),
+            None => {},
+        }
+        uri.drop();
+    }
+    removals.drop();
+}
+
+fn load_project_unit(root: str, std_root: str, previous_snapshot: Option<Snapshot>) -> Result<ProjectUnit, String> {
+    let key = project_key(root);
+    let std_package_root = standard_library_package_root_from_source(std_root);
+    defer std_package_root.drop();
+    let report = match load(root, std_package_root.as_path()) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            key.drop();
+            match previous_snapshot { Some(value) => value.drop(), None => {}, }
+            return Result<ProjectUnit, String>.Err(f"Could not load project {root}: {problem.msg()}");
+        },
+    };
+    let diagnostics = Vec<Value>.new();
+    for problem in report.diagnostics() {
+        let path = match problem.path() {
+            Some(value) => String.from(value),
+            None => String.from(root),
+        };
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(error) => { let _ = error.kind; path.drop(); continue; },
+        };
+        let range = Object.new();
+        let zero = Object.new();
+        json_put(&zero, "line", Value.Number(Number.Unsigned(0u64)));
+        json_put(&zero, "character", Value.Number(Number.Unsigned(0u64)));
+        json_put(&range, "start", Value.Object(zero.clone()));
+        json_put(&range, "end", Value.Object(zero));
+        let item = Object.new();
+        json_put(&item, "range", Value.Object(range));
+        json_put(&item, "severity", Value.Number(Number.Unsigned(1u64)));
+        json_put(&item, "code", Value.String(String.from(problem.code())));
+        json_put(&item, "source", Value.String(String.from("anx")));
+        json_put(&item, "message", Value.String(String.from(problem.message())));
+        let record = Object.new();
+        json_put(&record, "uri", Value.String(uri));
+        json_put(&record, "diagnostic", Value.Object(item));
+        diagnostics.push(Value.Object(record));
+        path.drop();
+    }
+    let invalid = !report.clean();
+    let project = report.take_project();
+    let files = match &project {
+        Some(value) => project_files(value),
+        None => Vec<String>.new(),
+    };
+    let roots = match &project {
+        Some(value) => project_roots(value),
+        None => {
+            let fallback = Vec<String>.new();
+            let source = Path.new(root).join("src");
+            fallback.push(String.from(source.as_str()));
+            source.drop();
+            fallback
+        },
+    };
+    let manifests = match &project {
+        Some(value) => project_manifests(value),
+        None => {
+            let fallback = Vec<String>.new();
+            let manifest = Path.new(root).join("package.anx");
+            fallback.push(String.from(manifest.as_str()));
+            manifest.drop();
+            fallback
+        },
+    };
+    report.drop();
+    let snapshot = if invalid {
+        match previous_snapshot { Some(value) => value.drop(), None => {}, }
+        Option<Snapshot>.None
+    } else {
+        previous_snapshot
+    };
+    Result<ProjectUnit, String>.Ok(ProjectUnit(root=String.from(root), key=key,
+        project=project, invalid=invalid, diagnostics=Value.Array(diagnostics),
+        files=files, roots=roots, manifests=manifests, snapshot=snapshot))
+}
+
+struct UnitAnalysis {
+    result: Value,
+    groups: Object,
+    ready: bool,
+    full_analysis: bool,
+}
+
+fn project_cache_path(project: Project&) -> Option<String> {
+    let package = match project.package_by_name(project.root_package()) {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    match cache_path(package.root()) {
+        Ok(value) => Option<String>.Some(value),
+        Err(message) => { message.drop(); Option<String>.None },
+    }
+}
+
+fn analyze_project_unit(unit: ProjectUnit&, open: Vec<PathBuf>&, routes: WorkspaceUnits&,
+    raw_pointers: bool, std_root: str, cache_identity: Option<CacheIdentity&>,
+    revisions: Option<Object&>, topology: u64) -> Result<UnitAnalysis, String> {
+        let open_paths = project_open_paths(open, unit.key.as_str(), routes);
+        defer release_paths(&open_paths);
+        let unit_revision_value = match revisions {
+            Some(values) => unit_revision(values, unit.key.as_str(), 0u64),
+            None => 0u64,
+        };
+        if unit.invalid || unit.project.is_none() {
+            match unit.snapshot.take() { Some(previous) => previous.drop(), None => {}, }
+            let groups = project_diagnostic_groups(&open_paths, &unit.diagnostics);
+            filter_unit_diagnostics(&groups, unit.key.as_str(), routes);
+            let result = unit_result(unit.key.as_str(), unit_revision_value, false, false,
+                "failed", 0i64, 0i64, 0i64, 0i64, "disabled", &groups);
+            return Result<UnitAnalysis, String>.Ok(UnitAnalysis(result=result, groups=groups,
+                ready=false, full_analysis=false));
+        }
+
+        let project = match &unit.project { Some(value) => value, None => @panic("project analysis requires a project") };
+        let project_paths = project.build_files();
+        defer release_paths(&project_paths);
+        let names = TextPool.new();
+        defer names.drop();
+        let sources = load_sources(&project_paths, &names)?;
+        defer sources.drop();
+        let project_documents = snapshot_documents(&sources);
+        defer release_documents(&project_documents);
+        let package_identity = String.new();
+        defer package_identity.drop();
+        let identity_text = package_identity_text(project);
+        defer identity_text.drop();
+        package_identity.push_str(identity_text.as_str());
+        let package_map = package_map_from_project(project);
+        let manifest_paths = Vec<String>.new();
+        for path in unit.manifests { manifest_paths.push(String.from(path.as_str())); }
+        defer release_string_paths(&manifest_paths);
+        let configuration_identity = match semantic_input_identity(unit.key.as_str(), "project",
+            raw_pointers, std_root, package_identity.as_str(), &manifest_paths) {
+                Ok(value) => value,
+                Err(message) => {
+                    package_map.drop();
+                    return Result<UnitAnalysis, String>.Err(message);
+                },
+            };
+        defer configuration_identity.drop();
+        let config_digest = sha256(configuration_identity.as_str().as_slice());
+        defer config_digest.drop();
+        let cache_path_value = project_cache_path(project);
+        defer { match &cache_path_value { Some(value) => value.drop(), None => {}, } };
+        let strict_analysis = false;
+        let ready = false;
+        let cache_state = "disabled";
+        let reuse_kind = "failed";
+        let strict_ns = 0i64;
+        let source_ns = 0i64;
+        let semantic_ns = 0i64;
+        let query_ns = 0i64;
+
+        let previous = unit.snapshot.take();
+        let reused = match &previous {
+            Some(snapshot) => snapshot.same_inputs(configuration_identity.as_str(), &project_documents),
+            None => false,
+        };
+        let snapshot = if reused {
+            package_map.drop();
+            match previous {
+                Some(value) => {
+                    value.rebind_revision(unit_revision_value, topology);
+                    value
+                },
+                None => return Result<UnitAnalysis, String>.Err(failure("reusable project snapshot disappeared")),
+            }
+        } else {
+            match previous { Some(value) => value.drop(), None => {}, }
+            let loaded = match cache_identity {
+                Some(identity) => match &cache_path_value {
+                    Some(path) => {
+                        match cache_load(path.as_str(), identity, config_digest.as_str(), &project_documents) {
+                            Some(query) => { cache_state = "disk"; Option<QuerySnapshot>.Some(query) },
+                            None => { cache_state = "miss"; Option<QuerySnapshot>.None },
+                        }
+                    },
+                    None => Option<QuerySnapshot>.None,
+                },
+                None => Option<QuerySnapshot>.None,
+            };
+            match loaded {
+                Some(query) => {
+                    package_map.drop();
+                    Snapshot.restored(unit_revision_value, topology, configuration_identity.as_str(),
+                        &project_documents, query)
+                },
+                None => {
+                    let source_info = match SourceInfo.new(package_map, Libraries.new()) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            return Result<UnitAnalysis, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
+                        &project_documents, &sources, &names, source_info, raw_pointers, std_root, true) {
+                            Ok(value) => value,
+                            Err(message) => return Result<UnitAnalysis, String>.Err(message),
+                        }
+                },
+            }
+        };
+        if reused {
+            reuse_kind = if snapshot.ready() { "memory" } else { "failed_memory" };
+        } elif cache_state == "disk" {
+            reuse_kind = "disk";
+        } else {
+            strict_analysis = true;
+            reuse_kind = "analyzed";
+        }
+        let global_path = match project.package_by_name(project.root_package()) {
+            Some(root) => match root.entry() {
+                Some(path) => Option<str>.Some(path),
+                None => Option<str>.Some(root.manifest_path()),
+            },
+            _ => Option<str>.None,
+        };
+        let result_value = snapshot_diagnostics(&snapshot, open_paths.as_slice(),
+            unit.diagnostics.clone(), global_path);
+        let groups = diagnostics_from_result(result_value);
+        filter_unit_diagnostics(&groups, unit.key.as_str(), routes);
+        ready = snapshot.ready();
+        strict_ns = if strict_analysis { snapshot.strict_analysis_ns() } else { 0i64 };
+        source_ns = if strict_analysis && ready { snapshot.source_index_ns() } else { 0i64 };
+        semantic_ns = if strict_analysis && ready { snapshot.semantic_index_ns() } else { 0i64 };
+        query_ns = if strict_analysis && ready { snapshot.query_index_ns() } else { 0i64 };
+        if ready && !unit.invalid && cache_state != "disk" {
+            match &cache_path_value {
+                Some(path) => match cache_identity {
+                    Some(identity) => match snapshot.query() {
+                        Some(query) => {
+                            match cache_publish(path.as_str(), identity, config_digest.as_str(),
+                                &project_documents, query) {
+                                    Ok(_) => { cache_state = "published"; },
+                                    Err(message) => {
+                                        report_cache_error(message.as_str());
+                                        message.drop();
+                                        cache_state = "write_failed";
+                                    },
+                                }
+                        },
+                        None => {},
+                    },
+                    None => {},
+                },
+                None => {},
+            }
+        }
+        if !ready && reused { reuse_kind = "failed_memory"; }
+        unit.snapshot = Option<Snapshot>.Some(snapshot);
+        let result = unit_result(unit.key.as_str(), unit_revision_value, ready, strict_analysis,
+            reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, cache_state, &groups);
+        Result<UnitAnalysis, String>.Ok(UnitAnalysis(result=result, groups=groups,
+            ready=ready, full_analysis=strict_analysis))
+    }
+
 pub struct WorkerState {
     std_root: String,
     raw_pointers: bool,
-    workspace_root: Option<String>,
-    topology_revision: u64,
-    project: Option<Project>,
-    project_invalid: bool,
-    project_diagnostics: Value,
+    projects: Vec<ProjectUnit>,
     routes: WorkspaceUnits,
-    primary_snapshot: Option<Snapshot>,
     standalone_snapshots: Vec<StandaloneSnapshot>,
     cache_identity: Option<CacheIdentity>,
 }
@@ -1224,13 +1604,8 @@ impl WorkerState {
         let state = Self(
             std_root=String.from(std_root.as_str()),
             raw_pointers=config.raw_pointers,
-            workspace_root=Option<String>.None,
-            topology_revision=0u64,
-            project=Option<Project>.None,
-            project_invalid=false,
-            project_diagnostics=empty_array(),
+            projects=Vec<ProjectUnit>.new(),
             routes=routes,
-            primary_snapshot=Option<Snapshot>.None,
             standalone_snapshots=Vec<StandaloneSnapshot>.new(),
             cache_identity=cache_identity,
         );
@@ -1238,96 +1613,63 @@ impl WorkerState {
         Result<Self, String>.Ok(state)
     }
 
-    fn reload_project(root: Option<str>) -> Result<(), String> {
-        match self.project.take() { Some(value) => value.drop(), None => {}, }
-        match &self.workspace_root { Some(value) => value.drop(), None => {}, }
-        self.workspace_root = match root { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
-        self.project_diagnostics.drop();
-        self.project_diagnostics = empty_array();
-        self.project_invalid = false;
-        self.routes.set_primary_files(Vec<String>.new());
-        self.routes.set_primary_roots(Vec<String>.new());
-        self.routes.set_primary_manifests(Vec<String>.new());
-
-        let root_path = match root {
-            Some(value) => value,
-            None => return Result<(), String>.Ok(()),
-        };
-        let found = discover(root_path);
-        let project_root = match found {
-            Some(value) => value,
-            None => return Result<(), String>.Ok(()),
-        };
-        defer project_root.drop();
-        let fallback_roots = Vec<String>.new();
-        let fallback_source_root = Path.new(project_root.as_str()).join("src");
-        fallback_roots.push(String.from(fallback_source_root.as_str()));
-        fallback_source_root.drop();
-        self.routes.set_primary_roots(fallback_roots);
-        let fallback_manifests = Vec<String>.new();
-        let manifest = Path.new(project_root.as_str()).join("package.anx");
-        fallback_manifests.push(String.from(manifest.as_str()));
-        manifest.drop();
-        self.routes.set_primary_manifests(fallback_manifests);
-        let std_package_root = standard_library_package_root_from_source(self.std_root.as_str());
-        defer std_package_root.drop();
-        let report = match load(project_root.as_str(), std_package_root.as_path()) {
-            Ok(value) => value,
-            Err(problem) => {
-                defer problem.drop();
-                self.project_invalid = true;
-                return Result<(), String>.Err(f"Could not load project {project_root.as_str()}: {problem.msg()}");
-            },
-        };
-        let diagnostics = Vec<Value>.new();
-        for problem in report.diagnostics() {
-            let path = match problem.path() {
-                Some(value) => String.from(value),
-                None => String.from(project_root.as_str()),
-            };
-            let uri = match path_to_uri(path.as_str()) {
-                Ok(value) => value,
-                Err(error) => { let _ = error.kind; path.drop(); continue; },
-            };
-            let range = Object.new();
-            let zero = Object.new();
-            json_put(&zero, "line", Value.Number(Number.Unsigned(0u64)));
-            json_put(&zero, "character", Value.Number(Number.Unsigned(0u64)));
-            json_put(&range, "start", Value.Object(zero.clone()));
-            json_put(&range, "end", Value.Object(zero));
-            let item = Object.new();
-            json_put(&item, "range", Value.Object(range));
-            json_put(&item, "severity", Value.Number(Number.Unsigned(1u64)));
-            json_put(&item, "code", Value.String(String.from(problem.code())));
-            json_put(&item, "source", Value.String(String.from("anx")));
-            json_put(&item, "message", Value.String(String.from(problem.message())));
-            let record = Object.new();
-            json_put(&record, "uri", Value.String(uri));
-            json_put(&record, "diagnostic", Value.Object(item));
-            diagnostics.push(Value.Object(record));
-            path.drop();
+    fn refresh_projects(open: Vec<PathBuf>&, reload: bool) -> Result<(), String> {
+        let roots = open_project_roots(open);
+        defer release_string_paths(&roots);
+        let next = Vec<ProjectUnit>.new();
+        rollback { release_project_units(&next); };
+        for root in *roots {
+            let old_index = find_project_root(&self.projects, root.as_str());
+            let previous = Option<ProjectUnit>.None;
+            if let Some(found) = old_index {
+                previous = Option<ProjectUnit>.Some(self.projects.remove(found));
+            }
+            if !reload {
+                match previous.take() {
+                    Some(unit) => { next.push(unit); continue; },
+                    None => {},
+                }
+            }
+            let previous_snapshot = Option<Snapshot>.None;
+            match previous.take() {
+                Some(unit) => {
+                    if reload { previous_snapshot = unit.take_snapshot(); }
+                    unit.drop();
+                },
+                None => {},
+            }
+            let loaded = load_project_unit(root.as_str(), self.std_root.as_str(), previous_snapshot)?;
+            next.push(loaded);
         }
-        self.project_diagnostics = Value.Array(diagnostics);
-        self.project_invalid = !report.clean();
-        self.project = report.take_project();
-        match &self.project {
-            Some(project) => {
-                self.routes.set_primary_files(project_files(project));
-                self.routes.set_primary_roots(project_roots(project));
-                self.routes.set_primary_manifests(project_manifests(project));
-            },
-            None => {},
-        }
-        report.drop();
+        release_project_units(&self.projects);
+        self.projects = next;
+        commit;
         Result<(), String>.Ok(())
     }
 
+    fn rebuild_routes() {
+        let units = Vec<RouteUnit>.new();
+        for project in self.projects { units.push(project.route_unit()); }
+        self.routes.set_units(units);
+    }
+
+    fn project_index_for_key(key: str) -> Option<u64> {
+        let index = 0u64;
+        while index < self.projects.len() {
+            if self.projects[index].key.as_str() == key { return Option<u64>.Some(index); }
+            index += 1u64;
+        }
+        Option<u64>.None
+    }
+
     fn snapshot_for_path(path: str) -> Option<Snapshot&> {
-        if self.routes.is_primary_path(path) {
-            match &self.primary_snapshot {
-                Some(snapshot) => return Option<Snapshot&>.Some(snapshot),
-                None => return Option<Snapshot&>.None,
-            }
+        let key = self.routes.key_for_path(path);
+        defer key.drop();
+        if let Some(index) = self.project_index_for_key(key.as_str()) {
+            return match &self.projects[index].snapshot {
+                Some(snapshot) => Option<Snapshot&>.Some(snapshot),
+                None => Option<Snapshot&>.None,
+            };
         }
         for item in self.standalone_snapshots {
             if item.path.as_str() == path {
@@ -1379,7 +1721,10 @@ impl WorkerState {
             index -= 1u64;
             let path = self.standalone_snapshots[index].path.as_str();
             let keep = false;
-            if !self.routes.is_primary_path(path) {
+            let key = self.routes.key_for_path(path);
+            let routed = self.routes.is_route_key(key.as_str());
+            key.drop();
+            if !routed {
                 for input in *open {
                     if input.as_str() == path { keep = true; break; }
                 }
@@ -1412,10 +1757,10 @@ impl WorkerState {
         };
         let selected_unit = match field_string(object, "unit_key") {
             Some(value) => String.from(value),
-            None => String.from("primary"),
+            None => String.new(),
         };
         defer selected_unit.drop();
-        let requested_refresh_all = match field_bool(object, "refresh_all") {
+        let refresh_all = match field_bool(object, "refresh_all") {
             Some(value) => value,
             None => false,
         };
@@ -1423,43 +1768,17 @@ impl WorkerState {
             Some(value) => value.as_object(),
             None => Option<Object&>.None,
         };
-        let root = match object.get("workspace_root") {
-            Some(value) => match value {
-                Null => Option<String>.None,
-                String(path) => Option<String>.Some(String.from(path.as_str())),
-                _ => return Result<Value, String>.Err(failure("workspace_root must be a string or null")),
-            },
-            None => Option<String>.None,
-        };
-        let root_changed = match &self.workspace_root {
-            None => match &root { None => false, Some(_) => true },
-            Some(old) => match &root {
-                Some(new) => old.as_str() != new.as_str(),
-                None => true,
-            },
-        };
-        let route_changed = root_changed || topology != self.topology_revision;
-        if route_changed && !requested_refresh_all {
-            match &root { Some(path) => path.drop(), None => {}, }
-            return Result<Value, String>.Err(failure(
-                "worker topology changed without a full input refresh"));
-        }
-        let refresh_all = requested_refresh_all || route_changed;
-        let project_started = timing_now();
-        if route_changed {
-            let root_text = match &root { Some(path) => Option<str>.Some(path.as_str()), None => Option<str>.None };
-            self.reload_project(root_text)?;
-            self.topology_revision = topology;
-        }
-        let project_finished = timing_now();
-        match &root { Some(path) => path.drop(), None => {}, }
-
         let open_uris = match object.get("open_uris") {
             Some(value) => value,
             None => return Result<Value, String>.Err(failure("worker/sync open_uris are missing")),
         };
         let open = parse_open_paths(open_uris)?;
         defer release_paths(&open);
+
+        let project_started = timing_now();
+        self.refresh_projects(&open, refresh_all)?;
+        self.rebuild_routes();
+        let project_finished = timing_now();
         let paths_started = timing_now();
         let paths_finished = timing_now();
         let freeze_finished = timing_now();
@@ -1469,366 +1788,212 @@ impl WorkerState {
         let all_ready = true;
         let full_analysis = false;
         let analysis_started = timing_now();
+        let cache_ref = match &self.cache_identity {
+            Some(value) => Option<CacheIdentity&>.Some(value),
+            None => Option<CacheIdentity&>.None,
+        };
 
-        let analyze_primary = refresh_all || selected_unit.as_str() == "primary";
-        if analyze_primary {
-            if self.project.is_some() || self.project_invalid {
-                let primary_open = primary_open_paths(&open, &self.routes);
-                defer release_paths(&primary_open);
-                let key = "primary";
+        let index = 0u64;
+        while index < self.projects.len() {
+            let key = String.from(self.projects[index].key.as_str());
+            let selected = key.as_str() == selected_unit.as_str();
+            if !refresh_all && !selected {
+                key.drop();
+                index += 1u64;
+                continue;
+            }
+            let outcome = match analyze_project_unit(&self.projects[index], &open,
+                &self.routes, self.raw_pointers, self.std_root.as_str(), cache_ref,
+                unit_revisions, topology) {
+                    Ok(value) => value,
+                    Err(message) => { key.drop(); return Result<Value, String>.Err(message); },
+                };
+            if !outcome.ready { all_ready = false; }
+            if outcome.full_analysis { full_analysis = true; }
+            append_diagnostic_groups(&all_diagnostics, &outcome.groups);
+            outcome.groups.drop();
+            unit_results.push(outcome.result);
+            key.drop();
+            index += 1u64;
+        }
+
+        let analyze_standalone = refresh_all || selected_unit.as_str().starts_with("file:");
+        if analyze_standalone {
+            if refresh_all { self.prune_standalone_snapshots(&open); }
+            let selected_standalone_found = false;
+            for input in *open {
+                if !input.as_str().ends_with(".an") { continue; }
+                let unit_key = self.routes.key_for_path(input.as_str());
+                defer unit_key.drop();
+                let key = unit_key.as_str();
+                if self.routes.is_route_key(key) { continue; }
+                if !refresh_all && key != selected_unit.as_str() { continue; }
+                selected_standalone_found = true;
                 let unit_revision_value = match unit_revisions {
-                    Some(values) => unit_revision(values, key, revision),
-                    None => revision,
+                    Some(values) => unit_revision(values, key, 0u64),
+                    None => 0u64,
                 };
-                let reuse_kind = "failed";
-                let strict_analysis = false;
-                let ready = false;
-                let strict_ns = 0i64;
-                let source_ns = 0i64;
-                let semantic_ns = 0i64;
-                let query_ns = 0i64;
-                let cache_state = "disabled";
-                let diagnostics = if self.project_invalid {
-                    match self.primary_snapshot.take() { Some(previous) => previous.drop(), None => {}, }
-                    project_diagnostic_groups(&primary_open, &self.project_diagnostics)
+                let exists = match try_exists(input.as_path()) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        let message = String.from(problem.msg());
+                        problem.drop();
+                        return Result<Value, String>.Err(message);
+                    },
+                };
+                if !exists {
+                    self.remove_standalone_unit(key);
+                    let diagnostics = Object.new();
+                    defer diagnostics.drop();
+                    if let Ok(uri) = path_to_uri(input.as_str()) {
+                        json_put(&diagnostics, uri.as_str(), empty_array());
+                        uri.drop();
+                    }
+                    append_diagnostic_groups(&all_diagnostics, &diagnostics);
+                    unit_results.push(unit_result(key, unit_revision_value, false, false,
+                        "missing", 0i64, 0i64, 0i64, 0i64, "disabled", &diagnostics));
+                    all_ready = false;
+                    continue;
+                }
+                let paths = match collect_standalone_paths(self.std_root.as_str(), input.as_str()) {
+                    Ok(value) => value,
+                    Err(message) => return Result<Value, String>.Err(message),
+                };
+                defer release_paths(&paths);
+                let names = TextPool.new();
+                defer names.drop();
+                let sources = load_sources(&paths, &names)?;
+                defer sources.drop();
+                let documents = snapshot_documents(&sources);
+                defer release_documents(&documents);
+                let no_manifests = Vec<String>.new();
+                let identity_result = semantic_input_identity(key, "standalone", self.raw_pointers,
+                    self.std_root.as_str(), "", &no_manifests);
+                no_manifests.drop();
+                let identity = match identity_result {
+                    Ok(value) => value,
+                    Err(message) => return Result<Value, String>.Err(message),
+                };
+                let previous = self.take_standalone_snapshot(input.as_str());
+                let reused = match &previous {
+                    Some(snapshot) => snapshot.same_inputs(identity.as_str(), &documents),
+                    None => false,
+                };
+                let snapshot = if reused {
+                    match previous {
+                        Some(value) => {
+                            value.rebind_revision(unit_revision_value, topology);
+                            value
+                        },
+                        None => {
+                            identity.drop();
+                            return Result<Value, String>.Err(failure("reusable standalone snapshot disappeared"));
+                        },
+                    }
                 } else {
-                    let primary_paths = match &self.project {
-                        Some(project) => project.build_files(),
-                        None => @panic("primary analysis requires a project"),
-                    };
-                    defer release_paths(&primary_paths);
-                    let names = TextPool.new();
-                    defer names.drop();
-                    let sources = load_sources(&primary_paths, &names)?;
-                    defer sources.drop();
-                    let primary_documents = snapshot_documents(&sources);
-                    defer release_documents(&primary_documents);
-                    let package_identity = String.new();
-                    defer package_identity.drop();
-                    let package_map = match &self.project {
-                        Some(project) => {
-                            let identity = package_identity_text(project);
-                            defer identity.drop();
-                            package_identity.push_str(identity.as_str());
-                            Option<PackageMap>.Some(package_map_from_project(project))
-                        },
-                        None => Option<PackageMap>.None,
-                    };
-                    let manifest_paths = self.routes.primary_manifest_paths();
-                    defer release_string_paths(&manifest_paths);
-                    let configuration_identity = match semantic_input_identity("primary", "primary",
-                        self.raw_pointers, self.std_root.as_str(), package_identity.as_str(), &manifest_paths) {
-                            Ok(value) => value,
-                            Err(message) => {
-                                match package_map { Some(value) => value.drop(), None => {}, }
-                                return Result<Value, String>.Err(message);
-                            },
-                        };
-                    let config_digest = sha256(configuration_identity.as_str().as_slice());
-                    defer config_digest.drop();
-                    let previous = self.primary_snapshot.take();
-                    let reused = match &previous {
-                        Some(snapshot) => snapshot.same_inputs(configuration_identity.as_str(), &primary_documents),
-                        None => false,
-                    };
-                    let snapshot = if reused {
-                        match package_map { Some(value) => value.drop(), None => {}, }
-                        match previous {
-                            Some(value) => {
-                                value.rebind_revision(unit_revision_value, topology);
-                                value
-                            },
-                            None => return Result<Value, String>.Err(failure("reusable primary snapshot disappeared")),
-                        }
-                    } else {
-                        match previous { Some(value) => value.drop(), None => {}, }
-                        let loaded = match &self.cache_identity {
-                            Some(identity) => match self.primary_cache_path() {
-                                Some(path) => {
-                                    let found = cache_load(path.as_str(), identity, config_digest.as_str(),
-                                        &primary_documents);
-                                    path.drop();
-                                    match found {
-                                        Some(query) => { cache_state = "disk"; Option<QuerySnapshot>.Some(query) },
-                                        None => { cache_state = "miss"; Option<QuerySnapshot>.None },
-                                    }
-                                },
-                                None => Option<QuerySnapshot>.None,
-                            },
-                            None => Option<QuerySnapshot>.None,
-                        };
-                        match loaded {
-                            Some(query) => {
-                                match package_map { Some(value) => value.drop(), None => {}, }
-                                Snapshot.restored(unit_revision_value, topology,
-                                    configuration_identity.as_str(), &primary_documents, query)
-                            },
-                            None => {
-                                let source_info = match SourceInfo.new(*package_map.unwrap(), Libraries.new()) {
-                                    Ok(value) => value,
-                                    Err(error) => {
-                                        let message = String.from(error.message.as_str());
-                                        error.drop();
-                                        configuration_identity.drop();
-                                        return Result<Value, String>.Err(failure(message.as_str()));
-                                    },
-                                };
-                                match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
-                                    &primary_documents, &sources, &names, source_info, self.raw_pointers, self.std_root.as_str(), true) {
-                                        Ok(value) => value,
-                                        Err(message) => { configuration_identity.drop(); return Result<Value, String>.Err(message); },
-                                    }
-                            },
-                        }
-                    };
-                    configuration_identity.drop();
-                    if reused {
-                        reuse_kind = if snapshot.ready() { "memory" } else { "failed_memory" };
-                    } elif cache_state == "disk" {
-                        strict_analysis = false;
-                        full_analysis = false;
-                        reuse_kind = "disk";
-                    } else {
-                        strict_analysis = true;
-                        full_analysis = true;
-                        reuse_kind = "analyzed";
-                    }
-                    // Global diagnostics are attributed to the entry or its manifest.
-                    let global_path = match &self.project {
-                        Some(project) => match project.package_by_name(project.root_package()) {
-                            Some(root) => match root.entry() {
-                                Some(path) => Option<str>.Some(path),
-                                None => Option<str>.Some(root.manifest_path()),
-                            },
-                            _ => Option<str>.None,
-                        },
-                        None => Option<str>.None,
-                    };
-                    let result = snapshot_diagnostics(&snapshot, primary_open.as_slice(),
-                        self.project_diagnostics.clone(), global_path);
-                    let groups = diagnostics_from_result(result);
-                    ready = snapshot.ready();
-                    if !ready { all_ready = false; }
-                    strict_ns = if strict_analysis { snapshot.strict_analysis_ns() } else { 0i64 };
-                    source_ns = if strict_analysis && ready { snapshot.source_index_ns() } else { 0i64 };
-                    semantic_ns = if strict_analysis && ready { snapshot.semantic_index_ns() } else { 0i64 };
-                    query_ns = if strict_analysis && ready { snapshot.query_index_ns() } else { 0i64 };
-                    if ready && !self.project_invalid && cache_state != "disk" {
-                        match self.primary_cache_path() {
-                            Some(path) => {
-                                match &self.cache_identity {
-                                    Some(identity) => {
-                                        match snapshot.query() {
-                                            Some(query) => {
-                                                match cache_publish(path.as_str(), identity, config_digest.as_str(),
-                                                    &primary_documents, query) {
-                                                        Ok(_) => { cache_state = "published"; },
-                                                        Err(message) => {
-                                                            report_cache_error(message.as_str());
-                                                            message.drop();
-                                                            cache_state = "write_failed";
-                                                        },
-                                                    }
-                                            },
-                                            None => {},
-                                        }
-                                    },
-                                    None => {},
-                                }
-                                path.drop();
-                            },
-                            None => {},
-                        }
-                    }
-                    self.primary_snapshot = Option<Snapshot>.Some(snapshot);
-                    if !ready && reused { reuse_kind = "failed_memory"; }
-                    groups
-                };
-                if self.project_invalid { all_ready = false; }
-                append_diagnostic_groups(&all_diagnostics, &diagnostics);
-                unit_results.push(unit_result(key, unit_revision_value, ready, strict_analysis,
-                    reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, cache_state, &diagnostics));
-                diagnostics.drop();
-            }
-        }
-        if analyze_primary && self.project.is_none() && !self.project_invalid {
-            match self.primary_snapshot.take() { Some(previous) => previous.drop(), None => {}, }
-        }
-
-        if refresh_all { self.prune_standalone_snapshots(&open); }
-        let selected_standalone_found = false;
-        for input in *open {
-            if !input.as_str().ends_with(".an") || self.routes.is_primary_path(input.as_str()) {
-                continue;
-            }
-            let unit_key = self.routes.key_for_path(input.as_str());
-            defer unit_key.drop();
-            let key = unit_key.as_str();
-            if !refresh_all && key != selected_unit.as_str() {
-                continue;
-            }
-            selected_standalone_found = true;
-            let unit_revision_value = match unit_revisions {
-                Some(values) => unit_revision(values, key, revision),
-                None => revision,
-            };
-            let exists = match try_exists(input.as_path()) {
-                Ok(value) => value,
-                Err(problem) => {
-                    let message = String.from(problem.msg());
-                    problem.drop();
-                    return Result<Value, String>.Err(message);
-                },
-            };
-            if !exists {
-                self.remove_standalone_unit(key);
-                let diagnostics = Object.new();
-                defer diagnostics.drop();
-                if let Ok(uri) = path_to_uri(input.as_str()) {
-                    json_put(&diagnostics, uri.as_str(), empty_array());
-                    uri.drop();
-                }
-                append_diagnostic_groups(&all_diagnostics, &diagnostics);
-                unit_results.push(unit_result(key, unit_revision_value, false, false,
-                    "missing", 0i64, 0i64, 0i64, 0i64, "disabled", &diagnostics));
-                all_ready = false;
-                continue;
-            }
-            let paths = match collect_standalone_paths(self.std_root.as_str(), input.as_str()) {
-                Ok(value) => value,
-                Err(message) => return Result<Value, String>.Err(message),
-            };
-            defer release_paths(&paths);
-            let names = TextPool.new();
-            defer names.drop();
-            let sources = load_sources(&paths, &names)?;
-            defer sources.drop();
-            let documents = snapshot_documents(&sources);
-            defer release_documents(&documents);
-            let no_manifests = Vec<String>.new();
-            let identity_result = semantic_input_identity(key, "standalone", self.raw_pointers,
-                self.std_root.as_str(), "", &no_manifests);
-            no_manifests.drop();
-            let identity = match identity_result {
-                Ok(value) => value,
-                Err(message) => return Result<Value, String>.Err(message),
-            };
-            let previous = self.take_standalone_snapshot(input.as_str());
-            let reused = match &previous {
-                Some(snapshot) => snapshot.same_inputs(identity.as_str(), &documents),
-                None => false,
-            };
-            let snapshot = if reused {
-                match previous {
-                    Some(value) => {
-                        value.rebind_revision(unit_revision_value, topology);
-                        value
-                    },
-                    None => {
-                        identity.drop();
-                        return Result<Value, String>.Err(failure("reusable standalone snapshot disappeared"));
-                    },
-                }
-            } else {
-                match previous { Some(value) => value.drop(), None => {}, }
-                let entry = PathBuf.from(input.as_str());
-                let resource_root = resource_root_from_source(self.std_root.as_str());
-                defer resource_root.drop();
-                let resolver = match ResourceResolver.load(resource_root.as_path()) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let message = String.from(error.message.as_str());
-                        error.drop();
-                        identity.drop();
-                        return Result<Value, String>.Err(failure(message.as_str()));
-                    },
-                };
-                defer resolver.drop();
-                let single = Vec<PathBuf>.new();
-                single.push(PathBuf.from(input.as_str()));
-                defer { for path in single { path.drop(); } single.drop(); };
-                let unit = match UnitInput.from_sources(&single, resolver.root_name()) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let message = String.from(error.message.as_str());
-                        error.drop();
-                        identity.drop();
-                        return Result<Value, String>.Err(failure(message.as_str()));
-                    },
-                };
-                defer unit.drop();
-                let libraries = Libraries.new();
-                let packages = match build_packages(&unit, &libraries, &resolver) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let message = String.from(error.message.as_str());
-                        error.drop();
-                        identity.drop();
-                        return Result<Value, String>.Err(failure(message.as_str()));
-                    },
-                };
-                let source_info = match SourceInfo.new(packages, libraries) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let message = String.from(error.message.as_str());
-                        error.drop();
-                        identity.drop();
-                        return Result<Value, String>.Err(failure(message.as_str()));
-                    },
-                };
-                match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
-                    &documents, &sources, &names, source_info, self.raw_pointers,
-                    self.std_root.as_str(), false) {
+                    match previous { Some(value) => value.drop(), None => {}, }
+                    let entry = PathBuf.from(input.as_str());
+                    let resource_root = resource_root_from_source(self.std_root.as_str());
+                    defer resource_root.drop();
+                    let resolver = match ResourceResolver.load(resource_root.as_path()) {
                         Ok(value) => value,
-                        Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
-                    }
-            };
-            identity.drop();
-            let standalone_open = [*input];
-            let result = snapshot_diagnostics(&snapshot, standalone_open.as_slice(), empty_array(), Option<str>.Some(input.as_str()));
-            let diagnostics = diagnostics_from_result(result);
-            append_diagnostic_groups(&all_diagnostics, &diagnostics);
-            let ready = snapshot.ready();
-            if !ready { all_ready = false; }
-            let reuse_kind = if reused {
-                if ready { "memory" } else { "failed_memory" }
-            } else { "analyzed" };
-            let strict_ns = if reused { 0i64 } else { snapshot.strict_analysis_ns() };
-            let source_ns = if !reused && ready { snapshot.source_index_ns() } else { 0i64 };
-            let semantic_ns = if !reused && ready { snapshot.semantic_index_ns() } else { 0i64 };
-            let query_ns = if !reused && ready { snapshot.query_index_ns() } else { 0i64 };
-            unit_results.push(unit_result(key, unit_revision_value, ready, !reused,
-                reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, "disabled", &diagnostics));
-            diagnostics.drop();
-            self.store_standalone_snapshot(input.as_str(), snapshot);
-            if !reused { full_analysis = true; }
-        }
-        if !refresh_all && !selected_standalone_found &&
-        selected_unit.as_str().starts_with("file:") {
-            self.remove_standalone_unit(selected_unit.as_str());
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    defer resolver.drop();
+                    let single = Vec<PathBuf>.new();
+                    single.push(PathBuf.from(input.as_str()));
+                    defer {
+                        for path in single { path.drop(); }
+                        single.drop();
+                    };
+                    let unit = match UnitInput.from_sources(&single, resolver.root_name()) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    defer unit.drop();
+                    let libraries = Libraries.new();
+                    let packages = match build_packages(&unit, &libraries, &resolver) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    let source_info = match SourceInfo.new(packages, libraries) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
+                        &documents, &sources, &names, source_info, self.raw_pointers,
+                        self.std_root.as_str(), false) {
+                            Ok(value) => value,
+                            Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
+                        }
+                };
+                identity.drop();
+                let standalone_open = [*input];
+                let result = snapshot_diagnostics(&snapshot, standalone_open.as_slice(), empty_array(), Option<str>.Some(input.as_str()));
+                let diagnostics = diagnostics_from_result(result);
+                append_diagnostic_groups(&all_diagnostics, &diagnostics);
+                let ready = snapshot.ready();
+                if !ready { all_ready = false; }
+                let reuse_kind = if reused {
+                    if ready { "memory" } else { "failed_memory" }
+                } else { "analyzed" };
+                let strict_ns = if reused { 0i64 } else { snapshot.strict_analysis_ns() };
+                let source_ns = if !reused && ready { snapshot.source_index_ns() } else { 0i64 };
+                let semantic_ns = if !reused && ready { snapshot.semantic_index_ns() } else { 0i64 };
+                let query_ns = if !reused && ready { snapshot.query_index_ns() } else { 0i64 };
+                unit_results.push(unit_result(key, unit_revision_value, ready, !reused,
+                    reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, "disabled", &diagnostics));
+                diagnostics.drop();
+                self.store_standalone_snapshot(input.as_str(), snapshot);
+                if !reused { full_analysis = true; }
+            }
+            if !refresh_all && !selected_standalone_found &&
+            selected_unit.as_str().starts_with("file:") {
+                self.remove_standalone_unit(selected_unit.as_str());
+            }
         }
         let analysis_finished = timing_now();
 
         let diagnostics_finished = timing_now();
         let result = Object.new();
         json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
-        json_put(&result, "project_loaded", Value.Boolean(self.project.is_some() && !self.project_invalid));
         json_put(&result, "analysis_ready", Value.Boolean(all_ready));
         json_put(&result, "full_analysis", Value.Boolean(full_analysis));
         json_put(&result, "diagnostics", Value.Object(all_diagnostics));
-        json_put(&result, "project_diagnostics", self.project_diagnostics.clone());
         json_put(&result, "unit_results", Value.Array(unit_results));
-        let files = self.routes.primary_file_paths();
-        let roots = self.routes.primary_source_roots();
-        let manifests = self.routes.primary_manifest_paths();
+        let routes = Vec<Value>.new();
+        for project in self.projects {
+            let item = Object.new();
+            json_put(&item, "key", Value.String(String.from(project.key.as_str())));
+            json_put(&item, "root", Value.String(String.from(project.root.as_str())));
+            json_put(&item, "files", string_array(&project.files));
+            json_put(&item, "roots", string_array(&project.roots));
+            json_put(&item, "manifests", string_array(&project.manifests));
+            routes.push(Value.Object(item));
+        }
+        json_put(&result, "route_units", Value.Array(routes));
         let stdlib = self.routes.standard_library_path();
-        json_put(&result, "primary_files", string_array(&files));
-        json_put(&result, "primary_roots", string_array(&roots));
-        json_put(&result, "primary_manifests", string_array(&manifests));
         json_put(&result, "standard_library_root", Value.String(String.from(stdlib.as_str())));
-        release_string_paths(&files);
-        release_string_paths(&roots);
-        release_string_paths(&manifests);
         stdlib.drop();
         let timings = Object.new();
         record_timing(&timings, "project_load_ms", project_started, project_finished);
@@ -1878,11 +2043,13 @@ impl WorkerState {
             },
         };
         defer normalized.drop();
-        let primary_route = self.routes.is_primary_path(normalized.as_str());
+        let unit_key = self.routes.key_for_path(normalized.as_str());
+        defer unit_key.drop();
+        let routed = self.routes.is_route_key(unit_key.as_str());
         let snapshot = match self.snapshot_for_path(normalized.as_str()) {
             Some(value) => value,
             None => {
-                if primary_route { return Result<Value, WorkerFailure>.Ok(empty_query_result(method)); }
+                if routed { return Result<Value, WorkerFailure>.Ok(empty_query_result(method)); }
                 match try_exists(normalized.as_path()) {
                     Ok(false) => return Result<Value, WorkerFailure>.Ok(empty_query_result(method)),
                     Ok(true) => {},
@@ -2007,8 +2174,14 @@ impl WorkerState {
                         return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "newName must be a string"));
                     }
                 }
-                let package = if primary_route {
-                    match &self.project { Some(project) => Option<str>.Some(project.root_package()), None => Option<str>.None }
+                let package = if routed {
+                    match self.project_index_for_key(unit_key.as_str()) {
+                        Some(index) => match &self.projects[index].project {
+                            Some(project) => Option<str>.Some(project.root_package()),
+                            None => Option<str>.None,
+                        },
+                        None => Option<str>.None,
+                    }
                 } else {
                     Option<str>.None
                 };
@@ -2092,30 +2265,13 @@ fn report_cache_error(message: str) {
     @eprint(f"{text.as_str()}");
 }
 
-impl WorkerState {
-    fn primary_cache_path() -> Option<String> {
-        let project = match &self.project { Some(value) => value, None => return Option<String>.None };
-        let package = match project.package_by_name(project.root_package()) {
-            Some(value) => value,
-            None => return Option<String>.None,
-        };
-        match cache_path(package.root()) {
-            Ok(value) => Option<String>.Some(value),
-            Err(message) => { message.drop(); Option<String>.None },
-        }
-    }
-}
-
 impl Drop for WorkerState {
     fn drop() {
-        match self.primary_snapshot.take() { Some(value) => value.drop(), None => {}, }
+        release_project_units(&self.projects);
         for item in self.standalone_snapshots { item.drop(); }
         self.standalone_snapshots.drop();
-        match self.project.take() { Some(value) => value.drop(), None => {}, }
         match self.cache_identity.take() { Some(value) => value.drop(), None => {}, }
         self.std_root.drop();
-        match self.workspace_root.take() { Some(value) => value.drop(), None => {}, }
-        self.project_diagnostics.drop();
         self.routes.drop();
     }
 }

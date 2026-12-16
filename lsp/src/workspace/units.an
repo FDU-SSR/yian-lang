@@ -19,6 +19,11 @@ fn normalize(path: str) -> String {
     }
 }
 
+fn list_contains(values: Vec<String>&, value: str) -> bool {
+    for item in *values { if item.as_str() == value { return true; } }
+    false
+}
+
 fn within(path: str, root: str) -> bool {
     if path == root { return true; }
     let prefix = String.from(root);
@@ -28,34 +33,71 @@ fn within(path: str, root: str) -> bool {
     is_match
 }
 
+pub struct RouteUnit {
+    key: String,
+    root: String,
+    files: Vec<String>,
+    roots: Vec<String>,
+    manifests: Vec<String>,
+}
+
+impl RouteUnit {
+    static pub fn new(key: str, root: str, files: Vec<String>, roots: Vec<String>,
+        manifests: Vec<String>) -> Self {
+            Self(key=String.from(key), root=String.from(root), files=files, roots=roots,
+                manifests=manifests)
+        }
+
+    pub fn matches_path(candidate: str) -> bool {
+        if list_contains(&self.files, candidate) { return true; }
+        if list_contains(&self.manifests, candidate) { return true; }
+        for root in self.roots {
+            if within(candidate, root.as_str()) { return true; }
+        }
+        false
+    }
+
+    pub fn contains_file(candidate: str) -> bool {
+        list_contains(&self.files, candidate)
+    }
+}
+
+impl Drop for RouteUnit {
+    fn drop() {
+        self.key.drop();
+        self.root.drop();
+        release_strings(&self.files);
+        release_strings(&self.roots);
+        release_strings(&self.manifests);
+    }
+}
+
+fn release_units(units: Vec<RouteUnit>&) {
+    for unit in *units { unit.drop(); }
+    units.drop();
+}
+
+fn file_key(candidate: str) -> String {
+    let key = String.from("file:");
+    key.push_str(candidate);
+    key
+}
+
 pub struct WorkspaceUnits {
-    primary_files: Vec<String>,
-    primary_roots: Vec<String>,
-    primary_manifests: Vec<String>,
+    units: Vec<RouteUnit>,
     standard_library_root: Option<String>,
     routes_known: bool,
 }
 
 impl WorkspaceUnits {
     static pub fn new() -> Self {
-        Self(primary_files=Vec<String>.new(), primary_roots=Vec<String>.new(),
-            primary_manifests=Vec<String>.new(),
+        Self(units=Vec<RouteUnit>.new(),
             standard_library_root=Option<String>.None, routes_known=false)
     }
 
-    pub fn set_primary_files(files: Vec<String>) {
-        release_strings(&self.primary_files);
-        self.primary_files = files;
-    }
-
-    pub fn set_primary_manifests(manifests: Vec<String>) {
-        release_strings(&self.primary_manifests);
-        self.primary_manifests = manifests;
-    }
-
-    pub fn set_primary_roots(roots: Vec<String>) {
-        release_strings(&self.primary_roots);
-        self.primary_roots = roots;
+    pub fn set_units(units: Vec<RouteUnit>) {
+        release_units(&self.units);
+        self.units = units;
     }
 
     pub fn set_standard_library_root(root: str) {
@@ -63,21 +105,30 @@ impl WorkspaceUnits {
         self.standard_library_root = Option<String>.Some(normalize(root));
     }
 
-    pub fn primary_file_paths() -> Vec<String> {
-        let result = Vec<String>.with_capacity(self.primary_files.len());
-        for path in self.primary_files { result.push(String.from(path.as_str())); }
+    pub fn project_key_for_root(root: str) -> Option<String> {
+        let candidate = normalize(root);
+        defer candidate.drop();
+        for unit in self.units {
+            if unit.root.as_str() == candidate.as_str() {
+                return Option<String>.Some(String.from(unit.key.as_str()));
+            }
+        }
+        Option<String>.None
+    }
+
+    pub fn source_roots() -> Vec<String> {
+        let result = Vec<String>.new();
+        for unit in self.units {
+            for root in unit.roots { result.push(String.from(root.as_str())); }
+        }
         result
     }
 
-    pub fn primary_source_roots() -> Vec<String> {
-        let result = Vec<String>.with_capacity(self.primary_roots.len());
-        for path in self.primary_roots { result.push(String.from(path.as_str())); }
-        result
-    }
-
-    pub fn primary_manifest_paths() -> Vec<String> {
-        let result = Vec<String>.with_capacity(self.primary_manifests.len());
-        for path in self.primary_manifests { result.push(String.from(path.as_str())); }
+    pub fn manifest_paths() -> Vec<String> {
+        let result = Vec<String>.new();
+        for unit in self.units {
+            for manifest in unit.manifests { result.push(String.from(manifest.as_str())); }
+        }
         result
     }
 
@@ -92,42 +143,23 @@ impl WorkspaceUnits {
 
     pub fn set_routes_known() { self.routes_known = true; }
 
-    pub fn is_primary_path(path: str) -> bool {
-        let candidate = normalize(path);
-        defer candidate.drop();
-        for item in self.primary_files {
-            if item.as_str() == candidate.as_str() { return true; }
-        }
-        for item in self.primary_manifests {
-            if item.as_str() == candidate.as_str() { return true; }
-        }
-        for root in self.primary_roots {
-            if within(candidate.as_str(), root.as_str()) { return true; }
+    pub fn is_route_key(key: str) -> bool {
+        for unit in self.units {
+            if unit.key.as_str() == key { return true; }
         }
         false
     }
 
-    pub fn is_primary_file_uri(uri: str) -> bool {
+    pub fn is_route_file_uri(uri: str) -> bool {
         match uri_to_path(uri) {
             Ok(path) => {
                 let candidate = normalize(path.as_str());
                 path.drop();
                 defer candidate.drop();
-                for item in self.primary_files {
-                    if item.as_str() == candidate.as_str() { return true; }
+                for unit in self.units {
+                    if unit.contains_file(candidate.as_str()) { return true; }
                 }
                 false
-            },
-            Err(problem) => { let _ = problem.kind; false },
-        }
-    }
-
-    pub fn is_primary_uri(uri: str) -> bool {
-        match uri_to_path(uri) {
-            Ok(path) => {
-                let result = self.is_primary_path(path.as_str());
-                path.drop();
-                result
             },
             Err(problem) => { let _ = problem.kind; false },
         }
@@ -157,14 +189,33 @@ impl WorkspaceUnits {
 
     pub fn key_for_path(path: str) -> String {
         let candidate = normalize(path);
-        if self.is_primary_path(candidate.as_str()) {
-            candidate.drop();
-            return String.from("primary");
+        defer candidate.drop();
+        let best_index = Option<u64>.None;
+        let best_length = 0u64;
+        let index = 0u64;
+        while index < self.units.len() {
+            let root = &self.units[index].root;
+            if within(candidate.as_str(), root.as_str()) {
+                let length = root.as_str().as_slice().len();
+                if best_index.is_none() || length > best_length {
+                    best_index = Option<u64>.Some(index);
+                    best_length = length;
+                }
+            }
+            index += 1u64;
         }
-        let key = String.from("file:");
-        key.push_str(candidate.as_str());
-        candidate.drop();
-        key
+        if let Some(found) = best_index {
+            if self.units[found].matches_path(candidate.as_str()) {
+                return String.from(self.units[found].key.as_str());
+            }
+            return file_key(candidate.as_str());
+        }
+        for unit in self.units {
+            if unit.matches_path(candidate.as_str()) {
+                return String.from(unit.key.as_str());
+            }
+        }
+        file_key(candidate.as_str())
     }
 
     pub fn key_for_uri(uri: str) -> String {
@@ -205,9 +256,7 @@ impl WorkspaceUnits {
 
 impl Drop for WorkspaceUnits {
     fn drop() {
-        release_strings(&self.primary_files);
-        release_strings(&self.primary_roots);
-        release_strings(&self.primary_manifests);
+        release_units(&self.units);
         match self.standard_library_root.take() { Some(value) => value.drop(), None => {}, }
     }
 }
@@ -281,6 +330,7 @@ impl UnitRevisions {
         let index = *self.find(key).unwrap();
         if self.entries[index].revision != revision { return false; }
         self.entries[index].analyzed_revision = Option<u64>.Some(revision);
+        self.entries[index].deadline = Option<Instant>.None;
         true
     }
 

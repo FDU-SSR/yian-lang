@@ -173,13 +173,23 @@ def trace_events(path: Path) -> list[dict[str, Any]]:
     return events
 
 
+def project_key(root: Path) -> str:
+    return f"project:{root.resolve()}"
+
+
+def unit_key_matches(actual: Any, expected: str) -> bool:
+    if expected == "primary":
+        return isinstance(actual, str) and actual.startswith("project:")
+    return actual == expected
+
+
 def wait_unit_sync(trace: Path, unit_key: str, count: int, timeout: float) -> list[dict[str, Any]]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         events = [
             event for event in trace_events(trace)
             if event.get("name") == "unit_sync_completed"
-            and event.get("unit_key") == unit_key
+            and unit_key_matches(event.get("unit_key"), unit_key)
         ]
         if len(events) >= count:
             return events
@@ -202,7 +212,7 @@ def primary_sync_events(trace: Path) -> list[dict[str, Any]]:
     return [
         event for event in trace_events(trace)
         if event.get("name") == "unit_sync_completed"
-        and event.get("unit_key") == "primary"
+        and unit_key_matches(event.get("unit_key"), "primary")
     ]
 
 
@@ -374,7 +384,7 @@ def run_unchanged(native: Path, timeout: float) -> dict[str, Any]:
             analysis_events = [
                 event for event in trace_events(trace)
                 if event.get("name") == "unit_sync_completed" and event.get("full") is True
-                and event.get("unit_key") == "primary"
+                and unit_key_matches(event.get("unit_key"), "primary")
             ]
             require(len(analysis_events) == 1,
                     f"unchanged events emitted extra strict analysis events: {analysis_events!r}")
@@ -522,7 +532,7 @@ def run_invalidation(native: Path, timeout: float) -> dict[str, Any]:
             analysis_events = [
                 event for event in trace_events(trace)
                 if event.get("name") == "unit_sync_completed" and event.get("full") is True
-                and event.get("unit_key") == "primary"
+                and unit_key_matches(event.get("unit_key"), "primary")
             ]
             strict_total = sum(event.get("strict_analysis_count", 0) for event in analysis_events)
             source_total = sum(event.get("source_index_build_count", 0) for event in analysis_events)
@@ -569,7 +579,7 @@ def run_unit_isolation(native: Path, timeout: float) -> dict[str, Any]:
         write(loose, loose_text)
 
         trace = parent / "trace.jsonl"
-        client = start_client(native, primary, trace, timeout)
+        client = start_client(native, parent, trace, timeout)
         worker_pid = 0
         stopped = False
         try:
@@ -578,16 +588,18 @@ def run_unit_isolation(native: Path, timeout: float) -> dict[str, Any]:
             loose_diagnostics = open_document(client, loose, loose_text)
             require(main_diagnostics["params"].get("diagnostics") == [],
                     "the primary project produced diagnostics")
-            require(other_diagnostics["params"].get("diagnostics"),
-                    "the unrelated project's manifest or sibling source was used")
+            require(other_diagnostics["params"].get("diagnostics") == [],
+                    "the opened file's own project was not used")
             require(loose_diagnostics["params"].get("diagnostics"),
                     "the loose file unexpectedly resolved another project's import")
             require(location_matches(
                 definition(client, main, main_text, "answer", occurrence=1),
                 provider.as_uri(), provider_text, "answer"),
                 "the primary project lost navigation after unrelated files failed")
-            require(definition(client, other, other_text, "hidden", occurrence=1) is None,
-                    "the unrelated file navigated through its unopened sibling")
+            require(location_matches(
+                definition(client, other, other_text, "hidden", occurrence=1),
+                sibling.as_uri(), "pub const hidden: i32 = 17;\n", "hidden"),
+                    "the unrelated file did not navigate through its own project")
 
             worker_pid = wait_worker_pid(client.process.pid, timeout)
             os.kill(worker_pid, signal.SIGSTOP)
@@ -692,15 +704,17 @@ def run_primary_routing(native: Path, timeout: float) -> dict[str, Any]:
             extra_diagnostics = open_document(client, extra_provider, extra_provider_text)
             require(dep_diagnostics["params"].get("diagnostics") == [],
                     "a real primary dependency was not analyzed in the project context")
-            require(extra_diagnostics["params"].get("diagnostics"),
-                    "an unrelated package was loaded before it became a dependency")
+            require(extra_diagnostics["params"].get("diagnostics") == [],
+                    "an opened project file did not use its own project analysis")
             require(location_matches(
                 definition(client, dep_provider, dep_provider_text, "answer", occurrence=1),
                 dep_helper.as_uri(), dep_helper_text, "answer"),
                 "the dependency source did not use the primary package map")
-            require(definition(client, extra_provider, extra_provider_text,
-                               "code", occurrence=1) is None,
-                    "the unrelated package resolved through its own package manifest")
+            require(location_matches(
+                definition(client, extra_provider, extra_provider_text,
+                           "code", occurrence=1),
+                extra_helper.as_uri(), extra_helper_text, "code"),
+                    "the opened project did not resolve through its own package manifest")
 
             worker_pid = wait_worker_pid(client.process.pid, timeout)
             os.kill(worker_pid, signal.SIGSTOP)
@@ -728,7 +742,7 @@ def run_primary_routing(native: Path, timeout: float) -> dict[str, Any]:
             stopped = False
             stale_query = client.until(lambda value: value.get("id") == stale_query_id)
             require(stale_query.get("error", {}).get("code") == -32801,
-                    f"a request from the old standalone route was not rejected: {stale_query!r}")
+                    f"a request invalidated by the topology change was not rejected: {stale_query!r}")
             client.until(lambda message: (
                 message.get("method") == "textDocument/publishDiagnostics"
                 and isinstance(message.get("params"), dict)
@@ -739,7 +753,7 @@ def run_primary_routing(native: Path, timeout: float) -> dict[str, Any]:
                                              "code", occurrence=1)
             require(location_matches(migrated_definition, extra_helper.as_uri(),
                                      extra_helper_text, "code"),
-                    "the opened file did not migrate to the newly updated primary dependency graph")
+                    "the opened project file lost navigation after the manifest change")
             messages = [
                 message["params"]
                 for message in client.messages
@@ -748,7 +762,7 @@ def run_primary_routing(native: Path, timeout: float) -> dict[str, Any]:
                 and message["params"].get("uri") == extra_provider.as_uri()
             ]
             require(messages and messages[-1].get("diagnostics") == [],
-                    "the migrated file kept diagnostics from its old standalone route")
+                    "the opened project file kept stale diagnostics after the manifest change")
             report.update({
                 "primary_dependency_navigation": True,
                 "unrelated_package_initially_isolated": True,
@@ -793,7 +807,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
                 trace, "primary", len(baseline_queued), timeout)
             baseline_analyses = [event for event in trace_events(trace)
                                  if event.get("name") == "unit_sync_completed" and event.get("full") is True
-                                 and event.get("unit_key") == "primary"]
+                                 and unit_key_matches(event.get("unit_key"), "primary")]
             require(baseline_syncs, "the initial unit sync was not traced")
 
             worker_pid = wait_worker_pid(client.process.pid, timeout)
@@ -825,7 +839,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             queued = wait_trace_event_count(
                 trace, "server_sync_queued", len(baseline_queued) + 1, timeout)
             require(len(queued) == len(baseline_queued) + 1 and
-                    queued[-1].get("unit_key") == "primary" and
+                    unit_key_matches(queued[-1].get("unit_key"), "primary") and
                     queued[-1].get("refresh_all") is False,
                     f"the first save did not produce one selected-unit in-flight sync: {queued!r}")
 
@@ -868,7 +882,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
             final_queued = wait_trace_event_count(
                 trace, "server_sync_queued", len(queued) + 1, timeout)
             require(len(final_queued) == len(queued) + 1 and
-                    final_queued[-1].get("unit_key") == "primary" and
+                    unit_key_matches(final_queued[-1].get("unit_key"), "primary") and
                     final_queued[-1].get("refresh_all") is False,
                     f"coalesced versions did not produce exactly one latest sync: {final_queued!r}")
             latest_revision = baseline_queued[-1]["unit_revision"] + 4
@@ -879,7 +893,7 @@ def run_coalesce(native: Path, timeout: float) -> dict[str, Any]:
                     "the latest sync did not expose the final provider location")
             final_analyses = [event for event in trace_events(trace)
                               if event.get("name") == "unit_sync_completed" and event.get("full") is True
-                              and event.get("unit_key") == "primary"]
+                              and unit_key_matches(event.get("unit_key"), "primary")]
             require(len(final_analyses) == len(baseline_analyses) + 1,
                     "the resumed worker should analyze the latest disk text once")
             return {
@@ -998,7 +1012,7 @@ def run_watch_roots(native: Path, timeout: float) -> dict[str, Any]:
             time.sleep(0.05)
             final_events = [event for event in trace_events(trace)
                             if event.get("name") == "unit_sync_completed"
-                            and event.get("unit_key") == "primary"]
+                            and unit_key_matches(event.get("unit_key"), "primary")]
             require(len(final_events) == before_cache_event,
                     "a build/lsp cache path scheduled analysis")
             return {
@@ -1109,7 +1123,7 @@ def run_detached_queries(native: Path, timeout: float) -> dict[str, Any]:
                     f"detached warning diagnostics were not published: {warnings!r}")
             before_syncs = len([event for event in trace_events(trace)
                                 if event.get("name") == "unit_sync_completed"
-                                and event.get("unit_key") == "primary"])
+                                and unit_key_matches(event.get("unit_key"), "primary")])
             before_analyses = len([event for event in trace_events(trace)
                                    if event.get("name") == "unit_sync_completed" and event.get("full") is True])
             for _ in range(2):
@@ -1117,7 +1131,7 @@ def run_detached_queries(native: Path, timeout: float) -> dict[str, Any]:
                         "released-session queries changed between identical requests")
             require(len([event for event in trace_events(trace)
                          if event.get("name") == "unit_sync_completed"
-                         and event.get("unit_key") == "primary"]) == before_syncs,
+                         and unit_key_matches(event.get("unit_key"), "primary")]) == before_syncs,
                     "queries triggered new unit synchronization")
             require(len([event for event in trace_events(trace)
                          if event.get("name") == "unit_sync_completed" and event.get("full") is True]) == before_analyses,
@@ -1168,12 +1182,12 @@ def run_positions(native: Path, timeout: float) -> dict[str, Any]:
                     "semantic tokens were empty for the position fixture")
             before = len([event for event in trace_events(trace)
                           if event.get("name") == "unit_sync_completed"
-                          and event.get("unit_key") == "primary"])
+                          and unit_key_matches(event.get("unit_key"), "primary")])
             require(query_bundle(client, main, text, ["answer"])["definition:answer"] == definition_value,
                     "position queries changed the snapshot result")
             after = len([event for event in trace_events(trace)
                          if event.get("name") == "unit_sync_completed"
-                         and event.get("unit_key") == "primary"])
+                         and unit_key_matches(event.get("unit_key"), "primary")])
             require(before == after, "position queries triggered resynchronization")
             return {"utf16_character": position["character"],
                     "scalar_character": source_position(text, "answer", 1)["character"],
