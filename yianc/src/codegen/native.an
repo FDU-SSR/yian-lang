@@ -588,9 +588,9 @@ impl NativeDriver {
         libraries: String[], searches: PathBuf[]) -> Result<(), DriverError> {
             let sources = Vec<String>.new();
             defer release_strings(&sources);
-            let source_root = self.root.as_path().join("runtime/src");
+            let source_root = self.root.join("runtime/src");
             defer source_root.drop();
-            let listing = match Directory.open(source_root.as_path()) {
+            let listing = match Directory.open(&source_root) {
                 Ok(value) => value,
                 Err(problem) => return Result<(), DriverError>.Err(io_error("runtime", problem)),
             };
@@ -606,7 +606,7 @@ impl NativeDriver {
             sort_by(sources.as_slice(), less);
             let arguments = Vec<String>.new();
             defer release_strings(&arguments);
-            let include = self.root.as_path().join("runtime/include");
+            let include = self.root.join("runtime/include");
             defer include.drop();
             let include_flag = String.from("-I");
             defer include_flag.drop();
@@ -724,7 +724,7 @@ fn write_member(directory: Path, prefix: str, package: str, index: u64, suffix: 
         file.push_str(number.as_str());
         file.push_str(suffix);
         let path = directory.join(file.as_str());
-        match write(path.as_path(), data) {
+        match write(&path, data) {
             Ok(_) => Result<PathBuf, DriverError>.Ok(path),
             Err(problem) => {
                 defer problem.drop();

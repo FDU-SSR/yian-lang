@@ -249,8 +249,8 @@ impl LinkInput {
         if has_native && native_root.is_none() {
             return Result<Self, Diagnostic>.Err(invalid(file, "link native inputs require nativeRoot"));
         };
-        let root = match &native_root {
-            Some(value) => value.as_path(),
+        let root: Path = match &native_root {
+            Some(value) => value,
             None => Path.new("."),
         };
         let native_c = load_native_c(data, root, allows_ffi)?;

@@ -120,11 +120,11 @@ fn publish_executable(private: str, public: str) {
         Err(problem) => @panic(f"create test executable staging directory in {parent.as_str()}: {problem.msg()}"),
     };
     defer staging.drop();
-    defer remove_tree(staging.as_path());
-    let staged = staging.as_path().join("executable");
+    defer remove_tree(&staging);
+    let staged = staging.join("executable");
     defer staged.drop();
     link_executable(private, staged.as_str());
-    if let Err(problem) = rename(staged.as_path(), public_path) {
+    if let Err(problem) = rename(&staged, public_path) {
         @panic(f"publish test executable {public}: {problem.msg()}");
     }
 }
@@ -430,9 +430,9 @@ fn run_one(project: Project&, test: ProjectTest&, libraries: TestLibraries&, bui
         let target = if test.expect_error {
             Option<Path>.None
         } else {
-            Option<Path>.Some(private_executable.as_path())
+            Option<Path>.Some(&private_executable)
         };
-        let compiled = match libraries.compile(project, Path.new(compiler), test.source.as_path(), target, options) {
+        let compiled = match libraries.compile(project, Path.new(compiler), &test.source, target, options) {
             Ok(value) => value,
             Err(message) => return Option<String>.Some(message),
         };
@@ -467,9 +467,9 @@ fn run_one(project: Project&, test: ProjectTest&, libraries: TestLibraries&, bui
 
         publish_executable(private_executable.as_str(), executable.as_str());
 
-        let runtime = Command.new(private_executable.as_path());
+        let runtime = Command.new(&private_executable);
         defer runtime.drop();
-        let parent = match test.source.as_path().parent() {
+        let parent = match test.source.parent() {
             Some(value) => value,
             None => return Option<String>.Some(String.from("test source has no parent directory")),
         };
@@ -542,16 +542,16 @@ fn run_pointer_mode(project: Project&, tests: Vec<ProjectTest>&, compiler: str,
         defer test_build_root.drop();
         let build_dir = Path.new(test_build_root.as_str()).join(mode_name);
         defer build_dir.drop();
-        match create_dir_all(build_dir.as_path()) {
+        match create_dir_all(&build_dir) {
             Ok(_) => {},
             Err(problem) => @panic(f"create test build directory {build_dir.as_str()}: {problem.msg()}"),
         }
-        let private_dir = match temporary_directory(build_dir.as_path()) {
+        let private_dir = match temporary_directory(&build_dir) {
             Ok(value) => value,
             Err(problem) => @panic(f"create test work directory in {build_dir.as_str()}: {problem.msg()}"),
         };
         defer private_dir.drop();
-        defer remove_tree(private_dir.as_path());
+        defer remove_tree(&private_dir);
         @println("");
         @print("Pointer mode: ");
         @println(f"{mode_name}");

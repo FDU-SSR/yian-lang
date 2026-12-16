@@ -77,9 +77,9 @@ pub fn gather_identity(raw_pointers: bool) -> Result<CacheIdentity, String> {
 pub fn cache_path(project_root: str) -> Result<String, String> {
     let build = Path.new(project_root).join("build");
     defer build.drop();
-    let lsp = build.as_path().join("lsp");
+    let lsp = build.join("lsp");
     defer lsp.drop();
-    let path = lsp.as_path().join("analysis-v1.json");
+    let path = lsp.join("analysis-v1.json");
     let result = String.from(path.as_str());
     path.drop();
     Result<String, String>.Ok(val=result)

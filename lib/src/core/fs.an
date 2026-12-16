@@ -229,7 +229,7 @@ pub fn write_atomic(path: Path, data: u8[]) -> Result<(), IoError> {
             Ok(value) => value,
             Err(error) => return Result<(), IoError>.Err(msg=error),
         };
-        match create_atomic_temporary(temporary.as_path(), data) {
+        match create_atomic_temporary(&temporary, data) {
             Ok(_) => {
                 match rename(*temporary, path) {
                     Ok(_) => { temporary.drop(); return Result<(), IoError>.Ok(val=()); },
@@ -247,7 +247,7 @@ pub fn write_atomic(path: Path, data: u8[]) -> Result<(), IoError> {
                     attempt += 1u64;
                     continue;
                 }
-                let result = error.with_path(temporary.as_path());
+                let result = error.with_path(&temporary);
                 error.drop();
                 temporary.drop();
                 return Result<(), IoError>.Err(msg=result);
@@ -356,10 +356,10 @@ impl Path {
 pub struct DirEntry { name: String, path: PathBuf, kind: DirEntryKind }
 impl DirEntry {
     pub fn name() -> str { self.name.as_str() }
-    pub fn path() -> Path { self.path.as_path() }
+    pub fn path() -> Path { &self.path }
     pub fn kind() -> DirEntryKind { self.kind }
-    pub fn metadata() -> Result<Metadata, IoError> { metadata(self.path.as_path()) }
-    pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(self.path.as_path()) }
+    pub fn metadata() -> Result<Metadata, IoError> { metadata(&self.path) }
+    pub fn symlink_metadata() -> Result<Metadata, IoError> { symlink_metadata(&self.path) }
 }
 impl Drop for DirEntry { fn drop() { self.name.drop(); self.path.drop(); } }
 struct DirectoryCursor { handle: cptr<DirHandle>, path: PathBuf }
@@ -386,7 +386,7 @@ impl DirectoryCursor {
         let length = yian_io_dir_next(self.handle, data, count);
         if length < 0 {
             let error = IoError.from_os_error(i32(-length), "read directory");
-            let result = error.with_path(self.path.as_path());
+            let result = error.with_path(&self.path);
             error.drop();
             return Result<Option<DirEntry>, IoError>.Err(msg=result);
         }
@@ -395,13 +395,13 @@ impl DirectoryCursor {
             Some(value) => value,
             None => {
                 let error = IoError.new(IoErrorKind.InvalidData, "directory entry is not valid UTF-8");
-                let result = error.with_path(self.path.as_path());
+                let result = error.with_path(&self.path);
                 error.drop();
                 return Result<Option<DirEntry>, IoError>.Err(msg=result);
             },
         };
-        let path = self.path.as_path().join(text);
-        let info = match symlink_metadata(path.as_path()) {
+        let path = self.path.join(text);
+        let info = match symlink_metadata(&path) {
             Ok(value) => value,
             Err(error) => { path.drop(); return Result<Option<DirEntry>, IoError>.Err(msg=error); },
         };
@@ -411,7 +411,7 @@ impl DirectoryCursor {
         if self.handle == @ffi_null<DirHandle>() { return Result<(), IoError>.Ok(val=()); }
         let handle = self.handle;
         self.handle = @ffi_null<DirHandle>();
-        path_status(yian_io_dir_close(handle), "close directory", self.path.as_path())
+        path_status(yian_io_dir_close(handle), "close directory", &self.path)
     }
 }
 impl Drop for DirectoryCursor {

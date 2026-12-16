@@ -48,11 +48,11 @@ fn fixture_source_info(path: str) -> SourceInfo {
 fn load_source(text: str, names: TextPool&) -> SourceTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(directory.as_path()).unwrap();
+    defer remove_dir(&directory).unwrap();
     let path = directory.join("aliases.an");
     defer path.drop();
-    write_string(path.as_path(), text).unwrap();
-    defer remove_file(path.as_path()).unwrap();
+    write_string(&path, text).unwrap();
+    defer remove_file(&path).unwrap();
     let paths = [path];
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }

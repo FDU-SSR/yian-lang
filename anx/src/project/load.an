@@ -294,7 +294,7 @@ fn visit_manifest(manifest: Manifest, root: PathBuf, dependency_key: Option<str>
 
 fn visit_dependency(key: str, root: PathBuf, parent_manifest: str,
     records: Vec<PackageRecord>&, cycle_order: Vec<String>&, diagnostics: Vec<Diagnostic>&) -> Result<Option<String>, IoError> {
-        let resolved = match resolve(root.as_path()) {
+        let resolved = match resolve(&root) {
             Ok(value) => value,
             Err(problem) => {
                 if problem.kind() != IoErrorKind.NotFound {
@@ -468,7 +468,7 @@ fn build_layout(record: PackageRecord&, diagnostics: Vec<Diagnostic>&) -> Result
             Option<str>.Some(manifest_path.as_str()), Option<str>.Some(hint.as_str()));
         return Result<Option<PackageLayout>, IoError>.Ok(Option<PackageLayout>.None);
     }
-    let source_root = match canonicalize(unresolved_source.as_path()) {
+    let source_root = match canonicalize(&unresolved_source) {
         Ok(value) => value,
         Err(problem) => return Result<Option<PackageLayout>, IoError>.Err(problem),
     };
@@ -657,7 +657,7 @@ pub fn discover(start: str) -> Option<PathBuf> {
         Ok(value) => value,
         Err(problem) => { problem.drop(); return Option<PathBuf>.None; },
     };
-    let initial_is_file = match metadata(resolved.as_path()) {
+    let initial_is_file = match metadata(&resolved) {
         Ok(info) => info.is_file(),
         Err(problem) => { problem.drop(); false },
     };

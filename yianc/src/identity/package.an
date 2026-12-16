@@ -195,7 +195,7 @@ fn append_native_identity(output: Vec<u8>&, info: SourceInfo&) {
                 append_file(output, archive.as_str());
             }
             for include in native.include_dirs {
-                append_native_tree(output, include.as_path());
+                append_native_tree(output, &include);
             }
         },
         None => {},

@@ -130,10 +130,10 @@ impl MiddleEndDriver {
             }
             let types_path = directory.join("types.tsv");
             defer types_path.drop();
-            self.types.dump(types_path.as_path(), self.units, self.compilation.source_info, self.compilation.names);
+            self.types.dump(&types_path, self.units, self.compilation.source_info, self.compilation.names);
             let symbols_path = directory.join("symbols.tsv");
             defer symbols_path.drop();
-            self.symbols.dump(symbols_path.as_path(), self.compilation.names);
+            self.symbols.dump(&symbols_path, self.compilation.names);
         }
         Result<ProcTable, AnalysisError>.Ok(table)
     }

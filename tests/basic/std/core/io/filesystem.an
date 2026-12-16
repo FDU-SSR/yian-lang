@@ -114,7 +114,7 @@ fn main() {
     check_walk(Path.new(root)).unwrap();
     remove_file(nested_file).unwrap();
     let cwd = *current_dir().unwrap(); defer cwd.drop();
-    assert cwd.as_path().is_absolute(): "current directory";
+    assert cwd.is_absolute(): "current directory";
     let canonical = *canonicalize(Path.new("/tmp/yian-io-infrastructure/nested/../data")).unwrap(); defer canonical.drop();
     assert canonical.as_str() == path: "canonical path";
     remove_file(Path.new(path)).unwrap(); remove_file(Path.new(b)).unwrap();

@@ -139,7 +139,7 @@ impl SourceTable {
 
             let text = canonical.read_to_string()?;
             defer text.drop();
-            let source = SourceFile.new(canonical.as_path(), text.as_str(), names);
+            let source = SourceFile.new(&canonical, text.as_str(), names);
             seen.insert(source.path().as_str());
             files.push(source);
         }
@@ -201,7 +201,7 @@ pub fn collect_sources(inputs: PathBuf[]) -> Result<Vec<PathBuf>, SourceCollecti
             _ => {
                 let error = IoError.new(IoErrorKind.InvalidInput, "source path is not a file or directory");
                 defer error.drop();
-                return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path, error.with_path(input.as_path())));
+                return Result<Vec<PathBuf>, SourceCollectionError>.Err(SourceCollectionError.new(path, error.with_path(&input)));
             },
         };
     }

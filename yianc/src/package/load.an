@@ -128,7 +128,7 @@ fn parse_paths(data: Object&, field_name: str, package_root: Path, suffix: str,
             }
             let joined = package_root.join(path);
             defer joined.drop();
-            let canonical = match joined.as_path().canonicalize() {
+            let canonical = match joined.canonicalize() {
                 Ok(value) => value,
                 Err(problem) => @panic(f"canonicalize native package path {joined.as_str()}: {problem.msg()}"),
             };

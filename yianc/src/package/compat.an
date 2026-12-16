@@ -87,7 +87,7 @@ fn append_tree(root: Path, suffix: str, output: Vec<u8>&) {
     for name in relative {
         let path = root.join(name.as_str());
         defer path.drop();
-        let data = match read(path.as_path()) {
+        let data = match read(&path) {
             Ok(value) => value,
             Err(problem) => @panic(f"read resource {path.as_str()}: {problem.msg()}"),
         };
@@ -113,8 +113,8 @@ fn runtime_digest(root: Path) -> String {
     let encoded = Vec<u8>.new();
     defer encoded.drop();
     append_domain(&encoded, "runtime");
-    append_tree(sources.as_path(), ".c", &encoded);
-    append_tree(include.as_path(), ".h", &encoded);
+    append_tree(&sources, ".c", &encoded);
+    append_tree(&include, ".h", &encoded);
     sha256(encoded.as_slice())
 }
 
@@ -124,7 +124,7 @@ fn compiler_digest() -> String {
         Err(problem) => @panic(f"locate compiler executable: {problem.msg()}"),
     };
     defer executable.drop();
-    let data = match read(executable.as_path()) {
+    let data = match read(&executable) {
         Ok(value) => value,
         Err(problem) => @panic(f"read compiler {executable.as_str()}: {problem.msg()}"),
     };
@@ -155,7 +155,7 @@ impl Compatibility {
         version.push_str(patch_text.as_str());
 
         let compiler = compiler_digest();
-        let runtime = runtime_digest(root.as_path());
+        let runtime = runtime_digest(&root);
         Self(
             compiler=compiler,
             runtime=runtime,

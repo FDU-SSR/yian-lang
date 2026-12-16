@@ -611,7 +611,7 @@ impl TemporaryDirectory {
 }
 
 impl Deref<Path> for TemporaryDirectory {
-    fn deref() -> Path { self.path.as_path() }
+    fn deref() -> Path { &self.path }
 }
 
 impl Drop for TemporaryDirectory {

@@ -42,12 +42,12 @@ pub fn scaffold(name: str, kind: str) -> i32 {
     defer current.drop();
     let unresolved = Path.new(current.as_str()).join(name);
     defer unresolved.drop();
-    let package_dir = match resolve(unresolved.as_path()) {
+    let package_dir = match resolve(&unresolved) {
         Ok(value) => value,
         Err(problem) => @panic(f"resolve target directory {unresolved.as_str()}: {problem.msg()}"),
     };
     defer package_dir.drop();
-    match try_exists(package_dir.as_path()) {
+    match try_exists(&package_dir) {
         Ok(true) => {
             @eprint("error: Directory already exists: ");
             @eprintln(f"{package_dir.as_str()}");

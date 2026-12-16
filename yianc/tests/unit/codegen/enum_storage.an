@@ -67,11 +67,11 @@ fn analysis_config(raw: bool) -> Config {
 fn probe_sources(names: TextPool&) -> SourceTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(directory.as_path()).unwrap();
+    defer remove_dir(&directory).unwrap();
     let path = directory.join("enum_storage.an");
     defer path.drop();
-    write_string(path.as_path(), "fn main() {}\n").unwrap();
-    defer remove_file(path.as_path()).unwrap();
+    write_string(&path, "fn main() {}\n").unwrap();
+    defer remove_file(&path).unwrap();
     let paths = [path];
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }

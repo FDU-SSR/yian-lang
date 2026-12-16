@@ -1015,7 +1015,7 @@ impl SourceIndex {
                     relative.push_str(".an");
                     let path = Path.new(self.std_root.as_str()).join(relative.as_str());
                     defer path.drop();
-                    match canonicalize(path.as_path()) {
+                    match canonicalize(&path) {
                         Ok(canonical) => {
                             let found = self.source_for_path(canonical.as_str());
                             canonical.drop();

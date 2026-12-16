@@ -191,8 +191,8 @@ impl UnitInput {
         if has_native && native_root.is_none() {
             return Result<Self, Diagnostic>.Err(invalid(file, "unit native inputs require nativeRoot"));
         }
-        let root = match &native_root {
-            Some(value) => value.as_path(),
+        let root: Path = match &native_root {
+            Some(value) => value,
             None => Path.new("."),
         };
         let native_c = load_native_c(data, root, allows_ffi)?;
@@ -225,7 +225,7 @@ impl UnitInput {
         };
         for path in *paths {
             let text = path.as_str();
-            let canonical = match path.as_path().canonicalize() {
+            let canonical = match path.canonicalize() {
                 Ok(value) => value,
                 Err(problem) => @panic(f"canonicalize source file {text}: {problem.msg()}"),
             };

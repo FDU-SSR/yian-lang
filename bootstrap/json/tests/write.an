@@ -44,7 +44,7 @@ fn check_file_output() {
     let incomplete = JsonWriter.new();
     defer incomplete.drop();
     incomplete.begin_array();
-    match incomplete.finish_to_file(path.as_path()) {
+    match incomplete.finish_to_file(&path) {
         Err(Json(error)) => assert error == WriteError.Incomplete: "incomplete document error",
         _ => @panic("file output accepted an incomplete document"),
     };
@@ -53,7 +53,7 @@ fn check_file_output() {
     let writer = JsonWriter.new();
     defer writer.drop();
     writer.write_string("中");
-    writer.finish_to_file(path.as_path()).unwrap();
+    writer.finish_to_file(&path).unwrap();
     defer path.remove_file().unwrap();
     let text = *path.read_to_string().unwrap();
     defer text.drop();
@@ -62,7 +62,7 @@ fn check_file_output() {
     let blocked = JsonWriter.new();
     defer blocked.drop();
     blocked.write_null();
-    match blocked.finish_to_file(directory.as_path()) {
+    match blocked.finish_to_file(&directory) {
         Err(Io(error)) => {
             defer error.drop();
             assert error.kind() == IoErrorKind.IsADirectory: "filesystem error kind preserved";

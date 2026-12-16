@@ -25,7 +25,7 @@ impl Preprocessor {
     // Build the single unit record from the selected input form.
     fn load_unit(resolver: ResourceResolver&) -> Result<UnitInput, Diagnostic> {
         match &self.config.input.unit {
-            Some(path) => UnitInput.from_descriptor(path.as_path()),
+            Some(path) => UnitInput.from_descriptor(&path),
             None => UnitInput.from_sources(&self.config.input.paths, resolver.root_name()),
         }
     }
@@ -33,7 +33,7 @@ impl Preprocessor {
     // Queries
     // Input preparation is one ordered pass; input errors are returned to the caller.
     pub fn run() -> Result<(SourceInfo, SourceTable), Diagnostic> {
-        let resolver = ResourceResolver.load(self.config.root.as_path())?;
+        let resolver = ResourceResolver.load(&self.config.root)?;
         defer resolver.drop();
         let unit = self.load_unit(&resolver)?;
         defer unit.drop();
@@ -41,7 +41,7 @@ impl Preprocessor {
         let libraries = Libraries.load(self.target, self.config, unit.libraries)?;
         rollback libraries.drop();
         match &self.config.input.unit {
-            Some(path) => validate_closure(&unit.dependencies, &libraries, path.as_path())?,
+            Some(path) => validate_closure(&unit.dependencies, &libraries, &path)?,
             None => {},
         }
         let packages = build_packages(&unit, &libraries, &resolver)?;

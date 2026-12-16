@@ -343,7 +343,7 @@ fn render_graph(project_arg: String, json: bool) -> i32 {
     let root = discover(project_arg.as_str());
     let report = match root {
         Some(path) => {
-            let loaded = match load(path.as_str(), std_root.as_path()) {
+            let loaded = match load(path.as_str(), &std_root) {
                 Ok(value) => value,
                 Err(problem) => @panic(f"load project {path.as_str()}: {problem.msg()}"),
             };

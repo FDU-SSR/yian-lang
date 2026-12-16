@@ -371,11 +371,11 @@ impl BuildProfile {
             Path.new(self.project_root.as_str()).join(self.profile_root.as_str())
         };
         defer base.drop();
-        match create_dir_all(base.as_path()) {
+        match create_dir_all(&base) {
             Ok(_) => {},
             Err(problem) => @panic(f"create profile directory {base.as_str()}: {problem.msg()}"),
         }
-        let directory = match temporary_directory(base.as_path()) {
+        let directory = match temporary_directory(&base) {
             Ok(value) => value,
             Err(problem) => @panic(f"create profile run directory in {base.as_str()}: {problem.msg()}"),
         };
@@ -383,7 +383,7 @@ impl BuildProfile {
         self.run_dir = directory.into_string();
         let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
         defer compiler_dir.drop();
-        match create_dir_all(compiler_dir.as_path()) {
+        match create_dir_all(&compiler_dir) {
             Ok(_) => self.compiler_dir_ready = true,
             Err(problem) => @panic(f"create compiler profile directory {compiler_dir.as_str()}: {problem.msg()}"),
         }
@@ -471,9 +471,9 @@ impl BuildProfile {
                 defer number.drop();
                 let compiler_dir = Path.new(self.run_dir.as_str()).join("compiler");
                 defer compiler_dir.drop();
-                let invocation_dir = compiler_dir.as_path().join(number.as_str());
+                let invocation_dir = compiler_dir.join(number.as_str());
                 defer invocation_dir.drop();
-                invocation_dir.as_path().join("profile.jsonl").into_string()
+                invocation_dir.join("profile.jsonl").into_string()
             } else { String.new() };
             let report_status = if profile_path.is_empty() { "unavailable" } else { "pending" };
             let test_path = match test_path { Some(value) => Option<String>.Some(String.from(value)), None => Option<String>.None };
@@ -872,7 +872,7 @@ impl BuildProfile {
         defer summary.drop();
         let text_path = Path.new(self.run_dir.as_str()).join("summary.txt");
         defer text_path.drop();
-        match write_atomic(text_path.as_path(), summary.as_slice()) {
+        match write_atomic(&text_path, summary.as_slice()) {
             Ok(_) => {},
             Err(problem) => @panic(f"write profile report {text_path.as_str()}: {problem.msg()}"),
         }
@@ -883,7 +883,7 @@ impl BuildProfile {
         defer json.drop();
         let json_path = Path.new(self.run_dir.as_str()).join("profile.json");
         defer json_path.drop();
-        match write_atomic(json_path.as_path(), json.as_slice()) {
+        match write_atomic(&json_path, json.as_slice()) {
             Ok(_) => {},
             Err(problem) => @panic(f"write profile report {json_path.as_str()}: {problem.msg()}"),
         }

@@ -21,7 +21,7 @@ impl ResourceResolver {
         defer manifest.drop();
         let context = String.from(manifest.as_str());
         defer context.drop();
-        let packages = load_manifest(manifest.as_path(), context.as_str())?;
+        let packages = load_manifest(&manifest, context.as_str())?;
         let failed = false;
         defer {
             if !failed {
@@ -36,7 +36,7 @@ impl ResourceResolver {
         };
         let package_index = 0u64;
         while package_index < packages.len() {
-            let group = scan_modules(packages[package_index].source_root.as_path())?;
+            let group = scan_modules(&packages[package_index].source_root)?;
             modules.push(group);
             package_index += 1u64;
         }

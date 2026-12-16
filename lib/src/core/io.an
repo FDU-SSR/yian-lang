@@ -47,7 +47,7 @@ impl IoError {
     pub fn raw_os_error() -> Option<i32> { self.code }
     pub fn path() -> Option<Path> {
         match &self.path {
-            Some(path) => Option<Path>.Some(path.as_path()),
+            Some(path) => Option<Path>.Some(&path),
             None => Option<Path>.None,
         }
     }

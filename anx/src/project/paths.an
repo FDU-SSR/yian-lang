@@ -15,9 +15,9 @@ fn package_from_root(root: Path) -> Result<PathBuf, String> {
     defer base.drop();
     let candidate = base.join("lib");
     defer candidate.drop();
-    let manifest = candidate.as_path().join("package.anx");
+    let manifest = candidate.join("package.anx");
     defer manifest.drop();
-    let is_file = match metadata(manifest.as_path()) {
+    let is_file = match metadata(&manifest) {
         Ok(value) => value.is_file(),
         Err(problem) => { problem.drop(); false },
     };
@@ -34,7 +34,7 @@ pub fn standard_library_package_root() -> Result<PathBuf, String> {
     match associated_root() {
         Ok(root) => {
             defer root.drop();
-            package_from_root(root.as_path())
+            package_from_root(&root)
         },
         Err(problem) => {
             problem.drop();

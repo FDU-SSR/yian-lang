@@ -172,11 +172,11 @@ fn two_source_info(first: str, second: str) -> SourceInfo {
 fn load_source(text: str, names: TextPool&) -> SourceTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(directory.as_path()).unwrap();
+    defer remove_dir(&directory).unwrap();
     let path = directory.join("lifecycle.an");
     defer path.drop();
-    write_string(path.as_path(), text).unwrap();
-    defer remove_file(path.as_path()).unwrap();
+    write_string(&path, text).unwrap();
+    defer remove_file(&path).unwrap();
     let paths = [path];
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
@@ -280,15 +280,15 @@ fn unit_table_contract() {
     defer names.drop();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(directory.as_path()).unwrap();
+    defer remove_dir(&directory).unwrap();
     let first_path = directory.join("first.an");
     defer first_path.drop();
-    write_string(first_path.as_path(), "fn first() {}\n").unwrap();
-    defer remove_file(first_path.as_path()).unwrap();
+    write_string(&first_path, "fn first() {}\n").unwrap();
+    defer remove_file(&first_path).unwrap();
     let second_path = directory.join("second.an");
     defer second_path.drop();
-    write_string(second_path.as_path(), "fn second() {}\n").unwrap();
-    defer remove_file(second_path.as_path()).unwrap();
+    write_string(&second_path, "fn second() {}\n").unwrap();
+    defer remove_file(&second_path).unwrap();
     let paths = [first_path, second_path];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
@@ -337,19 +337,19 @@ fn cleanup_empty_dir(path: Path) {
 
 fn cleanup_dump(directory: Path) {
     let tokens = directory.join("tokens.txt");
-    cleanup_file(tokens.as_path());
+    cleanup_file(&tokens);
     tokens.drop();
     let types = directory.join("types.tsv");
-    cleanup_file(types.as_path());
+    cleanup_file(&types);
     types.drop();
     let symbols = directory.join("symbols.tsv");
-    cleanup_file(symbols.as_path());
+    cleanup_file(&symbols);
     symbols.drop();
     let ast = directory.join("ast.txt");
-    if dir_exists(ast.as_path()) { remove_dir(ast.as_path()).unwrap(); } else { cleanup_file(ast.as_path()); }
+    if dir_exists(&ast) { remove_dir(&ast).unwrap(); } else { cleanup_file(&ast); }
     ast.drop();
     let hir = directory.join("hir.txt");
-    if dir_exists(hir.as_path()) { remove_dir(hir.as_path()).unwrap(); } else { cleanup_file(hir.as_path()); }
+    if dir_exists(&hir) { remove_dir(&hir).unwrap(); } else { cleanup_file(&hir); }
     hir.drop();
     cleanup_empty_dir(directory);
 }
@@ -358,11 +358,11 @@ fn cleanup_dump(directory: Path) {
 fn ast_units(names: TextPool&, terms: u64) -> UnitTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
     let path = directory.join("dump_case.an");
     defer path.drop();
-    write_string(path.as_path(), "fn main() {}\n").unwrap();
-    defer cleanup_file(path.as_path());
+    write_string(&path, "fn main() {}\n").unwrap();
+    defer cleanup_file(&path);
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), names).unwrap();
     defer sources.drop();
@@ -407,11 +407,11 @@ fn ast_units(names: TextPool&, terms: u64) -> UnitTable {
 fn analyzed_table(source: str, names: TextPool&) -> ProcTable {
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
     let path = directory.join("analyzed.an");
     defer path.drop();
-    write_string(path.as_path(), source).unwrap();
-    defer cleanup_file(path.as_path());
+    write_string(&path, source).unwrap();
+    defer cleanup_file(&path);
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), names).unwrap();
     defer sources.drop();
@@ -447,11 +447,11 @@ fn dump_parse_failure_stage() {
     defer names.drop();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
     let path = directory.join("parse.an");
     defer path.drop();
-    write_string(path.as_path(), "fn main( {\n").unwrap();
-    defer cleanup_file(path.as_path());
+    write_string(&path, "fn main( {\n").unwrap();
+    defer cleanup_file(&path);
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
@@ -471,10 +471,10 @@ fn dump_parse_failure_stage() {
     }
     let dump = directory.join("dump");
     defer dump.drop();
-    assert file_exists(dump.join("tokens.txt").as_path()): "parse failure keeps token dump";
-    assert !file_exists(dump.join("ast.txt").as_path()): "parse failure writes no AST dump";
-    assert !file_exists(dump.join("hir.txt").as_path()): "parse failure writes no HIR dump";
-    cleanup_dump(dump.as_path());
+    assert file_exists(&dump.join("tokens.txt")): "parse failure keeps token dump";
+    assert !file_exists(&dump.join("ast.txt")): "parse failure writes no AST dump";
+    assert !file_exists(&dump.join("hir.txt")): "parse failure writes no HIR dump";
+    cleanup_dump(&dump);
 }
 
 // Validation failure happens after parsing and before the AST stage dump.
@@ -483,11 +483,11 @@ fn dump_validation_failure_stage() {
     defer names.drop();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
     let path = directory.join("validate.an");
     defer path.drop();
-    write_string(path.as_path(), "const VALUE: i32 = source()?;\n").unwrap();
-    defer cleanup_file(path.as_path());
+    write_string(&path, "const VALUE: i32 = source()?;\n").unwrap();
+    defer cleanup_file(&path);
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
@@ -507,10 +507,10 @@ fn dump_validation_failure_stage() {
     }
     let dump = directory.join("dump");
     defer dump.drop();
-    assert file_exists(dump.join("tokens.txt").as_path()): "validation failure keeps token dump";
-    assert !file_exists(dump.join("ast.txt").as_path()): "validation failure writes no AST dump";
-    assert !file_exists(dump.join("hir.txt").as_path()): "validation failure writes no HIR dump";
-    cleanup_dump(dump.as_path());
+    assert file_exists(&dump.join("tokens.txt")): "validation failure keeps token dump";
+    assert !file_exists(&dump.join("ast.txt")): "validation failure writes no AST dump";
+    assert !file_exists(&dump.join("hir.txt")): "validation failure writes no HIR dump";
+    cleanup_dump(&dump);
 }
 
 // A later analysis failure keeps the successful token and AST stages and writes no HIR.
@@ -519,11 +519,11 @@ fn dump_analysis_failure_stage() {
     defer names.drop();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
     let path = directory.join("analysis.an");
     defer path.drop();
-    write_string(path.as_path(), "fn main() { let value: i32 = true; }\n").unwrap();
-    defer cleanup_file(path.as_path());
+    write_string(&path, "fn main() { let value: i32 = true; }\n").unwrap();
+    defer cleanup_file(&path);
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
@@ -543,8 +543,8 @@ fn dump_analysis_failure_stage() {
     defer units.drop();
     let dump = directory.join("dump");
     defer dump.drop();
-    assert file_exists(dump.join("tokens.txt").as_path()): "frontend stage keeps token dump";
-    assert file_exists(dump.join("ast.txt").as_path()): "frontend stage writes AST dump";
+    assert file_exists(&dump.join("tokens.txt")): "frontend stage keeps token dump";
+    assert file_exists(&dump.join("ast.txt")): "frontend stage writes AST dump";
     let types = TypeSpace.new();
     defer types.drop();
     let symbols = SymbolSpace.new();
@@ -559,8 +559,8 @@ fn dump_analysis_failure_stage() {
         Ok(output) => { output.drop(); @panic("invalid fixture passed analysis"); },
         Err(error) => error.drop(),
     }
-    assert !file_exists(dump.join("hir.txt").as_path()): "analysis failure writes no HIR dump";
-    cleanup_dump(dump.as_path());
+    assert !file_exists(&dump.join("hir.txt")): "analysis failure writes no HIR dump";
+    cleanup_dump(&dump);
 }
 
 fn dump_ast_io_and_depth() {
@@ -570,49 +570,49 @@ fn dump_ast_io_and_depth() {
     defer units.drop();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
 
     let ok = directory.join("ok");
-    create_dir_all(ok.as_path()).unwrap();
-    match dump_ast(&units, ok.as_path()) {
+    create_dir_all(&ok).unwrap();
+    match dump_ast(&units, &ok) {
         Ok(_) => {},
         Err(problem) => { problem.drop(); @panic("legal AST dump failed"); },
     }
-    assert file_exists(ok.join("ast.txt").as_path()): "legal AST dump writes ast.txt";
-    cleanup_file(ok.join("ast.txt").as_path());
-    cleanup_empty_dir(ok.as_path());
+    assert file_exists(&ok.join("ast.txt")): "legal AST dump writes ast.txt";
+    cleanup_file(&ok.join("ast.txt"));
+    cleanup_empty_dir(&ok);
     ok.drop();
 
     let blocked = directory.join("blocked");
-    create_dir_all(blocked.as_path()).unwrap();
+    create_dir_all(&blocked).unwrap();
     let slot = blocked.join("ast.txt");
-    create_dir_all(slot.as_path()).unwrap();
-    match dump_ast(&units, blocked.as_path()) {
+    create_dir_all(&slot).unwrap();
+    match dump_ast(&units, &blocked) {
         Ok(_) => @panic("blocked AST dump succeeded"),
         Err(problem) => match problem {
             Json(_) => @panic("blocked AST dump reported a JSON error"),
             Io(error) => { assert !error.msg().is_empty(): "blocked AST dump reports I/O"; error.drop(); },
         },
     }
-    assert dir_exists(slot.as_path()): "blocked AST target directory is preserved";
-    cleanup_empty_dir(slot.as_path());
-    cleanup_empty_dir(blocked.as_path());
+    assert dir_exists(&slot): "blocked AST target directory is preserved";
+    cleanup_empty_dir(&slot);
+    cleanup_empty_dir(&blocked);
     slot.drop();
     blocked.drop();
 
     let deep_units = ast_units(&names, 180u64);
     defer deep_units.drop();
     let limited = directory.join("limited");
-    create_dir_all(limited.as_path()).unwrap();
-    match dump_ast(&deep_units, limited.as_path()) {
+    create_dir_all(&limited).unwrap();
+    match dump_ast(&deep_units, &limited) {
         Ok(_) => @panic("deep AST dump exceeded the writer limit"),
         Err(problem) => match problem {
             Json(_) => {},
             Io(error) => { error.drop(); @panic("deep AST dump reported I/O"); },
         },
     }
-    assert !file_exists(limited.join("ast.txt").as_path()): "deep AST dump writes no truncated file";
-    cleanup_empty_dir(limited.as_path());
+    assert !file_exists(&limited.join("ast.txt")): "deep AST dump writes no truncated file";
+    cleanup_empty_dir(&limited);
     limited.drop();
 }
 
@@ -623,33 +623,33 @@ fn dump_hir_io() {
     defer table.drop();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer cleanup_empty_dir(directory.as_path());
+    defer cleanup_empty_dir(&directory);
 
     let ok = directory.join("ok");
-    create_dir_all(ok.as_path()).unwrap();
-    match hir_dump(&table, ok.as_path()) {
+    create_dir_all(&ok).unwrap();
+    match hir_dump(&table, &ok) {
         Ok(_) => {},
         Err(problem) => { problem.drop(); @panic("legal HIR dump failed"); },
     }
-    assert file_exists(ok.join("hir.txt").as_path()): "legal HIR dump writes hir.txt";
-    cleanup_file(ok.join("hir.txt").as_path());
-    cleanup_empty_dir(ok.as_path());
+    assert file_exists(&ok.join("hir.txt")): "legal HIR dump writes hir.txt";
+    cleanup_file(&ok.join("hir.txt"));
+    cleanup_empty_dir(&ok);
     ok.drop();
 
     let blocked = directory.join("blocked");
-    create_dir_all(blocked.as_path()).unwrap();
+    create_dir_all(&blocked).unwrap();
     let slot = blocked.join("hir.txt");
-    create_dir_all(slot.as_path()).unwrap();
-    match hir_dump(&table, blocked.as_path()) {
+    create_dir_all(&slot).unwrap();
+    match hir_dump(&table, &blocked) {
         Ok(_) => @panic("blocked HIR dump succeeded"),
         Err(problem) => match problem {
             Json(_) => @panic("blocked HIR dump reported a JSON error"),
             Io(error) => { assert !error.msg().is_empty(): "blocked HIR dump reports I/O"; error.drop(); },
         },
     }
-    assert dir_exists(slot.as_path()): "blocked HIR target directory is preserved";
-    cleanup_empty_dir(slot.as_path());
-    cleanup_empty_dir(blocked.as_path());
+    assert dir_exists(&slot): "blocked HIR target directory is preserved";
+    cleanup_empty_dir(&slot);
+    cleanup_empty_dir(&blocked);
     slot.drop();
     blocked.drop();
 }

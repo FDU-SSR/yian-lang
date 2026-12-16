@@ -218,7 +218,7 @@ fn run_sources(options: Options&) -> i32 {
             }
         } elif write {
             if different {
-                match write_string(path.as_path(), formatted.as_str()) {
+                match write_string(&path, formatted.as_str()) {
                     Ok(_) => changed += 1u64,
                     Err(problem) => @panic(f"write formatted file {path.as_str()}: {problem.msg()}"),
                 }

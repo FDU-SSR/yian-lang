@@ -146,7 +146,7 @@ fn standard_library_package_root_from_source(std_root: str) -> PathBuf {
 
 fn resource_root_from_source(std_root: str) -> PathBuf {
     let package = standard_library_package_root_from_source(std_root);
-    let root = match package.as_path().parent() {
+    let root = match package.parent() {
         Some(value) => PathBuf.from(value.as_str()),
         None => PathBuf.from(package.as_str()),
     };
@@ -736,7 +736,7 @@ fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
         Some(root) => {
             let candidate = Path.new(root.as_str()).join("lib/src");
             defer candidate.drop();
-            match canonicalize(candidate.as_path()) {
+            match canonicalize(&candidate) {
                 Ok(path) => Result<PathBuf, String>.Ok(path),
                 Err(problem) => {
                     let message = String.from("cannot locate standard library: ");
@@ -749,9 +749,9 @@ fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
         None => match standard_library_package_root() {
             Ok(package) => {
                 defer package.drop();
-                let candidate = package.as_path().join("src");
+                let candidate = package.join("src");
                 defer candidate.drop();
-                match canonicalize(candidate.as_path()) {
+                match canonicalize(&candidate) {
                     Ok(path) => Result<PathBuf, String>.Ok(path),
                     Err(problem) => {
                         let message = String.from("cannot locate standard library: ");
@@ -1322,7 +1322,7 @@ fn load_project_unit(root: str, std_root: str, previous_snapshot: Option<Snapsho
     let key = project_key(root);
     let std_package_root = standard_library_package_root_from_source(std_root);
     defer std_package_root.drop();
-    let report = match load(root, std_package_root.as_path()) {
+    let report = match load(root, &std_package_root) {
         Ok(value) => value,
         Err(problem) => {
             defer problem.drop();
@@ -1833,7 +1833,7 @@ impl WorkerState {
                     Some(values) => unit_revision(values, key, 0u64),
                     None => 0u64,
                 };
-                let exists = match try_exists(input.as_path()) {
+                let exists = match try_exists(&input) {
                     Ok(value) => value,
                     Err(problem) => {
                         let message = String.from(problem.msg());
@@ -1895,7 +1895,7 @@ impl WorkerState {
                     let entry = PathBuf.from(input.as_str());
                     let resource_root = resource_root_from_source(self.std_root.as_str());
                     defer resource_root.drop();
-                    let resolver = match ResourceResolver.load(resource_root.as_path()) {
+                    let resolver = match ResourceResolver.load(&resource_root) {
                         Ok(value) => value,
                         Err(error) => {
                             let message = String.from(error.message.as_str());
@@ -2050,7 +2050,7 @@ impl WorkerState {
             Some(value) => value,
             None => {
                 if routed { return Result<Value, WorkerFailure>.Ok(empty_query_result(method)); }
-                match try_exists(normalized.as_path()) {
+                match try_exists(&normalized) {
                     Ok(false) => return Result<Value, WorkerFailure>.Ok(empty_query_result(method)),
                     Ok(true) => {},
                     Err(problem) => problem.drop(),

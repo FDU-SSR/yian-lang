@@ -42,7 +42,7 @@ fn load_project(start: str) -> Option<Project> {
         },
     };
     defer root_path.drop();
-    let report = match load(root_path.as_str(), std_root.as_path()) {
+    let report = match load(root_path.as_str(), &std_root) {
         Ok(value) => value,
         Err(problem) => @panic(f"load project {root_path.as_str()}: {problem.msg()}"),
     };

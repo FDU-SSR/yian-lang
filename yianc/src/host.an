@@ -30,7 +30,7 @@ fn installed_root(executable: Path) -> Result<Option<PathBuf>, IoError> {
     for subdirectory in ["lib/src", "runtime/src", "runtime/include"] {
         let path = root.join(*subdirectory);
         defer path.drop();
-        let directory = match metadata(path.as_path()) {
+        let directory = match metadata(&path) {
             Ok(info) => info.is_dir(),
             Err(problem) => {
                 if problem.kind() != IoErrorKind.NotFound && problem.kind() != IoErrorKind.NotADirectory {

@@ -108,7 +108,7 @@ impl PathBuf {
     pub fn as_str() -> str { self.value.as_str() }
     pub fn as_path() -> Path { Path.new(self.value.as_str()) }
     pub fn push(other: str) {
-        let next = self.as_path().join(other);
+        let next = self.join(other);
         self.value.drop();
         *self = next;
     }

@@ -68,11 +68,11 @@ fn analyze(source: str, types: TypeSpace&) -> LoweringFixture {
     let names = TextPool.new();
     let directory = *temporary_directory(Path.new("/tmp")).unwrap();
     defer directory.drop();
-    defer remove_dir(directory.as_path()).unwrap();
+    defer remove_dir(&directory).unwrap();
     let path = directory.join("lowering.an");
     defer path.drop();
-    write_string(path.as_path(), source).unwrap();
-    defer remove_file(path.as_path()).unwrap();
+    write_string(&path, source).unwrap();
+    defer remove_file(&path).unwrap();
 
     let paths = Vec<PathBuf>.new();
     paths.push(PathBuf.from(path.as_str()));
