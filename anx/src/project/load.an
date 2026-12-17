@@ -97,11 +97,11 @@ fn add_diagnostic(items: Vec<Diagnostic>&, code: str, message: str, path: Option
     items.push(Diagnostic.new(code, message, path, hint));
 }
 
+// Move each diagnostic out of the source before releasing its now-empty backing buffer.
 fn append_diagnostics(target: Vec<Diagnostic>&, source: Vec<Diagnostic>&) {
-    let index = 0u64;
-    while index < source.len() {
-        target.push(source[index]);
-        index += 1u64;
+    while source.len() != 0u64 {
+        let item = source.remove(0);
+        target.push(item);
     }
     source.drop();
 }
