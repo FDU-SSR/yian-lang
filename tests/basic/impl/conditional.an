@@ -57,7 +57,37 @@ fn case_conditional_impl_value_10() {
     assert wrapper.satisfied_clone().value == 10: "clone should work for i32";
 }
 
+trait PickFirst {}
+trait PickSecond {}
+trait FirstPick {
+    fn pick() -> i32;
+}
+trait SecondPick {
+    fn pick() -> i32;
+}
+
+struct PickHolder<T> {
+    value: T,
+}
+struct PickItem {}
+
+impl PickSecond for PickItem {}
+
+impl<T> FirstPick for PickHolder<T> if T: PickFirst {
+    fn pick() -> i32 { 1 }
+}
+
+impl<T> SecondPick for PickHolder<T> if T: PickSecond {
+    fn pick() -> i32 { 2 }
+}
+
+fn case_failed_then_matching_impl() {
+    let holder = PickHolder(PickItem());
+    assert holder.pick() == 2: "second conditional implementation";
+}
+
 fn main() {
     case_conditional_impl_value_42();
     case_conditional_impl_value_10();
+    case_failed_then_matching_impl();
 }

@@ -20,6 +20,80 @@ struct TraitQuery {
     trait_id: TypeId,
 }
 
+enum TraitMatch {
+    Matched,
+    Unmatched,
+    Unsatisfied { causes: Vec<TraitQuery> },
+}
+
+impl Drop for TraitMatch {
+    fn drop() {
+        match &self {
+            Unsatisfied(causes=causes) => causes.drop(),
+            _ => {},
+        }
+    }
+}
+
+fn concrete_type(ctx: ResolutionContext&, type_id: TypeId) -> bool {
+    if has_generic(ctx.types, type_id) {
+        return false;
+    }
+
+    match *ctx.types.get(type_id).unwrap() {
+        Error => false,
+        Pointer(inner) | CPointer(inner) | Reference(inner) | Slice(inner) | TraitObject(inner) => {
+            concrete_type(ctx, *inner)
+        },
+        Array(element, count) => concrete_type(ctx, *element) && concrete_type(ctx, *count),
+        Nominal(_, arguments) => {
+            for argument in *arguments {
+                if !concrete_type(ctx, *argument) {
+                    return false;
+                }
+            }
+
+            true
+        },
+        Tuple(elements) => {
+            for element in *elements {
+                if !concrete_type(ctx, *element) {
+                    return false;
+                }
+            }
+
+            true
+        },
+        FunctionPointer(parameters, result) => {
+            for parameter in *parameters {
+                if !concrete_type(ctx, *parameter) {
+                    return false;
+                }
+            }
+
+            concrete_type(ctx, *result)
+        },
+        Closure(captures, parameters, result, _, _, _) => {
+            for capture in *captures {
+                if !concrete_type(ctx, capture.type_id) {
+                    return false;
+                }
+            }
+
+            for parameter in *parameters {
+                if !concrete_type(ctx, parameter.type_id) {
+                    return false;
+                }
+            }
+
+            concrete_type(ctx, *result)
+        },
+        ConstUnary(_, operand) => concrete_type(ctx, *operand),
+        ConstBinary(_, left, right) => concrete_type(ctx, *left) && concrete_type(ctx, *right),
+        _ => true,
+    }
+}
+
 // The registered type count bounds every graph of query and impl-pattern identities.
 // Active queries detect cycles; this finite budget also bounds growing inference branches.
 fn query_budget(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> u64 {
@@ -32,7 +106,7 @@ fn query_budget(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> u6
     count * 2u64 + 1u64
 }
 
-fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<bool, AnalysisError> {
+fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<TraitMatch, AnalysisError> {
     let record = *ctx.impls.get(impl_id).unwrap();
 
     for condition in record.conditions {
@@ -40,14 +114,19 @@ fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashMap<T
 
         for trait_id in condition.traits {
             let required = substitute(ctx.types, *trait_id, substitutions)?;
-
-            if !solve_trait(ctx, target, required, substitutions, depth + 1, budget, active, span)? {
-                return Result<bool, AnalysisError>.Ok(false);
+            let outcome = solve_trait(ctx, target, required, substitutions, depth + 1, budget, active, span)?;
+            let satisfied = match &outcome {
+                Matched => true,
+                _ => false,
+            };
+            if !satisfied {
+                return Result<TraitMatch, AnalysisError>.Ok(outcome);
             }
+            outcome.drop();
         }
     }
 
-    Result<bool, AnalysisError>.Ok(true)
+    Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched)
 }
 
 // Cyclic or exhausted candidates fail locally, allowing other implementations to succeed.
@@ -57,7 +136,13 @@ pub fn implements(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, spa
     let active = Vec<TraitQuery>.new();
     defer active.drop();
     let budget = query_budget(ctx, target, trait_id);
-    solve_trait(ctx, target, trait_id, &substitutions, 0, budget, &active, span)
+    let outcome = solve_trait(ctx, target, trait_id, &substitutions, 0, budget, &active, span)?;
+    let matched = match &outcome {
+        Matched => true,
+        _ => false,
+    };
+    outcome.drop();
+    Result<bool, AnalysisError>.Ok(matched)
 }
 
 struct TraitSolution {
@@ -81,14 +166,14 @@ fn release_solutions(solutions: Vec<TraitSolution>&) {
 
 // Conditions may infer parameters absent from the receiver, such as an iterator's item type.
 // Candidate-local bindings are committed only after every nested obligation succeeds.
-fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<bool, AnalysisError> {
+fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<TraitMatch, AnalysisError> {
     if depth >= budget {
-        return Result<bool, AnalysisError>.Ok(false);
+        return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
     }
 
     for query in *active {
         if query.target == target && query.trait_id == trait_id {
-            return Result<bool, AnalysisError>.Ok(false);
+            return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
         }
     }
     active.push(TraitQuery(target, trait_id));
@@ -98,6 +183,9 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
     defer candidates.drop();
     let solutions = Vec<TraitSolution>.new();
     defer release_solutions(&solutions);
+    let reason = Vec<TraitQuery>.new();
+    defer reason.drop();
+    let related = 0u64;
     let index = 0u64;
 
     while index < ctx.impls.len() {
@@ -125,7 +213,26 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
                     }
                 }
 
-                if !conditions(ctx, id, &local, depth, budget, active, span)? {
+                related += 1u64;
+                if related == 2u64 {
+                    reason.drop();
+                    reason = Vec<TraitQuery>.new();
+                }
+
+                let outcome = conditions(ctx, id, &local, depth, budget, active, span)?;
+                let passed = false;
+                match outcome {
+                    Matched => passed = true,
+                    Unmatched => {},
+                    Unsatisfied(causes=causes) => {
+                        if related == 1u64 {
+                            reason = causes;
+                        } else {
+                            causes.drop();
+                        }
+                    },
+                }
+                if !passed {
                     index += 1;
                     continue;
                 }
@@ -155,14 +262,23 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
     defer description.drop();
     let selected = match select_trait_candidate(&candidates, Option<SourceSpan>.Some(span), description.as_str())? {
         Some(value) => value,
-        None => return Result<bool, AnalysisError>.Ok(false),
+        None => {
+            if (related == 0u64 || (related == 1u64 && reason.len() != 0u64)) &&
+            concrete_type(ctx, target) && concrete_type(ctx, trait_id) {
+                let causes = reason;
+                reason = Vec<TraitQuery>.new();
+                causes.push(TraitQuery(target, trait_id));
+                return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unsatisfied(causes=causes));
+            }
+            return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
+        },
     };
     for solution in solutions {
         if solution.implementation == selected {
             for entry in solution.bindings.entries() {
                 outer.insert(*entry[0], *entry[1]);
             }
-            return Result<bool, AnalysisError>.Ok(true);
+            return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched);
         }
     }
     @panic("selected trait candidate has no inference solution")
@@ -285,8 +401,11 @@ enum MethodArguments {
 // Explicit method arguments constrain each isolated candidate before value arguments and bounds.
 fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
     arguments: MethodArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
-    candidates: Vec<MethodCandidate>&, allow_deref: bool) -> Result<Option<SourceSpan>, AnalysisError> {
+    candidates: Vec<MethodCandidate>&, allow_deref: bool) -> Result<(Option<SourceSpan>, Vec<TraitQuery>), AnalysisError> {
     let private_span = Option<SourceSpan>.None;
+    let reason = Vec<TraitQuery>.new();
+    defer reason.drop();
+    let related = 0u64;
     let index = 0u64;
     let active = Vec<TraitQuery>.new();
     defer active.drop();
@@ -393,8 +512,31 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
             None => {},
         }
 
-        if !match_arguments(ctx, method, arguments, &substitutions, span, allow_deref)? ||
-            !conditions(ctx, id, &substitutions, 0, budget, &active, span)? {
+        if !match_arguments(ctx, method, arguments, &substitutions, span, allow_deref)? {
+            index += 1;
+            continue;
+        }
+
+        related += 1u64;
+        if related == 2u64 {
+            reason.drop();
+            reason = Vec<TraitQuery>.new();
+        }
+        let visible = method_public || record.span.unit == span.unit;
+        let outcome = conditions(ctx, id, &substitutions, 0, budget, &active, span)?;
+        let passed = false;
+        match outcome {
+            Matched => passed = true,
+            Unmatched => {},
+            Unsatisfied(causes=causes) => {
+                if related == 1u64 && visible {
+                    reason = causes;
+                } else {
+                    causes.drop();
+                }
+            },
+        }
+        if !passed {
             index += 1;
             continue;
         }
@@ -420,7 +562,9 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
         index += 1;
     }
 
-    Result<Option<SourceSpan>, AnalysisError>.Ok(private_span)
+    let causes = reason;
+    reason = Vec<TraitQuery>.new();
+    Result<(Option<SourceSpan>, Vec<TraitQuery>), AnalysisError>.Ok((private_span, causes))
 }
 
 pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
@@ -428,14 +572,34 @@ pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name
     lookup_method_candidates(ctx, target, name, required, MethodArguments.Expressions(arguments), explicit, span, allow_deref)
 }
 
+fn append_failure_causes(ctx: ResolutionContext&, message: String&, causes: Vec<TraitQuery>&) {
+    let index = causes.len();
+    while index > 0u64 {
+        index -= 1u64;
+        let cause = causes[index];
+        let target_name = type_text(ctx, cause.target);
+        defer target_name.drop();
+        let trait_name = type_text(ctx, cause.trait_id);
+        defer trait_name.drop();
+        message.push_str(" because '");
+        message.push_str(target_name.as_str());
+        message.push_str("' does not implement '");
+        message.push_str(trait_name.as_str());
+        message.push_str("'");
+    }
+}
+
 fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
     arguments: MethodArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
     let candidates = Vec<MethodCandidate>.new();
     defer candidates.drop();
-    let private_span = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, false)?;
+    let (private_span, causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, false)?;
+    defer causes.drop();
     if allow_deref && candidates.is_empty() && !(arguments matches MethodArguments.Unspecified) {
-        let converted_private = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, true)?;
+        let (converted_private, converted_causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, true)?;
         if private_span.is_none() { private_span = converted_private; }
+        causes.drop();
+        causes = converted_causes;
     }
 
     let description = String.new();
@@ -474,6 +638,7 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameI
                 message.push_str(" for '");
                 message.push_str(ctx.names.text(name));
                 message.push_str("'");
+                append_failure_causes(ctx, &message, &causes);
                 let problem = AnalysisError.named(DiagnosticCode.Type,
                     Option<SourceSpan>.Some(span), "", message.as_str(), "");
                 problem.kind = AnalysisErrorKind.NoCandidate;
@@ -485,6 +650,7 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameI
             message.push_str(ctx.names.text(name));
             message.push_str("' on ");
             message.push_str(target_name.as_str());
+            append_failure_causes(ctx, &message, &causes);
             let problem = AnalysisError.user(DiagnosticCode.NoSuchMethod, Option<SourceSpan>.Some(span), message.as_str());
             problem.kind = AnalysisErrorKind.NoCandidate;
             Result<TypeId, AnalysisError>.Err(problem)

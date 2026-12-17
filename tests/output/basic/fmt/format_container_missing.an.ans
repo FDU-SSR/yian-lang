@@ -1,0 +1,1 @@
+No matching implementation of trait 'Format' for type 'Vec<NoFormat>' for 'fmt' because 'NoFormat' does not implement 'Format'

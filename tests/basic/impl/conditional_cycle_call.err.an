@@ -1,0 +1,23 @@
+// Calling mutually conditional methods terminates without claiming a missing impl.
+trait A {
+    fn a() -> i32;
+}
+
+trait B {
+    fn b() -> i32;
+}
+
+struct S {}
+
+impl A for S if S: B {
+    fn a() -> i32 { 42 }
+}
+
+impl B for S if S: A {
+    fn b() -> i32 { 43 }
+}
+
+fn main() {
+    let s = S();
+    s.a();
+}

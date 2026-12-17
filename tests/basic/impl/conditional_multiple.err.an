@@ -1,0 +1,30 @@
+// Two relevant conditional methods fail; no single condition explains the call.
+trait Left {
+    fn pick() -> i32;
+}
+
+trait Right {
+    fn pick() -> i32;
+}
+
+trait First {}
+trait Second {}
+
+struct Holder<T> {
+    value: T,
+}
+
+struct Item {}
+
+impl<T> Left for Holder<T> if T: First {
+    fn pick() -> i32 { 1 }
+}
+
+impl<T> Right for Holder<T> if T: Second {
+    fn pick() -> i32 { 2 }
+}
+
+fn main() {
+    let holder = Holder(Item());
+    holder.pick();
+}

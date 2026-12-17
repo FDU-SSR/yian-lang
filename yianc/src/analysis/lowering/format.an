@@ -1,6 +1,5 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.types.substitution import substitute;
-from yianc.analysis.ty.display import type_text;
 from yianc.types.model import EnumVariant;
 from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.analysis.hir.node import HirKind, Block as HirBlock, Let as HirLet, Match as HirMatch, MatchArm as HirMatchArm, MatchArmOrigin, Unary as HirUnary, VariantConstruct, Builtin as HirBuiltin, Tuple as HirTuple, Binary as HirBinary;
@@ -10,10 +9,10 @@ from yianc.frontend.ast.node import Expr, ExprData, FormatPart, FormatSpec, Form
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
-from yianc.common.ids import UnitId, HirId, TypeId, SymbolId, PatternId, ScopeId, NameId, DefId;
+from yianc.common.ids import UnitId, HirId, TypeId, SymbolId, PatternId, ScopeId, NameId;
 from yianc.common.location import SourceSpan;
-from yianc.diagnostics.model import AnalysisError, DiagnosticCode, AnalysisErrorKind;
-from yianc.analysis.ty.method_lookup import lookup_method_args, implements;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
+from yianc.analysis.ty.method_lookup import lookup_method_args;
 from yianc.analysis.ty.relations import default_type;
 from yianc.analysis.ty.aggregate import payload_fields;
 from std.core.iter import Iterator, IntoIterator;
@@ -57,11 +56,6 @@ struct FormatLibrary {
     string_writer: SymbolId,
     stdout_printer: SymbolId,
     stderr_printer: SymbolId,
-    vec_definition: DefId,
-    option_definition: DefId,
-    result_definition: DefId,
-    map_definition: DefId,
-    set_definition: DefId,
 }
 
 fn standard_unit(checker: ExprChecker&, relative: str) -> Result<UnitId, AnalysisError> {
@@ -104,18 +98,6 @@ fn symbol_type(checker: ExprChecker&, symbol: SymbolId) -> TypeId {
     checker.ctx.symbols.get(symbol).unwrap().type_id
 }
 
-fn nominal_definition(checker: ExprChecker&, symbol: SymbolId, what: str) -> DefId {
-    match checker.ctx.types.require(symbol_type(checker, symbol)) {
-        Nominal(value, _) => *value,
-        _ => {
-            let message = String.from(what);
-            defer message.drop();
-            message.push_str(" is not a nominal type");
-            @panic(message.as_str())
-        },
-    }
-}
-
 fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
     let fmt_unit = standard_unit(checker, "core/fmt")?;
     let string_unit = standard_unit(checker, "core/string")?;
@@ -136,12 +118,6 @@ fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
     let string_writer = unit_symbol(checker, fmt_unit, "string_writer")?;
     let stdout_printer = unit_symbol(checker, io_unit, "stdout_printer")?;
     let stderr_printer = unit_symbol(checker, io_unit, "stderr_printer")?;
-    let vec_symbol = unit_symbol(checker, standard_unit(checker, "core/vec")?, "Vec")?;
-    let option_symbol = unit_symbol(checker, standard_unit(checker, "core/option")?, "Option")?;
-    let map_unit = standard_unit(checker, "collections/hash_map")?;
-    let set_unit = standard_unit(checker, "collections/hash_set")?;
-    let map_symbol = unit_symbol(checker, map_unit, "HashMap")?;
-    let set_symbol = unit_symbol(checker, set_unit, "HashSet")?;
     let formatter_type = symbol_type(checker, formatter_symbol);
     let format_trait = symbol_type(checker, format_symbol);
     let format_spec_type = symbol_type(checker, format_spec_symbol);
@@ -152,10 +128,6 @@ fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
         Nominal(value, _) => *value,
         _ => @panic("standard Result is not a nominal type"),
     };
-    let vec_definition = nominal_definition(checker, vec_symbol, "standard Vec");
-    let option_definition = nominal_definition(checker, option_symbol, "standard Option");
-    let map_definition = nominal_definition(checker, map_symbol, "standard HashMap");
-    let set_definition = nominal_definition(checker, set_symbol, "standard HashSet");
     let empty_types = Vec<TypeId>.new();
     defer empty_types.drop();
     let unit_type = checker.ctx.types.tuple(&empty_types);
@@ -167,7 +139,7 @@ fn load_library(checker: ExprChecker&) -> Result<FormatLibrary, AnalysisError> {
     Result<FormatLibrary, AnalysisError>.Ok(FormatLibrary(formatter_type, format_trait, format_spec_type,
         create_spec, set_width_signed, set_width_unsigned, set_precision_signed, set_precision_unsigned,
         string_type, io_error_type, unit_type, result_instance, formatter_for, string_writer, stdout_printer,
-        stderr_printer, vec_definition, option_definition, result_definition, map_definition, set_definition))
+        stderr_printer))
 }
 
 // Synthesized bindings take a fixed unspellable name; every construct that declares one opens its
@@ -305,52 +277,6 @@ fn write_str_call(checker: ExprChecker&, span: Span, text_span: Span, receiver: 
     checker.call_values(span, method, &values, Option<HirId>.Some(receiver), Option<Span>.None)
 }
 
-fn standard_container(library: FormatLibrary&, definition: DefId) -> bool {
-    definition == library.vec_definition || definition == library.option_definition
-    || definition == library.result_definition || definition == library.map_definition
-    || definition == library.set_definition
-}
-
-// Report the innermost standard container member that lacks Format, so the diagnostic names the member constraint.
-fn missing_format_member(checker: ExprChecker&, library: FormatLibrary&, type_id: TypeId,
-    span: Span) -> Result<Option<TypeId>, AnalysisError> {
-    if implements(checker.ctx, type_id, library.format_trait, checker.ctx.span(checker.unit, span))? {
-        return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
-    }
-
-    match checker.ctx.types.require(type_id) {
-        Tuple(elements) => {
-            for element in *elements {
-                if let Some(member) = missing_format_member(checker, library, *element, span)? {
-                    return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(member));
-                }
-            }
-        },
-        Array(element, _) => {
-            return missing_format_member(checker, library, *element, span);
-        },
-        Slice(element) => {
-            return missing_format_member(checker, library, *element, span);
-        },
-        Nominal(definition, arguments) => {
-            if standard_container(library, *definition) {
-                for argument in *arguments {
-                    match checker.ctx.types.require(*argument) {
-                        LiteralValue(_, _, _) | ConstGeneric(_, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => {},
-                        _ => match missing_format_member(checker, library, *argument, span)? {
-                            Some(member) => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(member)),
-                            None => {},
-                        },
-                    }
-                }
-            }
-        },
-        _ => {},
-    }
-
-    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(type_id))
-}
-
 // The default specification is a temporary constructor call; it owns no storage and is borrowed once.
 fn default_spec_call(checker: ExprChecker&, span: Span, library: FormatLibrary&) -> Result<HirId, AnalysisError> {
     let arguments = Vec<TypeId>.new();
@@ -372,40 +298,13 @@ fn write_value_call(checker: ExprChecker&, span: Span, receiver: HirId, library:
     let actual = checker.type_of(value);
     let argument = reference_of(checker, span, value);
 
-    // Report a missing implementation at the interpolation expression before instantiating the adapter.
     let format_arguments = Vec<TypeId>.new();
     defer format_arguments.drop();
     format_arguments.push(checker.ctx.types.reference(formatter_type));
     format_arguments.push(checker.ctx.types.reference(library.format_spec_type));
     let format_name = checker.ctx.names.intern("fmt");
-    match lookup_method_args(checker.ctx, actual, format_name, Option<TypeId>.Some(format_trait),
-        Option<Vec<TypeId>&>.Some(&format_arguments), checker.ctx.span(checker.unit, span)) {
-        Ok(_) => {},
-        Err(problem) => {
-            if problem.kind == AnalysisErrorKind.NoCandidate {
-                let name = type_text(checker.ctx, actual);
-                defer name.drop();
-                let message = String.from("type '");
-                defer message.drop();
-                message.push_str(name.as_str());
-                message.push_str("' does not implement 'Format'");
-                match missing_format_member(checker, library, actual, span)? {
-                    Some(member) => {
-                        if member != actual {
-                            let member_name = type_text(checker.ctx, member);
-                            defer member_name.drop();
-                            message.push_str(" because member type '");
-                            message.push_str(member_name.as_str());
-                            message.push_str("' does not implement 'Format'");
-                        }
-                    },
-                    None => {},
-                }
-                return Result<HirId, AnalysisError>.Err(checker.ctx.error(checker.unit, span, DiagnosticCode.Type, message.as_str()));
-            }
-            return Result<HirId, AnalysisError>.Err(problem);
-        },
-    }
+    lookup_method_args(checker.ctx, actual, format_name, Option<TypeId>.Some(format_trait),
+        Option<Vec<TypeId>&>.Some(&format_arguments), checker.ctx.span(checker.unit, span))?;
 
     let spec = default_spec_call(checker, span, library)?;
     let spec_reference = reference_of(checker, span, spec);

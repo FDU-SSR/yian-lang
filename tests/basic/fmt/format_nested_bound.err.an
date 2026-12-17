@@ -1,0 +1,26 @@
+// A nested container constraint reports only the concrete failure chain.
+from std.core.fmt import Format, Formatter, FormatSpec;
+from std.core.io import IoError;
+
+struct Ignored {}
+struct NoFormat {}
+
+trait Renderable {}
+
+struct Box<A, B> {
+    left: A,
+    right: B,
+}
+
+impl<T> Renderable for Vec<T> if T: Format {}
+
+impl<A, B> Format for Box<A, B> if B: Renderable {
+    fn fmt(out: Formatter&, spec: FormatSpec&) -> Result<(), IoError> {
+        out.write_str("box")
+    }
+}
+
+fn main() {
+    let item = Box(Ignored(), Vec<NoFormat>.new());
+    @println(f"{item}");
+}

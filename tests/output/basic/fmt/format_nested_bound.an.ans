@@ -1,0 +1,1 @@
+No matching implementation of trait 'Format' for type 'Box<Ignored, Vec<NoFormat>>' for 'fmt' because 'Vec<NoFormat>' does not implement 'Renderable' because 'NoFormat' does not implement 'Format'

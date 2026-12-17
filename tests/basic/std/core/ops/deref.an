@@ -14,6 +14,18 @@ impl<T> Deref<T*> for Ptr<T> {
     }
 }
 
+trait MarkedField {}
+
+trait PtrFallback {
+    fn add(value: i32) -> i32;
+}
+
+impl<T> PtrFallback for Ptr<T> if T: MarkedField {
+    fn add(value: i32) -> i32 {
+        value
+    }
+}
+
 struct Number { value: i32 }
 
 impl Deref<i32> for Number {
@@ -92,6 +104,7 @@ fn contextual() {
     let wrapper = Ptr<Field>(&f);
     assert wrapper.select(&n) == 84: "an existing receiver match takes precedence";
     assert wrapper.select(&i) == 137: "receiver search falls back to contextual matching";
+    assert wrapper.add(5) == 42: "conditional receiver failure falls back to dereference";
 
     let select = x == 37;
     assert f.add(if select { &n } else { 1 }) == 74: "method supplies the branch target";
