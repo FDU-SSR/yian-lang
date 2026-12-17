@@ -1044,7 +1044,7 @@ class ExprParser:
         mark = self.__stream.mark()
         first_token = self.__stream.peek()
         try:
-            qualifier = self.__type_parser.parse_type()
+            qualifier = self.__type_parser.parse_qualifier()
         except ParseError:
             self.__stream.reset(mark)
             qualifier = None

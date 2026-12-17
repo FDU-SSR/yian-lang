@@ -119,7 +119,8 @@ impl PathBuf {
     }
 }
 
-impl Deref<Path> for PathBuf {
+impl Deref for PathBuf {
+    typedef Target = Path;
     fn deref() -> Path { self.as_path() }
 }
 

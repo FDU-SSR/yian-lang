@@ -1,0 +1,416 @@
+from yianc.analysis.resolution.context import ResolutionContext;
+from yianc.types.substitution import infer, substitute;
+from yianc.types.display import stored_type_text;
+from yianc.analysis.ty.display import type_text;
+from yianc.common.ids import TypeId, NameId, ImplId, DefId;
+from yianc.analysis.ty.impl_registry import ImplRecord;
+from yianc.types.model import NominalKind;
+from yianc.common.location import SourceSpan;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
+from yianc.analysis.ty.projection import normalize, associated_output, open_type;
+from yianc.analysis.ty.impl_check import validate_impl;
+from std.collections.hash_map import HashMap;
+from std.core.iter import Iterator, IntoIterator;
+
+pub struct TraitQuery {
+    pub target: TypeId,
+    pub trait_id: TypeId,
+}
+
+pub struct TraitSelection {
+    pub implementation: ImplId,
+    pub local: HashMap<TypeId, TypeId>,
+    pub trait_type: TypeId,
+}
+
+impl Drop for TraitSelection {
+    fn drop() {
+        self.local.drop();
+    }
+}
+
+pub enum TraitMatch {
+    Matched {
+        selection: Option<TraitSelection>
+    },
+    Unmatched,
+    Unsatisfied {
+        causes: Vec<TraitQuery>
+    },
+}
+
+impl Drop for TraitMatch {
+    fn drop() {
+        match &self {
+            Matched(selection=selection) => match selection {
+                Some(value) => value.drop(),
+                None => {},
+            },
+            Unsatisfied(causes=causes) => causes.drop(),
+            _ => {},
+        }
+    }
+}
+
+struct ImplMatch {
+    implementation: ImplId,
+    local: HashMap<TypeId, TypeId>,
+    query: HashMap<TypeId, TypeId>,
+    trait_type: TypeId,
+}
+
+impl Drop for ImplMatch {
+    fn drop() {
+        self.local.drop();
+        self.query.drop();
+    }
+}
+
+struct CandidateSet {
+    candidates: Vec<ImplMatch>,
+    related: u64,
+    causes: Vec<TraitQuery>,
+}
+
+impl Drop for CandidateSet {
+    fn drop() {
+        self.candidates.drop();
+        self.causes.drop();
+    }
+}
+
+pub fn trait_definition(ctx: ResolutionContext&, trait_type: TypeId) -> Option<DefId> {
+    match *ctx.types.require(ctx.types.base_trait(trait_type)) {
+        Nominal(definition, _) => {
+            if ctx.types.definition(definition).unwrap().header().kind == NominalKind.Trait {
+                Option<DefId>.Some(definition)
+            } else {
+                Option<DefId>.None
+            }
+        },
+        _ => Option<DefId>.None,
+    }
+}
+
+// The registered type count bounds every graph of query and impl-pattern identities.
+// Active queries detect cycles; this finite budget also bounds growing inference branches.
+pub fn query_budget(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> u64 {
+    ctx.types.require(target);
+    ctx.types.require(trait_id);
+    let count = ctx.types.len();
+    if count > (0xFFFFFFFFFFFFFFFFu64 - 1u64) / 2u64 {
+        @panic("trait query budget exceeds the target range");
+    }
+    count * 2u64 + 1u64
+}
+
+pub fn trait_description(ctx: ResolutionContext&, trait_id: TypeId, target: TypeId) -> String {
+    let definition = match ctx.types.require(ctx.types.base_trait(trait_id)) {
+        Nominal(id, _) => match ctx.types.definition(*id) {
+            Some(value) => value,
+            None => @panic("trait diagnostic has an invalid definition ID"),
+        },
+        _ => @panic("trait diagnostic requires a nominal trait"),
+    };
+    let message = String.from("trait '");
+    message.push_str(ctx.names.text(definition.header().name));
+    message.push_str("' for type '");
+    let target_name = stored_type_text(ctx.types, ctx.names, target);
+    defer target_name.drop();
+    message.push_str(target_name.as_str());
+    message.push_str("'");
+    message
+}
+
+pub fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashMap<TypeId, TypeId>&,
+    depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<TraitMatch, AnalysisError> {
+        let record = *ctx.impls.get(impl_id).unwrap();
+
+        let order_index = 0u64;
+        while order_index < record.condition_order.len() {
+            let condition = record.conditions[record.condition_order[order_index]];
+            let raw_target = substitute(ctx.types, condition.target, substitutions)?;
+            let target = normalize(ctx, raw_target, span)?;
+            let raw_required = substitute(ctx.types, condition.trait_id, substitutions)?;
+            let required = normalize(ctx, raw_required, span)?;
+            let outcome = solve_trait(ctx, target, required, substitutions, depth + 1u64, budget, active, span)?;
+            let satisfied = match &outcome {
+                Matched(..) => true,
+                _ => false,
+            };
+            if !satisfied {
+                return Result<TraitMatch, AnalysisError>.Ok(outcome);
+            }
+            outcome.drop();
+            order_index += 1u64;
+        }
+
+        Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched(selection=Option<TraitSelection>.None))
+    }
+
+fn check_required_bindings(ctx: ResolutionContext&, record: ImplRecord&, local: HashMap<TypeId, TypeId>&,
+    completed: TypeId, required: TypeId, trial: HashMap<TypeId, TypeId>&, span: SourceSpan) -> Result<bool, AnalysisError> {
+        match *ctx.types.require(required) {
+            BoundTrait(names=names, values=values, ..) => {
+                let index = 0u64;
+                while index < names.len() && index < values.len() {
+                    let output = match associated_output(ctx, record, local, completed, names[index])? {
+                        Some(value) => value,
+                        None => return Result<bool, AnalysisError>.Ok(false),
+                    };
+                    let output_value = normalize(ctx, output, span)?;
+                    let expected_value = normalize(ctx, values[index], span)?;
+                    if !infer(ctx.types, expected_value, output_value, trial) {
+                        return Result<bool, AnalysisError>.Ok(false);
+                    }
+                    index += 1u64;
+                }
+            },
+            _ => {},
+        }
+        Result<bool, AnalysisError>.Ok(true)
+    }
+
+// Condition substitutions and candidate trait arguments normalize before matching so the
+// result does not depend on projection cache state.
+fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>, associated: Option<NameId>,
+    outer: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan)
+-> Result<CandidateSet, AnalysisError> {
+    let result = CandidateSet(Vec<ImplMatch>.new(), 0u64, Vec<TraitQuery>.new());
+    rollback result.drop();
+    let related = 0u64;
+    let index = 0u64;
+
+    while index < ctx.impls.len() {
+        let id = ImplId(index);
+        index += 1u64;
+        let record = *ctx.impls.get(id).unwrap();
+        let pattern = match &record.trait_id {
+            Some(value) => *value,
+            None => { continue; },
+        };
+
+        if let Some(name) = associated {
+            let definition = match trait_definition(ctx, pattern) {
+                Some(value) => value,
+                None => { continue; },
+            };
+            if !ctx.has_associated_name(definition, name) {
+                continue;
+            }
+        }
+
+        let local = HashMap<TypeId, TypeId>.new();
+        defer local.drop();
+        if !infer(ctx.types, record.target, target, &local) {
+            continue;
+        }
+
+        let trial = outer.clone();
+        defer trial.drop();
+        if let Some(trait_id) = required {
+            let required_base = ctx.types.base_trait(trait_id);
+            let resolved_raw = substitute(ctx.types, pattern, &local)?;
+            let resolved = normalize(ctx, resolved_raw, span)?;
+            if !infer(ctx.types, required_base, resolved, &trial) {
+                if !infer(ctx.types, pattern, required_base, &local) {
+                    continue;
+                }
+            }
+        }
+
+        related += 1u64;
+        if related == 2u64 {
+            result.causes.drop();
+            result.causes = Vec<TraitQuery>.new();
+        }
+
+        let outcome = conditions(ctx, id, &local, depth, budget, active, span)?;
+        let passed = match &outcome {
+            Matched(..) => true,
+            _ => false,
+        };
+        if !passed {
+            match outcome {
+                Matched(selection=selection) => match selection {
+                    Some(value) => value.drop(),
+                    None => {},
+                },
+                Unmatched => {},
+                Unsatisfied(causes=causes) => {
+                    if related == 1u64 {
+                        result.causes = causes;
+                    } else {
+                        causes.drop();
+                    }
+                },
+            }
+            continue;
+        }
+        outcome.drop();
+
+        let completed_raw = substitute(ctx.types, pattern, &local)?;
+        let completed = normalize(ctx, completed_raw, span)?;
+        if let Some(trait_id) = required {
+            let required_base = ctx.types.base_trait(trait_id);
+            if !infer(ctx.types, required_base, completed, &trial) {
+                continue;
+            }
+            if !check_required_bindings(ctx, &record, &local, completed, trait_id, &trial, span)? {
+                continue;
+            }
+        } else {
+            if open_type(ctx, completed) || open_type(ctx, target) {
+                continue;
+            }
+        }
+
+        result.candidates.push(ImplMatch(id, local.clone(), trial.clone(), completed));
+    }
+
+    result.related = related;
+    commit;
+    Result<CandidateSet, AnalysisError>.Ok(result)
+}
+
+// A final selection validates its concrete impl before the caller receives it.
+fn make_selection(ctx: ResolutionContext&, implementation: ImplId, local: HashMap<TypeId, TypeId>&,
+    trait_type: TypeId) -> Result<TraitSelection, AnalysisError> {
+        validate_impl(ctx, implementation, local)?;
+        Result<TraitSelection, AnalysisError>.Ok(TraitSelection(implementation, local.clone(), trait_type))
+    }
+
+// Cyclic or exhausted candidates fail locally, allowing other implementations to succeed.
+fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer: HashMap<TypeId, TypeId>&,
+    depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<TraitMatch, AnalysisError> {
+        if depth >= budget {
+            return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
+        }
+
+        let description = trait_description(ctx, trait_id, target);
+        defer description.drop();
+        let normalized_target = normalize(ctx, target, span)?;
+        let normalized_trait = normalize(ctx, trait_id, span)?;
+
+        for query in *active {
+            if query.target == normalized_target && query.trait_id == normalized_trait {
+                return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
+            }
+        }
+        active.push(TraitQuery(normalized_target, normalized_trait));
+        defer active.pop();
+
+        let result = collect_candidates(ctx, normalized_target, Option<TypeId>.Some(normalized_trait),
+            Option<NameId>.None, outer, depth, budget, active, span)?;
+        rollback result.drop();
+
+        let selected = Option<u64>.None;
+        let index = 0u64;
+        while index < result.candidates.len() {
+            match selected {
+                Some(value) => {
+                    if result.candidates[value].implementation != result.candidates[index].implementation {
+                        return Result<TraitMatch, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Ambiguous implementation of ", description.as_str(), ""));
+                    }
+                },
+                None => selected = Option<u64>.Some(index),
+            }
+            index += 1u64;
+        }
+
+        match selected {
+            Some(index) => {
+                let chosen = result.candidates[index];
+                let selection = make_selection(ctx, chosen.implementation, &chosen.local, chosen.trait_type)?;
+                for entry in chosen.query.entries() {
+                    outer.insert(*entry[0], *entry[1]);
+                }
+                commit;
+                result.drop();
+                Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched(selection=
+                    Option<TraitSelection>.Some(selection)))
+            },
+            None => {
+                let causes = result.causes.clone();
+                let unsatisfied = (result.related == 0u64 || (result.related == 1u64 && causes.len() != 0u64)) &&
+                !open_type(ctx, normalized_target) && !open_type(ctx, normalized_trait);
+                if unsatisfied {
+                    causes.push(TraitQuery(normalized_target, normalized_trait));
+                    commit;
+                    result.drop();
+                    return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unsatisfied(causes=causes));
+                }
+                causes.drop();
+                commit;
+                result.drop();
+                Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched)
+            },
+        }
+    }
+
+pub fn implements(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, span: SourceSpan) -> Result<bool, AnalysisError> {
+    let substitutions = HashMap<TypeId, TypeId>.new();
+    defer substitutions.drop();
+    let active = Vec<TraitQuery>.new();
+    defer active.drop();
+    let budget = query_budget(ctx, target, trait_id);
+    let outcome = solve_trait(ctx, target, trait_id, &substitutions, 0, budget, &active, span)?;
+    rollback outcome.drop();
+    let matched = match &outcome {
+        Matched(..) => true,
+        _ => false,
+    };
+    commit;
+    outcome.drop();
+    Result<bool, AnalysisError>.Ok(matched)
+}
+
+pub fn select_projection_impl(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>, name: NameId,
+    depth: u64, budget: u64, span: SourceSpan) -> Result<TraitSelection, AnalysisError> {
+        let outer = HashMap<TypeId, TypeId>.new();
+        defer outer.drop();
+        let active = Vec<TraitQuery>.new();
+        defer active.drop();
+        let result = collect_candidates(ctx, target, required, Option<NameId>.Some(name),
+            &outer, depth + 1u64, budget, &active, span)?;
+        rollback result.drop();
+        let count = result.candidates.len();
+        if count > 1u64 {
+            let target_name = type_text(ctx, target);
+            defer target_name.drop();
+            let message = String.from("ambiguous associated type '");
+            defer message.drop();
+            message.push_str(ctx.names.text(name));
+            message.push_str("' for type '");
+            message.push_str(target_name.as_str());
+            message.push_str("'; use a qualified projection");
+            return Result<TraitSelection, AnalysisError>.Err(AnalysisError.user(
+                DiagnosticCode.Type, Option<SourceSpan>.Some(span), message.as_str()));
+        }
+        if count == 0u64 {
+            let target_name = type_text(ctx, target);
+            defer target_name.drop();
+            let message = String.from("associated type '");
+            defer message.drop();
+            message.push_str(ctx.names.text(name));
+            message.push_str("' is not available for type '");
+            message.push_str(target_name.as_str());
+            message.push_str("'");
+            if let Some(value) = required {
+                let trait_name = stored_type_text(ctx.types, ctx.names, value);
+                defer trait_name.drop();
+                message.push_str(" (trait '");
+                message.push_str(trait_name.as_str());
+                message.push_str("')");
+            }
+            return Result<TraitSelection, AnalysisError>.Err(AnalysisError.user(
+                DiagnosticCode.Type, Option<SourceSpan>.Some(span), message.as_str()));
+        }
+
+        let chosen = result.candidates[0];
+        let selection = TraitSelection(chosen.implementation, chosen.local.clone(), chosen.trait_type);
+        commit;
+        result.drop();
+        Result<TraitSelection, AnalysisError>.Ok(selection)
+    }

@@ -24,6 +24,7 @@ class Impl:
     conditions: dict[int, list[int]] = field(default_factory=dict[int, list[int]])  # generic_type_id -> [required_trait_type_id, ...]
     # Automatic implementations are fallback candidates when no explicit impl matches.
     automatic: bool = False
+    associated: dict[str, int] = field(default_factory=dict[str, int])
 
 
 class ImplRegistry:
@@ -303,7 +304,7 @@ class ImplRegistry:
                 impl_method_ty_id = impl_methods[method_name]
                 if not self.__impl_signature_match(
                     trait_ty.type_id, impl.target, trait_method_ty_id,
-                    impl_method_ty_id, len(impl.generics),
+                    impl_method_ty_id, len(impl.generics), impl,
                 ):
                     raise AnalysisError(
                         f"Method '{method_name}' in impl of trait '{self.__ctx.get_name(impl.trait)}' for type '{self.__ctx.get_name(impl.target)}' does not match the signature of the trait method",
@@ -364,6 +365,12 @@ class ImplRegistry:
                 for left, right in zip(trait_side_ty.parameter_types, impl_side_ty.parameter_types)
             ) and self.__impl_compatible(trait_type, target_type, trait_side_ty.return_type, impl_side_ty.return_type)
 
+        if isinstance(trait_side_ty, Type.ProjectionType) and isinstance(impl_side_ty, Type.ProjectionType):
+            return trait_side_ty.name == impl_side_ty.name \
+                and self.__impl_compatible(trait_type, target_type, trait_side_ty.base, impl_side_ty.base) \
+                and (trait_side_ty.trait is None and impl_side_ty.trait is None or
+                     trait_side_ty.trait is not None and impl_side_ty.trait is not None
+                     and self.__impl_compatible(trait_type, target_type, trait_side_ty.trait, impl_side_ty.trait))
         if isinstance(trait_side_ty, Type.CustomType) and isinstance(impl_side_ty, Type.CustomType):
             return trait_side_ty.custom_def is impl_side_ty.custom_def \
                 and len(trait_side_ty.generic_args) == len(impl_side_ty.generic_args) \
@@ -374,7 +381,78 @@ class ImplRegistry:
 
         return False
 
-    def __impl_signature_match(self, trait_type: int, target_type: int, trait_method: int, impl_method: int, impl_generic_count: int) -> bool:
+    def __impl_projection_template(self, impl: Impl, trait_ty: Type.TraitType, target_type: int, name: str) -> int | None:
+        if name in impl.associated:
+            return impl.associated[name]
+        trait_def = trait_ty.custom_def
+        default = trait_def.associated.get(name)
+        if default is None:
+            return None
+        subs: dict[int, int] = {}
+        trait_instance = self.__ctx[impl.trait]
+        if isinstance(trait_instance, Type.TraitType):
+            for index, formal in enumerate(trait_def.generics):
+                if index < len(trait_instance.generic_args):
+                    subs[formal] = trait_instance.generic_args[index]
+        self_type = self.__ctx.trait_self_type_id(trait_def)
+        if self_type != -1:
+            subs[self_type] = target_type
+        return self.__ctx.instantiate(default, subs)
+
+    def __expand_trait_projection(self, type_id: int, trait_ty: Type.TraitType, target_type: int, impl: Impl, depth: int = 0) -> int:
+        if depth > 32:
+            return type_id
+        ty = self.__ctx[type_id]
+        match ty:
+            case Type.ProjectionType(base=base, trait=trait, name=name):
+                base_ty = self.__ctx[base]
+                matches_trait = False
+                if isinstance(base_ty, Type.SelfType):
+                    owner = self.__ctx[base_ty.trait_type_id]
+                    if isinstance(owner, Type.TraitType) and owner.custom_def is trait_ty.custom_def:
+                        matches_trait = True
+                elif self.__ctx.is_same_type(base, target_type):
+                    if trait is None:
+                        matches_trait = True
+                    else:
+                        trait_ty_side = self.__ctx[trait]
+                        if isinstance(trait_ty_side, Type.TraitType) and trait_ty_side.custom_def is trait_ty.custom_def:
+                            matches_trait = True
+                if matches_trait:
+                    template = self.__impl_projection_template(impl, trait_ty, target_type, name)
+                    if template is not None:
+                        return self.__expand_trait_projection(template, trait_ty, target_type, impl, depth + 1)
+                return type_id
+            case Type.PointerType(pointee_type=pointee):
+                return self.__ctx.alloc_pointer(self.__expand_trait_projection(pointee, trait_ty, target_type, impl, depth + 1))
+            case Type.CPtrType(pointee_type=pointee):
+                return self.__ctx.alloc_cptr(self.__expand_trait_projection(pointee, trait_ty, target_type, impl, depth + 1))
+            case Type.RefType(pointee_type=pointee):
+                return self.__ctx.alloc_ref(self.__expand_trait_projection(pointee, trait_ty, target_type, impl, depth + 1))
+            case Type.SliceType(element_type=element):
+                return self.__ctx.alloc_slice(self.__expand_trait_projection(element, trait_ty, target_type, impl, depth + 1))
+            case Type.ArrayType(element_type=element, length=length):
+                return self.__ctx.alloc_array(self.__expand_trait_projection(element, trait_ty, target_type, impl, depth + 1), length)
+            case Type.TupleType(element_types=elements):
+                return self.__ctx.alloc_tuple([self.__expand_trait_projection(e, trait_ty, target_type, impl, depth + 1) for e in elements])
+            case Type.FunctionPointerType(parameter_types=params, return_type=result):
+                return self.__ctx.alloc_function_pointer(
+                    [self.__expand_trait_projection(p, trait_ty, target_type, impl, depth + 1) for p in params],
+                    self.__expand_trait_projection(result, trait_ty, target_type, impl, depth + 1),
+                )
+            case Type.StructType(generic_args=args) | Type.EnumType(generic_args=args) \
+                    | Type.TraitType(generic_args=args) | Type.MethodType(generic_args=args) \
+                    | Type.FunctionType(generic_args=args):
+                if len(args) == 0:
+                    return type_id
+                expanded = [self.__expand_trait_projection(a, trait_ty, target_type, impl, depth + 1) for a in args]
+                if expanded == list(args):
+                    return type_id
+                return self.__ctx.alloc_instance(type_id, expanded)
+            case _:
+                return type_id
+
+    def __impl_signature_match(self, trait_type: int, target_type: int, trait_method: int, impl_method: int, impl_generic_count: int, impl: Impl) -> bool:
         """
         Check that the method defined in the impl matches the method defined in the trait.
         """
@@ -406,14 +484,16 @@ class ImplRegistry:
         if trait_own_generics != impl_own_generics:
             return False
 
-        if not self.__impl_compatible(trait_type, target_type, self.__ctx.get_return_type(trait_method), self.__ctx.get_return_type(impl_method)):
+        expected_return = self.__expand_trait_projection(self.__ctx.get_return_type(trait_method), trait_type_ty, target_type, impl)
+        if not self.__impl_compatible(trait_type, target_type, expected_return, self.__ctx.get_return_type(impl_method)):
             return False
         trait_params = self.__ctx.get_params(trait_method)
         impl_params = self.__ctx.get_params(impl_method)
         if len(trait_params) != len(impl_params):
             return False
         for trait_param, impl_param in zip(trait_params, impl_params):
-            if not self.__impl_compatible(trait_type, target_type, trait_param.type_id, impl_param.type_id):
+            expected_param = self.__expand_trait_projection(trait_param.type_id, trait_type_ty, target_type, impl)
+            if not self.__impl_compatible(trait_type, target_type, expected_param, impl_param.type_id):
                 return False
         return True
 
@@ -466,6 +546,11 @@ class ImplRegistry:
             return self.__ctx.alloc_tuple([self.__subst_trait_self(et, old_self, new_target) for et in ty.element_types])
         if isinstance(ty, Type.FunctionPointerType):
             return self.__ctx.alloc_function_pointer([self.__subst_trait_self(pt, old_self, new_target) for pt in ty.parameter_types], self.__subst_trait_self(ty.return_type, old_self, new_target))
+        if isinstance(ty, Type.ProjectionType):
+            base = self.__subst_trait_self(ty.base, old_self, new_target)
+            trait = None if ty.trait is None else self.__subst_trait_self(ty.trait, old_self, new_target)
+            projection_id = self.__ctx.alloc_projection(base, trait, ty.name)
+            return self.__ctx.resolve_projection_type(projection_id)
         if isinstance(ty, (Type.StructType, Type.EnumType, Type.TraitType, Type.MethodType, Type.FunctionType)):
             if ty.generic_args:
                 return self.__ctx.alloc_instance(type_id, [self.__subst_trait_self(ga, old_self, new_target) for ga in ty.generic_args])

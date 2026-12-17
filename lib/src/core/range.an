@@ -10,7 +10,8 @@ pub struct Range<T> {
     pub end: T,
 }
 
-impl<T> Iterator<T> for Range<T> {
+impl<T> Iterator for Range<T> {
+    typedef Item = T;
     fn next() -> Option<T> {
         if self.start < self.end {
             let value = self.start.clone();

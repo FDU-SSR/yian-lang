@@ -274,10 +274,25 @@ class Parser:
             conditions = self.__parse_impl_conditions()
 
         self.__stream.consume_punctuator(PunctuatorKind.LBrace)
-        items = self.__stream.consume_until(self.__parse_method_def, TERM_RBRACE)
+        items: list[AST.MethodDef] = []
+        bindings: list[tuple[AST.Identifier, AST.ASTType]] = []
+        while True:
+            token = self.__stream.peek()
+            if isinstance(token, Punctuator) and token.kind in (PunctuatorKind.RBrace, PunctuatorKind.EOF):
+                break
+            if isinstance(token, Keyword) and token.kind == KeywordKind.Typedef:
+                self.__stream.consume_keyword(KeywordKind.Typedef)
+                name = self.__stream.consume_identifier()
+                self.__stream.consume_punctuator(PunctuatorKind.Equal)
+                value = self.__parse_type()
+                self.__stream.consume_punctuator(PunctuatorKind.Semicolon)
+                bindings.append((name, value))
+                continue
+            items.append(self.__parse_method_def())
         self.__stream.consume_punctuator(PunctuatorKind.RBrace)
 
-        return AST.Impl(span=span, generics=generics, target=target, trait=trait, items=items, conditions=conditions)
+        return AST.Impl(span=span, generics=generics, target=target, trait=trait,
+                        items=items, conditions=conditions, bindings=bindings)
 
     def __parse_impl_conditions(self) -> list[tuple[AST.Identifier, list[AST.ASTType]]]:
         conditions: list[tuple[AST.Identifier, list[AST.ASTType]]] = []
@@ -501,6 +516,16 @@ class Parser:
 
     def __parse_trait_item(self) -> AST.TraitItem:
         token = self.__stream.peek()
+        if isinstance(token, Keyword) and token.kind == KeywordKind.Typedef:
+            self.__stream.consume_keyword(KeywordKind.Typedef)
+            name = self.__stream.consume_identifier()
+            default_type: AST.ASTType | None = None
+            peeked = self.__stream.peek()
+            if isinstance(peeked, Punctuator) and peeked.kind == PunctuatorKind.Equal:
+                self.__stream.consume_punctuator(PunctuatorKind.Equal)
+                default_type = self.__parse_type()
+            self.__stream.consume_punctuator(PunctuatorKind.Semicolon)
+            return AST.AssociatedDecl(name=name, default_type=default_type)
         following = self.__stream.peek_nth(1)
         if (isinstance(token, Identifier) and token.name == "derive"
                 and isinstance(following, Keyword) and following.kind in (KeywordKind.Struct, KeywordKind.Enum)):

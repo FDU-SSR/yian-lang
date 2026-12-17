@@ -1,0 +1,21 @@
+trait Left {
+    typedef Item;
+}
+
+trait Right {
+    typedef Item;
+}
+
+struct X {}
+
+impl Left for X {
+    typedef Item = i32;
+}
+
+impl Right for X {
+    typedef Item = i32;
+}
+
+fn main() {
+    let value: X.Item = 1;
+}

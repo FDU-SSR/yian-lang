@@ -34,7 +34,7 @@ fn main() {
     let elem1: Option<i32&> = slice.get(3); // Out of bounds
     assert elem1.is_none(): "Expected out of bounds access to return None";
 
-    // Direct indexing via Index<u64, T&>
+    // Direct indexing via Index<u64>（Target = T&）
     assert slice[0] == 2: "slice[0] should be 2";
     assert slice[2] == 4: "slice[2] should be 4";
 

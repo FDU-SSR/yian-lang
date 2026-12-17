@@ -1,4 +1,4 @@
-from yianc.frontend.ast.node import TypeSyntax, TypeData, ConstExpr, ConstExprData, GenericArgument;
+from yianc.frontend.ast.node import TypeSyntax, TypeData, ConstExpr, ConstExprData, GenericArgument, AssociatedBinding;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.literal import parse_literal;
@@ -135,9 +135,9 @@ fn parenthesized_type(parser: Parser&) -> Option<TypeSyntax> {
     Option<TypeSyntax>.Some(val=TypeSyntax(data=TypeData.TupleType(element_types=parser.alloc_slice(&members)), span=span))
 }
 
-// Wrap generic, pointer, reference, and array suffixes in source order.
-pub fn parse_type_value(parser: Parser&) -> Option<TypeSyntax> {
-    let base = type_base(parser)?;
+// Wrap generic, pointer, reference, array, and projection suffixes in source order.
+fn parse_type_suffixes(parser: Parser&, initial: TypeSyntax, allow_projection: bool) -> Option<TypeSyntax> {
+    let base = initial;
 
     loop {
         let span = base.span;
@@ -167,7 +167,7 @@ pub fn parse_type_value(parser: Parser&) -> Option<TypeSyntax> {
 
                 let pointee = match &args[0u64] {
                     Type(value = value, ..) => value,
-                    Constant(..) => {
+                    Constant(..) | Binding(..) => {
                         parser.error("cptr requires exactly one type argument", span);
                         return Option<TypeSyntax>.None;
                     },
@@ -197,12 +197,40 @@ pub fn parse_type_value(parser: Parser&) -> Option<TypeSyntax> {
                 let full = span + parser.previous_span();
                 base = TypeSyntax(data=TypeData.ArrayType(element_type=parser.alloc(base), size=size), span=full);
             }
+        } elif allow_projection && parser.at_punct(PunctuatorKind.Dot) {
+            parser.advance();
+            let name = parser.identifier()?;
+            let target = Option<TypeSyntax&>.None;
+            if parser.at_punct(PunctuatorKind.LAngle) {
+                parser.advance();
+                let value = parse_type(parser)?;
+                if parser.at_punct(PunctuatorKind.Comma) {
+                    parser.error("Qualified projection requires exactly one target type", parser.peek().span);
+                    return Option<TypeSyntax>.None;
+                }
+                parser.take_punct(PunctuatorKind.RAngle);
+                parser.ready()?;
+                target = Option<TypeSyntax&>.Some(val=value);
+            }
+            let full = span + parser.previous_span();
+            base = TypeSyntax(data=TypeData.Projection(base=parser.alloc(base), name=name, target=target), span=full);
         } else {
             break;
         }
     }
 
     Option<TypeSyntax>.Some(val=base)
+}
+
+pub fn parse_type_value(parser: Parser&) -> Option<TypeSyntax> {
+    let base = type_base(parser)?;
+    parse_type_suffixes(parser, base, true)
+}
+
+// Pattern qualifiers stop before a member dot, which names the variant instead of a projection.
+pub fn parse_type_qualifier(parser: Parser&) -> Option<TypeSyntax> {
+    let base = type_base(parser)?;
+    parse_type_suffixes(parser, base, false)
 }
 
 pub fn parse_type(parser: Parser&) -> Option<TypeSyntax&> {
@@ -266,6 +294,14 @@ pub fn parse_generic_arg(parser: Parser&) -> Option<GenericArgument> {
     let token = parser.peek();
     if token.is_integer() || token.is_punct(PunctuatorKind.Minus) || token.is_punct(PunctuatorKind.Tilde) {
         return Option<GenericArgument>.Some(val=GenericArgument.Constant(value=parse_const_expr(parser)?));
+    }
+
+    if token.is_identifier() && parser.peek_at(1u64).is_punct(PunctuatorKind.Equal) {
+        let name = parser.identifier()?;
+        parser.take_punct(PunctuatorKind.Equal);
+        parser.ready()?;
+        let value = parse_type(parser)?;
+        return Option<GenericArgument>.Some(val=GenericArgument.Binding(value=AssociatedBinding(name=name, value=value)));
     }
 
     let mark = parser.mark();

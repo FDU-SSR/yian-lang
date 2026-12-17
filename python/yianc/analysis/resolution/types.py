@@ -192,6 +192,20 @@ class TypeResolver:
                 return self.__ctx.alloc_function_pointer(param_type_ids, return_type_id)
             case ASTTy.DeducedType():
                 raise AnalysisError("Cannot resolve deduced type '_'", ty.span)
+            case ASTTy.ProjectionType(base=base, name=member, target=target):
+                member_name = member.name
+                if target is not None:
+                    receiver = self.resolve(target, symbol_ctx)
+                    trait_id = self.__resolve_projection_trait(base, receiver, symbol_ctx)
+                    projection_id = self.__ctx.alloc_projection(receiver, trait_id, member_name)
+                    return self.__ctx.resolve_projection_type(projection_id)
+                base_id = self.resolve(base, symbol_ctx)
+                trait_id: int | None = None
+                base_ty = self.__ctx[base_id]
+                if isinstance(base_ty, Type.SelfType):
+                    trait_id = base_ty.trait_type_id
+                projection_id = self.__ctx.alloc_projection(base_id, trait_id, member_name)
+                return self.__ctx.resolve_projection_type(projection_id)
 
     def __check_alias_access(self, symbol: Symbol | AliasSymbol, scope: SymbolCtx, span: SrcSpan) -> None:
         if isinstance(symbol, AliasSymbol) and not scope.allows_ffi \
@@ -226,6 +240,24 @@ class TypeResolver:
                     f"trait object type '{self.__ctx.get_name(trait_type_id)}' requires all generic arguments",
                     ast_type.span,
                 )
+
+    def __resolve_projection_trait(self, syntax: ASTType, receiver: int, symbol_ctx: SymbolCtx) -> int:
+        match syntax:
+            case ASTTy.NamedType(name=name):
+                base_name = name.name
+                explicit: list[int] = []
+            case ASTTy.InstanceType(base=ASTTy.NamedType(name=name), generic_args=generic_args):
+                base_name = name.name
+                explicit = [self.__resolve_generic_arg(arg, symbol_ctx) for arg in generic_args]
+            case _:
+                raise AnalysisError("qualified projection requires a trait", syntax.span)
+        symbol = symbol_ctx.lookup_typed(base_name)
+        if symbol is None or symbol.kind != SymbolKind.Type:
+            raise AnalysisError(f"qualified projection requires a trait: '{base_name}'", syntax.span)
+        trait_ty = self.__ctx[symbol.type_id]
+        if not isinstance(trait_ty, Type.TraitType):
+            raise AnalysisError(f"qualified projection requires a trait: '{base_name}'", syntax.span)
+        return self.__ctx.complete_instance(symbol.type_id, explicit, receiver, syntax.span)
 
     def __resolve_const_expr(self, const_expr: ConstExpr, symbol_ctx: SymbolCtx) -> int:
         match const_expr:

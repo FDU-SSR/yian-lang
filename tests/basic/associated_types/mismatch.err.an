@@ -1,0 +1,13 @@
+trait Source {
+    typedef Item;
+    fn get() -> Self.Item;
+}
+
+struct X {}
+
+impl Source for X {
+    typedef Item = i32;
+    fn get() -> i64 { 0 }
+}
+
+fn main() {}

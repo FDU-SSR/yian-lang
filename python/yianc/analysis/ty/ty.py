@@ -106,6 +106,16 @@ class SelfType:
 
 
 @dataclass
+class ProjectionType:
+    """An associated type projection through a receiver and optional trait."""
+
+    type_id: int
+    base: int
+    trait: int | None
+    name: str
+
+
+@dataclass
 class ConstGenericType:
     type_id: int
     name: str
@@ -391,6 +401,7 @@ class TraitDef:
     defaults_ready: bool = False
     methods: dict[str, int] = field(default_factory=dict[str, int])  # method name -> method type id
     unit_id: int = -1
+    associated: dict[str, int | None] = field(default_factory=dict[str, int | None])
 
 
 @dataclass
@@ -458,7 +469,7 @@ CustomType: TypeAlias = (
     | MethodType | FunctionType
 )
 
-Ty: TypeAlias = BasicType | DerivedType | CustomType | ClosureType | GenericType | SelfType | ConstGenericType | LiteralValueType
+Ty: TypeAlias = BasicType | DerivedType | CustomType | ClosureType | GenericType | SelfType | ConstGenericType | LiteralValueType | ProjectionType
 
 
 class IntrinsicType(Enum):

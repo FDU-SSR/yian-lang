@@ -8,7 +8,8 @@ struct Intermittent {
     state: u64,
 }
 
-impl Iterator<u64> for Intermittent {
+impl Iterator for Intermittent {
+    typedef Item = u64;
     fn next() -> Option<u64> {
         let current = self.state;
         self.state += 1u64;
@@ -25,7 +26,8 @@ struct CountIter {
     calls: u64*,
 }
 
-impl Iterator<u64> for CountIter {
+impl Iterator for CountIter {
+    typedef Item = u64;
     fn next() -> Option<u64> {
         *self.calls += 1u64;
         Option<u64>.Some(7u64)
@@ -126,6 +128,6 @@ fn main() {
 
     // The iterator interface remains usable through a trait object.
     let range: Range<u64> = 8u64..10;
-    let object: Iterator<u64>& = &range;
+    let object: Iterator<Item = u64>& = &range;
     assert *object.next().unwrap() == 8u64;
 }

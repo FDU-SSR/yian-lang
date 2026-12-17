@@ -9,6 +9,4 @@ impl Second for Item {}
 impl<T> Both for T if T: First {}
 impl<T> Both for T if T: Second {}
 
-fn main() {
-    let present = comptime if @implements<Item, Both>() { true } else { false };
-}
+fn main() {}

@@ -9,7 +9,7 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_value;
 from yianc.analysis.ty.relations import default_type, is_u64_range;
-from yianc.analysis.ty.method_lookup import implements;
+from yianc.analysis.ty.trait_solver import implements;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from std.core.fmt import ToString;
@@ -91,6 +91,10 @@ impl ExprChecker {
             let trait_type = resolve_trait_use(self.ctx, self.unit, self.scope, &type_args[1], target)?;
             let is_trait = match self.ctx.types.require(trait_type) {
                 Nominal(definition, _) => self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait,
+                BoundTrait(trait_id = base, ..) => match self.ctx.types.require(base) {
+                    Nominal(definition, _) => self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait,
+                    _ => false,
+                },
                 _ => false,
             };
             if !is_trait {

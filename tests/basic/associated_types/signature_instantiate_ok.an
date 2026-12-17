@@ -1,0 +1,35 @@
+// Concrete instantiation validates the deferred signature against the selected output.
+trait Has {
+    typedef Item;
+}
+
+trait Source {
+    typedef Item;
+    fn get() -> Self.Item;
+}
+
+struct Wrapper<T> {}
+struct Good {}
+
+impl Has for Good {
+    typedef Item = i32;
+}
+
+impl<T> Source for Wrapper<T> {
+    typedef Item = T.Item;
+    fn get() -> i32 { 7 }
+}
+
+trait Outer {}
+struct Box<T> {}
+
+impl<T> Outer for Box<T> if T: Source {}
+
+fn main() {
+    let value = Wrapper<Good>();
+    assert value.get() == 7: "generic method call";
+    assert @implements<Wrapper<Good>, Source>(): "generic implements";
+    assert @implements<Box<Wrapper<Good>>, Outer>(): "indirect valid implements";
+    let object: Source<Item = i32>& = &value;
+    assert object.get() == 7: "generic trait object";
+}

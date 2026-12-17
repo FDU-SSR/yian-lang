@@ -1,0 +1,5 @@
+fn bad<T>(value: T) -> T if T: Clone {
+    value
+}
+
+fn main() {}

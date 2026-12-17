@@ -5,14 +5,8 @@ from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
 pub struct ImplCondition {
-    pub generic: TypeId,
-    pub traits: Vec<TypeId>
-}
-
-impl Drop for ImplCondition {
-    fn drop() {
-        self.traits.drop();
-    }
+    pub target: TypeId,
+    pub trait_id: TypeId,
 }
 
 pub struct ImplRecord {
@@ -21,22 +15,26 @@ pub struct ImplRecord {
     pub target: TypeId,
     pub trait_id: Option<TypeId>,
     pub conditions: Vec<ImplCondition>,
+    pub determined_parameters: Vec<TypeId>,
+    pub condition_order: Vec<u64>,
     pub methods: HashMap<NameId, TypeId>,
+    pub associated: HashMap<NameId, TypeId>,
 }
 
 impl Drop for ImplRecord {
     fn drop() {
         self.generics.drop();
 
-
         self.conditions.drop();
+        self.determined_parameters.drop();
+        self.condition_order.drop();
         self.methods.drop();
+        self.associated.drop();
     }
 }
 
 pub struct ImplRegistry {
     records: Arena<ImplRecord>,
-    targets: HashMap<TypeId, Vec<ImplId>>
 }
 
 impl ImplRegistry {
@@ -45,21 +43,11 @@ impl ImplRegistry {
     }
 
     static pub fn new() -> Self {
-        Self(Arena<ImplRecord>.new(), HashMap<TypeId, Vec<ImplId>>.new())
+        Self(Arena<ImplRecord>.new())
     }
 
     pub fn register(record: ImplRecord) -> ImplId {
         let id = ImplId(self.records.len());
-
-        match self.targets.get(&record.target) {
-            Some(ids) => ids.push(id),
-            None => {
-                let ids = Vec<ImplId>.new();
-                ids.push(id);
-                self.targets.insert(record.target, ids);
-            },
-        }
-
         self.records.alloc(record);
         id
     }
@@ -68,21 +56,20 @@ impl ImplRegistry {
         self.records.get(id.index)
     }
 
-    // The caller owns this ID snapshot; registering more impls cannot invalidate it.
-    pub fn for_target(target: TypeId) -> Vec<ImplId> {
-        match self.targets.get(&target) {
-            Some(ids) => ids.clone(),
-            None => Vec<ImplId>.new(),
+    pub fn set_condition_plan(id: ImplId, determined: Vec<TypeId>, order: Vec<u64>) {
+        match self.records.get(id.index) {
+            Some(record) => {
+                record.determined_parameters.drop();
+                record.condition_order.drop();
+                record.determined_parameters = determined;
+                record.condition_order = order;
+            },
+            None => {},
         }
     }
 }
-
 impl Drop for ImplRegistry {
     fn drop() {
-
-        self.targets.drop();
-
-
         self.records.drop();
     }
 }

@@ -11,6 +11,7 @@ from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
 from yianc.analysis.ty.method_lookup import lookup_method_with_generics, deref_method, DerefStep;
+from yianc.analysis.ty.projection import normalize;
 from std.core.iter import Iterator, IntoIterator;
 from std.collections.hash_map import HashMap;
 from std.collections.hash_set import HashSet;
@@ -171,9 +172,13 @@ impl ExprChecker {
                         return Result<HirId, AnalysisError>.Err(self.error(span, "dynamic method cannot have generic arguments"));
                     }
 
-                    match self.ctx.types.require(*trait_id) {
+                    let nominal = match self.ctx.types.require(*trait_id) {
+                        BoundTrait(trait_id = base, ..) => *base,
+                        _ => *trait_id,
+                    };
+                    match self.ctx.types.require(nominal) {
                         Nominal(definition, _) => match self.ctx.types.complete_definition(*definition) {
-                            Trait(methods) => {},
+                            Trait(..) => {},
                             _ => @panic("trait object has a non-trait type"),
                         },
                         _ => @panic("trait object identity is not nominal"),
@@ -305,7 +310,7 @@ impl ExprChecker {
             _ => @panic("trait-qualified call requires a nominal trait"),
         };
         let methods = match self.ctx.types.complete_definition(definition) {
-            Trait(value) => value,
+            Trait(methods = methods, ..) => methods,
             _ => @panic("trait-qualified call requires a trait"),
         };
         let declared = match methods.get(&name) {
@@ -353,7 +358,7 @@ impl ExprChecker {
 
             self.ctx.types.instance(definition, &arguments)?
         } else {
-            substitute(self.ctx.types, receiver_type, &substitutions)?
+            normalize(self.ctx, substitute(self.ctx.types, receiver_type, &substitutions)?, self.ctx.span(self.unit, span))?
         };
         let is_static = declared_signature.is_static;
         let values = Vec<HirId>.new();

@@ -1,5 +1,5 @@
 from yianc.frontend.ast.arena import AstTree;
-from yianc.frontend.ast.node import Item, ItemData, Program, ProgramData, Attr, AttrData, Identifier, GenericParam, Parameter, TypeSyntax, MethodDecl, MethodDeclData, MethodDef, MethodDefData, TraitMember, ExternFuncDecl, ExternFuncDeclData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, VarInfo, ImplCondition, ImplConditionData, DeriveSpec, DeriveShape, DerivationData;
+from yianc.frontend.ast.node import Item, ItemData, Program, ProgramData, Attr, AttrData, Identifier, GenericParam, Parameter, TypeSyntax, TypeData, AssociatedBinding, MethodDecl, MethodDeclData, MethodDef, MethodDefData, TraitMember, ExternFuncDecl, ExternFuncDeclData, FieldInfo, FieldInfoData, VariantInfo, VariantInfoData, VarInfo, ImplCondition, ImplConditionData, DeriveSpec, DeriveShape, DerivationData;
 from yianc.frontend.ast.atoms import AttrKind;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.expr import parse_block, parse_expr;
@@ -563,6 +563,19 @@ fn trait_member(parser: Parser&) -> Option<TraitMember> {
         return derivation(parser);
     }
 
+    if parser.at_keyword(KeywordKind.Typedef) {
+        parser.advance();
+        let name = parser.identifier()?;
+        let default_type = Option<TypeSyntax&>.None;
+        if parser.at_punct(PunctuatorKind.Equal) {
+            parser.advance();
+            default_type = Option<TypeSyntax&>.Some(val=parse_type(parser)?);
+        }
+        parser.take_punct(PunctuatorKind.Semicolon);
+        parser.ready()?;
+        return Option<TraitMember>.Some(val=TraitMember.Associated(name=name, default_type=default_type));
+    }
+
     let decl = method_decl(parser)?;
     if parser.at_punct(PunctuatorKind.LBrace) {
         let definition = method_def(parser, decl)?;
@@ -607,12 +620,29 @@ fn trait_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     Option<Item>.Some(val=Item(data=ItemData.TraitDef(attrs=parser.alloc_slice(attrs), name=name, generics=generics, items=parser.alloc_slice(&members)), span=name.span))
 }
 
+// The left side of an impl condition is an identifier or a projection chain rooted at one.
+fn condition_target(parser: Parser&) -> Option<TypeSyntax> {
+    let name = parser.identifier_value()?;
+    let span = name.span;
+    let target = TypeSyntax(data=TypeData.NamedType(name=parser.alloc(name)), span=span);
+    loop {
+        if !parser.at_punct(PunctuatorKind.Dot) {
+            break;
+        }
+        parser.advance();
+        let member = parser.identifier()?;
+        let full = target.span + member.span;
+        target = TypeSyntax(data=TypeData.Projection(base=parser.alloc(target), name=member, target=Option<TypeSyntax&>.None), span=full);
+    }
+    Option<TypeSyntax>.Some(val=target)
+}
+
 fn impl_conditions(parser: Parser&) -> Option<ImplCondition[]> {
     let conditions = Vec<ImplCondition>.new();
     defer conditions.drop();
 
     loop {
-        let name = parser.identifier()?;
+        let target = condition_target(parser)?;
         parser.take_punct(PunctuatorKind.Colon);
         parser.ready()?;
 
@@ -624,7 +654,7 @@ fn impl_conditions(parser: Parser&) -> Option<ImplCondition[]> {
             parser.advance();
             traits.push(parse_type_value(parser)?);
         }
-        conditions.push(ImplCondition(data=ImplConditionData(name=name, traits=parser.alloc_slice(&traits)), span=name.span));
+        conditions.push(ImplCondition(data=ImplConditionData(target=parser.alloc(target), traits=parser.alloc_slice(&traits)), span=target.span));
         if !parser.at_punct(PunctuatorKind.Comma) {
             break;
         }
@@ -632,6 +662,18 @@ fn impl_conditions(parser: Parser&) -> Option<ImplCondition[]> {
     }
 
     Option<ImplCondition[]>.Some(val=parser.alloc_slice(&conditions))
+}
+
+fn impl_binding(parser: Parser&) -> Option<AssociatedBinding> {
+    parser.take_keyword(KeywordKind.Typedef);
+    parser.ready()?;
+    let name = parser.identifier()?;
+    parser.take_punct(PunctuatorKind.Equal);
+    parser.ready()?;
+    let value = parse_type(parser)?;
+    parser.take_punct(PunctuatorKind.Semicolon);
+    parser.ready()?;
+    Option<AssociatedBinding>.Some(val=AssociatedBinding(name=name, value=value))
 }
 
 fn impl_item(parser: Parser&) -> Option<Item> {
@@ -659,15 +701,21 @@ fn impl_item(parser: Parser&) -> Option<Item> {
 
     let methods = Vec<MethodDef>.new();
     defer methods.drop();
+    let bindings = Vec<AssociatedBinding>.new();
+    defer bindings.drop();
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
-        methods.push(method_def(parser, method_decl(parser)?)?);
+        if parser.at_keyword(KeywordKind.Typedef) {
+            bindings.push(impl_binding(parser)?);
+        } else {
+            methods.push(method_def(parser, method_decl(parser)?)?);
+        }
     }
 
     parser.take_punct(PunctuatorKind.RBrace);
     parser.ready()?;
 
-    Option<Item>.Some(val=Item(data=ItemData.Impl(generics=generics, target=target, trait_type=trait, items=parser.alloc_slice(&methods), conditions=conditions), span=span))
+    Option<Item>.Some(val=Item(data=ItemData.Impl(generics=generics, target=target, trait_type=trait, items=parser.alloc_slice(&methods), bindings=parser.alloc_slice(&bindings), conditions=conditions), span=span))
 }
 
 fn function_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {

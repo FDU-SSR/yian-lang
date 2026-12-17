@@ -1,6 +1,6 @@
 from yianc.types.model import Parameter;
 from yianc.types.space import TypeSpace;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.common.ids import TypeId, DefId;
 from yianc.diagnostics.model import AnalysisError;
 from std.collections.hash_map import HashMap;
@@ -64,12 +64,12 @@ pub fn store_signature(store: TypeSpace&, type_id: TypeId) -> Result<CallableSig
     rollback parameters.drop();
 
     for parameter in body.parameters {
-        parameters.push(Parameter(parameter.name, substitute(store, parameter.type_id, &substitutions)?, parameter.span));
+        parameters.push(Parameter(parameter.name, materialize(store, substitute(store, parameter.type_id, &substitutions)?)?, parameter.span));
     }
 
-    let result = substitute(store, body.result, &substitutions)?;
+    let result = materialize(store, substitute(store, body.result, &substitutions)?)?;
     let receiver = match &body.receiver {
-        Some(value) => Option<TypeId>.Some(substitute(store, *value, &substitutions)?),
+        Some(value) => Option<TypeId>.Some(materialize(store, substitute(store, *value, &substitutions)?)?),
         None => Option<TypeId>.None,
     };
 

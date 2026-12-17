@@ -1,6 +1,7 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.resolution.types import resolve_type;
 from yianc.types.substitution import substitute;
+from yianc.analysis.ty.projection import normalize;
 from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.analysis.symbol.model import SymbolKind, Symbol;
 from yianc.analysis.hir.pattern import PatternNode, PatternKind, BindPattern, EnumPattern, TuplePattern, StructPattern, LiteralPattern, OrPattern, RangePattern, SequencePattern;
@@ -346,7 +347,7 @@ impl ExprChecker {
                             defer descriptors.drop();
 
                             for field in descriptors {
-                                types.push(substitute(self.ctx.types, field.type_id, &substitutions)?);
+                                types.push(normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?);
                             }
 
                             let fields = Vec<(u64, PatternId)>.new();
@@ -442,7 +443,7 @@ impl ExprChecker {
                                             }
 
                                             self.check_field_access(expected, *field, value.data.name.span)?;
-                                            let type_id = substitute(self.ctx.types, field.type_id, &substitutions)?;
+                                            let type_id = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
                                             fields.push((field.index, self.pattern(value.data.pattern, type_id, borrowed)?));
                                             field_spans.push(Option<SourceSpan>.Some(self.ctx.span(self.unit, value.data.name.span)));
                                             found = true;
@@ -466,7 +467,7 @@ impl ExprChecker {
                                 let index = 0u64;
 
                                 while index < values.len() {
-                                    let type_id = substitute(self.ctx.types, body.fields[index].type_id, &substitutions)?;
+                                    let type_id = normalize(self.ctx, substitute(self.ctx.types, body.fields[index].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
                                     fields.push((index, self.pattern(&values[index], type_id, borrowed)?));
                                     field_spans.push(Option<SourceSpan>.None);
                                     index += 1;

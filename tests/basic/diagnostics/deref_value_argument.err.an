@@ -2,7 +2,8 @@ from std.core.ops import Deref;
 
 struct Number { value: i32 }
 
-impl Deref<i32> for Number {
+impl Deref for Number {
+    typedef Target = i32;
     fn deref() -> i32 { self.value }
 }
 

@@ -108,6 +108,34 @@ fn append(types: TypeSpace&, names: TextPool&, id: TypeId, text: String&, depth:
             text.push_str("&");
         },
         SelfType(_) => text.push_str("Self"),
+        Projection(base, name) => {
+            append(types, names, *base, text, depth + 1);
+            text.push_str(".");
+            text.push_str(names.text(*name));
+        },
+        QualifiedProjection(base, trait_id, name) => {
+            append(types, names, *trait_id, text, depth + 1);
+            text.push_str(".");
+            text.push_str(names.text(*name));
+            text.push_str("<");
+            append(types, names, *base, text, depth + 1);
+            text.push_str(">");
+        },
+        BoundTrait(trait_id, bound_names, bound_values) => {
+            append(types, names, *trait_id, text, depth + 1);
+            if bound_names.len() != 0 {
+                text.push_str("<");
+                let index = 0u64;
+                for name in *bound_names {
+                    if index != 0 { text.push_str(", "); }
+                    text.push_str(names.text(*name));
+                    text.push_str(" = ");
+                    append(types, names, bound_values[index], text, depth + 1);
+                    index += 1;
+                }
+                text.push_str(">");
+            }
+        },
         Closure(captures, parameters, result, _, _, _) => {
             text.push_str("|");
             let index = 0u64;

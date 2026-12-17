@@ -1,0 +1,18 @@
+trait Plus<Rhs = Self> {
+    typedef Output = Self;
+    fn plus(rhs: Rhs) -> Self.Output;
+}
+
+typedef Alias = i32;
+
+impl Plus for Alias {
+    typedef Output = i32;
+    fn plus(rhs: i32) -> i32 { rhs }
+}
+
+impl Plus<i32> for i32 {
+    typedef Output = i32;
+    fn plus(rhs: i32) -> i32 { rhs }
+}
+
+fn main() {}

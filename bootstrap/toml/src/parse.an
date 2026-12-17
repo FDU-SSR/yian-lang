@@ -168,7 +168,8 @@ impl Drop for TomlTable {
 }
 
 pub struct TableIter { table: TomlTable&, index: u64 }
-impl Iterator<(str, NodeId)> for TableIter {
+impl Iterator for TableIter {
+    typedef Item = (str, NodeId);
     fn next() -> Option<(str, NodeId)> {
         if self.index >= self.table.entries.len() { return Option<(str, NodeId)>.None; }
         let entry = &self.table.entries[self.index];

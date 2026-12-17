@@ -168,7 +168,8 @@ impl PartialEq<str> for String {
 // Add — concatenate into a newly allocated, independent String.
 // =============================================================================
 
-impl Add<String, String> for String {
+impl Add<String> for String {
+    typedef Output = String;
     fn add(other: String) -> String {
         let result = String.with_capacity(self.len() + other.len());
         result.push_str(self.as_str());
@@ -177,7 +178,8 @@ impl Add<String, String> for String {
     }
 }
 
-impl Add<str, String> for String {
+impl Add<str> for String {
+    typedef Output = String;
     fn add(other: str) -> String {
         let result = String.with_capacity(self.len() + other.as_slice().len());
         result.push_str(self.as_str());
@@ -186,7 +188,8 @@ impl Add<str, String> for String {
     }
 }
 
-impl Add<char, String> for String {
+impl Add<char> for String {
+    typedef Output = String;
     fn add(other: char) -> String {
         let result = String.with_capacity(self.len() + 4);
         result.push_str(self.as_str());
@@ -199,21 +202,24 @@ impl Add<char, String> for String {
 // AddAssign — append String / str / char in-place
 // =============================================================================
 
-impl AddAssign<String, String> for String {
+impl AddAssign<String> for String {
+    typedef Output = String;
     fn add_assign(other: String) -> String {
         self.push_str(other.as_str());
         *self
     }
 }
 
-impl AddAssign<str, String> for String {
+impl AddAssign<str> for String {
+    typedef Output = String;
     fn add_assign(other: str) -> String {
         self.push_str(other);
         *self
     }
 }
 
-impl AddAssign<char, String> for String {
+impl AddAssign<char> for String {
+    typedef Output = String;
     fn add_assign(other: char) -> String {
         self.push(other);
         *self
@@ -224,7 +230,8 @@ impl AddAssign<char, String> for String {
 // Deref — String → str
 // =============================================================================
 
-impl Deref<str> for String {
+impl Deref for String {
+    typedef Target = str;
     fn deref() -> str {
         self.as_str()
     }
@@ -249,7 +256,8 @@ impl From<str> for String {
 // Index — substring via Range<u64>
 // =============================================================================
 
-impl Index<Range<u64>, str> for String {
+impl Index<Range<u64>> for String {
+    typedef Target = str;
     fn index(range: Range<u64>&) -> str {
         self.as_str()[*range]
     }

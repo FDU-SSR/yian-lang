@@ -5,7 +5,10 @@ struct Tracked {
     pub result: Result<i32, i32>,
 }
 
-impl Try<i32, ResultResidual<i32>> for Tracked {
+impl Try for Tracked {
+    typedef Output = i32;
+    typedef Residual = ResultResidual<i32>;
+
     static fn branch(value: Self) -> TryBranch<i32, ResultResidual<i32>> {
         *value.calls += 1;
         match value.result {

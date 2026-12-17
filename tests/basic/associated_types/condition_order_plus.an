@@ -1,0 +1,70 @@
+// Plus-merged trait conditions are flattened into atomic requirements before ordering.
+trait Arg<A> {}
+
+trait Mark<A> {}
+
+trait ValueMark {
+    typedef Value;
+}
+
+trait Source {
+    typedef Item;
+}
+
+trait HasPlus {
+    typedef Output;
+}
+
+trait HasPlusRev {
+    typedef Output;
+}
+
+trait HasPlusBind {
+    typedef Output;
+}
+
+trait HasPlusBindRev {
+    typedef Output;
+}
+
+struct X {}
+struct Z {}
+
+impl Source for Z {
+    typedef Item = i32;
+}
+
+impl Arg<Z> for X {}
+
+impl Mark<i32> for X {}
+
+impl ValueMark for X {
+    typedef Value = i32;
+}
+
+impl<T> HasPlus for X if X: Arg<T> + Mark<T.Item> {
+    typedef Output = T;
+}
+
+impl<T> HasPlusRev for X if X: Mark<T.Item> + Arg<T> {
+    typedef Output = T;
+}
+
+impl<T> HasPlusBind for X if X: Arg<T> + ValueMark<Value = T.Item> {
+    typedef Output = T;
+}
+
+impl<T> HasPlusBindRev for X if X: ValueMark<Value = T.Item> + Arg<T> {
+    typedef Output = T;
+}
+
+fn main() {
+    assert @implements<X, HasPlus>(): "plus arg projection";
+    assert @implements<X, HasPlus<Output = Z>>(): "plus arg output";
+    assert @implements<X, HasPlusRev>(): "reversed plus arg projection";
+    assert @implements<X, HasPlusRev<Output = Z>>(): "reversed plus arg output";
+    assert @implements<X, HasPlusBind>(): "plus binding projection";
+    assert @implements<X, HasPlusBind<Output = Z>>(): "plus binding output";
+    assert @implements<X, HasPlusBindRev>(): "reversed plus binding projection";
+    assert @implements<X, HasPlusBindRev<Output = Z>>(): "reversed plus binding output";
+}

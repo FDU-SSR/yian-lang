@@ -277,6 +277,7 @@ class Impl:
     trait: ASTType | None
     items: list[MethodDef]
     conditions: list[tuple[Identifier, list[ASTType]]] = field(default_factory=list[tuple[Identifier, list[ASTType]]])  # [(param_name, [TraitA, TraitB]), ...]
+    bindings: list[tuple[Identifier, ASTType]] = field(default_factory=list[tuple[Identifier, ASTType]])
 
     def __repr__(self) -> str:
         generics_str = f"<{', '.join(str(gen) for gen in self.generics)}>" if self.generics else ""
@@ -296,6 +297,17 @@ class TraitDerivation:
     body: str
     signature_span: SrcSpan
     body_span: SrcSpan
+
+
+@dataclass
+class AssociatedDecl:
+    name: Identifier
+    default_type: ASTType | None = None
+
+    def __repr__(self) -> str:
+        if self.default_type is not None:
+            return f"typedef {self.name.name} = {self.default_type};"
+        return f"typedef {self.name.name};"
 
 
 @dataclass
@@ -864,7 +876,7 @@ ProgramItem: TypeAlias = (
 
 TraitItem: TypeAlias = (
     TraitDerivation |
-    MethodDecl | MethodDef
+    MethodDecl | MethodDef | AssociatedDecl
 )
 
 

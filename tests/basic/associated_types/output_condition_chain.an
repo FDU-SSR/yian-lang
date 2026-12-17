@@ -1,0 +1,45 @@
+// Conditions contribute determined parameters progressively, independent of their order.
+trait Arg<A> {}
+
+trait Mark {}
+
+trait Has {
+    typedef Item;
+}
+
+struct X {}
+struct Y {}
+
+impl Arg<i32> for Y {}
+
+impl Mark for i32 {}
+
+impl<T> Has for X if Y: Arg<T>, T: Mark {
+    typedef Item = T;
+}
+
+trait Arg2<A> {}
+
+trait Mark2 {}
+
+trait Has2 {
+    typedef Item;
+}
+
+struct X2 {}
+struct Y2 {}
+
+impl Arg2<i32> for Y2 {}
+
+impl Mark2 for i32 {}
+
+impl<T> Has2 for X2 if T: Mark2, Y2: Arg2<T> {
+    typedef Item = T;
+}
+
+fn main() {
+    assert @implements<X, Has>(): "forward condition chain";
+    assert @sizeof<X.Item>() == @sizeof<i32>(): "chained output";
+    assert @implements<X2, Has2>(): "reversed condition chain";
+    assert @sizeof<X2.Item>() == @sizeof<i32>(): "reversed chained output";
+}

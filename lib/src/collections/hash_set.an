@@ -126,7 +126,8 @@ impl<T> Clone for HashSet<T> {
 
 pub typedef HashSetIter<T> = HashMapKeyIter<T, ()>;
 
-impl<T> IntoIterator<HashSetIter<T>> for HashSet<T> {
+impl<T> IntoIterator for HashSet<T> {
+    typedef IntoIter = HashSetIter<T>;
     fn into_iter() -> HashSetIter<T> {
         self.map.into_iter()
     }

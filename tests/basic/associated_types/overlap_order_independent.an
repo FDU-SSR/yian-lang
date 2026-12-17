@@ -1,0 +1,32 @@
+// Disjoint implementations remain legal in either declaration order.
+trait PickA<A> {}
+trait PickB<A> {}
+trait PickC<A> {}
+trait PickD<A> {}
+trait PickE<A, B> {}
+trait PickF<A, B> {}
+
+struct X {}
+struct Y {}
+struct Buf<const N: u64> {}
+struct Pair<A, B> {}
+
+impl PickA<Vec<i32>> for X {}
+impl PickA<i32> for X {}
+
+impl PickB<i32> for Y {}
+impl PickB<Vec<i32>> for Y {}
+
+impl PickC<Buf<1>> for X {}
+impl PickC<Buf<2>> for X {}
+
+impl PickD<Buf<2>> for Y {}
+impl PickD<Buf<1>> for Y {}
+
+impl<T> PickE<T, T> for Pair<T, T> {}
+impl PickE<i32, bool> for Pair<i32, bool> {}
+
+impl PickF<i32, bool> for Pair<i32, bool> {}
+impl<T> PickF<T, T> for Pair<T, T> {}
+
+fn main() {}

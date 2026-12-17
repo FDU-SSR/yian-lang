@@ -1,0 +1,17 @@
+trait Has {
+    typedef Item;
+}
+
+trait Node {
+    typedef Leaf;
+}
+
+trait Pick<A> {}
+
+struct X {}
+
+impl Pick<i32> for X {}
+
+impl<T> Pick<T.Item.Leaf> for X {}
+
+fn main() {}

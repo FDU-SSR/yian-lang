@@ -1,0 +1,17 @@
+// A projection argument cannot determine its receiver parameter.
+
+trait Has {
+    typedef Item;
+}
+
+trait Arg<A> {}
+
+struct X {}
+
+impl<T> Has for X if X: Arg<T.Item> {
+    typedef Item = T;
+}
+
+fn main() {
+    assert @implements<X, Has>(): "undetermined projected argument";
+}

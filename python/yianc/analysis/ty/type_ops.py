@@ -13,6 +13,9 @@ if TYPE_CHECKING:
 def instantiate(ctx: TypeCtx, type_id: int, substs: dict[int, int]) -> int:
     """Given a type that may contain generic parameters, apply substitutions."""
     if len(substs) == 0:
+        ty = ctx[type_id]
+        if isinstance(ty, Type.ProjectionType):
+            return ctx.resolve_projection_type(type_id)
         return type_id
 
     ty = ctx[type_id]
@@ -52,6 +55,11 @@ def instantiate(ctx: TypeCtx, type_id: int, substs: dict[int, int]) -> int:
             instantiated_params = [instantiate(ctx, param_id, substs) for param_id in param_types]
             instantiated_return = instantiate(ctx, return_type, substs)
             return ctx.alloc_function_pointer(instantiated_params, instantiated_return)
+        case Type.ProjectionType(base=base, trait=trait, name=name):
+            instantiated_base = instantiate(ctx, base, substs)
+            instantiated_trait = None if trait is None else instantiate(ctx, trait, substs)
+            projection_id = ctx.alloc_projection(instantiated_base, instantiated_trait, name)
+            return ctx.resolve_projection_type(projection_id)
         case _:
             return type_id
 
@@ -220,6 +228,8 @@ def contains_generic(ctx: TypeCtx, type_id: int) -> bool:
                 return True
             case Type.LiteralValueType():
                 return False
+            case Type.ProjectionType(base=base, trait=trait):
+                return __contains(base) or (trait is not None and __contains(trait))
             case Type.PointerType(pointee_type=pointee_type):
                 return __contains(pointee_type)
             case Type.CPtrType(pointee_type=pointee_type):

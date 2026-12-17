@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext, DeclarationState;
 from yianc.analysis.resolution.types import resolve_type, resolve_alias, validate_defaults;
 from yianc.analysis.resolution.declarations import has_attr;
-from yianc.analysis.resolution.methods import resolve_trait;
+from yianc.analysis.resolution.methods import resolve_trait, collect_trait_members;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
 from yianc.types.model import DefinitionBody, DefinitionHeader, NominalKind, AggregateDefinition, EnumDefinition, CallableDefinition, StructField, EnumVariant, Parameter, AccessMode, TypeData;
 from yianc.common.ids import TypeId, NameId, UnitId, ScopeId;
@@ -100,6 +100,7 @@ pub fn annotations(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generi
 }
 
 pub fn resolve_definitions(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
+    collect_trait_members(ctx)?;
     let index = 0u64;
     // Constant-parameter annotations can refer to imported aliases.
 

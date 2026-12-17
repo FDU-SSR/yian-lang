@@ -1,0 +1,30 @@
+trait Has {
+    typedef Item;
+}
+
+trait Format {
+    fn fmt() -> i32;
+}
+
+struct HasBool {}
+
+impl Has for HasBool {
+    typedef Item = bool;
+}
+
+struct Wrap<I> {
+    pub value: I,
+}
+
+trait Check {
+    fn check() -> i32;
+}
+
+impl<I> Check for Wrap<I> if I.Item: Format {
+    fn check() -> i32 { 11 }
+}
+
+fn main() {
+    let value = Wrap<HasBool>(value=HasBool());
+    let result = value.check();
+}

@@ -1,0 +1,701 @@
+from yianc.analysis.resolution.context import ResolutionContext;
+from yianc.analysis.ty.impl_registry import ImplRecord;
+from yianc.analysis.ty.trait_solver import trait_definition;
+from yianc.analysis.ty.projection import associated_output;
+from yianc.types.substitution import substitute, apply_state, follow_substitution;
+from yianc.common.ids import TypeId, NameId, DefId, ImplId;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
+from yianc.common.location import SourceSpan;
+from yianc.types.display import stored_type_text;
+from std.collections.hash_map import HashMap;
+from std.collections.hash_set import HashSet;
+from std.core.ops import PartialEq;
+
+derive(PartialEq)
+enum ProbeResult {
+    Satisfiable,
+    Disjoint,
+    Unknown,
+}
+
+struct OverlapRequirement {
+    target: TypeId,
+    trait_id: TypeId,
+}
+
+struct Canonical {
+    vars: HashMap<TypeId, u64>,
+    next: u64,
+    text: String,
+}
+
+impl Drop for Canonical {
+    fn drop() {
+        self.vars.drop();
+        self.text.drop();
+    }
+}
+
+fn append_number(text: String&, value: u64) {
+    let digits = value.to_string();
+    defer digits.drop();
+    text.push_str(digits.as_str());
+}
+
+fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
+    match *ctx.types.require(id) {
+        Generic(_) => {
+            match state.vars.get(&id) {
+                Some(index) => { state.text.push_str("g"); append_number(&state.text, *index); },
+                None => {
+                    state.vars.insert(id, state.next);
+                    state.text.push_str("g");
+                    append_number(&state.text, state.next);
+                    state.next += 1u64;
+                },
+            }
+        },
+        ConstGeneric(_, _) => {
+            match state.vars.get(&id) {
+                Some(index) => { state.text.push_str("c"); append_number(&state.text, *index); },
+                None => {
+                    state.vars.insert(id, state.next);
+                    state.text.push_str("c");
+                    append_number(&state.text, state.next);
+                    state.next += 1u64;
+                },
+            }
+        },
+        Never => state.text.push_str("never"),
+        Error => state.text.push_str("error"),
+        Bool => state.text.push_str("bool"),
+        Char => state.text.push_str("char"),
+        Str => state.text.push_str("str"),
+        IntLiteral => state.text.push_str("intlit"),
+        FloatLiteral => state.text.push_str("floatlit"),
+        Integer(bits, signed) => {
+            state.text.push_str("int");
+            append_number(&state.text, u64(bits));
+            state.text.push_str(if signed { "s" } else { "u" });
+        },
+        CScalar(kind) => {
+            state.text.push_str("cscalar");
+            state.text.push_str(match kind { Char => "c", Int => "i", UInt => "u", Size => "s" });
+        },
+        Float(bits) => {
+            state.text.push_str("float");
+            append_number(&state.text, u64(bits));
+        },
+        LiteralValue(bits, negative, value_type) => {
+            state.text.push_str("lit");
+            append_number(&state.text, bits);
+            state.text.push_str(if negative { "n" } else { "p" });
+            canonical_type(ctx, value_type, state);
+        },
+        SelfType(inner) => {
+            state.text.push_str("self(");
+            canonical_type(ctx, inner, state);
+            state.text.push_str(")");
+        },
+        Pointer(inner) => {
+            state.text.push_str("*(");
+            canonical_type(ctx, inner, state);
+            state.text.push_str(")");
+        },
+        CPointer(inner) => {
+            state.text.push_str("cptr(");
+            canonical_type(ctx, inner, state);
+            state.text.push_str(")");
+        },
+        Reference(inner) => {
+            state.text.push_str("&(");
+            canonical_type(ctx, inner, state);
+            state.text.push_str(")");
+        },
+        Slice(inner) => {
+            state.text.push_str("[](");
+            canonical_type(ctx, inner, state);
+            state.text.push_str(")");
+        },
+        Array(element, length) => {
+            state.text.push_str("[");
+            canonical_type(ctx, element, state);
+            state.text.push(';');
+            canonical_type(ctx, length, state);
+            state.text.push(']');
+        },
+        TraitObject(inner) => {
+            state.text.push_str("obj(");
+            canonical_type(ctx, inner, state);
+            state.text.push_str(")");
+        },
+        Tuple(elements) => {
+            state.text.push_str("(");
+            for element in *elements {
+                canonical_type(ctx, *element, state);
+                state.text.push(',');
+            }
+            state.text.push_str(")");
+        },
+        FunctionPointer(parameters, result) => {
+            state.text.push_str("fn(");
+            for parameter in *parameters {
+                canonical_type(ctx, *parameter, state);
+                state.text.push(',');
+            }
+            state.text.push_str(")->");
+            canonical_type(ctx, result, state);
+        },
+        Nominal(definition, arguments) => {
+            state.text.push_str("N");
+            append_number(&state.text, definition.index);
+            state.text.push('<');
+            for argument in *arguments {
+                canonical_type(ctx, *argument, state);
+                state.text.push(',');
+            }
+            state.text.push('>');
+        },
+        Projection(base, name) => {
+            state.text.push_str("P");
+            canonical_type(ctx, base, state);
+            state.text.push('.');
+            append_number(&state.text, name.index);
+        },
+        QualifiedProjection(base, trait_id, name) => {
+            state.text.push_str("Q");
+            canonical_type(ctx, base, state);
+            state.text.push(':');
+            canonical_type(ctx, trait_id, state);
+            state.text.push('.');
+            append_number(&state.text, name.index);
+        },
+        BoundTrait(trait_id, names, values) => {
+            state.text.push_str("B");
+            canonical_type(ctx, trait_id, state);
+            state.text.push('[');
+            for name in *names {
+                append_number(&state.text, name.index);
+                state.text.push(';');
+            }
+            for value in *values {
+                canonical_type(ctx, value, state);
+                state.text.push(',');
+            }
+            state.text.push(']');
+        },
+        ConstUnary(op, operand) => {
+            state.text.push_str("cu");
+            state.text.push_str(op.spelling());
+            canonical_type(ctx, operand, state);
+        },
+        ConstBinary(op, left, right) => {
+            state.text.push_str("cb");
+            state.text.push_str(op.spelling());
+            canonical_type(ctx, left, state);
+            canonical_type(ctx, right, state);
+        },
+        Opaque(name, _) => {
+            state.text.push_str("opaque");
+            append_number(&state.text, name.index);
+        },
+        Closure(_, _, _, _, _, _) => state.text.push_str("closure"),
+    }
+}
+
+fn requirement_signature(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> String {
+    let state = Canonical(HashMap<TypeId, u64>.new(), 0u64, String.new());
+    defer state.drop();
+    canonical_type(ctx, target, &state);
+    state.text.push('|');
+    canonical_type(ctx, trait_id, &state);
+    String.from(state.text.as_str())
+}
+
+fn fresh_generics(ctx: ResolutionContext&, generics: Vec<TypeId>) -> HashMap<TypeId, TypeId> {
+    let map = HashMap<TypeId, TypeId>.new();
+    for generic in generics {
+        match *ctx.types.require(generic) {
+            Generic(name) => {
+                let fresh = ctx.types.generic(name);
+                map.insert(generic, fresh);
+            },
+            ConstGeneric(name, value_type) => {
+                let fresh = ctx.types.const_generic(name, value_type);
+                map.insert(generic, fresh);
+            },
+            _ => {},
+        }
+    }
+    map
+}
+
+fn constant_kind(ctx: ResolutionContext&, id: TypeId) -> bool {
+    match *ctx.types.require(id) {
+        LiteralValue(_, _, _) | ConstGeneric(_, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => true,
+        _ => false,
+    }
+}
+
+fn occurs(ctx: ResolutionContext&, state: HashMap<TypeId, TypeId>&, id_in: TypeId, variable: TypeId) -> bool {
+    let id = follow_substitution(state, id_in);
+    if id == variable {
+        return true;
+    }
+    match *ctx.types.require(id) {
+        Pointer(inner) | CPointer(inner) | Reference(inner) | Slice(inner) | TraitObject(inner) => occurs(ctx, state, inner, variable),
+        Array(element, length) => occurs(ctx, state, element, variable) || occurs(ctx, state, length, variable),
+        Tuple(elements) => {
+            for element in *elements {
+                if occurs(ctx, state, *element, variable) { return true; }
+            }
+            false
+        },
+        FunctionPointer(parameters, result) => {
+            for parameter in *parameters {
+                if occurs(ctx, state, *parameter, variable) { return true; }
+            }
+            occurs(ctx, state, result, variable)
+        },
+        Nominal(_, arguments) => {
+            for argument in *arguments {
+                if occurs(ctx, state, *argument, variable) { return true; }
+            }
+            false
+        },
+        Projection(base, _) => occurs(ctx, state, base, variable),
+        QualifiedProjection(base, trait_id, _) => occurs(ctx, state, base, variable) || occurs(ctx, state, trait_id, variable),
+        BoundTrait(trait_id, _, values) => {
+            if occurs(ctx, state, trait_id, variable) { return true; }
+            for value in *values {
+                if occurs(ctx, state, value, variable) { return true; }
+            }
+            false
+        },
+        ConstUnary(_, operand) => occurs(ctx, state, operand, variable),
+        ConstBinary(_, left, right) => occurs(ctx, state, left, variable) || occurs(ctx, state, right, variable),
+        SelfType(trait_id) => occurs(ctx, state, trait_id, variable),
+        Closure(captures, parameters, result, _, environment, call_method) => {
+            for capture in *captures {
+                if occurs(ctx, state, capture.type_id, variable) { return true; }
+            }
+            for parameter in *parameters {
+                if occurs(ctx, state, parameter.type_id, variable) { return true; }
+            }
+            if occurs(ctx, state, result, variable) { return true; }
+            match environment {
+                Some(value) => if occurs(ctx, state, value, variable) { return true; },
+                None => {},
+            };
+            match call_method {
+                Some(value) => if occurs(ctx, state, value, variable) { return true; },
+                None => {},
+            };
+            false
+        },
+        _ => false,
+    }
+}
+
+fn unify_list(ctx: ResolutionContext&, left: Vec<TypeId>&, right: Vec<TypeId>&, state: HashMap<TypeId, TypeId>&) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let index = 0u64;
+    while index < left.len() {
+        if !unify(ctx, left[index], right[index], state) {
+            return false;
+        }
+        index += 1u64;
+    }
+    true
+}
+
+fn bind_variable(ctx: ResolutionContext&, state: HashMap<TypeId, TypeId>&, variable: TypeId, value_in: TypeId, constant: bool) -> bool {
+    let value = follow_substitution(state, value_in);
+    if value == variable {
+        return true;
+    }
+    if constant != constant_kind(ctx, value) {
+        return false;
+    }
+    if occurs(ctx, state, value, variable) {
+        return false;
+    }
+    state.insert(variable, value);
+    true
+}
+
+// Structural unification with a shared symmetric substitution. Unknown comparisons stay unifiable.
+fn unify(ctx: ResolutionContext&, left_in: TypeId, right_in: TypeId, state: HashMap<TypeId, TypeId>&) -> bool {
+    let left = follow_substitution(state, left_in);
+    let right = follow_substitution(state, right_in);
+    if left == right {
+        return true;
+    }
+
+    let ldata = *ctx.types.require(left);
+    let rdata = *ctx.types.require(right);
+
+    match ldata {
+        Generic(_) => return bind_variable(ctx, state, left, right, false),
+        ConstGeneric(_, _) => return bind_variable(ctx, state, left, right, true),
+        SelfType(_) => return bind_variable(ctx, state, left, right, false),
+        _ => {},
+    }
+    match rdata {
+        Generic(_) => return bind_variable(ctx, state, right, left, false),
+        ConstGeneric(_, _) => return bind_variable(ctx, state, right, left, true),
+        SelfType(_) => return bind_variable(ctx, state, right, left, false),
+        _ => {},
+    }
+
+    // Unknown or undetermined leaves cannot prove disjointness on either side.
+    match ldata {
+        Error | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => return true,
+        _ => {},
+    }
+    match rdata {
+        Error | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => return true,
+        _ => {},
+    }
+
+    match ldata {
+        Never => return match rdata { Never => true, _ => false },
+        Bool => return match rdata { Bool => true, _ => false },
+        Char => return match rdata { Char => true, _ => false },
+        Str => return match rdata { Str => true, _ => false },
+        IntLiteral => return match rdata { IntLiteral => true, _ => false },
+        FloatLiteral => return match rdata { FloatLiteral => true, _ => false },
+        Integer(bits, signed) => return match rdata {
+            Integer(other_bits, other_signed) => bits == other_bits && signed == other_signed,
+            _ => false,
+        },
+        Float(bits) => return match rdata {
+            Float(other_bits) => bits == other_bits,
+            _ => false,
+        },
+        CScalar(kind) => return match rdata {
+            CScalar(other) => kind == other,
+            _ => false,
+        },
+        LiteralValue(bits, negative, value_type) => return match rdata {
+            LiteralValue(other_bits, other_negative, other_type) =>
+            bits == other_bits && negative == other_negative && unify(ctx, value_type, other_type, state),
+            _ => false,
+        },
+        Pointer(inner) => return match rdata { Pointer(other) => unify(ctx, inner, other, state), _ => false },
+        CPointer(inner) => return match rdata { CPointer(other) => unify(ctx, inner, other, state), _ => false },
+        Reference(inner) => return match rdata { Reference(other) => unify(ctx, inner, other, state), _ => false },
+        Slice(inner) => return match rdata { Slice(other) => unify(ctx, inner, other, state), _ => false },
+        TraitObject(inner) => return match rdata { TraitObject(other) => unify(ctx, inner, other, state), _ => false },
+        Array(element, length) => return match rdata {
+            Array(other_element, other_length) => unify(ctx, element, other_element, state) && unify(ctx, length, other_length, state),
+            _ => false,
+        },
+        Tuple(elements) => return match rdata {
+            Tuple(other) => unify_list(ctx, &elements, &other, state),
+            _ => false,
+        },
+        FunctionPointer(parameters, result) => return match rdata {
+            FunctionPointer(other_parameters, other_result) =>
+            unify_list(ctx, &parameters, &other_parameters, state) && unify(ctx, result, other_result, state),
+            _ => false,
+        },
+        Nominal(definition, arguments) => return match rdata {
+            Nominal(other_definition, other_arguments) =>
+            definition == other_definition && unify_list(ctx, &arguments, &other_arguments, state),
+            BoundTrait(trait_id, _, _) => unify(ctx, left, trait_id, state),
+            _ => false,
+        },
+        BoundTrait(trait_id, names, values) => return match rdata {
+            BoundTrait(other_trait, other_names, other_values) => {
+                if names.len() != other_names.len() || values.len() != other_values.len() {
+                    return false;
+                }
+                let index = 0u64;
+                while index < names.len() {
+                    if names[index] != other_names[index] {
+                        return false;
+                    }
+                    index += 1u64;
+                }
+                unify(ctx, trait_id, other_trait, state) && unify_list(ctx, &values, &other_values, state)
+            },
+            Nominal(_, _) => unify(ctx, trait_id, right, state),
+            _ => false,
+        },
+        Opaque(name, _) => return match rdata {
+            Opaque(other_name, _) => name == other_name,
+            _ => false,
+        },
+        Closure(_, _, _, _, _, _) => return match rdata {
+            Closure(_, _, _, _, _, _) => true,
+            _ => false,
+        },
+        Error | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) |
+        Generic(_) | ConstGeneric(_, _) | SelfType(_) => return true,
+    }
+}
+
+fn is_variable(ctx: ResolutionContext&, type_id: TypeId) -> bool {
+    match *ctx.types.require(type_id) {
+        Generic(_) | ConstGeneric(_, _) | SelfType(_) => true,
+        _ => false,
+    }
+}
+
+fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<TypeId, TypeId>,
+    active: Vec<String>, fresh_vars: HashSet<TypeId>, depth: u64, budget: u64) -> Result<ProbeResult, AnalysisError> {
+        defer requirements.drop();
+        defer state.drop();
+        defer active.drop();
+        defer fresh_vars.drop();
+        if requirements.len() == 0 {
+            return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Satisfiable);
+        }
+        if depth >= budget {
+            return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown);
+        }
+
+        let current = requirements.pop().unwrap();
+        let target = apply_state(ctx.types, &state, current.target)?;
+        let trait_type = apply_state(ctx.types, &state, current.trait_id)?;
+        let signature = requirement_signature(ctx, target, trait_type);
+        defer signature.drop();
+        if is_variable(ctx, target) && fresh_vars.contains(&target) {
+            for entry in *active {
+                if entry.as_str() == signature.as_str() {
+                    return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown);
+                }
+            }
+        }
+
+        let trait_base = ctx.types.base_trait(trait_type);
+        let definition = match trait_definition(ctx, trait_type) {
+            Some(value) => value,
+            None => return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown),
+        };
+
+        let candidates = 0u64;
+        let any_unknown = false;
+        let index = 0u64;
+        while index < ctx.impls.len() {
+            let id = ImplId(index);
+            let record = *ctx.impls.get(id).unwrap();
+            let pattern = match &record.trait_id {
+                Some(value) => *value,
+                None => {
+                    index += 1;
+                    continue;
+                },
+            };
+            match trait_definition(ctx, pattern) {
+                Some(other) => {
+                    if other != definition {
+                        index += 1;
+                        continue;
+                    }
+                },
+                None => {
+                    index += 1;
+                    continue;
+                },
+            }
+            candidates += 1u64;
+
+            let rename = fresh_generics(ctx, record.generics);
+            defer rename.drop();
+            let candidate_target = substitute(ctx.types, record.target, &rename)?;
+            let candidate_pattern = substitute(ctx.types, pattern, &rename)?;
+            let branch_state = state.clone();
+            defer branch_state.drop();
+            if !unify(ctx, candidate_target, target, &branch_state) {
+                index += 1;
+                continue;
+            }
+            if !unify(ctx, candidate_pattern, trait_base, &branch_state) {
+                index += 1;
+                continue;
+            }
+
+            let failed = false;
+            let branch_unknown = false;
+            match *ctx.types.require(trait_type) {
+                BoundTrait(names=names, values=values, ..) => {
+                    let completed = apply_state(ctx.types, &branch_state, candidate_pattern)?;
+                    let local = HashMap<TypeId, TypeId>.new();
+                    defer local.drop();
+                    for generic in record.generics {
+                        match rename.get(&generic) {
+                            Some(fresh) => {
+                                let resolved = apply_state(ctx.types, &branch_state, *fresh)?;
+                                local.insert(generic, resolved);
+                            },
+                            None => {},
+                        }
+                    }
+                    let bound_index = 0u64;
+                    while bound_index < names.len() && bound_index < values.len() {
+                        match associated_output(ctx, record, &local, completed, names[bound_index])? {
+                            Some(output) => {
+                                let output_value = apply_state(ctx.types, &branch_state, output)?;
+                                let expected_value = apply_state(ctx.types, &branch_state, values[bound_index])?;
+                                if !unify(ctx, output_value, expected_value, &branch_state) {
+                                    failed = true;
+                                    bound_index = names.len();
+                                    continue;
+                                }
+                            },
+                            None => {
+                                branch_unknown = true;
+                                bound_index = names.len();
+                                continue;
+                            },
+                        }
+                        bound_index += 1u64;
+                    }
+                },
+                _ => {},
+            }
+            if failed {
+                index += 1;
+                continue;
+            }
+
+            let next_requirements = Vec<OverlapRequirement>.new();
+            defer next_requirements.drop();
+            for condition in record.conditions {
+                let condition_target = apply_state(ctx.types, &branch_state, substitute(ctx.types, condition.target, &rename)?)?;
+                let condition_trait = apply_state(ctx.types, &branch_state, substitute(ctx.types, condition.trait_id, &rename)?)?;
+                next_requirements.push(OverlapRequirement(condition_target, condition_trait));
+            }
+            for pending in *requirements {
+                next_requirements.push(pending);
+            }
+            if branch_unknown {
+                any_unknown = true;
+                index += 1;
+                continue;
+            }
+
+            let next_active = active.clone();
+            next_active.push(String.from(signature.as_str()));
+            let branch_fresh = fresh_vars.clone();
+            for entry in rename.entries() {
+                branch_fresh.insert(*entry[1]);
+            }
+            let branch_copy = branch_state.clone();
+            let branch_requirements = next_requirements.clone();
+            let outcome = probe_requirements(ctx, branch_requirements, branch_copy, next_active, branch_fresh, depth + 1u64, budget)?;
+            if outcome == ProbeResult.Satisfiable {
+                return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Satisfiable);
+            }
+            if outcome == ProbeResult.Unknown {
+                any_unknown = true;
+            }
+            index += 1u64;
+        }
+
+        if candidates == 0u64 {
+            return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Disjoint);
+        }
+        if any_unknown {
+            return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown);
+        }
+        Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Disjoint)
+    }
+
+fn probe_conditions(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<TypeId, TypeId>) -> Result<ProbeResult, AnalysisError> {
+    let active = Vec<String>.new();
+    let fresh = HashSet<TypeId>.new();
+    let raw = ctx.types.len() * 2u64 + 1u64;
+    let budget = if raw < 64u64 { raw } else { 64u64 };
+    probe_requirements(ctx, requirements, state, active, fresh, 0u64, budget)
+}
+
+fn conflict_error(ctx: ResolutionContext&, later: ImplRecord&, earlier: ImplRecord&, proven: bool) -> AnalysisError {
+    let trait_name = stored_type_text(ctx.types, ctx.names, later.trait_id.unwrap());
+    defer trait_name.drop();
+    let target_name = stored_type_text(ctx.types, ctx.names, later.target);
+    defer target_name.drop();
+    let previous_file = ctx.units.file(earlier.span.unit).path().as_str();
+    let message = String.from("conflicting implementations of trait '");
+    defer message.drop();
+    message.push_str(trait_name.as_str());
+    message.push_str("' for type '");
+    message.push_str(target_name.as_str());
+    message.push_str("': ");
+    message.push_str(if proven { "implementations overlap" } else { "overlap cannot be excluded" });
+    message.push_str("; previous declaration at ");
+    message.push_str(previous_file);
+    message.push(':');
+    let row = (earlier.span.span.start.row + 1u64).to_string();
+    defer row.drop();
+    message.push_str(row.as_str());
+    message.push(':');
+    let column = (earlier.span.span.start.column + 1u64).to_string();
+    defer column.drop();
+    message.push_str(column.as_str());
+    AnalysisError.user(DiagnosticCode.Resolution, Option<SourceSpan>.Some(later.span), message.as_str())
+}
+
+pub fn check_overlaps(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
+    let index = 0u64;
+    while index < ctx.impls.len() {
+        let later = *ctx.impls.get(ImplId(index)).unwrap();
+        match &later.trait_id {
+            Some(later_trait) => {
+                let later_def = match trait_definition(ctx, *later_trait) {
+                    Some(value) => value,
+                    None => { index += 1; continue; },
+                };
+                let previous = 0u64;
+                while previous < index {
+                    let earlier = *ctx.impls.get(ImplId(previous)).unwrap();
+                    match &earlier.trait_id {
+                        Some(earlier_trait) => {
+                            let earlier_def = match trait_definition(ctx, *earlier_trait) {
+                                Some(value) => value,
+                                None => { previous += 1; continue; },
+                            };
+                            if earlier_def == later_def {
+                                let state = HashMap<TypeId, TypeId>.new();
+                                defer state.drop();
+                                let targets_overlap = unify(ctx, earlier.target, later.target, &state);
+                                let traits_overlap = if targets_overlap {
+                                    unify(ctx, *earlier_trait, *later_trait, &state)
+                                } else { false };
+                                if targets_overlap && traits_overlap {
+                                    let requirements = Vec<OverlapRequirement>.new();
+                                    defer requirements.drop();
+                                    for condition in earlier.conditions {
+                                        requirements.push(OverlapRequirement(condition.target, condition.trait_id));
+                                    }
+                                    for condition in later.conditions {
+                                        requirements.push(OverlapRequirement(condition.target, condition.trait_id));
+                                    }
+                                    let outcome = if requirements.len() == 0 {
+                                        ProbeResult.Satisfiable
+                                    } else {
+                                        let copy = requirements.clone();
+                                        probe_conditions(ctx, copy, state.clone())?
+                                    };
+                                    if outcome != ProbeResult.Disjoint {
+                                        return Result<(), AnalysisError>.Err(conflict_error(ctx, later, earlier,
+                                            outcome == ProbeResult.Satisfiable));
+                                    }
+                                }
+                            }
+                        },
+                        None => {},
+                    }
+                    previous += 1u64;
+                }
+            },
+            None => {},
+        }
+        index += 1u64;
+    }
+    Result<(), AnalysisError>.Ok(())
+}

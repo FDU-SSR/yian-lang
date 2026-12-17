@@ -34,6 +34,7 @@ class TypeCtx(IntrinsicIds):
 
         self.__impl_registry = ImplRegistry(self)
         self.__editor_unavailable: set[int] = set()
+        self.__projection_stack: set[tuple[int, int | None, str]] = set()
 
 
         # Caches for hot-path type queries — the type_id fully encodes the
@@ -219,6 +220,95 @@ class TypeCtx(IntrinsicIds):
 
     def alloc_const_generic(self, name: str, value_type: int) -> int:
         return self.__space.alloc_const_generic(name, value_type)
+
+    def alloc_projection(self, base: int, trait: int | None, name: str) -> int:
+        return self.__space.alloc_projection(base, trait, name)
+
+    def trait_self_type_id(self, trait_def: Type.TraitDef) -> int:
+        return self.__trait_self_type(trait_def)
+
+    def __trait_self_type(self, trait_def: Type.TraitDef) -> int:
+        for tid in self.__space:
+            ty = self[tid]
+            if isinstance(ty, Type.SelfType):
+                owner = self[ty.trait_type_id]
+                if isinstance(owner, Type.TraitType) and owner.custom_def is trait_def:
+                    return tid
+        return -1
+
+    def resolve_projection_type(self, projection_id: int) -> int:
+        ty = self[projection_id]
+        if not isinstance(ty, Type.ProjectionType):
+            return projection_id
+        base = self.instantiate(ty.base, {})
+        trait = None if ty.trait is None else self.instantiate(ty.trait, {})
+        if isinstance(self[base], Type.SelfType) or self.contains_generic(base) \
+                or (trait is not None and self.contains_generic(trait)):
+            return self.alloc_projection(base, trait, ty.name)
+        key = (base, trait, ty.name)
+        if key in self.__projection_stack:
+            raise AnalysisError(f"associated type projection cycle: {ty.name}", SrcSpan.empty())
+        self.__projection_stack.add(key)
+        try:
+            matches: list[tuple[Impl, dict[int, int]]] = []
+            for impl in self.__impl_registry.iter_impls():
+                if impl.trait is None:
+                    continue
+                impl_trait = self[impl.trait]
+                if not isinstance(impl_trait, Type.TraitType):
+                    continue
+                if trait is not None:
+                    target_trait = self[trait]
+                    if not isinstance(target_trait, Type.TraitType) or target_trait.custom_def is not impl_trait.custom_def:
+                        continue
+                elif ty.name not in impl_trait.custom_def.associated:
+                    continue
+                inference = GenericInference(self, SrcSpan.empty())
+                try:
+                    inference.constrain(impl.target, base)
+                    if trait is not None and not self.contains_generic(trait):
+                        inference.constrain(impl.trait, trait)
+                    substs = inference.substitutions()
+                except AnalysisError:
+                    continue
+                if not self.__impl_registry.check_conditions(impl, substs):
+                    continue
+                matches.append((impl, substs))
+            if len(matches) == 0:
+                raise AnalysisError(
+                    f"associated type '{ty.name}' is not available for type '{self.get_name(base)}'",
+                    SrcSpan.empty(),
+                )
+            if len(matches) > 1:
+                raise AnalysisError(
+                    f"ambiguous associated type '{ty.name}' for type '{self.get_name(base)}'",
+                    SrcSpan.empty(),
+                )
+            impl, substs = matches[0]
+            template = impl.associated.get(ty.name)
+            if template is not None:
+                return self.instantiate(template, substs)
+            trait_ty = self[impl.trait]
+            assert isinstance(trait_ty, Type.TraitType)
+            trait_def = trait_ty.custom_def
+            default = trait_def.associated.get(ty.name)
+            if default is None:
+                raise AnalysisError(
+                    f"trait '{trait_def.name}' has no associated type '{ty.name}'",
+                    trait_def.span,
+                )
+            trait_instance = self.instantiate(impl.trait, substs)
+            subs = dict(substs)
+            if isinstance(trait_instance, Type.TraitType):
+                for index, formal in enumerate(trait_def.generics):
+                    if index < len(trait_instance.generic_args):
+                        subs[formal] = trait_instance.generic_args[index]
+            self_type = self.__trait_self_type(trait_def)
+            if self_type != -1:
+                subs[self_type] = base
+            return self.instantiate(default, subs)
+        finally:
+            self.__projection_stack.discard(key)
 
     def alloc_literal_value(self, value: int | bool, value_type: int) -> int:
         return self.__space.alloc_literal_value(value, value_type)

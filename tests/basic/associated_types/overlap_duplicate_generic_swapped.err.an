@@ -1,0 +1,9 @@
+trait Pick<A, B> {}
+
+struct Pair<A, B> {}
+
+impl Pick<i32, i32> for Pair<i32, i32> {}
+
+impl<T> Pick<T, T> for Pair<T, T> {}
+
+fn main() {}

@@ -5,7 +5,8 @@ struct Counted {
     pub next_calls: i32&,
 }
 
-impl Iterator<i32> for Counted {
+impl Iterator for Counted {
+    typedef Item = i32;
     fn next() -> Option<i32> {
         *self.next_calls += 1;
         @print(f"next{*self.next_calls};");
@@ -26,7 +27,8 @@ struct Source {
     pub make_calls: i32&,
 }
 
-impl IntoIterator<Counted> for Source {
+impl IntoIterator for Source {
+    typedef IntoIter = Counted;
     fn into_iter() -> Counted {
         *self.into_calls += 1;
         @print(f"into{*self.into_calls};");

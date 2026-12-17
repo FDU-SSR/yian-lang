@@ -61,7 +61,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 
 `coerce` 从期望类型出发。函数/方法实参、返回值、`let` 标注、字段和 `Option` 构造都会给出期望类型；表达式先按[上下文解引用转换](../../../docs/grammar/02.type_system.md#上下文解引用转换)逐层解引用 `T&`/`T*`，普通值类型再沿 `Deref<U>` 链继续，直到期望类型。
 
-- `PathBuf` 实现 `Deref<Path>`，`String` 实现 `Deref<str>`。期望 `Path` 时传 `&pathbuf`，期望 `str` 时传 `&string`：写 `NativeDriver.new(&checkout, …)` 而不是 `NativeDriver.new(checkout.as_path(), …)`，写 `f(&name)` 而不是 `f(name.as_str())`。
+- `PathBuf` 实现 `Deref`（`Target = Path`），`String` 实现 `Deref`（`Target = str`）。期望 `Path` 时传 `&pathbuf`，期望 `str` 时传 `&string`：写 `NativeDriver.new(&checkout, …)` 而不是 `NativeDriver.new(checkout.as_path(), …)`，写 `f(&name)` 而不是 `f(name.as_str())`。
 - 同样的转换适用于 `let path: Path = &checkout`、`Holder(path=&checkout)` 和 `Option<Path>.Some(&checkout)`。
 - 值本身不会被自动借用：`PathBuf` 值不能直接当 `Path`（`f(checkout)` 编译报错），必须传 `&pathbuf` 或指针。`&PathBuf` 只解引用到 `Path`，不能继续到 `str`；需要 `str` 时仍写 `path.as_str()`。来源是 `str` 时也仍需 `Path.new(text)`，因为 `str` 没有到 `Path` 的 `Deref`。
 - 方法查找沿接收者的 `Deref` 链搜索（[方法调用与 Deref](../../../docs/grammar/05.methods.md#方法调用与-deref)）。写 `config.root.canonicalize()`、`unresolved.parent()`、`directory.join(&name)`，不写 `Path.new(config.root.as_str()).canonicalize()` 或 `unresolved.as_path().parent()`。

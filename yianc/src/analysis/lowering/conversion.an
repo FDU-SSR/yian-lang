@@ -1,4 +1,5 @@
 from yianc.analysis.lowering.checker import ExprChecker;
+from yianc.analysis.ty.projection import normalize;
 from yianc.analysis.hir.node import HirNode, HirKind, Binary, Unary, BitCast, Cast, Tuple, Array as HirArray, ArrayRepeat, Block, If, Match, MatchArm;
 from yianc.common.integer_value import IntegerValue, IntegerWidth;
 from yianc.common.integer import cast_integer, integer_fits;
@@ -358,7 +359,7 @@ impl ExprChecker {
             return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, "function pointer result type mismatch"));
         }
 
-        let instance = substitute(self.ctx.types, template, &substitutions)?;
+        let instance = normalize(self.ctx, substitute(self.ctx.types, template, &substitutions)?, self.ctx.span(self.unit, node.span.span))?;
 
         if !callable.is_header {
             schedule(self.ctx, instance)?;

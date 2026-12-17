@@ -9,37 +9,37 @@ struct ArithValue<T> {
     pub value: T,
 }
 
-impl<T> Add<ArithValue<T>, ArithValue<T>> for ArithValue<T> {
+impl<T> Add<ArithValue<T>> for ArithValue<T> {
     fn add(rhs: Self) -> Self {
         return Self(self.value + rhs.value);
     }
 }
 
-impl<T> Sub<ArithValue<T>, ArithValue<T>> for ArithValue<T> {
+impl<T> Sub<ArithValue<T>> for ArithValue<T> {
     fn sub(rhs: Self) -> Self {
         return Self(self.value - rhs.value);
     }
 }
 
-impl<T> Mul<ArithValue<T>, ArithValue<T>> for ArithValue<T> {
+impl<T> Mul<ArithValue<T>> for ArithValue<T> {
     fn mul(rhs: Self) -> Self {
         return Self(self.value * rhs.value);
     }
 }
 
-impl<T> Div<ArithValue<T>, ArithValue<T>> for ArithValue<T> {
+impl<T> Div<ArithValue<T>> for ArithValue<T> {
     fn div(rhs: Self) -> Self {
         return Self(self.value / rhs.value);
     }
 }
 
-impl<T> Rem<ArithValue<T>, ArithValue<T>> for ArithValue<T> {
+impl<T> Rem<ArithValue<T>> for ArithValue<T> {
     fn rem(rhs: Self) -> Self {
         return Self(self.value % rhs.value);
     }
 }
 
-impl<T> Neg<ArithValue<T>> for ArithValue<T> {
+impl<T> Neg for ArithValue<T> {
     fn neg() -> Self {
         return Self(-self.value);
     }
@@ -62,37 +62,37 @@ struct BitwiseValue<T> {
     pub value: T,
 }
 
-impl<T> BitAnd<BitwiseValue<T>, BitwiseValue<T>> for BitwiseValue<T> {
+impl<T> BitAnd<BitwiseValue<T>> for BitwiseValue<T> {
     fn bit_and(rhs: Self) -> Self {
         return Self(self.value & rhs.value);
     }
 }
 
-impl<T> BitOr<BitwiseValue<T>, BitwiseValue<T>> for BitwiseValue<T> {
+impl<T> BitOr<BitwiseValue<T>> for BitwiseValue<T> {
     fn bit_or(rhs: Self) -> Self {
         return Self(self.value | rhs.value);
     }
 }
 
-impl<T> BitXor<BitwiseValue<T>, BitwiseValue<T>> for BitwiseValue<T> {
+impl<T> BitXor<BitwiseValue<T>> for BitwiseValue<T> {
     fn bit_xor(rhs: Self) -> Self {
         return Self(self.value ^ rhs.value);
     }
 }
 
-impl<T> BitNot<BitwiseValue<T>> for BitwiseValue<T> {
+impl<T> BitNot for BitwiseValue<T> {
     fn bit_not() -> Self {
         return Self(~self.value);
     }
 }
 
-impl<T> Shl<BitwiseValue<T>, BitwiseValue<T>> for BitwiseValue<T> {
+impl<T> Shl<BitwiseValue<T>> for BitwiseValue<T> {
     fn shl(rhs: Self) -> Self {
         return Self(self.value << rhs.value);
     }
 }
 
-impl<T> Shr<BitwiseValue<T>, BitwiseValue<T>> for BitwiseValue<T> {
+impl<T> Shr<BitwiseValue<T>> for BitwiseValue<T> {
     fn shr(rhs: Self) -> Self {
         return Self(self.value >> rhs.value);
     }
@@ -145,7 +145,8 @@ struct WiderNumber {
     pub n: i64,
 }
 
-impl Add<i32, i64> for WiderNumber {
+impl Add<i32> for WiderNumber {
+    typedef Output = i64;
     fn add(rhs: i32) -> i64 {
         return self.n + i64(rhs);
     }

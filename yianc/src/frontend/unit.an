@@ -45,7 +45,8 @@ impl UnitTable {
     pub fn len() -> u64 { self.units.len() }
 }
 
-impl Index<UnitId, UnitData&> for UnitTable {
+impl Index<UnitId> for UnitTable {
+    typedef Target = UnitData&;
     fn index(id: UnitId&) -> UnitData& {
         if id.id >= self.units.len() { @panic("invalid source unit ID"); }
         return &self.units[id.id];

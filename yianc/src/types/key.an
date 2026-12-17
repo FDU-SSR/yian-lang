@@ -1,4 +1,4 @@
-from yianc.common.ids import TypeId, DefId;
+from yianc.common.ids import TypeId, DefId, NameId;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.types.c_scalar import CScalarKind;
 from std.core.hash import Hash, Murmur3Hasher;
@@ -67,6 +67,20 @@ pub enum TypeKey {
     },
     ConstBinary {
         op: BinaryOperator, left: TypeId, right: TypeId
+    },
+    Projection {
+        base: TypeId,
+        name: NameId
+    },
+    QualifiedProjection {
+        base: TypeId,
+        trait_id: TypeId,
+        name: NameId
+    },
+    BoundTrait {
+        trait_id: TypeId,
+        names: Vec<NameId>,
+        values: Vec<TypeId>
     },
 }
 
@@ -168,6 +182,23 @@ impl Hash<Murmur3Hasher> for TypeKey {
                 left.hash(hasher);
                 right.hash(hasher);
             },
+            Projection(base, name) => {
+                24u32.hash(hasher);
+                base.hash(hasher);
+                name.hash(hasher);
+            },
+            QualifiedProjection(base, trait_id, name) => {
+                25u32.hash(hasher);
+                base.hash(hasher);
+                trait_id.hash(hasher);
+                name.hash(hasher);
+            },
+            BoundTrait(trait_id, names, values) => {
+                26u32.hash(hasher);
+                trait_id.hash(hasher);
+                names.hash(hasher);
+                values.hash(hasher);
+            },
         }
     }
 }
@@ -183,6 +214,10 @@ impl Drop for TypeKey {
             },
             Nominal(_, arguments) => {
                 arguments.drop();
+            },
+            BoundTrait(_, names, values) => {
+                names.drop();
+                values.drop();
             },
             _ => {},
         }

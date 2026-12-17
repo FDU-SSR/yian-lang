@@ -6,6 +6,7 @@ from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.analysis.ty.relations import compatible, default_type;
 from yianc.types.model import EnumVariant;
 from yianc.types.substitution import substitute;
+from yianc.analysis.ty.projection import normalize;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.frontend.ast.node import Expr;
 from yianc.frontend.ast.operator import UnaryOperator;
@@ -179,7 +180,7 @@ impl ExprChecker {
                     defer descriptors.drop();
 
                     for field in descriptors {
-                        types.push(substitute(self.ctx.types, field.type_id, &substitutions)?);
+                        types.push(normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?);
                     }
 
                     return Result<(EnumVariant, Vec<TypeId>), AnalysisError>.Ok((*variant, types));

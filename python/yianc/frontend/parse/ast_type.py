@@ -237,11 +237,24 @@ class DeducedType:
         return "_"
 
 
+@dataclass
+class ProjectionType:
+    span: SrcSpan
+    base: ASTType
+    name: Identifier
+    target: ASTType | None
+
+    def __repr__(self) -> str:
+        if self.target is None:
+            return f"{self.base}.{self.name.name}"
+        return f"{self.base}.{self.name.name}<{self.target}>"
+
+
 ASTType: TypeAlias = (
     IntType | CScalarType | CPtrType | FloatType | BoolType | StrType | CharType | VoidType | NeverType
     | ArrayType | TupleType | PointerType | RefType | SliceType
     | NamedType
     | InstanceType
     | FunctionType
-    | DeducedType
+    | DeducedType | ProjectionType
 )

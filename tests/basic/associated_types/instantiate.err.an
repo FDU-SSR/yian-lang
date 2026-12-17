@@ -1,0 +1,22 @@
+trait Has {
+    typedef Item;
+}
+
+struct Good {}
+
+impl Has for Good {
+    typedef Item = i32;
+}
+
+struct Bad {}
+
+fn pull<T>(value: T) -> T.Item {
+    @panic("unreachable")
+}
+
+fn main() {
+    let good = Good();
+    let value: i32 = pull(good);
+    let bad = Bad();
+    let broken = pull(bad);
+}

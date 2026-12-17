@@ -49,13 +49,14 @@ pub struct TypeSpace {
     index: HashMap<TypeKey, TypeId>,
     procedures: HashMap<TypeId, ProcedureSymbol>,
     method_traits: HashMap<DefId, TypeId>,
+    projections: HashMap<TypeId, TypeId>,
 }
 
 impl TypeSpace {
     static pub fn new() -> Self {
         let types = Self(Arena<TypeData>.new(), Arena<TypeDefinition>.new(),
             HashMap<TypeKey, TypeId>.new(), HashMap<TypeId, ProcedureSymbol>.new(),
-            HashMap<DefId, TypeId>.new());
+            HashMap<DefId, TypeId>.new(), HashMap<TypeId, TypeId>.new());
         // The unit type occupies ID 0 and builtin records occupy the fixed 1..22 prefix; later types allocate from 23 onwards.
         let unit = Vec<TypeId>.new();
         types.tuple(&unit);
@@ -312,6 +313,37 @@ impl TypeSpace {
         self.add(TypeData.Closure(captures, parameters, result, span, environment, call_method))
     }
 
+    pub fn projection(base: TypeId, trait_id: Option<TypeId>, name: NameId) -> TypeId {
+        match trait_id {
+            Some(trait_value) => self.intern(TypeKey.QualifiedProjection(base, trait_value, name),
+                TypeData.QualifiedProjection(base, trait_value, name)),
+            None => self.intern(TypeKey.Projection(base, name), TypeData.Projection(base, name)),
+        }
+    }
+
+    pub fn bound_trait(trait_id: TypeId, names: Vec<NameId>&, values: Vec<TypeId>&) -> TypeId {
+        self.intern(TypeKey.BoundTrait(trait_id, names.clone(), values.clone()),
+            TypeData.BoundTrait(trait_id, names.clone(), values.clone()))
+    }
+
+    pub fn base_trait(trait_type: TypeId) -> TypeId {
+        match *self.require(trait_type) {
+            BoundTrait(trait_id, _, _) => trait_id,
+            _ => trait_type,
+        }
+    }
+
+    pub fn bind_projection(projection: TypeId, value: TypeId) {
+        self.projections.insert(projection, value);
+    }
+
+    pub fn projection_value(projection: TypeId) -> Option<TypeId> {
+        match self.projections.get(&projection) {
+            Some(value) => Option<TypeId>.Some(*value),
+            None => Option<TypeId>.None,
+        }
+    }
+
     pub fn register(header: DefinitionHeader, generics: Vec<TypeId>) -> DefId {
         let id = DefId(self.definitions.len());
         self.definitions.alloc(TypeDefinition.new(header, generics));
@@ -408,8 +440,7 @@ impl Drop for TypeSpace {
     fn drop() {
         self.index.drop();
         self.method_traits.drop();
-
-
+        self.projections.drop();
 
         self.values.drop();
         self.definitions.drop();

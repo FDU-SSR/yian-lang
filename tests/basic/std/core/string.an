@@ -121,7 +121,7 @@ fn main() {
     let s_added_char: String = s_add_char + 'C';
     assert s_added_char == "ABC": "add char should append character";
 
-    // Test Index<Range<u64>,str>.
+    // Test Index<Range<u64>>（Target = str）.
     let s_idx: String = String.from("HelloWorld");
     let sub: str = s_idx[0u64..5];
     assert sub == "Hello": "index range should return substring";

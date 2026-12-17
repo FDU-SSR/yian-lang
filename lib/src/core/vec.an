@@ -218,7 +218,8 @@ impl<T> Clone for Vec<T> {
     }
 }
 
-impl<T> Index<u64, T&> for Vec<T> {
+impl<T> Index<u64> for Vec<T> {
+    typedef Target = T&;
     fn index(index: u64&) -> T& {
         if *index >= self.raw_vec.len {
             @runtime_fail("S001");
@@ -251,14 +252,16 @@ impl<T> Into<Vec<T>> for T[] {
 }
 
 // Implement Deref for Vec<T> to allow dereferencing to a slice
-impl<T> Deref<T[]> for Vec<T> {
+impl<T> Deref for Vec<T> {
+    typedef Target = T[];
     fn deref() -> T[] {
         self.as_slice()
     }
 }
 
 // Concatenation builds a new Vec from bitwise copies of both inputs' elements.
-impl<T> Add<Vec<T>, Vec<T>> for Vec<T> {
+impl<T> Add<Vec<T>> for Vec<T> {
+    typedef Output = Vec<T>;
     fn add(rhs: Vec<T>) -> Vec<T> {
         let res = Vec<T>.with_capacity(checked_length(self.len(), rhs.len()));
         res.extend(self);

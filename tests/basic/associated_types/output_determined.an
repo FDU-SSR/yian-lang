@@ -1,0 +1,49 @@
+// Associated outputs may depend only on parameters determined by inputs or conditions.
+trait Has {
+    typedef Item;
+}
+
+struct Wrapper<T> {
+    pub value: T,
+}
+
+impl<T> Has for Wrapper<T> {
+    typedef Item = T;
+}
+
+struct X {}
+struct Y {}
+
+trait Pair {
+    typedef A;
+}
+
+trait FromPair {
+    typedef Item;
+}
+
+impl Pair for X {
+    typedef A = i32;
+}
+
+impl<T> FromPair for X if X: Pair<A = T> {
+    typedef Item = T;
+}
+
+trait Arg<A> {}
+
+trait FromArg {
+    typedef Item;
+}
+
+impl Arg<i32> for Y {}
+
+impl<T> FromArg for Y if Y: Arg<T> {
+    typedef Item = T;
+}
+
+fn main() {
+    assert @sizeof<Wrapper<u64>.Item>() == @sizeof<u64>(): "target determined";
+    assert @sizeof<X.Item>() == @sizeof<i32>(): "condition binding determined";
+    assert @sizeof<Y.Item>() == @sizeof<i32>(): "condition argument determined";
+}

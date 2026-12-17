@@ -59,13 +59,15 @@ impl SerializeObject for Span {
     }
 }
 
-impl Add<Span, Span> for Span {
+impl Add<Span> for Span {
+    typedef Output = Span;
     fn add(other: Span) -> Span {
         Span(start=min(self.start, other.start), end=max(self.end, other.end))
     }
 }
 
-impl AddAssign<Span, Span> for Span {
+impl AddAssign<Span> for Span {
+    typedef Output = Span;
     fn add_assign(other: Span) -> Span {
         *self = *self + other;
         *self

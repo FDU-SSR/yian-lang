@@ -140,6 +140,28 @@ fn encode_type(output: String&, types: TypeSpace&, units: UnitTable&, info: Sour
             push_number(output, arguments.len());
             for argument in *arguments { encode_type(output, types, units, info, names, *argument); }
         },
+        Projection(base, name) => {
+            output.push_str("projection;");
+            encode_type(output, types, units, info, names, *base);
+            push_text(output, names.text(*name));
+        },
+        QualifiedProjection(base, trait_id, name) => {
+            output.push_str("qualified-projection;");
+            encode_type(output, types, units, info, names, *base);
+            encode_type(output, types, units, info, names, *trait_id);
+            push_text(output, names.text(*name));
+        },
+        BoundTrait(trait_id, bound_names, bound_values) => {
+            output.push_str("bound-trait;");
+            encode_type(output, types, units, info, names, *trait_id);
+            push_number(output, bound_names.len());
+            let index = 0u64;
+            while index < bound_names.len() {
+                push_text(output, names.text(bound_names[index]));
+                encode_type(output, types, units, info, names, bound_values[index]);
+                index += 1;
+            }
+        },
         Closure(captures, parameters, result, span, environment, call_method) => {
             output.push_str("closure;");
             let path = units.file(span.unit).path().as_str();

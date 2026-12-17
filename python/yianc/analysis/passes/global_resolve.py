@@ -709,9 +709,17 @@ class GlobalResolve:
         unit.symbol_ctx.add_symbol("Self", SymbolKind.Type, self_type_id)
         self.__ctx.ensure_default_types(symbol.type_id)
 
+        associated: dict[str, int | None] = {}
+        for item in trait_def.items:
+            if isinstance(item, AST.AssociatedDecl):
+                associated[item.name.name] = None
         methods: dict[str, int] = {}
         for item in trait_def.items:
             match item:
+                case AST.AssociatedDecl():
+                    if item.default_type is not None:
+                        associated[item.name.name] = self.__ctx.resolve_type_in(item.default_type, unit.symbol_ctx)
+                    continue
                 case AST.MethodDecl():
                     method_type_id = self.__resolve_method_decl(unit, item, ty.custom_def.generics, self_type_id, True)
                     method_name = item.name.name
@@ -726,6 +734,7 @@ class GlobalResolve:
 
         # update the trait symbol with the resolved type
         ty.custom_def.methods = methods
+        ty.custom_def.associated = associated
 
     def __derive(self, unit: UnitData, item: AST.StructDef | AST.EnumDef, spec: AST.DeriveSpec) -> None:
         target = unit.symbol_ctx.lookup_typed(item.name.name)
@@ -833,7 +842,11 @@ class GlobalResolve:
             generic_id = symbol.type_id
             conditions[generic_id] = [self.__resolve_trait_use(unit, tt, generic_id) for tt in trait_types]
 
+        associated: dict[str, int] = {}
+        for binding_name, binding_syntax in impl.bindings:
+            associated[binding_name.name] = self.__ctx.resolve_type_in(binding_syntax, unit.symbol_ctx)
         impl_obj = self.__ctx.type_ctx.register_impl(impl.span, generics, target_type_id, trait_type_id, conditions)
+        impl_obj.associated = associated
 
         self.__resolve_methods(unit, impl, generics, target_type_id, impl_obj.methods)
         unit.symbol_ctx.exit_scope()

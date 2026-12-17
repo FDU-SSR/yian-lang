@@ -233,3 +233,21 @@ pub trait MyName {
         }
     }
 }
+
+pub trait AssocRead {
+    typedef Out = u64;
+    fn assoc_read() -> Self.Out;
+
+    derive struct fn assoc_read() -> u64 { 31u64 }
+    derive enum fn assoc_read() -> u64 { 32u64 }
+}
+
+derive(AssocRead)
+pub struct DerivedAssoc { pub value: u32 }
+
+pub struct ExplicitAssoc { pub value: u32 }
+
+impl AssocRead for ExplicitAssoc {
+    typedef Out = i32;
+    fn assoc_read() -> i32 { 44 }
+}

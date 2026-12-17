@@ -1,6 +1,6 @@
 from yianc.frontend.ast.arena import AstTree;
 from std.core.ops import PartialEq;
-from yianc.common.ids import UnitId, TypeId, ScopeId, SymbolId, DefId, HirId, NameId;
+from yianc.common.ids import UnitId, TypeId, ScopeId, SymbolId, DefId, HirId, NameId, ImplId;
 from yianc.common.location import SourceSpan;
 from yianc.common.text_pool import TextPool;
 from yianc.analysis.permissions import SourcePermissions;
@@ -57,6 +57,13 @@ pub struct GenericDefault {
     pub state: DefaultState,
 }
 
+// Active projection frames detect cycles across nested normalization and condition queries.
+pub struct ActiveProjection {
+    pub base: TypeId,
+    pub trait_id: Option<TypeId>,
+    pub name: NameId,
+}
+
 // The context borrows shared compilation tables and driver-owned semantic registries.
 pub struct ResolutionContext {
     pub units: UnitTable&,
@@ -85,6 +92,10 @@ pub struct ResolutionContext {
     default_order: Vec<TypeId>,
     pub alias_stack: Vec<SymbolId>,
     pub constant_stack: Vec<SymbolId>,
+    trait_associated_names: HashMap<DefId, Vec<NameId>>,
+    pub current_traits: Vec<TypeId>,
+    pub projection_stack: Vec<ActiveProjection>,
+    pub validation_stack: Vec<ImplId>,
     reporter: Option<DiagnosticReporter&>,
 }
 
@@ -138,7 +149,8 @@ impl ResolutionContext {
                 Arena<Declaration>.new(), HashMap<SymbolId, Declaration&>.new(), Vec<AstTree>.new(),
                 HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
                 HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, GenericDefault>.new(),
-                Vec<TypeId>.new(), Vec<SymbolId>.new(), Vec<SymbolId>.new(), reporter)
+                Vec<TypeId>.new(), Vec<SymbolId>.new(), Vec<SymbolId>.new(),
+                HashMap<DefId, Vec<NameId>>.new(), Vec<TypeId>.new(), Vec<ActiveProjection>.new(), Vec<ImplId>.new(), reporter)
         }
 
     pub fn span(unit: UnitId, span: Span) -> SourceSpan {
@@ -163,7 +175,7 @@ impl ResolutionContext {
         let index = 0u64;
         while index < generics.len() {
             match &generics[index] {
-                Type(value = value, ..) => {
+                Type(value=value, ..) => {
                     if value.data.default_type.is_some() {
                         let parameter = ids[index];
                         self.generic_defaults.insert(parameter, GenericDefault(stored, generics, index, DefaultState.Pending));
@@ -230,6 +242,42 @@ impl ResolutionContext {
     }
 
     // Language-level traits are ordinary declarations in fixed standard-library modules.
+    pub fn current_trait() -> Option<TypeId> {
+        if self.current_traits.len() == 0 {
+            return Option<TypeId>.None;
+        }
+        Option<TypeId>.Some(self.current_traits[self.current_traits.len() - 1])
+    }
+
+    pub fn record_associated_names(def: DefId, names: Vec<NameId>&) {
+        self.trait_associated_names.insert(def, names.clone());
+    }
+
+    pub fn associated_name_list(def: DefId) -> Option<Vec<NameId>> {
+        match self.trait_associated_names.get(&def) {
+            Some(names) => Option<Vec<NameId>>.Some(names.clone()),
+            None => Option<Vec<NameId>>.None,
+        }
+    }
+
+    pub fn has_associated_name(def: DefId, name: NameId) -> bool {
+        match self.trait_associated_names.get(&def) {
+            Some(names) => {
+                for value in *names {
+                    if *value == name {
+                        return true;
+                    }
+                }
+                false
+            },
+            None => false,
+        }
+    }
+
+    pub fn trait_associated_recorded(def: DefId) -> bool {
+        self.trait_associated_names.contains(&def)
+    }
+
     pub fn intrinsic(name: str) -> Option<TypeId> {
         self.std_trait("core/ops", name)
     }
@@ -274,7 +322,10 @@ impl Drop for ResolutionContext {
         self.constants.drop();
         self.alias_stack.drop();
         self.constant_stack.drop();
-
+        self.trait_associated_names.drop();
+        self.current_traits.drop();
+        self.projection_stack.drop();
+        self.validation_stack.drop();
 
         self.closure_captures.drop();
         self.scopes.drop();

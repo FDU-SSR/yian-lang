@@ -1,0 +1,17 @@
+trait Mark {}
+
+trait Has {
+    typedef Item;
+}
+
+struct X {}
+
+impl<T> Mark for T {}
+
+impl<T> Has for X if T: Mark {
+    typedef Item = T;
+}
+
+fn main() {
+    assert @implements<X, Has>(): "condition target does not determine";
+}

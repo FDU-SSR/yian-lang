@@ -111,13 +111,19 @@ pub enum Condition {
     Let { value: LetCondition& },
 }
 
-// A generic instantiation argument is type syntax or a constant expression.
+derive(Walk)
+derive(Encode, Decode)
+derive(SerializeObject)
+pub struct AssociatedBinding { pub name: Identifier&, pub value: TypeSyntax& }
+
+// A generic instantiation argument is type syntax, a constant expression, or an associated-type binding.
 derive(Walk)
 derive(Encode, Decode)
 derive(SerializeValue)
 pub enum GenericArgument {
     Type { value: TypeSyntax& },
     Constant { value: ConstExpr& },
+    Binding { value: AssociatedBinding },
 }
 
 // A generic declaration parameter is a type parameter or a constant parameter.
@@ -138,7 +144,7 @@ pub enum Parameter {
     Pattern { value: PatternParam& },
 }
 
-// A trait method member is a declaration without a body, a definition with a default body, or a derivation recipe.
+// A trait member is a method declaration, a default definition, a derivation recipe, or an associated type.
 derive(Walk)
 derive(Encode, Decode)
 derive(SerializeValue)
@@ -146,6 +152,7 @@ pub enum TraitMember {
     Declaration { value: MethodDecl& },
     Definition { value: MethodDef& },
     Derivation { value: DerivationData },
+    Associated { name: Identifier&, default_type: Option<TypeSyntax&> },
 }
 
 derive(PartialEq)
@@ -295,7 +302,7 @@ pub struct ExternFuncDeclData { pub name: Identifier&, pub params: VarInfo[], pu
 derive(Walk)
 derive(Encode, Decode)
 derive(SerializeObject)
-pub struct ImplConditionData { pub name: Identifier&, pub traits: TypeSyntax[] }
+pub struct ImplConditionData { pub target: TypeSyntax&, pub traits: TypeSyntax[] }
 
 derive(Encode, Decode)
 derive(Walk)
@@ -413,6 +420,7 @@ pub enum TypeData {
     SliceType { element_type: TypeSyntax& },
     InstanceType { base: TypeSyntax&, generic_args: GenericArgument[] },
     FunctionType { param_types: TypeSyntax[], return_type: TypeSyntax& },
+    Projection { base: TypeSyntax&, name: Identifier&, target: Option<TypeSyntax&> },
 }
 
 // Constant expressions in type syntax include integer literals, constant parameters, and their arithmetic combinations.
@@ -456,5 +464,5 @@ pub enum ItemData {
     StructDef { attrs: Attr[], derives: DeriveSpec[], name: Identifier&, generics: GenericParam[], fields: FieldInfo[] },
     EnumDef { attrs: Attr[], derives: DeriveSpec[], name: Identifier&, generics: GenericParam[], variants: VariantInfo[] },
     TraitDef { attrs: Attr[], name: Identifier&, generics: GenericParam[], items: TraitMember[] },
-    Impl { generics: GenericParam[], target: TypeSyntax&, trait_type: Option<TypeSyntax&>, items: MethodDef[], conditions: ImplCondition[] },
+    Impl { generics: GenericParam[], target: TypeSyntax&, trait_type: Option<TypeSyntax&>, items: MethodDef[], bindings: AssociatedBinding[], conditions: ImplCondition[] },
 }

@@ -1,4 +1,4 @@
-from derive_lib.lib import CleanLog, ConstData, ConstWidth, LibraryData, Make, MyClone, MyDrop, MyHash, MyName, MyOrdinal, MyPartialEq, Read, TestHasher, Tracked, shared_holder;
+from derive_lib.lib import AssocRead, CleanLog, ConstData, ConstWidth, DerivedAssoc, ExplicitAssoc, LibraryData, Make, MyClone, MyDrop, MyHash, MyName, MyOrdinal, MyPartialEq, Read, TestHasher, Tracked, shared_holder;
 from std.core.hash import Hash, Murmur3Hasher;
 
 // The recipe for Make must not bind to this declaration.
@@ -49,6 +49,12 @@ fn main() {
     assert packet.read(9u64) == 9u64;
     assert packet.width() == @sizeof<u16>();
     assert packet.field_width() == @sizeof<u8>() + @sizeof<Shared>();
+    let derived_assoc = DerivedAssoc(value=1);
+    let derived_out: AssocRead.Out<DerivedAssoc> = derived_assoc.assoc_read();
+    assert derived_out == 31u64: "derived associated output";
+    let explicit_assoc = ExplicitAssoc(value=2);
+    let explicit_out: AssocRead.Out<ExplicitAssoc> = explicit_assoc.assoc_read();
+    assert explicit_out == 44: "explicit associated binding";
     let thing = Thing(flag=0);
     assert thing.make() == 42: "definition-site binding";
     let named = Named(alpha=0, beta=0);

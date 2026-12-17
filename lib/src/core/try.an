@@ -7,8 +7,10 @@ pub enum TryBranch<Output, Residual> {
     Break { residual: Residual },
 }
 
-pub trait Try<Output, Residual> {
-    static fn branch(value: Self) -> TryBranch<Output, Residual>;
+pub trait Try {
+    typedef Output;
+    typedef Residual;
+    static fn branch(value: Self) -> TryBranch<Self.Output, Self.Residual>;
 }
 
 pub trait FromResidual<Residual> {
@@ -21,7 +23,10 @@ pub struct ResultResidual<E> {
 
 pub struct OptionResidual {}
 
-impl<T, E> Try<T, ResultResidual<E>> for Result<T, E> {
+impl<T, E> Try for Result<T, E> {
+    typedef Output = T;
+    typedef Residual = ResultResidual<E>;
+
     static fn branch(value: Self) -> TryBranch<T, ResultResidual<E>> {
         match value {
             Ok(val) => TryBranch<T, ResultResidual<E>>.Continue(val),
@@ -30,7 +35,10 @@ impl<T, E> Try<T, ResultResidual<E>> for Result<T, E> {
     }
 }
 
-impl<T, E> Try<T&, ResultResidual<E>> for Result<T, E>& {
+impl<T, E> Try for Result<T, E>& {
+    typedef Output = T&;
+    typedef Residual = ResultResidual<E>;
+
     static fn branch(value: Self) -> TryBranch<T&, ResultResidual<E>> {
         match value {
             Ok(val) => TryBranch<T&, ResultResidual<E>>.Continue(val),
@@ -39,7 +47,10 @@ impl<T, E> Try<T&, ResultResidual<E>> for Result<T, E>& {
     }
 }
 
-impl<T> Try<T, OptionResidual> for Option<T> {
+impl<T> Try for Option<T> {
+    typedef Output = T;
+    typedef Residual = OptionResidual;
+
     static fn branch(value: Self) -> TryBranch<T, OptionResidual> {
         match value {
             Some(val) => TryBranch<T, OptionResidual>.Continue(val),
@@ -48,7 +59,10 @@ impl<T> Try<T, OptionResidual> for Option<T> {
     }
 }
 
-impl<T> Try<T&, OptionResidual> for Option<T>& {
+impl<T> Try for Option<T>& {
+    typedef Output = T&;
+    typedef Residual = OptionResidual;
+
     static fn branch(value: Self) -> TryBranch<T&, OptionResidual> {
         match value {
             Some(val) => TryBranch<T&, OptionResidual>.Continue(val),

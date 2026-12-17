@@ -10,7 +10,10 @@ pub struct Outcome {
     pub failed: bool,
 }
 
-impl Try<i32, bool> for Source {
+impl Try for Source {
+    typedef Output = i32;
+    typedef Residual = bool;
+
     static fn branch(value: Self) -> TryBranch<i32, bool> {
         if value.failed {
             TryBranch<i32, bool>.Break(true)

@@ -599,7 +599,8 @@ impl TemporaryDirectory {
     }
 }
 
-impl Deref<Path> for TemporaryDirectory {
+impl Deref for TemporaryDirectory {
+    typedef Target = Path;
     fn deref() -> Path { &self.path }
 }
 

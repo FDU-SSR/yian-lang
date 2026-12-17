@@ -17,7 +17,8 @@ from yianc.analysis.passes.restricted import check_restricted;
 from yianc.analysis.passes.type_check import check_procedures;
 from yianc.analysis.constant.definitions import evaluate_constants;
 from yianc.analysis.ty.finalize import finalize_types;
-from yianc.analysis.ty.impl_check import check_impls;
+from yianc.analysis.ty.impl_check import check_impls, order_impl_conditions;
+from yianc.analysis.ty.projection import normalize_declarations;
 from yianc.analysis.ty.validation import validate_declarations;
 from yianc.analysis.passes.definite_assignment import check_assignment;
 from yianc.analysis.passes.coverage import check_coverage;
@@ -89,6 +90,8 @@ impl MiddleEndDriver {
         at_stage(resolve_imports(&context), AnalysisStage.Resolve)?;
         at_stage(resolve_definitions(&context), AnalysisStage.Resolve)?;
         at_stage(resolve_impls(&context), AnalysisStage.Resolve)?;
+        at_stage(order_impl_conditions(&context), AnalysisStage.Resolve)?;
+        at_stage(normalize_declarations(&context), AnalysisStage.Resolve)?;
         at_stage(evaluate_constants(&context), AnalysisStage.Resolve)?;
         at_stage(finalize_types(&context), AnalysisStage.Finalize)?;
         at_stage(check_impls(&context), AnalysisStage.Resolve)?;

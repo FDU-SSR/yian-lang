@@ -1,5 +1,5 @@
 // String keys work in hash containers without any wrapper: method lookup
-// auto-derefs String to str via Deref<str>, so hashing resolves to the
+// auto-derefs String to str via Deref 的 Target = str, so hashing resolves to the
 // str Hash impl (same bytes String's PartialEq compares). Duplicate inserts
 // drop the incoming key; the stored key is dropped on remove or container drop.
 from std.collections.hash_map import HashMap;
@@ -16,7 +16,7 @@ fn main() {
 
     // Lookup matches by content, not by descriptor identity.
     let other = String.from("alpha");
-    assert m.contains(&other): "hash via Deref<str> and String equality agree";
+    assert m.contains(&other): "hash via Deref 的 Target = str and String equality agree";
     assert **m.get(&other).unwrap() == 20;
 
     assert m.remove(&other): "remove finds the deref-hashed key";

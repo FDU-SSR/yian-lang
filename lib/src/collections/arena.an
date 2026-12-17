@@ -68,7 +68,8 @@ pub struct ArenaIter<T> {
     index: u64
 }
 
-impl<T> Iterator<T&> for ArenaIter<T> {
+impl<T> Iterator for ArenaIter<T> {
+    typedef Item = T&;
     fn next() -> Option<T&> {
         let raw = &self.arena.raw;
         while self.chunk < raw.chunks.len() {
@@ -86,7 +87,8 @@ impl<T> Iterator<T&> for ArenaIter<T> {
     }
 }
 
-impl<T> IntoIterator<ArenaIter<T>> for Arena<T> {
+impl<T> IntoIterator for Arena<T> {
+    typedef IntoIter = ArenaIter<T>;
     fn into_iter() -> ArenaIter<T> {
         ArenaIter<T>(self, 0, 0)
     }

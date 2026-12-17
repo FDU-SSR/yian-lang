@@ -76,6 +76,12 @@ class TypeFormatter:
                 pass
             case Type.SelfType():
                 name = "Self"
+            case Type.ProjectionType(base=base, trait=trait, name=member_name):
+                base_name = self.get_name(base)
+                if trait is None:
+                    name = f"{base_name}.{member_name}"
+                else:
+                    name = f"{self.get_name(trait)}.{member_name}<{base_name}>"
             case Type.StructType(custom_def=custom_def, generic_args=generic_args):
                 if len(generic_args) == 0:
                     name = custom_def.name

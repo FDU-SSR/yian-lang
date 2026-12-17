@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.space import TypeSpace;
 from yianc.analysis.ty.callable import instance_substitutions;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.types.substitution import has_generic;
 from std.collections.hash_set import HashSet;
 from yianc.types.model import NominalKind, Parameter;
@@ -108,7 +108,7 @@ pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                         subject.push_str("'");
                         sized_position(ctx, body.result, subject.as_str(), " returns unsized trait type", Option<SourceSpan>.Some(span))?;
                     },
-                    Trait(_) => {},
+                    Trait(..) => {},
                 }
             },
             _ => {},
@@ -204,7 +204,7 @@ fn validate_inner(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan, vi
             match ctx.types.complete_definition(*id) {
                 Struct(body) => {
                     for field in body.fields {
-                        let concrete = substitute(ctx.types, field.type_id, &substitutions)?;
+                        let concrete = materialize(ctx.types, substitute(ctx.types, field.type_id, &substitutions)?)?;
                         validate_inner(ctx, concrete, span, visited)?;
                     }
                 },
@@ -212,7 +212,7 @@ fn validate_inner(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan, vi
                     for variant in body.variants {
                         match &variant.payload {
                             Some(payload) => {
-                                let concrete = substitute(ctx.types, *payload, &substitutions)?;
+                                let concrete = materialize(ctx.types, substitute(ctx.types, *payload, &substitutions)?)?;
                                 validate_inner(ctx, concrete, span, visited)?;
                             },
                             None => {},
@@ -319,7 +319,7 @@ pub fn validate_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisErro
                     Method(body) => {
                         validate_callable(ctx, &body.parameters, body.result, body.is_ffi, false, span)?;
                     },
-                    Trait(_) => {},
+                    Trait(..) => {},
                 }
             },
             _ => {},

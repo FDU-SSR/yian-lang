@@ -67,7 +67,8 @@ impl Object {
 }
 
 pub struct ObjectIter { object: Object&, index: u64 }
-impl Iterator<(str, Value&)> for ObjectIter {
+impl Iterator for ObjectIter {
+    typedef Item = (str, Value&);
     fn next() -> Option<(str, Value&)> {
         if self.index >= self.object.members.len() { return Option<(str, Value&)>.None; }
         let member = &self.object.members[self.index];

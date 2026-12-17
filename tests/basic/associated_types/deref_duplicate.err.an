@@ -1,0 +1,15 @@
+from std.core.ops import Deref;
+
+struct MyType {}
+
+impl Deref for MyType {
+    typedef Target = i32;
+    fn deref() -> i32 { 1 }
+}
+
+impl Deref for MyType {
+    typedef Target = f64;
+    fn deref() -> f64 { 1.0 }
+}
+
+fn main() {}

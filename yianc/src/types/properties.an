@@ -1,6 +1,6 @@
 from yianc.types.callable import store_substitutions;
 from yianc.types.space import TypeSpace;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
 from std.collections.hash_set import HashSet;
@@ -50,7 +50,7 @@ fn zst_inner(store: TypeSpace&, type_id: TypeId, visiting: HashSet<TypeId>&) -> 
             match store.complete_definition(*id) {
                 Struct(body) => {
                     for field in body.fields {
-                        if !zst_inner(store, substitute(store, field.type_id, &substitutions)?, visiting)? {
+                        if !zst_inner(store, materialize(store, substitute(store, field.type_id, &substitutions)?)?, visiting)? {
                             return Result<bool, AnalysisError>.Ok(false);
                         }
                     }
@@ -67,7 +67,7 @@ fn zst_inner(store: TypeSpace&, type_id: TypeId, visiting: HashSet<TypeId>&) -> 
                     }
 
                     match body.variants[0].payload {
-                        Some(payload) => zst_inner(store, substitute(store, payload, &substitutions)?, visiting),
+                        Some(payload) => zst_inner(store, materialize(store, substitute(store, payload, &substitutions)?)?, visiting),
                         None => Result<bool, AnalysisError>.Ok(true),
                     }
                 },

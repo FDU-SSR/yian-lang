@@ -18,13 +18,19 @@ struct Wrapper<S> {
     pub source: S,
 }
 
-impl<S, O, R> Try<O, R> for Wrapper<S> if S: Try<O, R> {
-    static fn branch(value: Self) -> TryBranch<O, R> {
-        Try<O, R>.branch<S>(value.source)
+impl<S> Try for Wrapper<S> if S: Try {
+    typedef Output = Try.Output<S>;
+    typedef Residual = Try.Residual<S>;
+
+    static fn branch(value: Self) -> TryBranch<Self.Output, Self.Residual> {
+        Try.branch<S>(value.source)
     }
 }
 
-impl Try<i32, Failure> for Source {
+impl Try for Source {
+    typedef Output = i32;
+    typedef Residual = Failure;
+
     static fn branch(value: Self) -> TryBranch<i32, Failure> {
         if value.failed {
             TryBranch<i32, Failure>.Break(Failure(value.value))
@@ -34,7 +40,10 @@ impl Try<i32, Failure> for Source {
     }
 }
 
-impl Try<i32, Failure> for Source* {
+impl Try for Source* {
+    typedef Output = i32;
+    typedef Residual = Failure;
+
     static fn branch(value: Self) -> TryBranch<i32, Failure> {
         if value.failed {
             TryBranch<i32, Failure>.Break(Failure(value.value))

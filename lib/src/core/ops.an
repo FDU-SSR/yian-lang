@@ -2,104 +2,126 @@
 // Arithmetic operators
 // =============================================================================
 
-pub trait Add<Rhs = Self, Output = Self> {
-    fn add(rhs: Rhs) -> Output;
+pub trait Add<Rhs = Self> {
+    typedef Output = Self;
+    fn add(rhs: Rhs) -> Self.Output;
 }
 
-pub trait Sub<Rhs = Self, Output = Self> {
-    fn sub(rhs: Rhs) -> Output;
+pub trait Sub<Rhs = Self> {
+    typedef Output = Self;
+    fn sub(rhs: Rhs) -> Self.Output;
 }
 
-pub trait Mul<Rhs = Self, Output = Self> {
-    fn mul(rhs: Rhs) -> Output;
+pub trait Mul<Rhs = Self> {
+    typedef Output = Self;
+    fn mul(rhs: Rhs) -> Self.Output;
 }
 
-pub trait Div<Rhs = Self, Output = Self> {
-    fn div(rhs: Rhs) -> Output;
+pub trait Div<Rhs = Self> {
+    typedef Output = Self;
+    fn div(rhs: Rhs) -> Self.Output;
 }
 
-pub trait Rem<Rhs = Self, Output = Self> {
-    fn rem(rhs: Rhs) -> Output;
+pub trait Rem<Rhs = Self> {
+    typedef Output = Self;
+    fn rem(rhs: Rhs) -> Self.Output;
 }
 
-pub trait Neg<Output = Self> {
-    fn neg() -> Output;
+pub trait Neg {
+    typedef Output = Self;
+    fn neg() -> Self.Output;
 }
 
 // =============================================================================
 // Arithmetic compound assignment
 // =============================================================================
 
-pub trait AddAssign<Rhs = Self, Output = Self> {
-    fn add_assign(rhs: Rhs) -> Output;
+pub trait AddAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn add_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait SubAssign<Rhs = Self, Output = Self> {
-    fn sub_assign(rhs: Rhs) -> Output;
+pub trait SubAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn sub_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait MulAssign<Rhs = Self, Output = Self> {
-    fn mul_assign(rhs: Rhs) -> Output;
+pub trait MulAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn mul_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait DivAssign<Rhs = Self, Output = Self> {
-    fn div_assign(rhs: Rhs) -> Output;
+pub trait DivAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn div_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait RemAssign<Rhs = Self, Output = Self> {
-    fn rem_assign(rhs: Rhs) -> Output;
+pub trait RemAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn rem_assign(rhs: Rhs) -> Self.Output;
 }
 
 // =============================================================================
 // Bitwise operators
 // =============================================================================
 
-pub trait BitAnd<Rhs = Self, Output = Self> {
-    fn bit_and(rhs: Rhs) -> Output;
+pub trait BitAnd<Rhs = Self> {
+    typedef Output = Self;
+    fn bit_and(rhs: Rhs) -> Self.Output;
 }
 
-pub trait BitOr<Rhs = Self, Output = Self> {
-    fn bit_or(rhs: Rhs) -> Output;
+pub trait BitOr<Rhs = Self> {
+    typedef Output = Self;
+    fn bit_or(rhs: Rhs) -> Self.Output;
 }
 
-pub trait BitXor<Rhs = Self, Output = Self> {
-    fn bit_xor(rhs: Rhs) -> Output;
+pub trait BitXor<Rhs = Self> {
+    typedef Output = Self;
+    fn bit_xor(rhs: Rhs) -> Self.Output;
 }
 
-pub trait BitNot<Output = Self> {
-    fn bit_not() -> Output;
+pub trait BitNot {
+    typedef Output = Self;
+    fn bit_not() -> Self.Output;
 }
 
-pub trait Shl<Rhs, Output = Self> {
-    fn shl(rhs: Rhs) -> Output;
+pub trait Shl<Rhs> {
+    typedef Output = Self;
+    fn shl(rhs: Rhs) -> Self.Output;
 }
 
-pub trait Shr<Rhs, Output = Self> {
-    fn shr(rhs: Rhs) -> Output;
+pub trait Shr<Rhs> {
+    typedef Output = Self;
+    fn shr(rhs: Rhs) -> Self.Output;
 }
 
 // =============================================================================
 // Bitwise compound assignment
 // =============================================================================
 
-pub trait BitAndAssign<Rhs = Self, Output = Self> {
-    fn bitand_assign(rhs: Rhs) -> Output;
+pub trait BitAndAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn bitand_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait BitOrAssign<Rhs = Self, Output = Self> {
-    fn bitor_assign(rhs: Rhs) -> Output;
+pub trait BitOrAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn bitor_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait BitXorAssign<Rhs = Self, Output = Self> {
-    fn bitxor_assign(rhs: Rhs) -> Output;
+pub trait BitXorAssign<Rhs = Self> {
+    typedef Output = Self;
+    fn bitxor_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait ShlAssign<Rhs, Output = Self> {
-    fn shl_assign(rhs: Rhs) -> Output;
+pub trait ShlAssign<Rhs> {
+    typedef Output = Self;
+    fn shl_assign(rhs: Rhs) -> Self.Output;
 }
 
-pub trait ShrAssign<Rhs, Output = Self> {
-    fn shr_assign(rhs: Rhs) -> Output;
+pub trait ShrAssign<Rhs> {
+    typedef Output = Self;
+    fn shr_assign(rhs: Rhs) -> Self.Output;
 }
 
 // =============================================================================
@@ -190,10 +212,12 @@ pub fn min<T>(a: T, b: T) -> T {
 // Indexing and dereference
 // =============================================================================
 
-pub trait Index<Idx, Target> {
-    fn index(idx: Idx&) -> Target;
+pub trait Index<Idx> {
+    typedef Target;
+    fn index(idx: Idx&) -> Self.Target;
 }
 
-pub trait Deref<Target> {
-    fn deref() -> Target;
+pub trait Deref {
+    typedef Target;
+    fn deref() -> Self.Target;
 }

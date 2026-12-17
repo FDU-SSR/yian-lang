@@ -1,0 +1,13 @@
+trait Has {
+    typedef Item;
+}
+
+struct X {}
+
+impl<T> Has for X {
+    typedef Item = T;
+}
+
+fn main() {
+    assert @implements<X, Has>(): "undetermined output";
+}

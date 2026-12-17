@@ -19,7 +19,8 @@ impl<T> Container<T> {
     }
 }
 
-impl<T> Index<u64, T*> for Container<T> {
+impl<T> Index<u64> for Container<T> {
+    typedef Target = T*;
     fn index(idx: u64&) -> T* {
         return self.items + *idx;
     }

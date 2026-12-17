@@ -1,0 +1,12 @@
+trait Loop {
+    typedef A = Self.B;
+    typedef B = Self.A;
+}
+
+struct X {}
+
+impl Loop for X {}
+
+fn main() {
+    let value: X.A = 1;
+}

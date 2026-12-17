@@ -1,6 +1,7 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
+from yianc.analysis.ty.projection import normalize;
 from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.types.model import NominalKind;
 from yianc.analysis.hir.node import HirKind, Invoke, Cast, Call as HirCall, MethodCall as HirMethodCall;
@@ -191,7 +192,7 @@ impl ExprChecker {
                 None => {},
             }
 
-            let expected = substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?;
+            let expected = normalize(self.ctx, substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?, self.ctx.span(self.unit, arg.span))?;
             let value = if has_generic(self.ctx.types, expected) {
                 self.expression_argument(arg.value)?
             } else {
@@ -237,7 +238,7 @@ impl ExprChecker {
                 if (literals != 0) != has_literal(self.ctx, actual) {
                     continue;
                 }
-                let expected = substitute(self.ctx.types, definition.parameters[value_index].type_id, &substitutions)?;
+                let expected = normalize(self.ctx, substitute(self.ctx.types, definition.parameters[value_index].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
                 if has_generic(self.ctx.types, expected) && !compatible(self.ctx, actual, expected) {
                     self.match_argument(expected, actual, &substitutions);
                 }
@@ -246,7 +247,7 @@ impl ExprChecker {
 
         for index in 0u64..values.len() {
             let actual = coercion_argument_type(self.ctx, values[index]);
-            let expected = substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?;
+            let expected = normalize(self.ctx, substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
 
             if !compatible(self.ctx, actual, expected) &&
                 !self.match_argument(expected, actual, &substitutions) &&
@@ -273,6 +274,7 @@ impl ExprChecker {
         }
 
         let instance = self.ctx.types.instance(nominal, &actual_arguments)?;
+        let instance = normalize(self.ctx, instance, self.ctx.span(self.unit, span))?;
         if !definition.is_header && has_generic(self.ctx.types, instance) {
             return Result<HirId, AnalysisError>.Err(self.error(span, "function instance requires concrete generic arguments"));
         }

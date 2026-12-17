@@ -169,7 +169,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
             _ => @panic("invalid derived method"),
         }
     }
-    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<TypeId>.Some(trait_id), Vec<ImplCondition>.new(), methods));
+    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<TypeId>.Some(trait_id), Vec<ImplCondition>.new(), Vec<TypeId>.new(), Vec<u64>.new(), methods, HashMap<NameId, TypeId>.new()));
     commit;
     Result<(), AnalysisError>.Ok(())
 }

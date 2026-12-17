@@ -133,6 +133,9 @@ fn check_procedure(tokens: Vec<Token>, procedure: Option<QueryDecl&>, occurrence
     if declaration.kind == DeclKind.Method && declaration.owner.is_some() {
         return Result<(), str>.Err("renaming a trait method requires updating its implementations");
     }
+    if declaration.kind == DeclKind.Alias && declaration.owner.is_some() {
+        return Result<(), str>.Err("renaming a trait associated type requires updating all references");
+    }
     for item in tree.root.data.items {
         match &item.data {
             ExternBlock(functions = functions, ..) => {

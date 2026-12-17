@@ -171,6 +171,7 @@ fn displayable_type(types: TypeSpace&, type_id: TypeId, depth: u64) -> bool {
         CScalar(_) => true,
         Opaque(_, _) => true,
         Closure(_, _, _, _, _, _) => true,
+        Projection(_, _) | QualifiedProjection(_, _, _) | BoundTrait(_, _, _) => false,
     }
 }
 
@@ -246,7 +247,7 @@ fn enrich_definitions(analysis: CompilerAnalysis&, index: SourceIndex&) {
                     }
                 }
             },
-            Trait(_) => {
+            Trait(..) => {
                 match &target { Some(decl) => assign_detail(index, *decl, format_kind("trait", analysis.names.text(header.name))), None => {}, }
             },
             Function(body) => {

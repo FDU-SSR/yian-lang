@@ -170,7 +170,7 @@ fn simple_escape(code: char) -> Option<char> {
 pub struct Lexer {
     source: str,
     names: TextPool&,
-    cursor: Peekable<CharIter, char>,
+    cursor: Peekable<CharIter>,
     row: u64,
     column: u64,
     tokens: Vec<Token>,

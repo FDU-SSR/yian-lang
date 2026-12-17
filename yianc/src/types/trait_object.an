@@ -1,7 +1,7 @@
 from yianc.types.callable import store_substitutions, store_signature;
 from yianc.types.space import TypeSpace;
 from yianc.common.text_pool import TextPool;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.common.ids import TypeId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
@@ -57,15 +57,16 @@ fn mentions(store: TypeSpace&, type_id: TypeId, self_type: TypeId) -> bool {
 // Declaration IDs give dynamic slots a deterministic order independent of hash buckets.
 // Static methods have no dynamic slot. Instance signatures cannot depend on concrete Self.
 pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeId) -> Result<Vec<TypeId>, AnalysisError> {
-    let definition = match store.require(trait_id) {
+    let nominal_trait = store.base_trait(trait_id);
+    let definition = match store.require(nominal_trait) {
         Nominal(id, _) => *id, _ => @panic("trait object has invalid trait identity")
     };
     let methods = match store.complete_definition(definition) {
-        Trait(methods) => methods, _ => @panic("trait object target is not a trait")
+        Trait(methods=methods, ..) => methods, _ => @panic("trait object target is not a trait")
     };
     let result = Vec<TypeId>.new();
     rollback result.drop();
-    let substitutions = store_substitutions(store, trait_id);
+    let substitutions = store_substitutions(store, nominal_trait);
     defer substitutions.drop();
     let trait_header = *store.definition(definition).unwrap();
     let templates = Vec<TypeId>.new();
@@ -77,15 +78,29 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
 
     sort_by(templates.as_slice(), before);
 
+    // Bound outputs are stored on the object identity so later signature queries reuse them.
+    match *store.require(trait_id) {
+        BoundTrait(names=bound_names, values=bound_values, ..) => {
+            let object_type = store.trait_object(trait_id);
+            let index = 0u64;
+            while index < bound_names.len() && index < bound_values.len() {
+                let key = store.projection(object_type, Option<TypeId>.Some(nominal_trait), bound_names[index]);
+                store.bind_projection(key, bound_values[index]);
+                index += 1;
+            }
+        },
+        _ => {},
+    }
+
     for method in templates {
         let id = match store.require(*method) {
             Nominal(id, _) => *id, _ => @panic("trait member has invalid identity")
         };
         let header = *store.definition(id).unwrap();
-        let callable = store_signature(store, *method)?;
-        defer callable.drop();
+        let raw_callable = store_signature(store, *method)?;
+        defer raw_callable.drop();
 
-        if callable.is_static {
+        if raw_callable.is_static {
             continue;
         }
 
@@ -96,7 +111,7 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
 
         let self_type = *header.generic(trait_header.generic_count()).unwrap();
 
-        for parameter in callable.parameters {
+        for parameter in raw_callable.parameters {
             if mentions(store, parameter.type_id, self_type) {
                 let span = match parameter.span { Some(value) => value, None => trait_header.header().span, };
                 return Result<Vec<TypeId>, AnalysisError>.Err(object_error(names, trait_header.header().name,
@@ -104,13 +119,13 @@ pub fn store_object_methods(store: TypeSpace&, names: TextPool&, trait_id: TypeI
             }
         }
 
-        if mentions(store, callable.result, self_type) {
+        if mentions(store, raw_callable.result, self_type) {
             return Result<Vec<TypeId>, AnalysisError>.Err(object_error(names, trait_header.header().name,
                 header.header().name, "returns Self", header.header().span));
         }
 
         substitutions.insert(self_type, store.trait_object(trait_id));
-        result.push(substitute(store, *method, &substitutions)?);
+        result.push(materialize(store, substitute(store, *method, &substitutions)?)?);
     }
 
     commit;

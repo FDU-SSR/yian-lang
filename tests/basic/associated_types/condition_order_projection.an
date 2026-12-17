@@ -1,0 +1,71 @@
+// Condition dependencies include parameters inside condition-side projections.
+trait Arg<A> {}
+
+trait Mark<A> {}
+
+trait ValueMark {
+    typedef Value;
+}
+
+trait Source {
+    typedef Item;
+}
+
+trait HasArg {
+    typedef Output;
+}
+
+trait HasArgRev {
+    typedef Output;
+}
+
+trait HasBind {
+    typedef Output;
+}
+
+trait HasBindRev {
+    typedef Output;
+}
+
+struct X {}
+struct Y {}
+struct Z {}
+
+impl Source for Z {
+    typedef Item = i32;
+}
+
+impl Arg<Z> for Y {}
+
+impl Mark<i32> for X {}
+
+impl ValueMark for X {
+    typedef Value = i32;
+}
+
+impl<T> HasArg for X if Y: Arg<T>, X: Mark<T.Item> {
+    typedef Output = T;
+}
+
+impl<T> HasArgRev for X if X: Mark<T.Item>, Y: Arg<T> {
+    typedef Output = T;
+}
+
+impl<T> HasBind for X if Y: Arg<T>, X: ValueMark<Value = T.Item> {
+    typedef Output = T;
+}
+
+impl<T> HasBindRev for X if X: ValueMark<Value = T.Item>, Y: Arg<T> {
+    typedef Output = T;
+}
+
+fn main() {
+    assert @implements<X, HasArg>(): "arg projection order";
+    assert @implements<X, HasArg<Output = Z>>(): "arg projection output";
+    assert @implements<X, HasArgRev>(): "reversed arg projection order";
+    assert @implements<X, HasArgRev<Output = Z>>(): "reversed arg projection output";
+    assert @implements<X, HasBind>(): "binding projection order";
+    assert @implements<X, HasBind<Output = Z>>(): "binding projection output";
+    assert @implements<X, HasBindRev>(): "reversed binding projection order";
+    assert @implements<X, HasBindRev<Output = Z>>(): "reversed binding projection output";
+}

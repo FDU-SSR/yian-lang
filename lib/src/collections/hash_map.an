@@ -271,7 +271,8 @@ impl<K, V> Clone for HashMap<K, V> {
     }
 }
 
-impl<K, V> Index<K, V&> for HashMap<K, V> {
+impl<K, V> Index<K> for HashMap<K, V> {
+    typedef Target = V&;
     fn index(key: K&) -> V& {
         if self.raw.capacity == 0 {
             @panic("indexing into empty map");
@@ -305,7 +306,8 @@ pub struct HashMapEntryIter<K, V> {
     buckets: Bucket<K, V>*, ctrls: u8*, capacity: u64, index: u64,
 }
 
-impl<K, V> Iterator<(K&, V&)> for HashMapEntryIter<K, V> {
+impl<K, V> Iterator for HashMapEntryIter<K, V> {
+    typedef Item = (K&, V&);
     fn next() -> Option<(K&, V&)> {
         while self.index < self.capacity {
             let index = self.index;
@@ -320,7 +322,8 @@ impl<K, V> Iterator<(K&, V&)> for HashMapEntryIter<K, V> {
 }
 
 pub struct HashMapValueIter<K, V> { entries: HashMapEntryIter<K, V> }
-impl<K, V> Iterator<V&> for HashMapValueIter<K, V> {
+impl<K, V> Iterator for HashMapValueIter<K, V> {
+    typedef Item = V&;
     fn next() -> Option<V&> {
         match self.entries.next() {
             Some(entry) => Option<V&>.Some(entry[1]),
@@ -336,7 +339,8 @@ pub struct HashMapKeyIter<K, V> {
     index: u64,
 }
 
-impl<K, V> Iterator<K&> for HashMapKeyIter<K, V> {
+impl<K, V> Iterator for HashMapKeyIter<K, V> {
+    typedef Item = K&;
     fn next() -> Option<K&> {
         while self.index < self.capacity {
             if is_occupied(self.ctrls[self.index]) {
@@ -350,7 +354,8 @@ impl<K, V> Iterator<K&> for HashMapKeyIter<K, V> {
     }
 }
 
-impl<K, V> IntoIterator<HashMapKeyIter<K, V>> for HashMap<K, V> {
+impl<K, V> IntoIterator for HashMap<K, V> {
+    typedef IntoIter = HashMapKeyIter<K, V>;
     fn into_iter() -> HashMapKeyIter<K, V> {
         HashMapKeyIter<K, V>(
             buckets=self.typed_buckets(),

@@ -11,7 +11,8 @@ impl CText {
     pub fn as_str() -> str { self.value }
 }
 
-impl Deref<str> for CText {
+impl Deref for CText {
+    typedef Target = str;
     fn deref() -> str { self.value }
 }
 

@@ -1,1 +1,1 @@
-Ambiguous implementation of trait 'Both' for type 'Item'
+conflicting implementations of trait 'Both' for type 'T'

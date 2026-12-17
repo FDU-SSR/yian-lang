@@ -6,6 +6,7 @@ from yianc.common.ids import TypeId;
 from yianc.frontend.ast.node import TypeSyntax;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.validation import contains_ffi;
+from yianc.analysis.ty.projection import normalize;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
@@ -13,6 +14,7 @@ impl ExprChecker {
     // Explicit C syntax and aliases exposing C types require an FFI function.
     pub fn local_type(syntax: TypeSyntax&) -> Result<TypeId, AnalysisError> {
         let type_id = resolve_type(self.ctx, self.unit, self.scope, syntax)?;
+        let type_id = normalize(self.ctx, type_id, self.ctx.span(self.unit, syntax.span))?;
         if has_generic(self.ctx.types, type_id) {
             return Result<TypeId, AnalysisError>.Err(self.error(syntax.span, "type requires concrete generic arguments"));
         }
@@ -59,7 +61,7 @@ impl ExprChecker {
                 for argument in *arguments {
                     match argument {
                         Type(value = value, ..) => { if self.ffi_syntax(value)? { return Result<bool, AnalysisError>.Ok(true); } },
-                        Constant(..) => {},
+                        Constant(..) | Binding(..) => {},
                     }
                 }
                 Result<bool, AnalysisError>.Ok(false)

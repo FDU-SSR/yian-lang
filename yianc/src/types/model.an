@@ -119,6 +119,12 @@ impl Drop for CallableDefinition {
     }
 }
 
+pub struct AssociatedType {
+    pub name: NameId,
+    pub span: SourceSpan,
+    pub default_type: Option<TypeId>
+}
+
 pub enum DefinitionBody {
     Struct {
         value: AggregateDefinition
@@ -127,7 +133,8 @@ pub enum DefinitionBody {
         value: EnumDefinition
     },
     Trait {
-        methods: HashMap<NameId, TypeId>
+        methods: HashMap<NameId, TypeId>,
+        associated: Vec<AssociatedType>
     },
     Function {
         value: CallableDefinition
@@ -142,7 +149,7 @@ impl DefinitionBody {
         match self {
             Struct(_) => NominalKind.Struct,
             Enum(_) => NominalKind.Enum,
-            Trait(_) => NominalKind.Trait,
+            Trait(..) => NominalKind.Trait,
             Function(_) => NominalKind.Function,
             Method(_) => NominalKind.Method,
         }
@@ -154,7 +161,10 @@ impl Drop for DefinitionBody {
         match self {
             Struct(value) => value.drop(),
             Enum(value) => value.drop(),
-            Trait(methods) => methods.drop(),
+            Trait(methods, associated) => {
+                methods.drop();
+                associated.drop();
+            },
             Function(value) => value.drop(),
             Method(value) => value.drop(),
         }
@@ -308,6 +318,20 @@ pub enum TypeData {
         environment: Option<TypeId>,
         call_method: Option<TypeId>
     },
+    Projection {
+        base: TypeId,
+        name: NameId
+    },
+    QualifiedProjection {
+        base: TypeId,
+        trait_id: TypeId,
+        name: NameId
+    },
+    BoundTrait {
+        trait_id: TypeId,
+        names: Vec<NameId>,
+        values: Vec<TypeId>
+    },
 }
 
 impl Drop for TypeData {
@@ -319,6 +343,10 @@ impl Drop for TypeData {
             Closure(captures, parameters, _, _, _, _) => {
                 captures.drop();
                 parameters.drop();
+            },
+            BoundTrait(_, names, values) => {
+                names.drop();
+                values.drop();
             },
             _ => {},
         }

@@ -1,0 +1,91 @@
+// Projection positions inside impl conditions normalize before trait matching.
+trait Has {
+    typedef Item;
+}
+
+trait Node {
+    typedef Leaf;
+}
+
+trait Format {
+    fn fmt() -> i32;
+}
+
+trait Mark {
+    fn mark() -> i32;
+}
+
+trait PairArg<A> {}
+
+trait PairName {
+    typedef A;
+}
+
+trait Check {
+    fn check() -> i32;
+}
+
+trait CheckNested {}
+trait CheckArg {}
+trait CheckBind {}
+
+struct HasInt {}
+struct HasBool {}
+struct HasNode {}
+struct NodeValue {}
+
+impl Has for HasInt {
+    typedef Item = i32;
+}
+
+impl Has for HasBool {
+    typedef Item = bool;
+}
+
+impl Has for HasNode {
+    typedef Item = NodeValue;
+}
+
+impl Node for NodeValue {
+    typedef Leaf = i32;
+}
+
+impl Format for i32 {
+    fn fmt() -> i32 { 1 }
+}
+
+impl Mark for i32 {
+    fn mark() -> i32 { 2 }
+}
+
+impl PairArg<i32> for HasInt {}
+
+impl PairName for HasInt {
+    typedef A = i32;
+}
+
+struct Wrap<I> {
+    pub value: I,
+}
+
+impl<I> Check for Wrap<I> if I.Item: Format {
+    fn check() -> i32 { 11 }
+}
+
+impl<I> CheckNested for Wrap<I> if I.Item.Leaf: Mark {}
+
+impl<I> CheckArg for Wrap<I> if I: PairArg<I.Item> {}
+
+struct Holder<I, J> {}
+
+impl<I, J> CheckBind for Holder<I, J> if I: PairName<A = J.Item> {}
+
+fn main() {
+    assert @implements<Wrap<HasInt>, Check>(): "condition projection succeeds";
+    assert ! @implements<Wrap<HasBool>, Check>(): "condition projection fails";
+    assert @implements<Wrap<HasNode>, CheckNested>(): "nested condition projection";
+    assert @implements<Wrap<HasInt>, CheckArg>(): "condition trait argument projection";
+    assert @implements<Holder<HasInt, HasInt>, CheckBind>(): "condition binding projection";
+    let value = Wrap<HasInt>(value=HasInt());
+    assert value.check() == 11: "conditional method lookup";
+}

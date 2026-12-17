@@ -1,17 +1,19 @@
 from yianc.analysis.resolution.derive import resolve_derives;
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.analysis.resolution.types import resolve_type, resolve_trait_use;
+from yianc.analysis.resolution.types import resolve_type, resolve_trait_use, trait_has_associated, trait_def_id;
 from yianc.analysis.resolution.declarations import collect_generics, has_attr;
 from yianc.analysis.resolution.definitions import parameters, annotations;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.types.model import DefinitionHeader, NominalKind, DefinitionBody, CallableDefinition;
+from yianc.types.model import DefinitionHeader, NominalKind, DefinitionBody, CallableDefinition, AssociatedType;
 from yianc.common.ids import UnitId, ScopeId, TypeId, DefId, NameId, SymbolId;
 from yianc.common.location import SourceSpan;
+from yianc.frontend.source import Span;
 from yianc.frontend.ast.node import Item, MethodDecl, MethodDef, Block;
 from yianc.frontend.ast.atoms import AttrKind;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind, AnalysisStage;
 from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
+from yianc.analysis.ty.impl_overlap import check_overlaps;
 from yianc.analysis.ty.validation import contains_ffi;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
@@ -118,6 +120,32 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     Result<TypeId, AnalysisError>.Ok(type_id)
 }
 
+pub fn collect_trait_members(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
+    let index = 0u64;
+    while index < ctx.len() {
+        let declaration = ctx.declaration(index);
+        match &declaration.item.data {
+            TraitDef(items = items, ..) => {
+                let definition = *declaration.definition.unwrap();
+                let names = Vec<NameId>.new();
+                defer names.drop();
+                for member in *items {
+                    match member {
+                        Associated(name = member_name, ..) => {
+                            names.push(ctx.names.intern(member_name.data.name.as_str()));
+                        },
+                        _ => {},
+                    }
+                }
+                ctx.record_associated_names(definition, &names);
+            },
+            _ => {},
+        }
+        index += 1;
+    }
+    Result<(), AnalysisError>.Ok(())
+}
+
 pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), AnalysisError> {
     let declaration = ctx.declaration(index);
     let definition = *declaration.definition.unwrap();
@@ -136,35 +164,100 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
     generics.push(receiver);
 
     let methods = HashMap<NameId, TypeId>.new();
-    rollback methods.drop();
+    let associated = Vec<AssociatedType>.new();
+    rollback {
+        methods.drop();
+        associated.drop();
+    };
+    let associated_names = Vec<NameId>.new();
+    defer associated_names.drop();
+    let member_names = Vec<NameId>.new();
+    defer member_names.drop();
 
-    match &declaration.item.data {
-        TraitDef(items = items, ..) => {
-            for member in *items {
-                let id = match member {
-                    Declaration(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
-                    Definition(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
-                    _ => { continue; },
-                };
-                let nominal = match ctx.types.require(id) {
-                    Nominal(value, _) => *value,
-                    _ => @panic("method has invalid identity"),
-                };
-                let name = ctx.types.definition(nominal).unwrap().header().name;
-
-                if methods.contains(&name) {
-                    return Result<(), AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Duplicate, "duplicate trait method"));
-                }
-
-                methods.insert(name, id);
-                ctx.types.bind_method_trait(nominal, trait_id);
-            }
-        },
+    let items = match &declaration.item.data {
+        TraitDef(items = values, ..) => values,
         _ => @panic("invalid trait syntax"),
+    };
+
+    // Member names are collected before defaults and signatures so forward references work.
+    for member in *items {
+        match member {
+            Declaration(value = value, ..) => member_names.push(ctx.names.intern(value.data.name.data.name.as_str())),
+            Definition(value = value, ..) => member_names.push(ctx.names.intern(value.data.decl.data.name.data.name.as_str())),
+            _ => {},
+        }
+    }
+    for member in *items {
+        match member {
+            Associated(name = member_name, ..) => {
+                let name = ctx.names.intern(member_name.data.name.as_str());
+                for previous in *associated_names {
+                    if *previous == name {
+                        return Result<(), AnalysisError>.Err(ctx.error(declaration.unit, member_name.span, DiagnosticCode.Duplicate, "duplicate associated type member"));
+                    }
+                }
+                for method_name in *member_names {
+                    if *method_name == name {
+                        return Result<(), AnalysisError>.Err(ctx.error(declaration.unit, member_name.span, DiagnosticCode.Duplicate, "trait member collides with a method name"));
+                    }
+                }
+                associated_names.push(name);
+                associated.push(AssociatedType(name=name, span=ctx.span(declaration.unit, member_name.span), default_type=Option<TypeId>.None));
+            },
+            _ => {},
+        }
+    }
+    ctx.record_associated_names(definition, &associated_names);
+
+    let self_name = ctx.names.intern("Self");
+    if ctx.symbols.lookup(declaration.scope, self_name).is_none() {
+        bind_self(ctx, declaration.unit, declaration.scope, receiver);
+    }
+    ctx.current_traits.push(trait_id);
+    defer ctx.current_traits.pop();
+
+    // Default templates can mention Self and earlier or later associated members.
+    let associated_position = 0u64;
+    for member in *items {
+        match member {
+            Associated(name = member_name, default_type = default_type, ..) => {
+                match default_type {
+                    Some(syntax) => {
+                        let value = resolve_type(ctx, declaration.unit, declaration.scope, *syntax)?;
+                        let existing = associated[associated_position];
+                        associated[associated_position] = AssociatedType(name=existing.name, span=existing.span, default_type=Option<TypeId>.Some(value));
+                    },
+                    None => {},
+                }
+                associated_position += 1;
+            },
+            _ => {},
+        }
+    }
+
+    for member in *items {
+        let id = match member {
+            Declaration(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
+            Definition(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
+            Associated(..) => { continue; },
+            _ => { continue; },
+        };
+        let nominal = match ctx.types.require(id) {
+            Nominal(value, _) => *value,
+            _ => @panic("method has invalid identity"),
+        };
+        let name = ctx.types.definition(nominal).unwrap().header().name;
+
+        if methods.contains(&name) {
+            return Result<(), AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Duplicate, "duplicate trait method"));
+        }
+
+        methods.insert(name, id);
+        ctx.types.bind_method_trait(nominal, trait_id);
     }
 
     commit;
-    ctx.types.finish_definition(definition, DefinitionBody.Trait(methods));
+    ctx.types.finish_definition(definition, DefinitionBody.Trait(methods, associated));
     Result<(), AnalysisError>.Ok(())
 }
 
@@ -183,19 +276,22 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
         index += 1;
     }
 
-    resolve_derives(ctx)
+    resolve_derives(ctx)?;
+    check_overlaps(ctx)
 }
 
 fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<(), AnalysisError> {
     match &item.data {
-        Impl(generics = generics, target = target, trait_type = trait_type, items = items, conditions = conditions, ..) => {
+        Impl(generics = generics, target = target, trait_type = trait_type, items = items, bindings = bindings, conditions = conditions, ..) => {
             let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[unit.id]));
             let generic_ids = collect_generics(ctx, unit, scope, generics)?;
             let methods = HashMap<NameId, TypeId>.new();
+            let associated = HashMap<NameId, TypeId>.new();
             let obligations = Vec<ImplCondition>.new();
             rollback {
                 generic_ids.drop();
                 methods.drop();
+                associated.drop();
                 obligations.drop();
             };
             annotations(ctx, unit, scope, generics, false)?;
@@ -205,23 +301,67 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 Some(value) => Option<TypeId>.Some(resolve_trait_use(ctx, unit, scope, *value, receiver)?),
                 None => Option<TypeId>.None,
             };
+            if let Some(owner) = trait_id {
+                match ctx.types.require(owner) {
+                    BoundTrait(..) => return Result<(), AnalysisError>.Err(ctx.error(unit, trait_type.unwrap().span, DiagnosticCode.Type, "associated type bindings are not allowed in impl headers")),
+                    _ => {},
+                }
+            }
+            let pushed = trait_id.is_some();
+            if pushed { ctx.current_traits.push(trait_id.unwrap()); }
+            defer { if pushed { ctx.current_traits.pop(); } };
 
             for condition in *conditions {
-                let name = ctx.names.intern(condition.data.name.data.name.as_str());
-                let symbol = match ctx.symbols.lookup(scope, name) {
-                    Some(value) => value,
-                    None => return Result<(), AnalysisError>.Err(ctx.error(unit, condition.span, DiagnosticCode.Undefined, "unknown impl condition parameter")),
-                };
-                let condition_type = ctx.symbols.get(symbol).unwrap().type_id;
-                let traits = Vec<TypeId>.new();
-                rollback traits.drop();
-
+                let condition_type = resolve_type(ctx, unit, scope, condition.data.target)?;
                 for syntax in condition.data.traits {
-                    traits.push(resolve_trait_use(ctx, unit, scope, syntax, condition_type)?);
+                    let trait_id = resolve_trait_use(ctx, unit, scope, syntax, condition_type)?;
+                    obligations.push(ImplCondition(condition_type, trait_id));
                 }
+            }
 
-                commit;
-                obligations.push(ImplCondition(condition_type, traits));
+            let binding_names = Vec<NameId>.new();
+            defer binding_names.drop();
+            let binding_spans = Vec<Span>.new();
+            defer binding_spans.drop();
+            for binding in *bindings {
+                if trait_id.is_none() {
+                    return Result<(), AnalysisError>.Err(ctx.error(unit, binding.name.span, DiagnosticCode.Type, "associated type binding requires a trait implementation"));
+                }
+                let owner = trait_id.unwrap();
+                let name = ctx.names.intern(binding.name.data.name.as_str());
+                if !trait_has_associated(ctx, owner, name) {
+                    let message = String.from("unknown associated type '");
+                    defer message.drop();
+                    message.push_str(ctx.names.text(name));
+                    message.push_str("' in trait implementation");
+                    return Result<(), AnalysisError>.Err(ctx.error(unit, binding.name.span, DiagnosticCode.Type, message.as_str()));
+                }
+                let previous = Option<Span>.None;
+                for entry in 0u64..binding_names.len() {
+                    if binding_names[entry] == name {
+                        previous = Option<Span>.Some(binding_spans[entry]);
+                    }
+                }
+                if let Some(earlier) = previous {
+                    let message = String.from("duplicate associated type binding '");
+                    defer message.drop();
+                    message.push_str(ctx.names.text(name));
+                    message.push_str("' (previously bound at row ");
+                    let earlier_span = ctx.span(unit, earlier);
+                    let row = earlier_span.span.start.row.to_string();
+                    defer row.drop();
+                    message.push_str(row.as_str());
+                    message.push_str(", column ");
+                    let column = earlier_span.span.start.column.to_string();
+                    defer column.drop();
+                    message.push_str(column.as_str());
+                    message.push_str(")");
+                    return Result<(), AnalysisError>.Err(ctx.error(unit, binding.name.span, DiagnosticCode.Duplicate, message.as_str()));
+                }
+                let value = resolve_type(ctx, unit, scope, binding.value)?;
+                binding_names.push(name);
+                binding_spans.push(binding.name.span);
+                associated.insert(name, value);
             }
 
             resolve_methods(ctx, unit, scope, receiver, &generic_ids, *items, trait_id.is_some(), &methods)?;
@@ -235,7 +375,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 }
             }
             commit;
-            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, methods));
+            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, Vec<TypeId>.new(), Vec<u64>.new(), methods, associated));
         },
         _ => {},
     }

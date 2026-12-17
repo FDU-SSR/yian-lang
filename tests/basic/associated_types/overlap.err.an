@@ -1,0 +1,8 @@
+trait SelfOnly {}
+trait Both {}
+
+impl<U> SelfOnly for U if U: SelfOnly {}
+impl<T> Both for T {}
+impl<U> Both for U if U: SelfOnly {}
+
+fn main() {}

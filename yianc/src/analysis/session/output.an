@@ -62,7 +62,8 @@ impl ProcTable {
     }
 }
 
-impl Index<u64, AnalyzedProcedure&> for ProcTable {
+impl Index<u64> for ProcTable {
+    typedef Target = AnalyzedProcedure&;
     fn index(i: u64&) -> AnalyzedProcedure& { &self.procedures[*i] }
 }
 

@@ -448,7 +448,8 @@ pub struct DirectoryEntries {
     finished: bool,
 }
 
-impl Iterator<Result<DirEntry, IoError>> for DirectoryEntries {
+impl Iterator for DirectoryEntries {
+    typedef Item = Result<DirEntry, IoError>;
     fn next() -> Option<Result<DirEntry, IoError>> {
         if self.finished { return Option<Result<DirEntry, IoError>>.None; }
         match self.cursor.read_entry() {
@@ -523,13 +524,15 @@ pub struct DirectoryWalkIter {
     walk: DirectoryWalk&,
 }
 
-impl IntoIterator<DirectoryWalkIter> for DirectoryWalk {
+impl IntoIterator for DirectoryWalk {
+    typedef IntoIter = DirectoryWalkIter;
     fn into_iter() -> DirectoryWalkIter {
         DirectoryWalkIter(self)
     }
 }
 
-impl Iterator<Result<PathBuf, IoError>> for DirectoryWalkIter {
+impl Iterator for DirectoryWalkIter {
+    typedef Item = Result<PathBuf, IoError>;
     fn next() -> Option<Result<PathBuf, IoError>> {
         if self.walk.finished { return Option<Result<PathBuf, IoError>>.None; }
         match self.walk.next_file() {

@@ -21,8 +21,13 @@ class TypeParser:
 
     def parse_type(self) -> ASTType:
         """Parses a type from the token stream."""
-        base = self.__parse_base()
+        return self.__parse_suffixes(self.__parse_base(), True)
 
+    def parse_qualifier(self) -> ASTType:
+        """Parses a pattern qualifier, stopping before a variant dot."""
+        return self.__parse_suffixes(self.__parse_base(), False)
+
+    def __parse_suffixes(self, base: ASTType, projections: bool) -> ASTType:
         # absorbs subsequent type modifiers
         token = self.__stream.peek()
         while True:
@@ -39,6 +44,16 @@ class TypeParser:
                 case Punctuator(kind=PunctuatorKind.LBracket):
                     # array type, e.g., `int[10]`
                     base = self.__parse_array(base)
+                case Punctuator(kind=PunctuatorKind.Dot) if projections:
+                    self.__stream.consume_punctuator(PunctuatorKind.Dot)
+                    name = self.__stream.consume_identifier()
+                    target: ASTType | None = None
+                    peeked = self.__stream.peek()
+                    if isinstance(peeked, Punctuator) and peeked.kind == PunctuatorKind.LAngle:
+                        self.__stream.consume_punctuator(PunctuatorKind.LAngle)
+                        target = self.parse_type()
+                        self.__stream.consume_punctuator(PunctuatorKind.RAngle)
+                    base = Ty.ProjectionType(span=base.span, base=base, name=name, target=target)
                 case _:
                     break
             token = self.__stream.peek()

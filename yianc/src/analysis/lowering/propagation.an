@@ -29,7 +29,7 @@ impl ExprChecker {
         };
 
         match self.ctx.types.complete_definition(definition) {
-            Trait(methods) => {
+            Trait(methods = methods, ..) => {
                 let name = self.ctx.names.intern(method_name);
                 let declared = match methods.get(&name) {
                     Some(value) => *value,

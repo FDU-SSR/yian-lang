@@ -1,0 +1,17 @@
+trait Source {
+    typedef Item = i32;
+    fn next() -> Option<Self.Item>;
+}
+
+struct X {}
+
+impl Source for X {
+    fn next() -> Option<i32> { Option<i32>.None }
+}
+
+fn make(x: X&) -> Source& { x }
+
+fn main() {
+    let x = X();
+    let object = make(&x);
+}

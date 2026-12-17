@@ -1,7 +1,7 @@
 from yianc.types.space import TypeSpace;
 from yianc.types.model import StructField, EnumVariant;
 from yianc.types.callable import store_substitutions;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
@@ -22,7 +22,7 @@ pub fn struct_fields(store: TypeSpace&, type_id: TypeId) -> Result<Vec<StructFie
     rollback fields.drop();
 
     for field in body.fields {
-        fields.push(StructField(field.name, substitute(store, field.type_id, &substitutions)?,
+        fields.push(StructField(field.name, materialize(store, substitute(store, field.type_id, &substitutions)?)?,
             field.access, field.index, field.span));
     }
 
@@ -46,7 +46,7 @@ pub fn enum_variants(store: TypeSpace&, type_id: TypeId) -> Result<Vec<EnumVaria
 
     for variant in body.variants {
         let payload = match &variant.payload {
-            Some(value) => Option<TypeId>.Some(substitute(store, *value, &substitutions)?),
+            Some(value) => Option<TypeId>.Some(materialize(store, substitute(store, *value, &substitutions)?)?),
             None => Option<TypeId>.None,
         };
         variants.push(EnumVariant(variant.name, payload, variant.discriminant, variant.span));

@@ -150,7 +150,7 @@ class _TryRewriter(AstRewriter):
         borrowed = isinstance(expr.operand, AST.Unary) and expr.operand.op == UnaryOperator.AddrOf
         branch = AST.TraitCall(
             span=expr.span, trait=AST.Identifier(expr.span, "%try_trait", synthetic=True),
-            self_type=AST.ArgumentType(0), trait_args=[None, None],
+            self_type=AST.ArgumentType(0), trait_args=[],
             method_name=AST.Identifier(expr.span, "branch", synthetic=True),
             args=[AST.Arg(expr.span, None, reference if borrowed else expr.operand)],
         )

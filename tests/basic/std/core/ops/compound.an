@@ -11,35 +11,35 @@ struct Value<T> {
 
 // ---- arithmetic compound ----
 
-impl<T> AddAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> AddAssign<Value<T>> for Value<T> {
     fn add_assign(rhs: Self) -> Self {
         self.value += rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> SubAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> SubAssign<Value<T>> for Value<T> {
     fn sub_assign(rhs: Self) -> Self {
         self.value -= rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> MulAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> MulAssign<Value<T>> for Value<T> {
     fn mul_assign(rhs: Self) -> Self {
         self.value *= rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> DivAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> DivAssign<Value<T>> for Value<T> {
     fn div_assign(rhs: Self) -> Self {
         self.value /= rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> RemAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> RemAssign<Value<T>> for Value<T> {
     fn rem_assign(rhs: Self) -> Self {
         self.value %= rhs.value;
         return Self(self.value);
@@ -48,21 +48,21 @@ impl<T> RemAssign<Value<T>, Value<T>> for Value<T> {
 
 // ---- bitwise compound ----
 
-impl<T> BitAndAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> BitAndAssign<Value<T>> for Value<T> {
     fn bitand_assign(rhs: Self) -> Self {
         self.value &= rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> BitOrAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> BitOrAssign<Value<T>> for Value<T> {
     fn bitor_assign(rhs: Self) -> Self {
         self.value |= rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> BitXorAssign<Value<T>, Value<T>> for Value<T> {
+impl<T> BitXorAssign<Value<T>> for Value<T> {
     fn bitxor_assign(rhs: Self) -> Self {
         self.value ^= rhs.value;
         return Self(self.value);
@@ -71,14 +71,14 @@ impl<T> BitXorAssign<Value<T>, Value<T>> for Value<T> {
 
 // ---- shift compound ----
 
-impl<T> ShlAssign<Value<u64>, Value<T>> for Value<T> {
+impl<T> ShlAssign<Value<u64>> for Value<T> {
     fn shl_assign(rhs: Value<u64>) -> Self {
         self.value <<= rhs.value;
         return Self(self.value);
     }
 }
 
-impl<T> ShrAssign<Value<u64>, Value<T>> for Value<T> {
+impl<T> ShrAssign<Value<u64>> for Value<T> {
     fn shr_assign(rhs: Value<u64>) -> Self {
         self.value >>= rhs.value;
         return Self(self.value);

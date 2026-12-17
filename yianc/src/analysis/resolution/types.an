@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState, DefaultState;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.types.model import TypeData, NominalKind;
+from yianc.types.model import TypeData, NominalKind, AssociatedType;
 from yianc.types.substitution import substitute;
 from yianc.types.const_expression import const_unary, const_binary;
 from yianc.analysis.constant.value import ConstValue;
@@ -10,11 +10,12 @@ from yianc.common.integer import magnitude;
 from yianc.analysis.constant.definitions import evaluate_constant;
 from yianc.analysis.constant.evaluate import ConstantEvaluator;
 from yianc.types.layout import TypeSizeProvider;
-from yianc.common.ids import UnitId, ScopeId, TypeId, SymbolId, DefId;
+from yianc.common.ids import UnitId, ScopeId, TypeId, SymbolId, DefId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Identifier, TypeSyntax, ConstExpr, GenericArgument, GenericParam;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from yianc.analysis.ty.relations import compatible;
+from yianc.analysis.ty.trait_solver import trait_definition;
 from std.core.iter import Iterator, IntoIterator;
 from std.collections.hash_map import HashMap;
 from yianc.frontend.source import Span;
@@ -299,6 +300,7 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
         ids.push(match argument {
                 Type(value = value, ..) => resolve_argument(ctx, unit, scope, *value)?,
                 Constant(value = value, ..) => resolve_const(ctx, unit, scope, *value)?,
+                Binding(..) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.GenericArguments, "associated type bindings are not allowed here")),
             });
     }
 
@@ -432,7 +434,7 @@ pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, 
 
             let empty: GenericArgument[0];
             let empty_slice: GenericArgument[] = empty.as_slice();
-            return resolve_trait_arguments(ctx, unit, scope, definition, empty_slice, receiver, syntax.span);
+            return resolve_trait_arguments(ctx, unit, scope, definition, empty_slice, Option<TypeId>.Some(receiver), syntax.span);
         },
         InstanceType(base = base, generic_args = arguments, ..) => {
             match &base.data {
@@ -454,7 +456,7 @@ pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, 
                         return resolve_type(ctx, unit, scope, syntax);
                     }
 
-                    return resolve_trait_arguments(ctx, unit, scope, definition, arguments, receiver, syntax.span);
+                    return resolve_trait_arguments(ctx, unit, scope, definition, arguments, Option<TypeId>.Some(receiver), syntax.span);
                 },
                 _ => {},
             }
@@ -465,19 +467,103 @@ pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, 
     resolve_type(ctx, unit, scope, syntax)
 }
 
+pub fn trait_def_id(ctx: ResolutionContext&, trait_type: TypeId) -> Option<DefId> {
+    trait_definition(ctx, trait_type)
+}
+pub fn trait_associated_order(ctx: ResolutionContext&, definition: DefId) -> Vec<NameId> {
+    match ctx.associated_name_list(definition) {
+        Some(names) => return names,
+        None => {},
+    }
+    let result = Vec<NameId>.new();
+    if ctx.types.definition(definition).unwrap().is_complete() {
+        match ctx.types.complete_definition(definition) {
+            Trait(associated = associated, ..) => {
+                for entry in *associated {
+                    result.push(entry.name);
+                }
+            },
+            _ => {},
+        }
+    }
+    result
+}
+
+pub fn trait_has_associated(ctx: ResolutionContext&, trait_type: TypeId, name: NameId) -> bool {
+    let definition = match trait_def_id(ctx, trait_type) {
+        Some(value) => value,
+        None => return false,
+    };
+    let names = trait_associated_order(ctx, definition);
+    defer names.drop();
+    for entry in *names {
+        if *entry == name { return true; }
+    }
+    false
+}
+
+
+fn syntax_has_binding(syntax: TypeSyntax&) -> bool {
+    match &syntax.data {
+        InstanceType(generic_args = arguments, ..) => {
+            for argument in *arguments {
+                match argument {
+                    Binding(..) => return true,
+                    _ => {},
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
 fn resolve_trait_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, definition: DefId,
-    arguments: GenericArgument[], receiver: TypeId, span: Span) -> Result<TypeId, AnalysisError> {
+    arguments: GenericArgument[], receiver: Option<TypeId>, span: Span) -> Result<TypeId, AnalysisError> {
     let ids = Vec<TypeId>.new();
     defer ids.drop();
+    let binding_names = Vec<NameId>.new();
+    defer binding_names.drop();
+    let binding_values = Vec<TypeId>.new();
+    defer binding_values.drop();
+    let binding_spans = Vec<Span>.new();
+    defer binding_spans.drop();
 
     for argument in arguments {
-        ids.push(match argument {
-                Type(value = value, ..) => resolve_argument(ctx, unit, scope, *value)?,
-                Constant(value = value, ..) => resolve_const(ctx, unit, scope, *value)?,
-            });
+        match argument {
+            Type(value = value, ..) => ids.push(resolve_argument(ctx, unit, scope, *value)?),
+            Constant(value = value, ..) => ids.push(resolve_const(ctx, unit, scope, *value)?),
+            Binding(value = value, ..) => {
+                let name = ctx.names.intern(value.name.data.name.as_str());
+                let previous = Option<Span>.None;
+                for entry in 0u64..binding_names.len() {
+                    if binding_names[entry] == name {
+                        previous = Option<Span>.Some(binding_spans[entry]);
+                    }
+                }
+                if let Some(earlier) = previous {
+                    let message = String.from("duplicate associated type binding '");
+                    defer message.drop();
+                    message.push_str(ctx.names.text(name));
+                    message.push_str("' (previously bound at row ");
+                    let row = earlier.start.row.to_string();
+                    defer row.drop();
+                    message.push_str(row.as_str());
+                    message.push_str(", column ");
+                    let column = earlier.start.column.to_string();
+                    defer column.drop();
+                    message.push_str(column.as_str());
+                    message.push_str(")");
+                    return Result<TypeId, AnalysisError>.Err(ctx.error(unit, value.name.span, DiagnosticCode.Duplicate, message.as_str()));
+                }
+                binding_names.push(name);
+                binding_spans.push(value.name.span);
+                binding_values.push(resolve_type(ctx, unit, scope, value.value)?);
+            },
+        }
     }
 
-    let binding = bind_arguments(ctx, definition, &ids, Option<TypeId>.Some(receiver), ctx.span(unit, span))?;
+    let binding = bind_arguments(ctx, definition, &ids, receiver, ctx.span(unit, span))?;
     defer binding.drop();
 
     if !binding.complete {
@@ -490,7 +576,52 @@ fn resolve_trait_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId
             subject.as_str(), header.generic_count(), ids.len(), true));
     }
 
-    ctx.types.instance(definition, &binding.arguments)
+    let trait_instance = ctx.types.instance(definition, &binding.arguments)?;
+    if binding_names.len() == 0 {
+        return Result<TypeId, AnalysisError>.Ok(trait_instance);
+    }
+
+    let order = trait_associated_order(ctx, definition);
+    defer order.drop();
+    let ordered_names = Vec<NameId>.new();
+    defer ordered_names.drop();
+    let ordered_values = Vec<TypeId>.new();
+    defer ordered_values.drop();
+    let index = 0u64;
+    while index < binding_names.len() {
+        let name = binding_names[index];
+        let known = false;
+        for declared in *order {
+            if *declared == name { known = true; }
+        }
+        if !known {
+            let message = String.from("unknown associated type '");
+            defer message.drop();
+            message.push_str(ctx.names.text(name));
+            message.push_str("' in trait '");
+            message.push_str(ctx.names.text(ctx.types.definition(definition).unwrap().header().name));
+            message.push_str("'");
+            return Result<TypeId, AnalysisError>.Err(ctx.error(unit, binding_spans[index], DiagnosticCode.Type, message.as_str()));
+        }
+        index += 1;
+    }
+    for declared in *order {
+        let found = false;
+        let value = TypeId(ERROR_TYPE_ID);
+        index = 0;
+        while index < binding_names.len() {
+            if binding_names[index] == *declared {
+                found = true;
+                value = binding_values[index];
+            }
+            index += 1;
+        }
+        if found {
+            ordered_names.push(*declared);
+            ordered_values.push(value);
+        }
+    }
+    Result<TypeId, AnalysisError>.Ok(ctx.types.bound_trait(trait_instance, &ordered_names, &ordered_values))
 }
 
 pub fn resolve_alias(ctx: ResolutionContext&, symbol: SymbolId) -> Result<TypeId, AnalysisError> {
@@ -645,6 +776,78 @@ fn evaluate_const_tree(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, ex
     }
 }
 
+fn is_self_syntax(syntax: TypeSyntax&) -> bool {
+    match &syntax.data {
+        NamedType(name = name, ..) => name.data.name.as_str() == "Self",
+        _ => false,
+    }
+}
+
+fn missing_object_output(ctx: ResolutionContext&, definition: DefId, bound_names: Vec<NameId>&) -> Option<NameId> {
+    let order = trait_associated_order(ctx, definition);
+    defer order.drop();
+    for declared in *order {
+        let found = false;
+        for bound in *bound_names {
+            if *bound == *declared { found = true; }
+        }
+        if !found {
+            return Option<NameId>.Some(*declared);
+        }
+    }
+    Option<NameId>.None
+}
+
+fn resolve_projection(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: TypeSyntax&,
+    base_syntax: TypeSyntax&, name_syntax: Identifier&, target: Option<TypeSyntax&>) -> Result<TypeId, AnalysisError> {
+    let member = ctx.names.intern(name_syntax.data.name.as_str());
+    match target {
+        Some(receiver_syntax) => {
+            if syntax_has_binding(base_syntax) {
+                return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type,
+                    "associated type bindings are not allowed in a qualified projection"));
+            }
+            let receiver = resolve_type(ctx, unit, scope, receiver_syntax)?;
+            let trait_type = resolve_trait_use(ctx, unit, scope, base_syntax, receiver)?;
+            let definition = match trait_def_id(ctx, trait_type) {
+                Some(value) => value,
+                None => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type,
+                    "qualified projection requires a trait")),
+            };
+            let known = false;
+            let declared_names = trait_associated_order(ctx, definition);
+            defer declared_names.drop();
+            for declared in *declared_names {
+                if *declared == member { known = true; }
+            }
+            if !known {
+                let message = String.from("trait '");
+                defer message.drop();
+                message.push_str(ctx.names.text(ctx.types.definition(definition).unwrap().header().name));
+                message.push_str("' has no associated type '");
+                message.push_str(ctx.names.text(member));
+                message.push_str("'");
+                return Result<TypeId, AnalysisError>.Err(ctx.error(unit, name_syntax.span, DiagnosticCode.Type, message.as_str()));
+            }
+            Result<TypeId, AnalysisError>.Ok(ctx.types.projection(receiver, Option<TypeId>.Some(trait_type), member))
+        },
+        None => {
+            let base = resolve_type(ctx, unit, scope, base_syntax)?;
+            if is_self_syntax(base_syntax) {
+                match ctx.current_trait() {
+                    Some(trait_type) => {
+                        if trait_has_associated(ctx, trait_type, member) {
+                            return Result<TypeId, AnalysisError>.Ok(ctx.types.projection(base, Option<TypeId>.Some(trait_type), member));
+                        }
+                    },
+                    None => {},
+                }
+            }
+            Result<TypeId, AnalysisError>.Ok(ctx.types.projection(base, Option<TypeId>.None, member))
+        },
+    }
+}
+
 pub fn resolve_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: TypeSyntax&) -> Result<TypeId, AnalysisError> {
     match resolve_type_inner(ctx, unit, scope, syntax) {
         Ok(value) => Result<TypeId, AnalysisError>.Ok(value),
@@ -751,9 +954,31 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                             return Result<TypeId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
                                 Option<SourceSpan>.Some(ctx.span(unit, syntax.span)), "trait object type '", name.as_str(), "' requires all generic arguments"));
                         }
+                        let empty = Vec<NameId>.new();
+                        if let Some(missing) = missing_object_output(ctx, *id, &empty) {
+                            let message = String.from("trait object type requires associated type '");
+                            defer message.drop();
+                            message.push_str(ctx.names.text(missing));
+                            message.push_str("'");
+                            return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type, message.as_str()));
+                        }
 
                         return Result<TypeId, AnalysisError>.Ok(ctx.types.trait_object(inner));
                     }
+                },
+                BoundTrait(trait_id = trait_id, names = names, ..) => {
+                    let id = match ctx.types.require(*trait_id) {
+                        Nominal(value, _) => *value,
+                        _ => @panic("bound trait identity is not nominal"),
+                    };
+                    if let Some(missing) = missing_object_output(ctx, id, names) {
+                        let message = String.from("trait object type requires associated type '");
+                        defer message.drop();
+                        message.push_str(ctx.names.text(missing));
+                        message.push_str("'");
+                        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type, message.as_str()));
+                    }
+                    return Result<TypeId, AnalysisError>.Ok(ctx.types.trait_object(inner));
                 },
                 _ => {},
             }
@@ -812,6 +1037,17 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                         Some(value) => value,
                         None => return Result<TypeId, AnalysisError>.Err(ctx.unresolved_name(unit, syntax.span, name.data.name.as_str(), DiagnosticCode.Undefined, "unknown generic type '", "'")),
                     };
+                    let record = *ctx.symbols.get(symbol).unwrap();
+                    if record.kind == SymbolKind.Type {
+                        match ctx.types.require(record.type_id) {
+                            Nominal(definition, _) => {
+                                if ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait && syntax_has_binding(syntax) {
+                                    return resolve_trait_arguments(ctx, unit, scope, *definition, arguments, Option<TypeId>.None, syntax.span);
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
                     return apply_arguments(ctx, unit, scope, symbol, arguments, syntax.span);
                 },
                 _ => {},
@@ -829,11 +1065,13 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                 ids.push(match argument {
                         Type(value = value, ..) => resolve_argument(ctx, unit, scope, *value)?,
                         Constant(value = value, ..) => resolve_const(ctx, unit, scope, *value)?,
+                        Binding(..) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.GenericArguments, "associated type bindings are not allowed in type arguments")),
                     });
             }
 
             ctx.types.instance(definition, &ids)
         },
+        Projection(base = base, name = name, target = target, ..) => resolve_projection(ctx, unit, scope, syntax, *base, *name, *target),
     }
 }
 
@@ -926,7 +1164,7 @@ pub fn builtin_constructor(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId
     for argument in arguments {
         match argument {
             Type(value = value, ..) => ids.push(resolve_type(ctx, unit, scope, *value)?),
-            Constant(..) => return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.GenericArguments, "builtin type constructor requires type arguments")),
+            Constant(..) | Binding(..) => return Result<Option<TypeId>, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.GenericArguments, "builtin type constructor requires type arguments")),
         }
     }
 

@@ -359,13 +359,8 @@ pub struct SplitIter {
     pub done: bool,
 }
 
-impl IntoIterator<SplitIter> for SplitIter {
-    fn into_iter() -> SplitIter {
-        *self
-    }
-}
-
-impl Iterator<str> for SplitIter {
+impl Iterator for SplitIter {
+    typedef Item = str;
     fn next() -> Option<str> {
         if self.done {
             return Option<str>.None;
@@ -405,7 +400,8 @@ impl CharIter {
     }
 }
 
-impl Iterator<char> for CharIter {
+impl Iterator for CharIter {
+    typedef Item = char;
     fn next() -> Option<char> {
         // Decode directly from the pointer and remaining byte count, without constructing
         // and unwrapping `Option<u8*>` for each byte (as in Rust's `Chars::next` / `next_code_point`).
@@ -465,12 +461,6 @@ impl Iterator<char> for CharIter {
     }
 }
 
-impl IntoIterator<CharIter> for CharIter {
-    fn into_iter() -> CharIter {
-        *self
-    }
-}
-
 pub struct RevCharIter {
     pub byte_iter: RevSliceIter<u8>
 }
@@ -489,7 +479,8 @@ impl RevCharIter {
     }
 }
 
-impl Iterator<char> for RevCharIter {
+impl Iterator for RevCharIter {
+    typedef Item = char;
     fn next() -> Option<char> {
         // Reverse decoding: `ptr` is the forward start; search backward from n-1 for the leading byte in [0, n).
         let n = self.byte_iter.n;
@@ -542,24 +533,13 @@ impl Iterator<char> for RevCharIter {
     }
 }
 
-impl IntoIterator<RevCharIter> for RevCharIter {
-    fn into_iter() -> RevCharIter {
-        *self
-    }
-}
-
 pub struct CharIndicesIter {
     pub front_offset: u64,
     pub iter: CharIter,
 }
 
-impl IntoIterator<CharIndicesIter> for CharIndicesIter {
-    fn into_iter() -> CharIndicesIter {
-        *self
-    }
-}
-
-impl Iterator<(u64, char)> for CharIndicesIter {
+impl Iterator for CharIndicesIter {
+    typedef Item = (u64, char);
     fn next() -> Option<(u64, char)> {
         let pre_len: u64 = self.iter.byte_iter.len();
         match self.iter.next() {
@@ -613,7 +593,8 @@ impl PartialOrd<str> for str {
     }
 }
 
-impl Index<Range<u64>, str> for str {
+impl Index<Range<u64>> for str {
+    typedef Target = str;
     fn index(range: Range<u64>&) -> str {
         let bytes = self.as_slice();
         let len = bytes.len();

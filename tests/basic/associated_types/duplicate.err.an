@@ -1,0 +1,12 @@
+trait Source {
+    typedef Item;
+}
+
+struct X {}
+
+impl Source for X {
+    typedef Item = i32;
+    typedef Item = i64;
+}
+
+fn main() {}

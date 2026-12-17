@@ -1,1 +1,1 @@
-Ambiguous implementation of trait 'From'
+conflicting implementations of trait 'From<T>' for type 'Error'

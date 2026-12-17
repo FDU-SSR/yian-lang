@@ -14,6 +14,7 @@ from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind;
 from yianc.analysis.ty.relations import compatible, default_type;
 from yianc.analysis.ty.validation import contains_ffi, validate_value;
+from yianc.analysis.ty.projection import normalize;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
@@ -73,7 +74,7 @@ impl ExprChecker {
                                     return Result<HirId, AnalysisError>.Err(self.error(span, "C ABI type argument requires an ffi function"));
                                 }
                             },
-                            Constant(..) => {},
+                            Constant(..) | Binding(..) => {},
                         }
                     }
                 }
@@ -98,6 +99,7 @@ impl ExprChecker {
                 }
 
                 let type_id = apply_arguments(self.ctx, self.unit, self.scope, symbol, generics, span)?;
+                let type_id = normalize(self.ctx, type_id, self.ctx.span(self.unit, span))?;
                 self.type_item_node(span, type_id)
             },
             CompileConfig(name = name, ..) => {

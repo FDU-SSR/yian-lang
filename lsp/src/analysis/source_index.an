@@ -6,7 +6,7 @@ from yianc.frontend.ast.arena import AstTree;
 from yianc.frontend.ast.node import Argument, Block, CaptureItem, Condition, ConstExpr, ConstGenericParam;
 from yianc.frontend.ast.node import Expr, FieldPattern, Identifier, ImplCondition, Item, Literal;
 from yianc.frontend.ast.node import MatchArm, MethodDecl, MethodDef, ExternFuncDecl, Pattern, PatternLet, PatternParam, LetCondition;
-from yianc.frontend.ast.node import GenericParam, Program, TraitMember, TypeData, TypeGenericParam, TypeSyntax, VarInfo, VariantInfo;
+from yianc.frontend.ast.node import AssociatedBinding, GenericParam, Program, TraitMember, TypeData, TypeGenericParam, TypeSyntax, VarInfo, VariantInfo;
 from yianc.frontend.ast.walk import Visit, Walk;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.lex.token import KeywordKind, Token, TokenPayload;
@@ -245,6 +245,7 @@ struct Binder {
     pattern_marks: Vec<u64>,
     // 0 = parameter pattern (already typed), 1 = inferred binding, 2 = annotated binding.
     pattern_modes: Vec<u64>,
+    current_traits: Vec<Option<u64>>,
 }
 
 impl Binder {
@@ -339,6 +340,96 @@ impl Binder {
         self.bind_type(interned, target);
     }
 
+    fn trait_decl_from_name(name: NameId) -> Option<u64> {
+        let target = self.resolve_type(name)?;
+        let info = &self.index.decls[target];
+        if info.kind == DeclKind.Trait {
+            return Option<u64>.Some(target);
+        }
+        Option<u64>.None
+    }
+
+    fn syntax_named_id(syntax: TypeSyntax&) -> Option<NameId> {
+        match &syntax.data {
+            NamedType(name = name, ..) => Option<NameId>.Some(self.names.intern(name.data.name.as_str())),
+            InstanceType(base = base, ..) => match &base.data {
+                NamedType(name = name, ..) => Option<NameId>.Some(self.names.intern(name.data.name.as_str())),
+                _ => Option<NameId>.None,
+            },
+            _ => Option<NameId>.None,
+        }
+    }
+
+    fn trait_of_syntax(syntax: TypeSyntax&) -> Option<u64> {
+        match self.syntax_named_id(syntax) {
+            Some(name) => self.trait_decl_from_name(name),
+            None => Option<u64>.None,
+        }
+    }
+
+    fn current_trait_decl() -> Option<u64> {
+        if self.current_traits.len() == 0u64 { return Option<u64>.None; }
+        match self.current_traits[self.current_traits.len() - 1u64] {
+            Some(value) => Option<u64>.Some(value),
+            None => Option<u64>.None,
+        }
+    }
+
+    fn member_decl(trait_decl: u64, name: NameId) -> Option<u64> {
+        let trait_info = &self.index.decls[trait_decl];
+        let wanted = self.names.text(name);
+        let index = 0u64;
+        while index < self.index.decls.len() {
+            let candidate = &self.index.decls[index];
+            if candidate.kind == DeclKind.Alias && candidate.name.as_str() == wanted
+                && candidate.source.id == trait_info.source.id {
+                match &candidate.owner {
+                    Some(owner) => {
+                        if owner.span.start.row == trait_info.span.span.start.row
+                            && owner.span.start.column == trait_info.span.span.start.column
+                            && owner.span.end.row == trait_info.span.span.end.row
+                            && owner.span.end.column == trait_info.span.span.end.column {
+                            return Option<u64>.Some(index);
+                        }
+                    },
+                    None => {},
+                }
+            }
+            index += 1u64;
+        }
+        Option<u64>.None
+    }
+
+    fn record_projection_reference(node: TypeSyntax&) {
+        match &node.data {
+            Projection(base = base, name = name, target = target, ..) => {
+                let trait_decl = match target {
+                    Some(_) => self.trait_of_syntax(*base),
+                    None => match &base.data {
+                        NamedType(name = base_name, ..) => {
+                            if base_name.data.name.as_str() == "Self" {
+                                self.current_trait_decl()
+                            } else {
+                                Option<u64>.None
+                            }
+                        },
+                        _ => Option<u64>.None,
+                    },
+                };
+                if let Some(owner) = trait_decl {
+                    let member_name = self.names.intern(name.data.name.as_str());
+                    if let Some(member) = self.member_decl(owner, member_name) {
+                        self.skip_identifier(name.span);
+                        self.index.add_occurrence(self.source, SourceSpan(self.source, name.span),
+                            Option<u64>.Some(member), DeclKind.Alias, false, Option<TypeId>.None,
+                            Option<String>.None, Option<String>.None, true);
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
     fn record_type_reference(name: Identifier&) {
         let interned = self.names.intern(name.data.name.as_str());
         match self.resolve_type(interned) {
@@ -391,6 +482,7 @@ impl Drop for Binder {
         self.method_modes.drop();
         self.pattern_marks.drop();
         self.pattern_modes.drop();
+        self.current_traits.drop();
     }
 }
 
@@ -411,6 +503,7 @@ impl Visit<Identifier> for Binder {
 impl Visit<TypeSyntax> for Binder {
     fn enter(node: TypeSyntax&) -> WalkControl {
         self.type_depth += 1u64;
+        self.record_projection_reference(node);
         WalkControl.Continue
     }
 
@@ -458,9 +551,31 @@ impl Visit<VarInfo> for Binder {
     }
 }
 
-impl Visit<ImplCondition> for Binder {
-    fn enter(node: ImplCondition&) -> WalkControl {
-        self.bind_generic(node.data.name);
+impl Visit<TraitMember> for Binder {
+    fn enter(node: TraitMember&) -> WalkControl {
+        match node {
+            Associated(name = name, ..) => self.skip_identifier(name.span),
+            _ => {},
+        }
+        WalkControl.Continue
+    }
+}
+
+impl Visit<AssociatedBinding> for Binder {
+    fn enter(node: AssociatedBinding&) -> WalkControl {
+        self.skip_identifier(node.name.span);
+        match self.current_trait_decl() {
+            Some(owner) => {
+                let member_name = self.names.intern(node.name.data.name.as_str());
+                match self.member_decl(owner, member_name) {
+                    Some(member) => self.index.add_occurrence(self.source, SourceSpan(self.source, node.name.span),
+                        Option<u64>.Some(member), DeclKind.Alias, false, Option<TypeId>.None,
+                        Option<String>.None, Option<String>.None, true),
+                    None => {},
+                }
+            },
+            None => {},
+        }
         WalkControl.Continue
     }
 }
@@ -568,6 +683,7 @@ impl Visit<MatchArm> for Binder {
 
 impl Visit<Item> for Binder {
     fn enter(node: Item&) -> WalkControl {
+        let current = Option<u64>.None;
         match &node.data {
             Import(paths = paths, target = target, alias = alias, end = end, ..) => {
                 for path in *paths { self.skip_identifier(path.span); }
@@ -575,9 +691,22 @@ impl Visit<Item> for Binder {
                 match alias { Some(value) => self.skip_identifier(value.span), None => {}, }
                 self.item_scopes.push(false);
             },
-            Alias(..) | StructDef(..) | EnumDef(..) | TraitDef(..) | Impl(..) => {
+            Alias(..) | StructDef(..) | EnumDef(..) => {
                 self.push_scope();
                 self.item_scopes.push(true);
+            },
+            TraitDef(name = name, ..) => {
+                self.push_scope();
+                self.item_scopes.push(true);
+                current = self.index.find_decl_exact(self.source, SourceSpan(self.source, name.span), DeclKind.Trait);
+            },
+            Impl(trait_type = trait_syntax, ..) => {
+                self.push_scope();
+                self.item_scopes.push(true);
+                match trait_syntax {
+                    Some(value) => current = self.trait_of_syntax(*value),
+                    None => {},
+                }
             },
             FuncDef(..) => {
                 self.push_scope();
@@ -586,10 +715,15 @@ impl Visit<Item> for Binder {
             },
             _ => self.item_scopes.push(false),
         }
+        self.current_traits.push(current);
         WalkControl.Continue
     }
 
     fn leave(node: Item&) {
+        match self.current_traits.pop() {
+            Some(_) => {},
+            None => {},
+        }
         match self.item_scopes.pop() {
             Some(true) => {
                 self.pop_scope();
@@ -910,6 +1044,10 @@ impl SourceIndex {
                     match member {
                         Declaration(value = value, ..) => self.collect_method(source, *value, owner),
                         Definition(value = value, ..) => self.collect_method(source, value.data.decl, owner),
+                        Associated(name = name, ..) => {
+                            self.add_decl(source, SourceSpan(source, name.span), DeclKind.Alias,
+                                name.data.name.as_str(), owner);
+                        },
                         _ => {},
                     }
                 }
@@ -1121,7 +1259,7 @@ impl SourceIndex {
             skip=HashMap<SpanKey, bool>.new(), pending_patterns=Vec<(NameId, u64)>.new(),
             deferred_patterns=0u64, type_depth=0u64, const_depth=0u64, binding_params=0u64,
             item_scopes=Vec<bool>.new(), method_def_pending=0u64, method_modes=Vec<bool>.new(),
-            pattern_marks=Vec<u64>.new(), pattern_modes=Vec<u64>.new());
+            pattern_marks=Vec<u64>.new(), pattern_modes=Vec<u64>.new(), current_traits=Vec<Option<u64>>.new());
         binder.push_scope();
         for entry in self.module_names[source.id].entries() {
             let name = *entry[0];

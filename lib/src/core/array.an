@@ -19,7 +19,8 @@ impl<T, const N: u64> T[N] {
     }
 }
 
-impl<T, const N: u64> Index<u64, T&> for T[N] {
+impl<T, const N: u64> Index<u64> for T[N] {
+    typedef Target = T&;
     fn index(index: u64&) -> T& {
         if *index >= N {
             @runtime_fail("S001");
@@ -28,7 +29,8 @@ impl<T, const N: u64> Index<u64, T&> for T[N] {
     }
 }
 
-impl<T, const N: u64> Index<Range<u64>, T[]> for T[N] {
+impl<T, const N: u64> Index<Range<u64>> for T[N] {
+    typedef Target = T[];
     fn index(range: Range<u64>&) -> T[] {
         if (*range).start > (*range).end || (*range).end > N {
             @runtime_fail("S001");
@@ -39,7 +41,8 @@ impl<T, const N: u64> Index<Range<u64>, T[]> for T[N] {
     }
 }
 
-impl<T, const N: u64> IntoIterator<SliceIter<T>> for T[N] {
+impl<T, const N: u64> IntoIterator for T[N] {
+    typedef IntoIter = SliceIter<T>;
     fn into_iter() -> SliceIter<T> {
         SliceIter<T>(
             ptr=@bitcast<T*>(self),

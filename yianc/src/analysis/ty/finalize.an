@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.model import TypeData;
 from yianc.analysis.ty.callable import instance_substitutions;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.ty.trait_object import object_methods;
 from yianc.common.ids import TypeId, DefId;
@@ -92,7 +92,7 @@ fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<T
                             index -= 1;
                             let field = &value.fields[index];
                             let field_type = if expand {
-                                substitute(ctx.types, field.type_id, &substitutions)?
+                                materialize(ctx.types, substitute(ctx.types, field.type_id, &substitutions)?)?
                             } else {
                                 field.type_id
                             };
@@ -107,7 +107,7 @@ fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<T
                             match &variant.payload {
                                 Some(payload) => {
                                     let payload_type = if expand {
-                                        substitute(ctx.types, *payload, &substitutions)?
+                                        materialize(ctx.types, substitute(ctx.types, *payload, &substitutions)?)?
                                     } else {
                                         *payload
                                     };

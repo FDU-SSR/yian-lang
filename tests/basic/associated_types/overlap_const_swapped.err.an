@@ -1,0 +1,9 @@
+trait Pick<A> {}
+
+struct Buf<const N: u64> {}
+
+impl Pick<Buf<1>> for Buf<1> {}
+
+impl<const N: u64> Pick<Buf<N>> for Buf<N> {}
+
+fn main() {}

@@ -963,7 +963,42 @@ class ExprChecker:
                 body_types.append(body.type_id)
             finally:
                 self.__ctx.exit_scope()
-        match_type_id = self.__ctx.type_ctx.merge_types(body_types, stmt.span) if body_types else TypeCtx.never_id
+        if body_types:
+            try:
+                match_type_id = self.__ctx.type_ctx.merge_types(body_types, stmt.span)
+            except AnalysisError as original:
+                match_type_id = -1
+                candidates: list[int] = []
+                for body_type in body_types:
+                    for candidate in self.__ctx.type_ctx.deref_chain(body_type):
+                        if candidate not in candidates:
+                            candidates.append(candidate)
+                for candidate in candidates:
+                    tails: list[HIR.Expr] = []
+                    matched = True
+                    for arm in arms:
+                        try:
+                            body = arm.body
+                            if isinstance(body, HIR.Block) and body.stmts:
+                                tails.append(self.coerce(body.stmts[-1], candidate))
+                            else:
+                                matched = False
+                                break
+                        except AnalysisError:
+                            matched = False
+                            break
+                    if matched:
+                        for index, arm in enumerate(arms):
+                            body = arm.body
+                            if isinstance(body, HIR.Block) and body.stmts:
+                                body.stmts[-1] = tails[index]
+                                body.type_id = candidate
+                        match_type_id = candidate
+                        break
+                if match_type_id == -1:
+                    raise original
+        else:
+            match_type_id = TypeCtx.never_id
         match_type_id = self.__ctx.type_ctx.default_literals(match_type_id)
         return HIR.Match(span=stmt.span, value=value_expr, arms=arms, type_id=match_type_id, is_place=False, is_ref=is_ref)
 

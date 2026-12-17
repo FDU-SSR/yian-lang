@@ -1,0 +1,19 @@
+// Parameters determined only through a condition on themselves cannot form an output.
+
+trait Has {
+    typedef Item;
+}
+
+trait Mark<A> {}
+
+struct X {}
+
+impl<U> Mark<U> for U {}
+
+impl<T> Has for X if T: Mark<T> {
+    typedef Item = T;
+}
+
+fn main() {
+    assert @implements<X, Has>(): "undetermined cyclic condition";
+}

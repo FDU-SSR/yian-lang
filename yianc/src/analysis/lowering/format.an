@@ -1,5 +1,6 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.types.substitution import substitute;
+from yianc.analysis.ty.projection import normalize;
 from yianc.types.model import EnumVariant;
 from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.analysis.hir.node import HirKind, Block as HirBlock, Let as HirLet, Match as HirMatch, MatchArm as HirMatchArm, MatchArmOrigin, Unary as HirUnary, VariantConstruct, Builtin as HirBuiltin, Tuple as HirTuple, Binary as HirBinary;
@@ -570,13 +571,13 @@ fn result_variant(checker: ExprChecker&, span: Span, library: FormatLibrary&, va
         @panic("standard Result variant has an unexpected payload");
     }
 
-    let concrete = substitute(checker.ctx.types, fields[0].type_id, &substitutions)?;
+    let concrete = normalize(checker.ctx, substitute(checker.ctx.types, fields[0].type_id, &substitutions)?, checker.ctx.span(checker.unit, span))?;
     let arguments = Vec<(NameId, HirId)>.new();
     arguments.push((fields[0].name, checker.coerce(value, concrete)?));
     let spans = Vec<Option<SourceSpan>>.new();
     spans.push(Option<SourceSpan>.None);
     let payload = match &variant.payload {
-        Some(value) => Option<TypeId>.Some(substitute(checker.ctx.types, *value, &substitutions)?),
+        Some(value) => Option<TypeId>.Some(normalize(checker.ctx, substitute(checker.ctx.types, *value, &substitutions)?, checker.ctx.span(checker.unit, span))?),
         None => Option<TypeId>.None,
     };
     let concrete_variant = EnumVariant(variant.name, payload, variant.discriminant, variant.span);

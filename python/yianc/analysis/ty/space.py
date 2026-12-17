@@ -29,6 +29,7 @@ class TypeSpace:
         self.__initialized_definitions: set[int] = set()
         self.__literal_cache: dict[tuple[int | bool, int], int] = {}
         self.__self_type_cache: dict[int, int] = {}
+        self.__projection_cache: dict[tuple[int, int | None, str], int] = {}
 
         self.__add_intrinsic_types()
 
@@ -102,6 +103,14 @@ class TypeSpace:
         self_type_id = self.__add_type(Type.SelfType(type_id=-1, trait_type_id=trait_type_id))
         self.__self_type_cache[trait_type_id] = self_type_id
         return self_type_id
+
+    def alloc_projection(self, base: int, trait: int | None, name: str) -> int:
+        key = (base, trait, name)
+        if key in self.__projection_cache:
+            return self.__projection_cache[key]
+        type_id = self.__add_type(Type.ProjectionType(type_id=-1, base=base, trait=trait, name=name))
+        self.__projection_cache[key] = type_id
+        return type_id
 
     def alloc_const_generic(self, name: str, value_type: int) -> int:
         return self.__add_type(Type.ConstGenericType(type_id=-1, name=name, value_type=value_type))

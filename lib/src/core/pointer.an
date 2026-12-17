@@ -1,7 +1,8 @@
 from std.core.ops import Index;
 from std.core.range import Range;
 
-impl<T> Index<Range<u64>, T[]> for T* {
+impl<T> Index<Range<u64>> for T* {
+    typedef Target = T[];
     fn index(range: Range<u64>&) -> T[] {
         if (*range).start > (*range).end {
             @runtime_fail("S001");

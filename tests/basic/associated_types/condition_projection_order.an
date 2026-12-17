@@ -1,0 +1,32 @@
+// A warmed projection cache does not change condition evaluation.
+trait Has {
+    typedef Item;
+}
+
+trait Format {
+    fn fmt() -> i32;
+}
+
+struct X {}
+
+impl Has for X {
+    typedef Item = i32;
+}
+
+impl Format for i32 {
+    fn fmt() -> i32 { 1 }
+}
+
+fn warm(value: X.Item) -> X.Item {
+    value
+}
+
+struct Wrap<I> {}
+
+trait Check {}
+
+impl<I> Check for Wrap<I> if I.Item: Format {}
+
+fn main() {
+    assert @implements<Wrap<X>, Check>(): "warmed projection condition";
+}

@@ -7,6 +7,7 @@ from yianc.analysis.ty.coercion import coercion_argument_type;
 from std.core.convert import From;
 from yianc.types.substitution import substitute, has_generic;
 from yianc.analysis.ty.callable import instance_substitutions;
+from yianc.analysis.ty.projection import normalize;
 from yianc.analysis.ty.display import type_text;
 from yianc.types.model import StructField, AccessMode, EnumVariant;
 from yianc.analysis.hir.node import HirKind, StructConstruct, VariantConstruct, FieldAccess, TupleAccess, Unary;
@@ -92,7 +93,7 @@ impl ExprChecker {
             }
 
             self.check_field_access(type_id, field, span)?;
-            let expected = substitute(self.ctx.types, field.type_id, &substitutions)?;
+            let expected = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
             let value = if has_generic(self.ctx.types, expected) {
                 self.expression_argument(args[index].value)?
             } else {
@@ -115,7 +116,7 @@ impl ExprChecker {
         for entry in values {
             for field in body.fields {
                 if entry[0] == field.name {
-                    let expected = substitute(self.ctx.types, field.type_id, &substitutions)?;
+                    let expected = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
 
                     let actual = coercion_argument_type(self.ctx, entry[1]);
                     if has_generic(self.ctx.types, expected) && !self.match_argument(expected, default_type(self.ctx, actual), &substitutions) {
@@ -149,13 +150,13 @@ impl ExprChecker {
             index += 1;
         }
 
-        let instance = self.ctx.types.instance(definition, &arguments)?;
+        let instance = normalize(self.ctx, self.ctx.types.instance(definition, &arguments)?, self.ctx.span(self.unit, span))?;
         index = 0;
 
         while index < values.len() {
             for field in body.fields {
                 if field.name == values[index][0] {
-                    let field_type = substitute(self.ctx.types, field.type_id, &substitutions)?;
+                    let field_type = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
                     values[index][1] = self.coerce(values[index][1], field_type)?;
                 }
             }
@@ -251,7 +252,7 @@ impl ExprChecker {
                     }
                 }
 
-                let target = substitute(self.ctx.types, expected[field].type_id, &substitutions)?;
+                let target = normalize(self.ctx, substitute(self.ctx.types, expected[field].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
                 let value = if has_generic(self.ctx.types, target) {
                     let value = self.expression_argument(args[index].value)?;
                     let actual = coercion_argument_type(self.ctx, value);
@@ -294,13 +295,13 @@ impl ExprChecker {
                 index += 1;
             }
 
-            let instance = self.ctx.types.instance(definition, &arguments)?;
+            let instance = normalize(self.ctx, self.ctx.types.instance(definition, &arguments)?, self.ctx.span(self.unit, span))?;
             index = 0;
 
             while index < values.len() {
                 for field in expected {
                     if field.name == values[index][0] {
-                        values[index][1] = self.coerce(values[index][1], substitute(self.ctx.types, field.type_id, &substitutions)?)?;
+                        values[index][1] = self.coerce(values[index][1], normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?)?;
                     }
                 }
 
@@ -308,7 +309,7 @@ impl ExprChecker {
             }
 
             let payload = match &variant.payload {
-                Some(payload) => Option<TypeId>.Some(substitute(self.ctx.types, *payload, &substitutions)?), None => Option<TypeId>.None
+                Some(payload) => Option<TypeId>.Some(normalize(self.ctx, substitute(self.ctx.types, *payload, &substitutions)?, self.ctx.span(self.unit, span))?), None => Option<TypeId>.None
             };
             let concrete_variant = EnumVariant(variant.name, payload, variant.discriminant, variant.span);
             commit;
@@ -356,7 +357,7 @@ impl ExprChecker {
                         for field in body.fields {
                             if field.name == interned {
                                 self.check_field_access(type_id, *field, error_span)?;
-                                let field_type = substitute(self.ctx.types, field.type_id, &substitutions)?;
+                                let field_type = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
 
                                 let copy = StructField(field.name, field_type, field.access, field.index, field.span);
                                 return Result<HirId, AnalysisError>.Ok(self.node(span, field_type, self.ctx.hir.require(value).is_place, HirKind.FieldAccess(FieldAccess(value, copy, match name_span { Some(target) => Option<SourceSpan>.Some(self.ctx.span(self.unit, target)), None => Option<SourceSpan>.None }))));

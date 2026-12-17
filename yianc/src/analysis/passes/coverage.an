@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.ty.callable import instance_substitutions;
-from yianc.types.substitution import substitute;
+from yianc.types.substitution import substitute, materialize;
 from yianc.analysis.constant.interval import Interval, Boundary, scalar_key, scalar_domain;
 from yianc.analysis.constant.value import ConstValue;
 from yianc.analysis.hir.node import HirNode;
@@ -115,7 +115,7 @@ impl CoverageChecker {
                 match self.ctx.types.complete_definition(*definition) {
                     Struct(body) => {
                         for field in body.fields {
-                            let field_type = substitute(self.ctx.types, field.type_id, &substitutions)?;
+                            let field_type = materialize(self.ctx.types, substitute(self.ctx.types, field.type_id, &substitutions)?)?;
                             if !self.potentially_inhabited(field_type, seen)? {
                                 return Result<bool, AnalysisError>.Ok(false);
                             }
@@ -130,7 +130,7 @@ impl CoverageChecker {
                             let variant_inhabited = true;
 
                             for field in fields {
-                                let field_type = substitute(self.ctx.types, field.type_id, &substitutions)?;
+                                let field_type = materialize(self.ctx.types, substitute(self.ctx.types, field.type_id, &substitutions)?)?;
                                 if !self.potentially_inhabited(field_type, seen)? {
                                     variant_inhabited = false;
                                     break;
@@ -301,7 +301,7 @@ impl CoverageChecker {
                             defer descriptors.drop();
 
                             for field in descriptors {
-                                fields.push(substitute(self.ctx.types, field.type_id, &substitutions)?);
+                                fields.push(materialize(self.ctx.types, substitute(self.ctx.types, field.type_id, &substitutions)?)?);
                             }
 
                             result.push(Constructor(ConstructorKind.Variant(variant.discriminant), fields.take()));
@@ -312,7 +312,7 @@ impl CoverageChecker {
                         rollback fields.drop();
 
                         for field in body.fields {
-                            fields.push(substitute(self.ctx.types, field.type_id, &substitutions)?);
+                            fields.push(materialize(self.ctx.types, substitute(self.ctx.types, field.type_id, &substitutions)?)?);
                         }
 
                         result.push(Constructor(ConstructorKind.Structure, fields.take()));

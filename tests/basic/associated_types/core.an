@@ -1,0 +1,263 @@
+// Associated types: qualified and shorthand projections, aliases, defaults,
+// conditions, trait objects, and backend concrete types.
+//
+// Expected output: 0
+
+from std.core.iter import Iterator;
+
+trait Left {
+    typedef Item;
+    fn left() -> Self.Item;
+}
+
+trait Right {
+    typedef Item;
+    fn right() -> Self.Item;
+}
+
+trait Combine<Rhs> {
+    typedef Output;
+    fn combine(rhs: Rhs) -> Self.Output;
+}
+
+trait Node {
+    typedef Item;
+}
+
+trait Boxed {
+    typedef Leaf;
+}
+
+trait Defaulted {
+    typedef Out = i32;
+    typedef Item;
+    fn get() -> Self.Out;
+}
+
+trait Pair {
+    typedef A;
+    typedef B;
+}
+
+trait Check {
+    fn check() -> i32;
+}
+
+trait CheckAny {
+    fn check_any() -> i32;
+}
+
+trait Split {
+    typedef First = Self.Second;
+    typedef Second = i64;
+    fn pair() -> (Self.First, Self.Second);
+}
+
+trait Mark {}
+trait Other {}
+trait Separate {}
+
+struct X {
+    pub v: i32,
+}
+
+struct Y {
+    pub v: i32,
+}
+
+impl Left for X {
+    typedef Item = i32;
+    fn left() -> i32 { self.v }
+}
+
+impl Right for X {
+    typedef Item = bool;
+    fn right() -> bool { self.v != 0 }
+}
+
+impl Combine<i32> for X {
+    typedef Output = i32;
+    fn combine(rhs: i32) -> i32 { self.v + rhs }
+}
+
+impl Combine<u64> for X {
+    typedef Output = u64;
+    fn combine(rhs: u64) -> u64 { u64(self.v) + rhs }
+}
+
+struct Leaf {
+    pub value: i64,
+}
+
+impl Node for Leaf {
+    typedef Item = i64;
+}
+
+struct Holder {
+    pub leaf: Leaf,
+}
+
+impl Boxed for Holder {
+    typedef Leaf = Leaf;
+}
+
+impl Defaulted for X {
+    typedef Item = bool;
+    fn get() -> i32 { self.v }
+}
+
+impl Pair for X {
+    typedef A = i32;
+    typedef B = bool;
+}
+
+struct HasMark {
+    pub value: i32,
+}
+
+impl Mark for HasMark {}
+
+struct NoOther {}
+
+struct MarkHolder<S> {
+    pub s: S,
+}
+
+impl<S> Check for MarkHolder<S> if S: Mark {
+    fn check() -> i32 { 11 }
+}
+
+struct PairHolder<S> {
+    pub s: S,
+}
+
+impl<S> Check for PairHolder<S> if S: Pair<A = i32> {
+    fn check() -> i32 { 12 }
+}
+
+struct AnyPairHolder<S> {
+    pub s: S,
+}
+
+impl<S, T> CheckAny for AnyPairHolder<S> if S: Pair<A = T> {
+    fn check_any() -> i32 { 13 }
+}
+
+struct Disjoint {
+    pub value: i32,
+}
+
+impl Mark for Disjoint {}
+
+impl Separate for Disjoint if Disjoint: Mark {}
+
+impl Separate for Disjoint if Disjoint: Other {}
+
+struct Nothing {}
+
+impl Split for Nothing {
+    fn pair() -> (i64, i64) { (1, 2) }
+}
+
+struct Cached<I> {
+    pub iter: I,
+    pub first: Option<Iterator.Item<I>>,
+    pub second: Option<Iterator.Item<I>>,
+}
+
+struct ExplicitCache<I, T> {
+    pub iter: I,
+    pub first: Option<T>,
+    pub second: Option<T>,
+}
+
+typedef ItemOf<I> = I.Item;
+typedef Second<I> = Combine<i32>.Output<I>;
+
+fn first<Source>(source: Source) -> Option<ItemOf<Source>> {
+    source.next()
+}
+
+fn left_item(value: Left.Item<X>) -> Left.Item<X> {
+    value
+}
+
+fn never_instantiated<T>(value: T) -> Option<ItemOf<T>> {
+    Option<ItemOf<T>>.None
+}
+
+fn main() {
+    let x = X(v=7);
+    let left: Left.Item<X> = Left.left<X>(&x);
+    assert left == 7: "qualified left projection";
+    let right: Right.Item<X> = Right.right<X>(&x);
+    assert right: "qualified right projection";
+    assert @implements<X, Left<Item = i32>>(): "implements equality";
+    assert !@implements<X, Left<Item = bool>>(): "implements mismatch";
+    assert @implements<X, Pair<A = i32>>(): "partial equality";
+    assert @implements<X, Pair>(): "implements presence";
+    let combined: Combine<i32>.Output<X> = Combine<i32>.combine<X>(&x, 5);
+    assert combined == 12: "input selects output";
+    let wide: Combine<u64>.Output<X> = Combine<u64>.combine<X>(&x, 3u64);
+    assert wide == 10u64: "second input selects output";
+
+    let leaf = Holder(leaf=Leaf(value=9));
+    let chained: Holder.Leaf.Item = leaf.leaf.value;
+    assert chained == 9i64: "chained projections";
+    let local: Left.Item<X> = left_item(left);
+    assert local == 7: "local qualified projection";
+
+    assert @implements<X, Defaulted>(): "defaulted";
+    assert @implements<X, Defaulted<Out = i32>>(): "default instantiated";
+    assert @implements<X, Defaulted<Out = bool>>() == false: "default mismatch";
+    assert x.get() == 7: "default method";
+
+    let marked = MarkHolder(s=HasMark(value=1));
+    assert marked.check() == 11: "condition filters implementation";
+    assert @implements<MarkHolder<HasMark>, Check>(): "condition true";
+    assert !@implements<MarkHolder<NoOther>, Check>(): "condition false";
+    let pair_holder = PairHolder(s=x);
+    assert pair_holder.check() == 12: "condition binding filter";
+    let any_holder = AnyPairHolder(s=x);
+    assert any_holder.check_any() == 13: "condition binds local parameter";
+
+    let pair = Nothing().pair();
+    assert pair[0] == 1i64 && pair[1] == 2i64: "forward default chain";
+    let split_value: Nothing.First = 3;
+    assert split_value == 3i64: "default projection";
+
+    let cached = Cached(iter=4u64..6u64, first=Option<u64>.Some(4u64), second=Option<u64>.Some(5u64));
+    let expected_size = @sizeof<ExplicitCache<Range<u64>, u64>>();
+    assert @sizeof<Cached<Range<u64>>>() == expected_size: "cached fields use concrete size";
+    match cached.first {
+        Some(v) => { assert v == 4u64: "cached first value"; },
+        None => { assert false: "cached first present"; },
+    }
+    match cached.second {
+        Some(v) => { assert v == 5u64: "cached second value"; },
+        None => { assert false: "cached second present"; },
+    }
+
+    let range: Range<u64> = 8u64..10u64;
+    let object: Iterator<Item = u64>& = &range;
+    match object.next() {
+        Some(v) => { assert v == 8u64: "dynamic next"; },
+        None => { assert false: "dynamic next present"; },
+    }
+    assert 3i32 + 4 == 7: "integer result";
+
+    let boxed_source = CountedSource(value=5i32);
+    match first(boxed_source) {
+        Some(v) => { assert v == 5i32: "two substitutions"; },
+        None => { assert false: "two substitutions present"; },
+    }
+}
+
+struct CountedSource {
+    pub value: i32,
+}
+
+impl Iterator for CountedSource {
+    typedef Item = i32;
+    fn next() -> Option<i32> { Option<i32>.Some(val=self.value) }
+}
