@@ -1,5 +1,5 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.resolution.types import resolve_type, resolve_trait_use;
+from yianc.analysis.resolution.types import resolve_trait_use;
 from yianc.analysis.hir.node import HirKind, Builtin;
 from yianc.types.model import TypeData, NominalKind;
 from yianc.common.ids import TypeId, HirId;

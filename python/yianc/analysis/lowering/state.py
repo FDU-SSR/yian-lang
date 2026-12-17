@@ -292,7 +292,7 @@ class DefinitionState:
                 return any(self.__uses_c_type_syntax(item) for item in elements)
             case ASTTy.FunctionType(param_types=parameters, return_type=result):
                 return any(self.__uses_c_type_syntax(item) for item in parameters) \
-                    or self.__uses_c_type_syntax(result)
+                    or (result is not None and self.__uses_c_type_syntax(result))
             case ASTTy.NamedType(name=name):
                 assert self.__current is not None
                 symbol = self.__current.symbol_ctx.lookup(name.name)

@@ -188,7 +188,7 @@ class TypeResolver:
                 return self.__ctx.alloc_instance(base_type_id, arg_ids)
             case ASTTy.FunctionType(param_types=param_types, return_type=return_type):
                 param_type_ids = [self.resolve(pt, symbol_ctx) for pt in param_types]
-                return_type_id = self.resolve(return_type, symbol_ctx)
+                return_type_id = self.__ctx.void_id if return_type is None else self.resolve(return_type, symbol_ctx)
                 return self.__ctx.alloc_function_pointer(param_type_ids, return_type_id)
             case ASTTy.DeducedType():
                 raise AnalysisError("Cannot resolve deduced type '_'", ty.span)

@@ -177,22 +177,30 @@ fn normalize_projection(ctx: ResolutionContext&, base_value: TypeId, trait_id: O
         defer ctx.projection_stack.pop();
         let selected = select_projection_impl(ctx, base_value, trait_id, name, depth, budget, span)?;
         defer selected.drop();
-        let record = *ctx.impls.get(selected.implementation).unwrap();
-        let output = match associated_output(ctx, record, &selected.local, selected.trait_type, name)? {
-            Some(value) => value,
-            None => {
-                let message = String.from("associated type '");
-                defer message.drop();
-                message.push_str(ctx.names.text(name));
-                message.push_str("' has no value");
-                return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                    Option<SourceSpan>.Some(span), message.as_str()));
+        let output = match &selected.source {
+            Impl(id=implementation) => {
+                let record = *ctx.impls.get(*implementation).unwrap();
+                match associated_output(ctx, record, &selected.local, selected.trait_type, name)? {
+                    Some(value) => value,
+                    None => {
+                        let message = String.from("associated type '");
+                        defer message.drop();
+                        message.push_str(ctx.names.text(name));
+                        message.push_str("' has no value");
+                        return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), message.as_str()));
+                    },
+                }
             },
+            Callable(output=value) => *value,
         };
         let value = normalize_inner(ctx, output, span, depth + 1u64, budget, visited)?;
         ctx.types.bind_projection(projection, value);
         // Confirmation follows output caching because method contracts may consult sibling outputs.
-        validate_impl(ctx, selected.implementation, &selected.local)?;
+        match &selected.source {
+            Impl(id=implementation) => validate_impl(ctx, *implementation, &selected.local)?,
+            Callable(..) => {},
+        }
         Result<TypeId, AnalysisError>.Ok(value)
     }
 

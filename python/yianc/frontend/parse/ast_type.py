@@ -222,10 +222,12 @@ class InstanceType:
 class FunctionType:
     span: SrcSpan
     param_types: list[ASTType]
-    return_type: ASTType
+    return_type: ASTType | None
 
     def __repr__(self) -> str:
         param_str = ", ".join(repr(t) for t in self.param_types)
+        if self.return_type is None:
+            return f"fn({param_str})"
         return f"fn({param_str}) -> {self.return_type}"
 
 

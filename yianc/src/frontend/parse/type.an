@@ -90,11 +90,9 @@ fn function_type(parser: Parser&) -> Option<TypeSyntax> {
 
     let result = if parser.at_punct(PunctuatorKind.Arrow) {
         parser.advance();
-        parse_type(parser)?
+        Option<TypeSyntax&>.Some(val=parse_type(parser)?)
     } else {
-        let empty = Vec<TypeSyntax>.new();
-        defer empty.drop();
-        parser.alloc(TypeSyntax(data=TypeData.TupleType(element_types=parser.alloc_slice(&empty)), span=span))
+        Option<TypeSyntax&>.None
     };
 
     Option<TypeSyntax>.Some(val=TypeSyntax(data=TypeData.FunctionType(param_types=param_types, return_type=result), span=span))

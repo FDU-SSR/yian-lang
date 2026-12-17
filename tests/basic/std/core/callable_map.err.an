@@ -1,0 +1,6 @@
+from std.core.iter import Iterator, IteratorExt;
+
+fn main() {
+    let invalid = (1u64..4).map(123);
+    invalid.next();
+}

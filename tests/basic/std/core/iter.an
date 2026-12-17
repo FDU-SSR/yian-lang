@@ -99,13 +99,13 @@ fn main() {
     let multiply = |captured_factor = factor| (value: u64) -> u64 {
         value * captured_factor
     };
-    let mapped = (1u64..4).map<u64>(multiply);
+    let mapped = (1u64..4).map(multiply);
     assert *mapped.next().unwrap() == 3u64;
     assert *mapped.next().unwrap() == 6u64;
     assert *mapped.next().unwrap() == 9u64;
     assert mapped.next().is_none();
 
-    let limited = (1u64..5).map<u64>(multiply).enumerate().take(2u64);
+    let limited = (1u64..5).map(multiply).enumerate().take(2u64);
     assert pair_matches(*limited.next().unwrap(), 0u64, 3u64): "chained adapters should yield the first indexed value";
     assert pair_matches(*limited.next().unwrap(), 1u64, 6u64): "chained adapters should yield the second indexed value";
     assert limited.next().is_none();

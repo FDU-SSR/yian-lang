@@ -74,18 +74,18 @@ impl<I> Iterator for Peekable<I> if I: Iterator {
     }
 }
 
-pub struct Map<I, U, F> {
+pub struct Map<I, F> {
     iter: I,
     f: F,
 }
 
-impl<I, U, F> Iterator for Map<I, U, F> if I: Iterator {
-    typedef Item = U;
+impl<I, F> Iterator for Map<I, F> if I: Iterator, F: fn(I.Item) {
+    typedef Item = F.Output;
 
-    fn next() -> Option<U> {
+    fn next() -> Option<Self.Item> {
         match self.iter.next() {
-            Some(value) => Option<U>.Some((self.f)(value)),
-            None => Option<U>.None,
+            Some(value) => Option<Self.Item>.Some((self.f)(value)),
+            None => Option<Self.Item>.None,
         }
     }
 }
@@ -134,7 +134,7 @@ impl<I> Iterator for Take<I> if I: Iterator {
 
 pub trait IteratorExt {
     fn peekable() -> Peekable<Self>;
-    fn map<F, U>(f: F) -> Map<Self, U, F>;
+    fn map<F>(f: F) -> Map<Self, F>;
     fn enumerate() -> Enumerate<Self>;
     fn take(count: u64) -> Take<Self>;
     fn fold<A, F>(initial: A, f: F) -> A;
@@ -145,8 +145,8 @@ impl<I> IteratorExt for I if I: Iterator {
         Peekable<I>.new(*self)
     }
 
-    fn map<F, U>(f: F) -> Map<I, U, F> {
-        Map<I, U, F>(iter=*self, f=f)
+    fn map<F>(f: F) -> Map<I, F> {
+        Map<I, F>(iter=*self, f=f)
     }
 
     fn enumerate() -> Enumerate<I> {

@@ -40,7 +40,10 @@ impl ExprChecker {
                 for parameter in *parameters {
                     if self.ffi_syntax(parameter)? { return Result<bool, AnalysisError>.Ok(true); }
                 }
-                self.ffi_syntax(result)
+                match result {
+                    Some(value) => self.ffi_syntax(*value),
+                    None => Result<bool, AnalysisError>.Ok(false),
+                }
             },
             NamedType(name = name, ..) => {
                 let interned = self.ctx.names.intern(name.data.name.as_str());

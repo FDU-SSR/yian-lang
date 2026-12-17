@@ -411,8 +411,53 @@ pub fn apply_arguments(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, sy
     }
 }
 
-// Impl headers and conditions name a trait that may omit parameters defaulted to Self.
+fn resolve_callable_trait(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: TypeSyntax&) -> Result<TypeId, AnalysisError> {
+    let standard = match ctx.intrinsic("Callable") {
+        Some(value) => value,
+        None => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type,
+            "fn signature constraint requires the standard 'Callable' trait")),
+    };
+    let definition = match trait_definition(ctx, standard) {
+        Some(value) => value,
+        None => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type,
+            "fn signature constraint requires the standard 'Callable' trait")),
+    };
+    match &syntax.data {
+        FunctionType(param_types = parameters, return_type = output, ..) => {
+            let ids = Vec<TypeId>.new();
+            defer ids.drop();
+            for parameter in *parameters {
+                ids.push(resolve_type(ctx, unit, scope, parameter)?);
+            }
+            let args = ctx.types.tuple(&ids);
+            let trait_arguments = Vec<TypeId>.new();
+            defer trait_arguments.drop();
+            trait_arguments.push(args);
+            let trait_type = ctx.types.instance(definition, &trait_arguments)?;
+            match output {
+                Some(value) => {
+                    let output_type = resolve_type(ctx, unit, scope, *value)?;
+                    let names = Vec<NameId>.new();
+                    defer names.drop();
+                    names.push(ctx.names.intern("Output"));
+                    let values = Vec<TypeId>.new();
+                    defer values.drop();
+                    values.push(output_type);
+                    Result<TypeId, AnalysisError>.Ok(ctx.types.bound_trait(trait_type, &names, &values))
+                },
+                None => Result<TypeId, AnalysisError>.Ok(trait_type),
+            }
+        },
+        _ => @panic("callable trait constraint requires function type syntax"),
+    }
+}
+
+// Impl conditions and @implements accept fn signature shorthand; other trait positions reject it.
 pub fn resolve_trait_use(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: TypeSyntax&, receiver: TypeId) -> Result<TypeId, AnalysisError> {
+    match &syntax.data {
+        FunctionType(..) => return resolve_callable_trait(ctx, unit, scope, syntax),
+        _ => {},
+    }
     match &syntax.data {
         NamedType(name = name, ..) => {
             let interned = ctx.names.intern(name.data.name.as_str());
@@ -808,6 +853,11 @@ fn resolve_projection(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                     "associated type bindings are not allowed in a qualified projection"));
             }
             let receiver = resolve_type(ctx, unit, scope, receiver_syntax)?;
+            match &base_syntax.data {
+                FunctionType(..) => return Result<TypeId, AnalysisError>.Err(ctx.error(unit, base_syntax.span, DiagnosticCode.Type,
+                    "qualified projection requires a trait")),
+                _ => {},
+            }
             let trait_type = resolve_trait_use(ctx, unit, scope, base_syntax, receiver)?;
             let definition = match trait_def_id(ctx, trait_type) {
                 Some(value) => value,
@@ -1021,7 +1071,10 @@ fn resolve_type_inner(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syn
                 ids.push(resolve_type(ctx, unit, scope, parameter)?);
             }
 
-            let result_id = resolve_type(ctx, unit, scope, result)?;
+            let result_id = match result {
+                Some(value) => resolve_type(ctx, unit, scope, *value)?,
+                None => TypeId(UNIT_TYPE_ID),
+            };
             Result<TypeId, AnalysisError>.Ok(ctx.types.function_pointer(&ids, result_id))
         },
         InstanceType(base = base, generic_args = arguments, ..) => {

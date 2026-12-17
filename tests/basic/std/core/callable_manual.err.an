@@ -1,0 +1,9 @@
+from std.core.ops import Callable;
+
+struct Local {}
+
+impl Callable<(u64,)> for Local {
+    typedef Output = u64;
+}
+
+fn main() {}

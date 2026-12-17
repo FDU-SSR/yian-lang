@@ -419,7 +419,7 @@ pub enum TypeData {
     RefType { pointee_type: TypeSyntax& },
     SliceType { element_type: TypeSyntax& },
     InstanceType { base: TypeSyntax&, generic_args: GenericArgument[] },
-    FunctionType { param_types: TypeSyntax[], return_type: TypeSyntax& },
+    FunctionType { param_types: TypeSyntax[], return_type: Option<TypeSyntax&> },
     Projection { base: TypeSyntax&, name: Identifier&, target: Option<TypeSyntax&> },
 }
 

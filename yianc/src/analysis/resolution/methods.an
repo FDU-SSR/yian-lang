@@ -298,13 +298,31 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
             let receiver = resolve_type(ctx, unit, scope, target)?;
             bind_self(ctx, unit, scope, receiver);
             let trait_id = match trait_type {
-                Some(value) => Option<TypeId>.Some(resolve_trait_use(ctx, unit, scope, *value, receiver)?),
+                Some(value) => {
+                    let syntax = *value;
+                    match &syntax.data {
+                        FunctionType(..) => return Result<(), AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Type,
+                            "fn signature shorthand is only allowed in impl conditions and @implements")),
+                        _ => {},
+                    }
+                    Option<TypeId>.Some(resolve_trait_use(ctx, unit, scope, syntax, receiver)?)
+                },
                 None => Option<TypeId>.None,
             };
             if let Some(owner) = trait_id {
                 match ctx.types.require(owner) {
                     BoundTrait(..) => return Result<(), AnalysisError>.Err(ctx.error(unit, trait_type.unwrap().span, DiagnosticCode.Type, "associated type bindings are not allowed in impl headers")),
                     _ => {},
+                }
+                if let Some(standard) = ctx.intrinsic("Callable") {
+                    if let Some(standard_definition) = trait_def_id(ctx, standard) {
+                        if let Some(owner_definition) = trait_def_id(ctx, owner) {
+                            if standard_definition == owner_definition {
+                                return Result<(), AnalysisError>.Err(ctx.error(unit, trait_type.unwrap().span, DiagnosticCode.Type,
+                                    "cannot implement standard trait 'Callable'"));
+                            }
+                        }
+                    }
                 }
             }
             let pushed = trait_id.is_some();

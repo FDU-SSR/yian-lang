@@ -288,10 +288,11 @@ impl ResolutionContext {
             Some(value) => value,
             None => return Option<TypeId>.None,
         };
-        let (_, found) = match self.find_module(package, module) {
+        let (filename, found) = match self.find_module(package, module) {
             Some(value) => value,
             None => return Option<TypeId>.None,
         };
+        defer filename.drop();
         let unit = match found {
             Some(value) => value,
             None => return Option<TypeId>.None,

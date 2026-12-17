@@ -2,6 +2,7 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.substitution import infer, substitute;
 from yianc.types.display import stored_type_text;
 from yianc.analysis.ty.display import type_text;
+from yianc.analysis.ty.callable import signature as callable_signature;
 from yianc.common.ids import TypeId, NameId, ImplId, DefId;
 from yianc.analysis.ty.impl_registry import ImplRecord;
 from yianc.types.model import NominalKind;
@@ -17,8 +18,17 @@ pub struct TraitQuery {
     pub trait_id: TypeId,
 }
 
+pub enum TraitSource {
+    Impl {
+        id: ImplId,
+    },
+    Callable {
+        output: TypeId,
+    },
+}
+
 pub struct TraitSelection {
-    pub implementation: ImplId,
+    pub source: TraitSource,
     pub local: HashMap<TypeId, TypeId>,
     pub trait_type: TypeId,
 }
@@ -53,7 +63,7 @@ impl Drop for TraitMatch {
 }
 
 struct ImplMatch {
-    implementation: ImplId,
+    source: TraitSource,
     local: HashMap<TypeId, TypeId>,
     query: HashMap<TypeId, TypeId>,
     trait_type: TypeId,
@@ -90,6 +100,86 @@ pub fn trait_definition(ctx: ResolutionContext&, trait_type: TypeId) -> Option<D
         },
         _ => Option<DefId>.None,
     }
+}
+
+fn callable_definition(ctx: ResolutionContext&) -> Option<DefId> {
+    match ctx.intrinsic("Callable") {
+        Some(value) => trait_definition(ctx, value),
+        None => Option<DefId>.None,
+    }
+}
+
+fn same_source(left: TraitSource&, right: TraitSource&) -> bool {
+    match left {
+        Impl(id=left_id) => match right {
+            Impl(id=right_id) => *left_id == *right_id,
+            _ => false,
+        },
+        Callable(output=left_output) => match right {
+            Callable(output=right_output) => *left_output == *right_output,
+            _ => false,
+        },
+    }
+}
+
+struct CallableInfo {
+    args: TypeId,
+    output: TypeId,
+}
+
+fn callable_info(ctx: ResolutionContext&, target: TypeId, span: SourceSpan) -> Result<Option<CallableInfo>, AnalysisError> {
+    let raw = Vec<TypeId>.new();
+    defer raw.drop();
+
+    let result = match *ctx.types.require(target) {
+        FunctionPointer(parameters, result) => {
+            for parameter in *parameters {
+                raw.push(*parameter);
+            }
+            result
+        },
+        Closure(parameters=parameters, result=result, ..) => {
+            for parameter in *parameters {
+                raw.push(parameter.type_id);
+            }
+            result
+        },
+        Nominal(definition, _) => {
+            if !ctx.types.definition(definition).unwrap().is_complete() {
+                return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
+            }
+            let kind = ctx.types.definition(definition).unwrap().header().kind;
+            if kind != NominalKind.Function && kind != NominalKind.Method {
+                return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
+            }
+
+            let signature = callable_signature(ctx, target)?;
+            defer signature.drop();
+            for parameter in signature.parameters {
+                raw.push(parameter.type_id);
+            }
+            signature.result
+        },
+        _ => return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None),
+    };
+
+    let normalized = Vec<TypeId>.new();
+    defer normalized.drop();
+    for parameter in *raw {
+        let value = normalize(ctx, *parameter, span)?;
+        if open_type(ctx, value) {
+            return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
+        }
+        normalized.push(value);
+    }
+
+    let output = normalize(ctx, result, span)?;
+    if open_type(ctx, output) {
+        return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
+    }
+
+    let args = ctx.types.tuple(&normalized);
+    Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.Some(CallableInfo(args, output)))
 }
 
 // The registered type count bounds every graph of query and impl-pattern identities.
@@ -148,13 +238,30 @@ pub fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashM
         Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched(selection=Option<TraitSelection>.None))
     }
 
-fn check_required_bindings(ctx: ResolutionContext&, record: ImplRecord&, local: HashMap<TypeId, TypeId>&,
+fn required_binding_output(ctx: ResolutionContext&, source: TraitSource&, local: HashMap<TypeId, TypeId>&,
+    completed: TypeId, name: NameId) -> Result<Option<TypeId>, AnalysisError> {
+    match source {
+        Impl(id=implementation) => {
+            let record = *ctx.impls.get(*implementation).unwrap();
+            associated_output(ctx, record, local, completed, name)
+        },
+        Callable(output=value) => {
+            if ctx.names.text(name) == "Output" {
+                Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value))
+            } else {
+                Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+            }
+        },
+    }
+}
+
+fn check_required_bindings(ctx: ResolutionContext&, source: TraitSource&, local: HashMap<TypeId, TypeId>&,
     completed: TypeId, required: TypeId, trial: HashMap<TypeId, TypeId>&, span: SourceSpan) -> Result<bool, AnalysisError> {
         match *ctx.types.require(required) {
             BoundTrait(names=names, values=values, ..) => {
                 let index = 0u64;
                 while index < names.len() && index < values.len() {
-                    let output = match associated_output(ctx, record, local, completed, names[index])? {
+                    let output = match required_binding_output(ctx, source, local, completed, names[index])? {
                         Some(value) => value,
                         None => return Result<bool, AnalysisError>.Ok(false),
                     };
@@ -170,6 +277,75 @@ fn check_required_bindings(ctx: ResolutionContext&, record: ImplRecord&, local: 
         }
         Result<bool, AnalysisError>.Ok(true)
     }
+
+fn collect_builtin_candidate(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>,
+    associated: Option<NameId>, outer: HashMap<TypeId, TypeId>&, span: SourceSpan)
+-> Result<Option<ImplMatch>, AnalysisError> {
+    let trait_owner = match required {
+        Some(trait_id) => match trait_definition(ctx, trait_id) {
+            Some(definition) => {
+                let name = ctx.types.definition(definition).unwrap().header().name;
+                if ctx.names.text(name) != "Callable" {
+                    return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+                }
+                Option<DefId>.Some(definition)
+            },
+            None => return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None),
+        },
+        None => {
+            let name = match associated {
+                Some(value) => value,
+                None => return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None),
+            };
+            if ctx.names.text(name) != "Output" {
+                return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+            }
+            Option<DefId>.None
+        },
+    };
+
+    let definition = match callable_definition(ctx) {
+        Some(value) => value,
+        None => return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None),
+    };
+    if let Some(owner) = trait_owner {
+        if owner != definition {
+            return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+        }
+    }
+    if let Some(name) = associated {
+        if !ctx.has_associated_name(definition, name) {
+            return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+        }
+    }
+
+    let candidate = match callable_info(ctx, target, span)? {
+        Some(value) => value,
+        None => return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None),
+    };
+    let arguments = Vec<TypeId>.new();
+    defer arguments.drop();
+    arguments.push(candidate.args);
+    let candidate_trait = ctx.types.instance(definition, &arguments)?;
+    let local = HashMap<TypeId, TypeId>.new();
+    defer local.drop();
+    let source = TraitSource.Callable(output=candidate.output);
+    let trial = outer.clone();
+    defer trial.drop();
+
+    if let Some(trait_id) = required {
+        let required_base = ctx.types.base_trait(trait_id);
+        if !infer(ctx.types, required_base, candidate_trait, &trial) {
+            return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+        }
+        if !check_required_bindings(ctx, &source, &local, candidate_trait, trait_id, &trial, span)? {
+            return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+        }
+    }
+
+    Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.Some(
+        ImplMatch(source, local.clone(), trial.clone(), candidate_trait)))
+}
 
 // Condition substitutions and candidate trait arguments normalize before matching so the
 // result does not depend on projection cache state.
@@ -251,12 +427,13 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
 
         let completed_raw = substitute(ctx.types, pattern, &local)?;
         let completed = normalize(ctx, completed_raw, span)?;
+        let source = TraitSource.Impl(id=id);
         if let Some(trait_id) = required {
             let required_base = ctx.types.base_trait(trait_id);
             if !infer(ctx.types, required_base, completed, &trial) {
                 continue;
             }
-            if !check_required_bindings(ctx, &record, &local, completed, trait_id, &trial, span)? {
+            if !check_required_bindings(ctx, &source, &local, completed, trait_id, &trial, span)? {
                 continue;
             }
         } else {
@@ -265,7 +442,11 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
             }
         }
 
-        result.candidates.push(ImplMatch(id, local.clone(), trial.clone(), completed));
+        result.candidates.push(ImplMatch(source, local.clone(), trial.clone(), completed));
+    }
+
+    if let Some(candidate) = collect_builtin_candidate(ctx, target, required, associated, outer, span)? {
+        result.candidates.push(candidate);
     }
 
     result.related = related;
@@ -274,10 +455,13 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
 }
 
 // A final selection validates its concrete impl before the caller receives it.
-fn make_selection(ctx: ResolutionContext&, implementation: ImplId, local: HashMap<TypeId, TypeId>&,
+fn make_selection(ctx: ResolutionContext&, source: TraitSource, local: HashMap<TypeId, TypeId>&,
     trait_type: TypeId) -> Result<TraitSelection, AnalysisError> {
-        validate_impl(ctx, implementation, local)?;
-        Result<TraitSelection, AnalysisError>.Ok(TraitSelection(implementation, local.clone(), trait_type))
+        match &source {
+            Impl(id=value) => validate_impl(ctx, *value, local)?,
+            Callable(..) => {},
+        }
+        Result<TraitSelection, AnalysisError>.Ok(TraitSelection(source, local.clone(), trait_type))
     }
 
 // Cyclic or exhausted candidates fail locally, allowing other implementations to succeed.
@@ -309,7 +493,7 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
         while index < result.candidates.len() {
             match selected {
                 Some(value) => {
-                    if result.candidates[value].implementation != result.candidates[index].implementation {
+                    if !same_source(&result.candidates[value].source, &result.candidates[index].source) {
                         return Result<TraitMatch, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
                             Option<SourceSpan>.Some(span), "Ambiguous implementation of ", description.as_str(), ""));
                     }
@@ -322,7 +506,7 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
         match selected {
             Some(index) => {
                 let chosen = result.candidates[index];
-                let selection = make_selection(ctx, chosen.implementation, &chosen.local, chosen.trait_type)?;
+                let selection = make_selection(ctx, chosen.source, &chosen.local, chosen.trait_type)?;
                 for entry in chosen.query.entries() {
                     outer.insert(*entry[0], *entry[1]);
                 }
@@ -409,7 +593,7 @@ pub fn select_projection_impl(ctx: ResolutionContext&, target: TypeId, required:
         }
 
         let chosen = result.candidates[0];
-        let selection = TraitSelection(chosen.implementation, chosen.local.clone(), chosen.trait_type);
+        let selection = TraitSelection(chosen.source, chosen.local.clone(), chosen.trait_type);
         commit;
         result.drop();
         Result<TraitSelection, AnalysisError>.Ok(selection)

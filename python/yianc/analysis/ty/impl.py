@@ -485,7 +485,8 @@ class ImplRegistry:
             return False
 
         expected_return = self.__expand_trait_projection(self.__ctx.get_return_type(trait_method), trait_type_ty, target_type, impl)
-        if not self.__impl_compatible(trait_type, target_type, expected_return, self.__ctx.get_return_type(impl_method)):
+        actual_return = self.__expand_trait_projection(self.__ctx.get_return_type(impl_method), trait_type_ty, target_type, impl)
+        if not self.__impl_compatible(trait_type, target_type, expected_return, actual_return):
             return False
         trait_params = self.__ctx.get_params(trait_method)
         impl_params = self.__ctx.get_params(impl_method)
@@ -493,7 +494,8 @@ class ImplRegistry:
             return False
         for trait_param, impl_param in zip(trait_params, impl_params):
             expected_param = self.__expand_trait_projection(trait_param.type_id, trait_type_ty, target_type, impl)
-            if not self.__impl_compatible(trait_type, target_type, expected_param, impl_param.type_id):
+            actual_param = self.__expand_trait_projection(impl_param.type_id, trait_type_ty, target_type, impl)
+            if not self.__impl_compatible(trait_type, target_type, expected_param, actual_param):
                 return False
         return True
 

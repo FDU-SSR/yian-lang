@@ -97,12 +97,13 @@ class TypeParser:
             self.__stream.consume_punctuator(PunctuatorKind.RParen)
 
             arrow_token = self.__stream.peek()
+            return_type: ASTType | None
             if isinstance(arrow_token, Punctuator) and arrow_token.kind == PunctuatorKind.Arrow:
                 self.__stream.consume_punctuator(PunctuatorKind.Arrow)
 
                 return_type = self.parse_type()
             else:
-                return_type = Ty.VoidType(span=token.span)
+                return_type = None
 
             return Ty.FunctionType(span=token.span, param_types=param_types, return_type=return_type)
 

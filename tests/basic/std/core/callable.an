@@ -1,0 +1,110 @@
+// Callable protocol: function items, function pointers, closures and shorthand queries.
+//
+// Expected output: 0
+
+from std.core.ops import Callable as StandardCallable;
+from std.core.iter import Iterator, IteratorExt;
+
+// A same-name user trait remains an ordinary trait without built-in implementations.
+trait Callable<Args> {
+    typedef Output;
+}
+
+struct LocalCallable {}
+
+impl Callable<(u64,)> for LocalCallable {
+    typedef Output = u64;
+}
+
+typedef CallableOne = StandardCallable<(u64,)>;
+typedef CallableOneToU64 = StandardCallable<(u64,), Output = u64>;
+typedef CallableOneToUnit = StandardCallable<(u64,), Output = ()>;
+
+fn double(x: u64) -> u64 {
+    x * 2
+}
+
+fn ignore(x: u64) {}
+
+fn explicit_unit(x: u64) -> () {}
+
+fn apply<T, F>(x: T, f: F) -> F.Output {
+    f(x)
+}
+
+fn invoke<F>(value: F, x: u64) -> StandardCallable<(u64,)>.Output<F> {
+    value(x)
+}
+
+fn probe<F>(value: F) -> (bool, bool, bool, bool, bool, bool, bool, bool, bool) {
+    (
+        @implements<F, fn(u64)>(),
+        @implements<F, fn(u64) -> u64>(),
+        @implements<F, fn(u64) -> ()>(),
+        @implements<F, fn(i32)>(),
+        @implements<F, fn((u64,))>(),
+        @implements<F, fn(u64) -> bool>(),
+        @implements<F, CallableOne>(),
+        @implements<F, CallableOneToU64>(),
+        @implements<F, CallableOneToUnit>(),
+    )
+}
+
+fn local_probe<F>(value: F) -> (bool, bool) {
+    (
+        @implements<F, Callable<(u64,)>>(),
+        @implements<LocalCallable, Callable<(u64,)>>(),
+    )
+}
+
+fn main() {
+    assert apply(3u64, double) == 6u64: "function item output";
+    let pointer: fn(u64) -> u64 = &double;
+    assert apply(3u64, pointer) == 6u64: "function pointer output";
+    let factor: u64 = 3u64;
+    let multiply = |captured_factor = factor| (value: u64) -> u64 {
+        value * captured_factor
+    };
+    assert apply(3u64, multiply) == 9u64: "closure output";
+    assert invoke(double, 4u64) == 8u64: "qualified projection from function item";
+    assert invoke(pointer, 5u64) == 10u64: "qualified projection from pointer";
+    assert invoke(multiply, 3u64) == 9u64: "qualified projection from closure";
+
+    let mapped = (1u64..4).map(|captured_factor = factor| (value: u64) -> u64 {
+        value * captured_factor
+    });
+    assert *mapped.next().unwrap() == 3u64: "map yields callback output";
+    assert *mapped.next().unwrap() == 6u64: "map yields second callback output";
+    assert *mapped.next().unwrap() == 9u64: "map yields third callback output";
+    assert mapped.next().is_none(): "map ends with its source";
+
+    let (unit_plain, unit_out, unit_unit, unit_bad, unit_tuple, unit_bool, unit_call, unit_call_u64, unit_call_unit) = probe(ignore);
+    assert unit_plain && !unit_out && unit_unit && !unit_bad && !unit_tuple && !unit_bool;
+    assert unit_call && !unit_call_u64 && unit_call_unit;
+
+    let unit_pointer: fn(u64) = &ignore;
+    let (p0, p1, p2, p3, p4, p5, p6, p7, p8) = probe(unit_pointer);
+    assert p0 && !p1 && p2 && !p3 && !p4 && !p5 && p6 && !p7 && p8;
+
+    let explicit_pointer: fn(u64) -> () = &explicit_unit;
+    let (q0, q1, q2, q3, q4, q5, q6, q7, q8) = probe(explicit_pointer);
+    assert q0 && !q1 && q2 && !q3 && !q4 && !q5 && q6 && !q7 && q8;
+    invoke(explicit_pointer, 1u64);
+
+    let explicit_item = explicit_unit;
+    let (e0, e1, e2, e3, e4, e5, e6, e7, e8) = probe(explicit_item);
+    assert e0 && !e1 && e2 && !e3 && !e4 && !e5 && e6 && !e7 && e8;
+
+    let (d0, d1, d2, d3, d4, d5, d6, d7, d8) = probe(double);
+    assert d0 && d1 && !d2 && !d3 && !d4 && !d5 && d6 && d7 && !d8;
+
+    let (w0, w1, w2, w3, w4, w5, w6, w7, w8) = probe(pointer);
+    assert w0 && w1 && !w2 && !w3 && !w4 && !w5 && w6 && w7 && !w8;
+
+    let (m0, m1, m2, m3, m4, m5, m6, m7, m8) = probe(multiply);
+    assert m0 && m1 && !m2 && !m3 && !m4 && !m5 && m6 && m7 && !m8;
+
+    let (local_fn, local_impl) = local_probe(double);
+    assert !local_fn: "same-name user trait is not built in";
+    assert local_impl: "user trait implementation still works";
+}

@@ -1,7 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration;
 from yianc.analysis.resolution.imports import resolve_import, validate_propagation_imports;
 from yianc.analysis.resolution.methods import resolve_methods;
-from yianc.analysis.resolution.types import resolve_argument, fill_defaults;
+from yianc.analysis.resolution.types import resolve_argument, fill_defaults, trait_def_id;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
 from yianc.analysis.passes.restricted import check_program;
@@ -74,6 +74,14 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         _ => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
     };
     let id = *origin.definition.unwrap();
+    if let Some(standard) = ctx.intrinsic("Callable") {
+        if let Some(standard_definition) = trait_def_id(ctx, standard) {
+            if standard_definition == id {
+                return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type,
+                    "cannot derive standard trait 'Callable'"));
+            }
+        }
+    }
     let definition = ctx.types.definition(id).unwrap();
     if spec.arguments.len() > definition.generic_count() {
         return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive arguments do not match the trait parameters"));
