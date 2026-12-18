@@ -7,6 +7,7 @@ from std.core.drop import Drop;
 from std.core.fmt import Format, Formatter, FormatSpec;
 from std.core.result import Result;
 from std.core.io import IoError;
+from std.core.iter import Collect;
 
 // The recovery compiler reads this marker before generating code.
 const VEC_REQUIRES_BYTE_POINTER_METADATA: bool = true;
@@ -276,6 +277,11 @@ impl<T> Drop for Vec<T> {
         self.clear();
         self.raw_vec.reset(Self.empty_data());
     }
+}
+
+impl<T> Collect<T> for Vec<T> {
+    static fn empty() -> Self { Self.new() }
+    fn extend_one(value: T) { self.push(value); }
 }
 
 impl<T> Hash<Murmur3Hasher> for Vec<T> {

@@ -1,4 +1,6 @@
 from std.core.option import Option;
+from std.core.result import Result;
+from std.core.drop import Drop;
 
 // The Iterator trait defines a common interface for iterating over a sequence of values of type Self.Item.
 pub trait Iterator {
@@ -132,12 +134,20 @@ impl<I> Iterator for Take<I> if I: Iterator {
     }
 }
 
+// A collection target builds an empty value and accepts one item at a time.
+// Both operations are infallible; the target decides how to store or discard a value.
+pub trait Collect<T> {
+    static fn empty() -> Self;
+    fn extend_one(value: T);
+}
+
 pub trait IteratorExt {
     fn peekable() -> Peekable<Self>;
     fn map<F>(f: F) -> Map<Self, F>;
     fn enumerate() -> Enumerate<Self>;
     fn take(count: u64) -> Take<Self>;
     fn fold<A, F>(initial: A, f: F) -> A;
+    fn collect<C>() -> C;
 }
 
 impl<I> IteratorExt for I if I: Iterator {
@@ -163,6 +173,45 @@ impl<I> IteratorExt for I if I: Iterator {
             match self.next() {
                 Some(value) => { result = f(result, value); },
                 None => return result,
+            }
+        }
+    }
+
+    fn collect<C>() -> C {
+        let result = Collect<Iterator.Item<I>>.empty<C>();
+        loop {
+            match self.next() {
+                Some(value) => {
+                    Collect<Iterator.Item<I>>.extend_one<C>(&result, value);
+                },
+                None => return result,
+            }
+        }
+    }
+}
+
+// An iterator whose Item is a Result stops at the first Err and releases
+// the values collected so far when the target implements Drop.
+pub trait ResultIteratorExt {
+    typedef Error;
+    fn try_collect<C>() -> Result<C, Self.Error>;
+}
+
+impl<I, T, E> ResultIteratorExt for I if I: Iterator<Item = Result<T, E>> {
+    typedef Error = E;
+
+    fn try_collect<C>() -> Result<C, E> {
+        let result = Collect<T>.empty<C>();
+        loop {
+            match self.next() {
+                Some(Ok(value)) => { Collect<T>.extend_one<C>(&result, value); },
+                Some(Err(error)) => {
+                    comptime if @implements<C, Drop>() {
+                        result.drop();
+                    } else {}
+                    return Result<C, E>.Err(error);
+                },
+                None => return Result<C, E>.Ok(result),
             }
         }
     }

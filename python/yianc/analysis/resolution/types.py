@@ -170,7 +170,9 @@ class TypeResolver:
                 self.__check_alias_access(symbol, symbol_ctx, name.span)
                 self.__names.record(name.span, symbol, type_id)
                 return type_id
-            case ASTTy.InstanceType(base=base, generic_args=generic_args):
+            case ASTTy.InstanceType(base=base, generic_args=generic_args, bindings=bindings):
+                if bindings:
+                    raise AnalysisError("named generic bindings are only allowed in impl conditions", ty.span)
                 # Hardcoded type constructors (Tuple / Fn) are not
                 # registered symbols — intercept by name first.
                 arg_ids = [self.__resolve_generic_arg(arg, symbol_ctx) for arg in generic_args]
@@ -246,7 +248,9 @@ class TypeResolver:
             case ASTTy.NamedType(name=name):
                 base_name = name.name
                 explicit: list[int] = []
-            case ASTTy.InstanceType(base=ASTTy.NamedType(name=name), generic_args=generic_args):
+            case ASTTy.InstanceType(base=ASTTy.NamedType(name=name), generic_args=generic_args, bindings=bindings):
+                if bindings:
+                    raise AnalysisError("named generic bindings are only allowed in impl conditions", syntax.span)
                 base_name = name.name
                 explicit = [self.__resolve_generic_arg(arg, symbol_ctx) for arg in generic_args]
             case _:

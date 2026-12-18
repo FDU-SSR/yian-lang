@@ -2,7 +2,9 @@
 //
 // Expected output: 0
 
-from std.core.iter import Iterator, IteratorExt;
+from std.collections.hash_map import HashMap;
+from std.collections.hash_set import HashSet;
+from std.core.iter import Iterator, IteratorExt, ResultIteratorExt;
 
 struct Intermittent {
     state: u64,
@@ -31,6 +33,69 @@ impl Iterator for CountIter {
     fn next() -> Option<u64> {
         *self.calls += 1u64;
         Option<u64>.Some(7u64)
+    }
+}
+
+struct Sequence {
+    index: u64,
+}
+
+impl Iterator for Sequence {
+    typedef Item = u64;
+    fn next() -> Option<u64> {
+        match self.index {
+            0 => { self.index = 1u64; Option<u64>.Some(3u64) },
+            1 => { self.index = 2u64; Option<u64>.Some(1u64) },
+            2 => { self.index = 3u64; Option<u64>.Some(3u64) },
+            3 => { self.index = 4u64; Option<u64>.Some(2u64) },
+            _ => Option<u64>.None,
+        }
+    }
+}
+
+struct Failure {
+    code: u64,
+}
+
+struct Tracked {
+    id: u64,
+    drops: u64*,
+}
+
+impl Drop for Tracked {
+    fn drop() { *self.drops += 1u64; }
+}
+
+struct ResultSequence {
+    position: u64,
+    next_calls: u64*,
+    first_drops: u64*,
+    second_drops: u64*,
+    fourth_drops: u64*,
+}
+
+impl Iterator for ResultSequence {
+    typedef Item = Result<Tracked, Failure>;
+    fn next() -> Option<Result<Tracked, Failure>> {
+        *self.next_calls += 1u64;
+        let index = self.position;
+        self.position += 1u64;
+        match index {
+            0 => Option<Result<Tracked, Failure>>.Some(Result<Tracked, Failure>.Ok(Tracked(id=1u64, drops=self.first_drops))),
+            1 => Option<Result<Tracked, Failure>>.Some(Result<Tracked, Failure>.Ok(Tracked(id=2u64, drops=self.second_drops))),
+            2 => Option<Result<Tracked, Failure>>.Some(Result<Tracked, Failure>.Err(Failure(code=77u64))),
+            3 => Option<Result<Tracked, Failure>>.Some(Result<Tracked, Failure>.Ok(Tracked(id=4u64, drops=self.fourth_drops))),
+            _ => Option<Result<Tracked, Failure>>.None,
+        }
+    }
+}
+
+struct NoResults {}
+
+impl Iterator for NoResults {
+    typedef Item = Result<u64, Failure>;
+    fn next() -> Option<Result<u64, Failure>> {
+        Option<Result<u64, Failure>>.None
     }
 }
 
@@ -130,4 +195,113 @@ fn main() {
     let range: Range<u64> = 8u64..10;
     let object: Iterator<Item = u64>& = &range;
     assert *object.next().unwrap() == 8u64;
+
+    // Collect constructs the requested target and advances the original cursor.
+    let collector_source = Intermittent(state=0u64);
+    let intermittent_values = collector_source.collect<Vec<u64>>();
+    assert intermittent_values.len() == 1u64 && intermittent_values[0] == 10u64: "collect should stop at the first None";
+    assert *collector_source.next().unwrap() == 20u64: "collect should advance the source cursor";
+    intermittent_values.drop();
+
+    let empty_values = (0u64..0).collect<Vec<u64>>();
+    assert empty_values.len() == 0u64: "an empty iterator collects to an empty Vec";
+    empty_values.drop();
+
+    let ordered = Sequence(index=0u64).collect<Vec<u64>>();
+    assert ordered.len() == 4u64: "collect preserves the item count";
+    assert ordered[0] == 3u64 && ordered[1] == 1u64 && ordered[2] == 3u64 && ordered[3] == 2u64: "Vec collect preserves order and duplicates";
+    ordered.drop();
+
+    let unique = Sequence(index=0u64).collect<HashSet<u64>>();
+    assert unique.len() == 3u64: "HashSet collect discards duplicate items";
+    assert unique.contains(&3u64) && unique.contains(&1u64) && unique.contains(&2u64): "HashSet collect keeps each distinct item";
+    unique.drop();
+
+    let pairs = (0u64..3).map(|| (index: u64) -> (u64, u64) { (index % 2u64, index) }).collect<HashMap<u64, u64>>();
+    assert pairs.len() == 2u64: "HashMap collect keeps one entry per key";
+    assert **pairs.get(&0u64).unwrap() == 2u64: "HashMap collect replaces a duplicate key's value";
+    assert **pairs.get(&1u64).unwrap() == 1u64: "HashMap collect keeps other entries";
+    pairs.drop();
+
+    let letters: str = "甲🙂é";
+    let forward = letters.chars().collect<String>();
+    assert forward == "甲🙂é": "String collect preserves character order";
+    forward.drop();
+    let backward = letters.chars().rev().collect<String>();
+    assert backward == "é🙂甲": "String collect reverses multi-byte characters";
+    backward.drop();
+    let empty_text = "".chars().collect<String>();
+    assert empty_text.len() == 0u64: "an empty character iterator collects to an empty String";
+    empty_text.drop();
+
+    // try_collect stops at the first error and releases the partial target.
+    let next_calls: u64 = 0u64;
+    let first_drops: u64 = 0u64;
+    let second_drops: u64 = 0u64;
+    let fourth_drops: u64 = 0u64;
+    let failing_source = ResultSequence(position=0u64, next_calls=&next_calls, first_drops=&first_drops, second_drops=&second_drops, fourth_drops=&fourth_drops);
+    match failing_source.try_collect<Vec<Tracked>>() {
+        Ok(values) => {
+            values.drop();
+            @panic("try_collect should return the first error");
+        },
+        Err(error) => {
+            assert error.code == 77u64: "try_collect should preserve the error value";
+            assert next_calls == 3u64: "try_collect should stop at the first error";
+            assert first_drops == 1u64: "try_collect should drop element 1 exactly once on failure";
+            assert second_drops == 1u64: "try_collect should drop element 2 exactly once on failure";
+            assert fourth_drops == 0u64: "try_collect should not release the remaining element";
+        },
+    }
+    match failing_source.next() {
+        Some(Ok(value)) => {
+            assert value.id == 4u64: "the source should resume after the consumed error";
+            assert first_drops == 1u64: "element 1 should stay dropped once";
+            assert second_drops == 1u64: "element 2 should stay dropped once";
+            assert fourth_drops == 0u64: "the remaining value should not have been collected";
+            value.drop();
+            assert fourth_drops == 1u64: "the caller should release the remaining value exactly once";
+        },
+        Some(Err(_)) => { @panic("the fourth result should be Ok"); },
+        None => { @panic("the source should yield a fourth result"); },
+    }
+
+    match NoResults().try_collect<Vec<u64>>() {
+        Ok(values) => {
+            assert values.len() == 0u64: "an empty Result iterator collects to Ok(empty)";
+            values.drop();
+        },
+        Err(_) => { @panic("an empty Result iterator should not fail"); },
+    }
+
+    let success_drops: u64 = 0u64;
+    let successful = (0u64..3).map(|drops_ptr = &success_drops| (value: u64) -> Result<Tracked, Failure> {
+        Result<Tracked, Failure>.Ok(Tracked(id=value, drops=drops_ptr))
+    });
+    match successful.try_collect<Vec<Tracked>>() {
+        Ok(values) => {
+            assert values.len() == 3u64: "try_collect should collect every successful item";
+            assert success_drops == 0u64: "the caller owns values after successful collection";
+            values.drop();
+            assert success_drops == 3u64: "dropping the collected Vec releases every item";
+        },
+        Err(_) => { @panic("all-success try_collect should return Ok"); },
+    }
+
+    let first_failure = (0u64..3).map(|| (value: u64) -> Result<u64, Failure> {
+        if value == 0u64 {
+            Result<u64, Failure>.Err(Failure(code=9u64))
+        } else {
+            Result<u64, Failure>.Ok(value)
+        }
+    });
+    match first_failure.try_collect<Vec<u64>>() {
+        Ok(values) => {
+            values.drop();
+            @panic("a first-element failure should be returned");
+        },
+        Err(error) => {
+            assert error.code == 9u64: "the first element error should be preserved";
+        },
+    }
 }

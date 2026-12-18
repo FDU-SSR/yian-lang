@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from yianc.analysis.error import AnalysisError
+from yianc.analysis.ty import type_ops
 from yianc.analysis.ty import ty as Type
 from yianc.analysis.ty.generic_inference import GenericInference
 from yianc.frontend.lex.position import SrcSpan
@@ -25,6 +26,7 @@ class Impl:
     # Automatic implementations are fallback candidates when no explicit impl matches.
     automatic: bool = False
     associated: dict[str, int] = field(default_factory=dict[str, int])
+    condition_bindings: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
 
 
 class ImplRegistry:
@@ -105,15 +107,22 @@ class ImplRegistry:
         return None
 
     def check_conditions(self, impl: Impl, substs: dict[int, int], visited: set[tuple[int, int]] | None = None) -> bool:
-        """Return True if all trait conditions on *impl* are satisfied under *substs*."""
-        if not impl.conditions:
+        """Return True if all trait conditions and bindings on *impl* are satisfied under *substs*."""
+        if not impl.conditions and not impl.condition_bindings:
             return True
         if visited is None:
             visited = set()
         for generic_id, required_traits in impl.conditions.items():
             concrete_type_id = substs.get(generic_id, generic_id)
             for trait_id in required_traits:
-                substed_trait = self.__ctx.instantiate(trait_id, substs)
+                try:
+                    substed_trait = self.__ctx.instantiate(trait_id, substs)
+                except AnalysisError:
+                    return False
+                if isinstance(self.__ctx[substed_trait], Type.FunctionPointerType):
+                    if not self.__matches_function_condition(concrete_type_id, substed_trait):
+                        return False
+                    continue
                 # Keep the ancestor path for cycle detection, but isolate
                 # sibling conditions so one successful query cannot mark the
                 # same (type, trait) pair as visited for the next condition.
@@ -124,11 +133,86 @@ class ImplRegistry:
                 # enter the top-level cache.
                 if not self.has_impl(concrete_type_id, substed_trait, condition_visited, False):
                     return False
+        for projection_id, pattern_id in impl.condition_bindings:
+            try:
+                actual = self.__ctx.instantiate(projection_id, substs)
+                expected = self.__ctx.instantiate(pattern_id, substs)
+            except AnalysisError:
+                return False
+            if self.__ctx.contains_generic(actual) or self.__ctx.contains_generic(expected):
+                return False
+            if not self.__ctx.is_same_type(actual, expected):
+                return False
         return True
+
+    def __callable_signature(self, type_id: int) -> tuple[list[int], int] | None:
+        closure = type_ops._closure_type(self.__ctx, type_id)
+        if closure is not None:
+            return [parameter.type_id for parameter in closure.parameters], closure.return_type
+        ty = self.__ctx[type_id]
+        if isinstance(ty, Type.FunctionPointerType):
+            return list(ty.parameter_types), ty.return_type
+        if isinstance(ty, Type.FunctionType):
+            parameters = self.__ctx.get_params(type_id)
+            return [parameter.type_id for parameter in parameters], self.__ctx.get_return_type(type_id)
+        return None
+
+    def __matches_function_condition(self, concrete_type_id: int, required_type_id: int) -> bool:
+        required = self.__ctx[required_type_id]
+        if not isinstance(required, Type.FunctionPointerType):
+            return False
+        signature = self.__callable_signature(concrete_type_id)
+        if signature is None:
+            return False
+        parameters, result = signature
+        if len(required.parameter_types) != len(parameters):
+            return False
+        if not all(self.__ctx.is_same_type(left, right)
+                   for left, right in zip(required.parameter_types, parameters)):
+            return False
+        if required.return_type == self.__ctx.error_id:
+            return True
+        return self.__ctx.is_same_type(required.return_type, result)
+
+    def __merge_substs(self, target: dict[int, int], added: dict[int, int]) -> dict[int, int] | None:
+        merged = dict(target)
+        for key, value in added.items():
+            if key in merged and not self.__ctx.is_same_type(merged[key], value):
+                return None
+            merged[key] = value
+        return merged
+
+    def __infer_condition_bindings(self, impl: Impl, generic_id: int, trait_id: int,
+                                   substs: dict[int, int], span: SrcSpan) -> dict[int, int] | None:
+        result = dict(substs)
+        for projection_id, pattern_id in impl.condition_bindings:
+            projection = self.__ctx[projection_id]
+            if not isinstance(projection, Type.ProjectionType):
+                continue
+            if projection.base != generic_id or projection.trait != trait_id:
+                continue
+            try:
+                actual = self.__ctx.instantiate(projection_id, result)
+                expected = self.__ctx.instantiate(pattern_id, result)
+            except AnalysisError:
+                return None
+            if self.__ctx.contains_generic(actual):
+                return None
+            inference = GenericInference(self.__ctx, span)
+            try:
+                inference.constrain(expected, actual)
+                bound = inference.substitutions()
+            except AnalysisError:
+                return None
+            merged = self.__merge_substs(result, bound)
+            if merged is None:
+                return None
+            result = merged
+        return result
 
     def infer_condition_substs(self, impl: Impl, substs: dict[int, int], span: SrcSpan) -> dict[int, int] | None:
         """Resolve generic arguments supplied by concrete trait-bound implementations."""
-        if not impl.conditions:
+        if not impl.conditions and not impl.condition_bindings:
             return substs
         inferred = dict(substs)
         for generic_id, required_traits in impl.conditions.items():
@@ -136,10 +220,39 @@ class ImplRegistry:
             if self.__ctx.contains_generic(concrete_type_id):
                 return None
             for trait_id in required_traits:
-                required_trait_id = self.__ctx.instantiate(trait_id, inferred)
+                try:
+                    required_trait_id = self.__ctx.instantiate(trait_id, inferred)
+                except AnalysisError:
+                    return None
+                required_ty = self.__ctx[required_trait_id]
+                if isinstance(required_ty, Type.FunctionPointerType):
+                    signature = self.__callable_signature(concrete_type_id)
+                    if signature is None:
+                        return None
+                    parameters, result = signature
+                    if len(required_ty.parameter_types) != len(parameters):
+                        return None
+                    inference = GenericInference(self.__ctx, span)
+                    try:
+                        for expected, actual in zip(required_ty.parameter_types, parameters):
+                            inference.constrain(expected, actual)
+                        if required_ty.return_type != self.__ctx.error_id:
+                            inference.constrain(required_ty.return_type, result)
+                        bound_substs = inference.substitutions()
+                    except AnalysisError:
+                        return None
+                    merged = self.__merge_substs(inferred, bound_substs)
+                    if merged is None:
+                        return None
+                    inferred = merged
+                    continue
                 if not self.__ctx.contains_generic(required_trait_id):
                     if not self.has_impl(concrete_type_id, required_trait_id):
                         return None
+                    bound = self.__infer_condition_bindings(impl, generic_id, trait_id, inferred, span)
+                    if bound is None:
+                        return None
+                    inferred = bound
                     continue
 
                 matches: list[dict[int, int]] = []
@@ -160,11 +273,9 @@ class ImplRegistry:
                         continue
                     if not self.has_impl(concrete_type_id, concrete_trait_id):
                         continue
-                    merged = dict(inferred)
-                    if any(key in merged and not self.__ctx.is_same_type(merged[key], value)
-                           for key, value in bound_substs.items()):
+                    merged = self.__merge_substs(inferred, bound_substs)
+                    if merged is None:
                         continue
-                    merged.update(bound_substs)
                     if merged not in matches:
                         matches.append(merged)
 
@@ -173,6 +284,10 @@ class ImplRegistry:
                         raise AnalysisError("Ambiguous trait-bound type inference", span)
                     return None
                 inferred = matches[0]
+                bound = self.__infer_condition_bindings(impl, generic_id, trait_id, inferred, span)
+                if bound is None:
+                    return None
+                inferred = bound
 
         if not self.check_conditions(impl, inferred):
             return None

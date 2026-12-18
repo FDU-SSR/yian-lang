@@ -11,7 +11,7 @@ from yianc.frontend.parse import ast_type as Ty
 from yianc.frontend.parse.ast_type import ASTType
 from yianc.frontend.parse.error import ParseError
 from yianc.frontend.parse.operator import BinaryOperator, UnaryOperator
-from yianc.frontend.parse.stream import (SEP_COMMA, TERM_RANGLE,
+from yianc.frontend.parse.stream import (SEP_COMMA,
                                             TERM_RPAREN, TokenStream)
 
 
@@ -19,22 +19,24 @@ class TypeParser:
     def __init__(self, stream: TokenStream):
         self.__stream = stream
 
-    def parse_type(self) -> ASTType:
+    def parse_type(self, *, allow_bindings: bool = False) -> ASTType:
         """Parses a type from the token stream."""
-        return self.__parse_suffixes(self.__parse_base(), True)
+        return self.__parse_suffixes(self.__parse_base(), True, allow_bindings)
 
     def parse_qualifier(self) -> ASTType:
         """Parses a pattern qualifier, stopping before a variant dot."""
         return self.__parse_suffixes(self.__parse_base(), False)
 
-    def __parse_suffixes(self, base: ASTType, projections: bool) -> ASTType:
+    def __parse_suffixes(self, base: ASTType, projections: bool, allow_bindings: bool = False) -> ASTType:
         # absorbs subsequent type modifiers
         token = self.__stream.peek()
+        first_application = allow_bindings
         while True:
             match token:
                 case Punctuator(kind=PunctuatorKind.LAngle):
                     # generic type application, e.g., `Option<int>`
-                    base = self.__parse_instance(base)
+                    base = self.__parse_instance(base, first_application)
+                    first_application = False
                 case Punctuator(kind=PunctuatorKind.Star):
                     # pointer type, e.g., `int*`
                     base = self.__parse_pointer(base)
@@ -143,14 +145,25 @@ class TypeParser:
 
         raise ParseError(f"Expected type but got '{token}'", token.span)
 
-    def __parse_instance(self, base: ASTType) -> ASTType:
+    def __parse_instance(self, base: ASTType, allow_bindings: bool = False) -> ASTType:
         """Parses a generic type application from the token stream."""
         self.__stream.consume_punctuator(PunctuatorKind.LAngle)
-        generic_args = self.__stream.consume_separated(
-            self.parse_generic_arg,
-            SEP_COMMA,
-            TERM_RANGLE,
-        )
+        generic_args: list[ASTType | Ty.ConstExpr] = []
+        bindings: list[tuple[AST.Identifier, ASTType]] = []
+        token = self.__stream.peek()
+        while not (isinstance(token, Punctuator) and token.kind == PunctuatorKind.RAngle):
+            if allow_bindings and self.__is_named_binding():
+                name = self.__stream.consume_identifier()
+                self.__stream.consume_punctuator(PunctuatorKind.Equal)
+                bindings.append((name, self.parse_type()))
+            else:
+                generic_args.append(self.parse_generic_arg())
+            token = self.__stream.peek()
+            if isinstance(token, Punctuator) and token.kind == PunctuatorKind.Comma:
+                self.__stream.consume_punctuator(PunctuatorKind.Comma)
+                token = self.__stream.peek()
+            else:
+                break
         self.__stream.consume_punctuator(PunctuatorKind.RAngle)
 
         if isinstance(base, Ty.NamedType) and base.name.name == "cptr":
@@ -158,7 +171,14 @@ class TypeParser:
                 raise ParseError("cptr requires exactly one type argument", base.span)
             return Ty.CPtrType(span=base.span, pointee_type=generic_args[0])
 
-        return Ty.InstanceType(span=base.span, base=base, generic_args=generic_args)
+        return Ty.InstanceType(span=base.span, base=base, generic_args=generic_args, bindings=bindings)
+
+    def __is_named_binding(self) -> bool:
+        first = self.__stream.peek()
+        second = self.__stream.peek_nth(1)
+        return (isinstance(first, Identifier)
+                and isinstance(second, Punctuator)
+                and second.kind == PunctuatorKind.Equal)
 
     def __parse_pointer(self, base: ASTType) -> ASTType:
         """Parses a pointer type from the token stream."""

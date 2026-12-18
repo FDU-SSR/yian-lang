@@ -10,6 +10,17 @@ if TYPE_CHECKING:
     from yianc.analysis.ty.context import TypeCtx
 
 
+def _closure_type(ctx: TypeCtx, type_id: int) -> Type.ClosureType | None:
+    ty = ctx[type_id]
+    if isinstance(ty, Type.ClosureType):
+        return ty
+    if isinstance(ty, Type.StructType) and ty.custom_def.name.startswith("%closure_"):
+        for _, candidate in ctx.items():
+            if isinstance(candidate, Type.ClosureType) and candidate.struct_type_id == type_id:
+                return candidate
+    return None
+
+
 def instantiate(ctx: TypeCtx, type_id: int, substs: dict[int, int]) -> int:
     """Given a type that may contain generic parameters, apply substitutions."""
     if len(substs) == 0:

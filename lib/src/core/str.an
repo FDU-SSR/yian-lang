@@ -5,7 +5,6 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From, Into;
 from std.core.ops import PartialEq, PartialOrd, Ordering, Index, min;
 from std.core.range import Range;
-from std.core.string import String;
 
 impl str {
     // Create a str from a byte slice without validation.
@@ -390,14 +389,6 @@ impl CharIter {
     pub fn rev() -> RevCharIter {
         RevCharIter(self.byte_iter.rev())
     }
-
-    pub fn collect() -> String {
-        let out = String.new();
-        for ch in self {
-            out += ch;
-        }
-        out
-    }
 }
 
 impl Iterator for CharIter {
@@ -468,14 +459,6 @@ pub struct RevCharIter {
 impl RevCharIter {
     pub fn rev() -> CharIter {
         CharIter(self.byte_iter.rev())
-    }
-
-    pub fn collect() -> String {
-        let out = String.new();
-        for ch in self {
-            out += ch;
-        }
-        out
     }
 }
 

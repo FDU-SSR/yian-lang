@@ -1,0 +1,6 @@
+// Expected to fail: String cannot collect u64 items.
+from std.core.iter import IteratorExt;
+
+fn main() {
+    let invalid = (0u64..1).collect<String>();
+}

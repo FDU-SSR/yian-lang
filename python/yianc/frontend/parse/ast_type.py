@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
@@ -202,6 +202,7 @@ class InstanceType:
     span: SrcSpan
     base: ASTType
     generic_args: list[ASTType | ConstExpr]
+    bindings: list[tuple[Identifier, ASTType]] = field(default_factory=list[tuple["Identifier", "ASTType"]])
 
     def __repr__(self) -> str:
         if len(self.generic_args) == 0:

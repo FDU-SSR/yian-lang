@@ -1,7 +1,7 @@
 from std.core.option import Option;
 from std.core.hash import Murmur3BuildHasher, Murmur3Hasher;
 from std.core.ops import Index;
-from std.core.iter import Iterator, IntoIterator;
+from std.core.iter import Iterator, IntoIterator, Collect;
 from std.core.range import Range;
 from std.core.drop import Drop;
 from std.core.clone import Clone;
@@ -240,6 +240,14 @@ impl<K, V> Drop for HashMap<K, V> {
     fn drop() {
         self.clear();
         self.raw.drop_storage(@sizeof<Bucket<K, V>>());
+    }
+}
+
+impl<K, V> Collect<(K, V)> for HashMap<K, V> {
+    static fn empty() -> Self { Self.new() }
+    fn extend_one(value: (K, V)) {
+        let (key, item) = value;
+        self.insert(key, item);
     }
 }
 

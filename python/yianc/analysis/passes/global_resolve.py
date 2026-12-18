@@ -15,6 +15,7 @@ from yianc.analysis.passes.desugar import Desugar
 from yianc.analysis.passes.restricted_ops import check_restricted_ops
 from yianc.frontend.derive import expand_methods
 from yianc.frontend.parse.ast_type import ASTType
+from yianc.frontend.parse import ast_type as ASTTy
 from yianc.analysis.state import SemanticState
 from yianc.analysis.error import AnalysisError, EditorIncomplete
 from yianc.analysis.source_provenance import default_stdlib_root
@@ -623,6 +624,13 @@ class GlobalResolve:
         """Complete a trait named in an impl header or condition with its receiver as Self."""
         return self.__ctx.resolve_trait_use_in(syntax, unit.symbol_ctx, receiver_type_id)
 
+    def __resolve_condition_trait(self, unit: UnitData, syntax: ASTType, receiver_type_id: int) -> int:
+        """Resolve one impl condition; omitted fn return keeps the callback output unconstrained."""
+        if isinstance(syntax, ASTTy.FunctionType) and syntax.return_type is None:
+            params = [self.__ctx.resolve_type_in(param, unit.symbol_ctx) for param in syntax.param_types]
+            return self.__ctx.type_ctx.alloc_function_pointer(params, self.__ctx.type_ctx.error_id)
+        return self.__resolve_trait_use(unit, syntax, receiver_type_id)
+
     def __resolve_struct_def(self, unit: UnitData, struct_def: AST.StructDef) -> None:
         symbol = unit.symbol_ctx.lookup_typed(struct_def.name.name)
         assert symbol is not None
@@ -836,17 +844,30 @@ class GlobalResolve:
             trait_type_id = self.__resolve_trait_use(unit, impl.trait, target_type_id)
 
         conditions: dict[int, list[int]] = {}
+        condition_bindings: list[tuple[int, int]] = []
         for param_name, trait_types in impl.conditions:
             symbol = unit.symbol_ctx.lookup_typed(param_name.name)
             assert symbol is not None, f"condition parameter '{param_name.name}' not found"
             generic_id = symbol.type_id
-            conditions[generic_id] = [self.__resolve_trait_use(unit, tt, generic_id) for tt in trait_types]
+            resolved: list[int] = []
+            for trait_syntax in trait_types:
+                trait_use = self.__resolve_condition_trait(unit, trait_syntax, generic_id)
+                resolved.append(trait_use)
+                if isinstance(trait_syntax, ASTTy.InstanceType):
+                    for binding_name, binding_syntax in trait_syntax.bindings:
+                        projection_id = self.__ctx.type_ctx.alloc_projection(
+                            generic_id, trait_use, binding_name.name
+                        )
+                        pattern_id = self.__ctx.resolve_type_in(binding_syntax, unit.symbol_ctx)
+                        condition_bindings.append((projection_id, pattern_id))
+            conditions[generic_id] = resolved
 
         associated: dict[str, int] = {}
         for binding_name, binding_syntax in impl.bindings:
             associated[binding_name.name] = self.__ctx.resolve_type_in(binding_syntax, unit.symbol_ctx)
         impl_obj = self.__ctx.type_ctx.register_impl(impl.span, generics, target_type_id, trait_type_id, conditions)
         impl_obj.associated = associated
+        impl_obj.condition_bindings = condition_bindings
 
         self.__resolve_methods(unit, impl, generics, target_type_id, impl_obj.methods)
         unit.symbol_ctx.exit_scope()

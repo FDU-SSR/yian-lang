@@ -299,11 +299,11 @@ class Parser:
         while True:
             ident = self.__stream.consume_identifier()
             self.__stream.consume_punctuator(PunctuatorKind.Colon)
-            traits: list[AST.ASTType] = [self.__parse_type()]
+            traits: list[AST.ASTType] = [self.__type_parser.parse_type(allow_bindings=True)]
             token = self.__stream.peek()
             while isinstance(token, Punctuator) and token.kind == PunctuatorKind.Plus:
                 self.__stream.consume_punctuator(PunctuatorKind.Plus)
-                traits.append(self.__parse_type())
+                traits.append(self.__type_parser.parse_type(allow_bindings=True))
                 token = self.__stream.peek()
             conditions.append((ident, traits))
             token = self.__stream.peek()

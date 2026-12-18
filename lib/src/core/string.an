@@ -3,7 +3,7 @@ from std.core.vec import Vec;
 from std.core.clone import Clone;
 from std.core.ops import PartialEq, Add, AddAssign, Deref, Index;
 from std.core.convert import From;
-from std.core.iter import Iterator;
+from std.core.iter import Iterator, Collect;
 from std.core.option import Option;
 from std.core.range import Range;
 from std.core.drop import Drop;
@@ -271,6 +271,11 @@ impl Drop for String {
     fn drop() {
         self.data.drop();
     }
+}
+
+impl Collect<char> for String {
+    static fn empty() -> Self { Self.new() }
+    fn extend_one(value: char) { self.push(value); }
 }
 
 impl Hash<Murmur3Hasher> for String {

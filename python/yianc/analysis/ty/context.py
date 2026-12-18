@@ -245,6 +245,8 @@ class TypeCtx(IntrinsicIds):
         if isinstance(self[base], Type.SelfType) or self.contains_generic(base) \
                 or (trait is not None and self.contains_generic(trait)):
             return self.alloc_projection(base, trait, ty.name)
+        closure_ty = type_ops._closure_type(self, base) if trait is None else None
+        has_builtin_output = closure_ty is not None and ty.name == "Output"
         key = (base, trait, ty.name)
         if key in self.__projection_stack:
             raise AnalysisError(f"associated type projection cycle: {ty.name}", SrcSpan.empty())
@@ -271,19 +273,24 @@ class TypeCtx(IntrinsicIds):
                     substs = inference.substitutions()
                 except AnalysisError:
                     continue
-                if not self.__impl_registry.check_conditions(impl, substs):
+                conditioned = self.__impl_registry.infer_condition_substs(impl, substs, SrcSpan.empty())
+                if conditioned is None:
                     continue
-                matches.append((impl, substs))
-            if len(matches) == 0:
+                matches.append((impl, conditioned))
+            match_count = len(matches) + (1 if has_builtin_output else 0)
+            if match_count == 0:
                 raise AnalysisError(
                     f"associated type '{ty.name}' is not available for type '{self.get_name(base)}'",
                     SrcSpan.empty(),
                 )
-            if len(matches) > 1:
+            if match_count > 1:
                 raise AnalysisError(
                     f"ambiguous associated type '{ty.name}' for type '{self.get_name(base)}'",
                     SrcSpan.empty(),
                 )
+            if has_builtin_output:
+                assert closure_ty is not None
+                return closure_ty.return_type
             impl, substs = matches[0]
             template = impl.associated.get(ty.name)
             if template is not None:
