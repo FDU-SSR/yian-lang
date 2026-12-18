@@ -61,6 +61,7 @@ structure Origin where
   requested : Nat
   capacity : Nat
   requested_le_capacity : requested ≤ capacity
+  deriving DecidableEq
 
 /-- Original object-relative user interval `[0, requested)`. -/
 def Origin.userRange (origin : Origin) : ByteRange :=
