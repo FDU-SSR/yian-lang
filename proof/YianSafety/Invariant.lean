@@ -1605,9 +1605,9 @@ theorem objectTokenKind_preserves_step {state state' : State} {op : Op} {effect 
     simpa [ObjectTokenKindConsistent] using hconsistent
   | derive_ok havail hderive =>
     simpa [ObjectTokenKindConsistent] using hconsistent
-  | read_ok havail haccess hcell hwidth =>
+  | read_ok havail haccess hcell hwidth hpositive =>
     simpa [ObjectTokenKindConsistent] using hconsistent
-  | write_ok havail hvalue hwidth haccess =>
+  | write_ok havail hvalue hwidth hpositive haccess =>
     simpa [ObjectTokenKindConsistent] using hconsistent
 
 theorem reachable_objectTokenKind {state : State} (hreach : Reachable state) :
@@ -1732,5 +1732,669 @@ theorem derive_preserves_inv {state state' : State} {view : View} {how : Derivat
     · rcases hchildSourced with ⟨object, hobj, hident⟩
       exact ⟨object, by simp [hobj], hident⟩
     · exact hval value hmem
+
+theorem accessOK_within_origin {state : State} {view : View}
+    {offset byteCount : Nat} (h : accessOK state view offset byteCount) :
+    Within { start := offset, extent := byteCount } view.origin.userRange :=
+  within_trans (access_within_view h.2) (View.authorized view)
+
+theorem valueSourced_mono_objects {state state' : State}
+    (hobjects : ∀ object ∈ state.objects, object ∈ state'.objects)
+    {value : Value} (h : ValueSourced state value) : ValueSourced state' value := by
+  cases value with
+  | scalar width bits => trivial
+  | pointer view =>
+    have hs : ViewSourced state view := by simpa [ValueSourced] using h
+    simpa [ValueSourced] using viewSourced_mono hobjects hs
+
+theorem cellValueSourced {state : State} {address : Nat} {cell : Cell}
+    (hcity : CellValid state address cell) :
+    ValueSourced state cell.content.toValue := by
+  unfold CellValid at hcity
+  rcases hcity with ⟨_, hsource⟩
+  cases hcontent : cell.content with
+  | scalar width bits =>
+    simp [TypedValue.toValue, ValueSourced]
+  | pointer view =>
+    rw [hcontent] at hsource
+    unfold TypedValueSourced at hsource
+    simpa [TypedValue.toValue, ValueSourced] using hsource
+
+theorem read_preserves_inv {state state' : State} {view : View} {offset byteCount : Nat}
+    {effect : Effect}
+    (hinv : Inv state)
+    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    Inv state' := by
+  cases hstep with
+  | read_ok havail haccess hcell hwidth hpositive =>
+    rename_i cell
+    rcases hinv with
+      ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
+       hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
+    refine ⟨hid, ?_, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
+      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
+    intro value hmem
+    rw [List.mem_cons] at hmem
+    rcases hmem with rfl | hmem
+    · have hcv := hstor (view.origin.base + offset) cell hcell
+      exact valueSourced_mono_objects (by intro object hobject; exact hobject)
+        (cellValueSourced hcv)
+    · exact valueSourced_mono_objects (by intro object hobject; exact hobject)
+        (hval value hmem)
+
+theorem write_preserves_inv {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hinv : Inv state)
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    Inv state' := by
+  have hinv0 := hinv
+  cases hstep with
+  | write_ok havail hvalue hwidth hpositive haccess =>
+    have hsourced := inv_pointerAvailable_sourced hinv0 havail
+    have haccessWithin := accessOK_within_origin haccess
+    rcases hinv with
+      ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
+       hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
+    rcases hsourced with ⟨owner, hownerMem, hownerIdent⟩
+    have horigin : owner.origin = view.origin := by
+      have h := congrArg ObjectId.origin hownerIdent
+      simpa [Object.identity, View.identity] using h
+    have hstop : offset + byteCount ≤ view.origin.requested := by
+      have h := haccessWithin.2
+      simpa [Within, ByteRange.stop, Origin.userRange] using h
+    have hwidthCell : (TypedValue.ofValue value).width = byteCount := by
+      rw [TypedValue.width_ofValue, hwidth]
+    have hcellWithin : CellWithinObject state (view.origin.base + offset)
+        { owner := view.identity, content := TypedValue.ofValue value } := by
+      refine ⟨owner, hownerMem, hownerIdent, ?_, ?_⟩
+      · have hle : owner.origin.base ≤ owner.origin.base + offset :=
+          Nat.le_add_right owner.origin.base offset
+        simp [horigin]
+      · rw [horigin]
+        change view.origin.base + offset + (TypedValue.ofValue value).width ≤
+          view.origin.base + view.origin.requested
+        rw [hwidthCell]
+        omega
+    have hcontentSource : TypedValueSourced state (TypedValue.ofValue value) := by
+      cases value with
+      | scalar width bits => simp [TypedValue.ofValue, TypedValueSourced]
+      | pointer storedView =>
+        have hp : pointerAvailable state storedView := by
+          simpa [valueAvailable] using hvalue
+        have hvs := inv_pointerAvailable_sourced hinv0 hp
+        simpa [TypedValue.ofValue, TypedValueSourced] using hvs
+    have hcellValid : CellValid state (view.origin.base + offset)
+        { owner := view.identity, content := TypedValue.ofValue value } :=
+      ⟨hcellWithin, hcontentSource⟩
+    refine ⟨hid, hval, ?_, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
+      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
+    intro address cell hcell
+    by_cases heq : address = view.origin.base + offset
+    · subst address
+      unfold setStorageAt at hcell
+      dsimp only at hcell
+      rw [ite_eq_left rfl] at hcell
+      cases hcell
+      exact cellValid_mono_objects (by intro object hobject; exact hobject) hcellValid
+    · unfold setStorageAt at hcell
+      dsimp only at hcell
+      rw [ite_eq_right heq] at hcell
+      exact cellValid_mono_objects (by intro object hobject; exact hobject)
+        (hstor address cell hcell)
+
+theorem read_preserves_locks {state state' : State} {view : View}
+    {offset byteCount : Nat} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    state'.locks = state.locks := by
+  cases hstep
+  rfl
+
+theorem read_preserves_storage {state state' : State} {view : View}
+    {offset byteCount : Nat} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    state'.storage = state.storage := by
+  cases hstep
+  rfl
+
+theorem read_preserves_objects {state state' : State} {view : View}
+    {offset byteCount : Nat} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    state'.objects = state.objects ∧ state'.activeObjects = state.activeObjects ∧
+      state'.frames = state.frames ∧ state'.storage = state.storage := by
+  cases hstep
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem write_preserves_locks {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    state'.locks = state.locks := by
+  cases hstep
+  rfl
+
+theorem read_live_iff {state state' : State} {view : View}
+    {offset byteCount : Nat} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount) (.ok state' effect))
+    (token : Token) :
+    live state'.locks token ↔ live state.locks token := by
+  rw [read_preserves_locks hstep]
+
+theorem write_live_iff {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect))
+    (token : Token) :
+    live state'.locks token ↔ live state.locks token := by
+  rw [write_preserves_locks hstep]
+
+theorem release_preserves_storage {state state' : State} {view : View}
+    {effect : Effect}
+    (hstep : Step state (.release view) (.ok state' effect)) :
+    state'.storage = state.storage := by
+  cases hstep
+  rfl
+
+theorem write_stores_cell {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    state'.storage (view.origin.base + offset) =
+      some { owner := view.identity, content := TypedValue.ofValue value } := by
+  cases hstep with
+  | write_ok havail hvalue hwidth hpositive haccess =>
+    unfold setStorageAt
+    dsimp only
+    rw [ite_eq_left rfl]
+
+theorem write_storage_other {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect))
+    {address : Nat} (hne : address ≠ view.origin.base + offset) :
+    state'.storage address = state.storage address := by
+  cases hstep with
+  | write_ok havail hvalue hwidth hpositive haccess =>
+    unfold setStorageAt
+    dsimp only
+    rw [ite_eq_right hne]
+
+theorem write_preserves_objects {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    state'.objects = state.objects ∧ state'.activeObjects = state.activeObjects ∧
+      state'.frames = state.frames ∧ state'.values = state.values := by
+  cases hstep
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem write_ok_written_authorized {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hinv : Inv state)
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    ∃ owner ∈ state.objects,
+      owner.identity = view.identity ∧
+      owner.origin.base ≤ view.origin.base + offset ∧
+      view.origin.base + offset + byteCount ≤
+        owner.origin.base + owner.origin.requested := by
+  have hinv' := write_preserves_inv hinv hstep
+  have hwidth := write_ok_width hstep
+  have hcell := write_stores_cell hstep
+  have hstor := inv_storageTyped hinv'
+  have hvalid := hstor (view.origin.base + offset)
+    { owner := view.identity, content := TypedValue.ofValue value } hcell
+  unfold CellValid CellWithinObject at hvalid
+  rcases hvalid with ⟨⟨owner, hmem, howner, hlo, hhi⟩, _⟩
+  have hmem' : owner ∈ state.objects := by
+    cases hstep
+    exact hmem
+  have hwidthCell : (TypedValue.ofValue value).width = byteCount := by
+    rw [TypedValue.width_ofValue, hwidth]
+  refine ⟨owner, hmem', howner, ?_, ?_⟩
+  · cases hstep
+    exact hlo
+  · cases hstep
+    rw [hwidthCell] at hhi
+    exact hhi
+
+theorem write_ok_strict_region {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hinv : Inv state)
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    ∃ owner ∈ state.objects,
+      owner.identity = view.identity ∧ 0 < byteCount ∧
+      owner.origin.base ≤ view.origin.base + offset ∧
+      view.origin.base + offset + byteCount ≤
+        owner.origin.base + owner.origin.requested := by
+  have hrange := write_ok_written_authorized hinv hstep
+  have hpositive := write_ok_positive_width hstep
+  rcases hrange with ⟨owner, hmem, hident, hlo, hhi⟩
+  exact ⟨owner, hmem, hident, hpositive, hlo, hhi⟩
+
+theorem read_after_write_succeeds {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hwrite : Step state (.write view offset byteCount value) (.ok state' effect))
+    (havailable : pointerAvailable state' view)
+    (haccess : accessOK state' view offset byteCount) :
+    ∃ state'' effect',
+      Step state' (.read view offset byteCount) (.ok state'' effect') ∧
+        effect' = Effect.read view offset byteCount value := by
+  have hwidth := write_ok_width hwrite
+  have hpositive := write_ok_positive_width hwrite
+  let cell : Cell := { owner := view.identity, content := TypedValue.ofValue value }
+  have hstored : state'.storage (view.origin.base + offset) = some cell :=
+    write_stores_cell hwrite
+  refine ⟨_, _, Step.read_ok (cell := cell) havailable haccess hstored ?_ hpositive, ?_⟩
+  · rw [TypedValue.width_ofValue]
+    exact hwidth
+  · simp [cell, TypedValue.toValue_ofValue]
+
+theorem pointer_write_read_source {state state' : State} {view : View}
+    {offset byteCount : Nat} {stored : View} {effect : Effect}
+    (hinv : Inv state)
+    (hwrite : Step state (.write view offset byteCount (.pointer stored)) (.ok state' effect))
+    (havailable : pointerAvailable state' view)
+    (haccess : accessOK state' view offset byteCount) :
+    ViewSourced state stored ∧
+      ∃ state'' effect',
+        Step state' (.read view offset byteCount) (.ok state'' effect') ∧
+          effect' = Effect.read view offset byteCount (.pointer stored) := by
+  constructor
+  · cases hwrite with
+    | write_ok havail hvalue hwidth hpositive haccess =>
+      have hp : pointerAvailable state stored := by
+        simpa [valueAvailable] using hvalue
+      exact inv_pointerAvailable_sourced hinv hp
+  · exact read_after_write_succeeds hwrite havailable haccess
+
+theorem stale_view_ops_fail {state : State} {view : View}
+    (_havailable : pointerAvailable state view) (hnotlive : ¬ live state.locks view.token) :
+    (∀ offset byteCount : Nat,
+        Step state (.read view offset byteCount) (.terminated "read")) ∧
+      (∀ offset byteCount : Nat, ∀ value : Value,
+        Step state (.write view offset byteCount value) (.terminated "write")) ∧
+      Step state (.release view) (.terminated "release") := by
+  constructor
+  · intro offset byteCount
+    apply Step.read_fail
+    intro h
+    rcases h with ⟨_, haccess, _, _⟩
+    exact hnotlive haccess.1
+  constructor
+  · intro offset byteCount value
+    apply Step.write_fail
+    intro h
+    rcases h with ⟨_, _, _, _, haccess⟩
+    exact hnotlive haccess.1
+  · apply Step.release_fail
+    intro h
+    rcases h with ⟨_, token, heap', _, hdelete, _⟩
+    exact hnotlive (deleteOK_live hdelete)
+
+theorem release_then_read_keeps_old_invalid {state state1 state2 : State}
+    {oldView readView : View} {offset byteCount : Nat} {effect1 effect2 : Effect}
+    (hrelease : Step state (.release oldView) (.ok state1 effect1))
+    (hread : Step state1 (.read readView offset byteCount) (.ok state2 effect2)) :
+    ¬ live state2.locks oldView.token := by
+  have hlocks := read_preserves_locks hread
+  rw [hlocks]
+  exact release_kills_view hrelease
+
+theorem release_then_write_keeps_old_invalid {state state1 state2 : State}
+    {oldView writeView : View} {offset byteCount : Nat} {value : Value}
+    {effect1 effect2 : Effect}
+    (hrelease : Step state (.release oldView) (.ok state1 effect1))
+    (hwrite : Step state1 (.write writeView offset byteCount value) (.ok state2 effect2)) :
+    ¬ live state2.locks oldView.token := by
+  have hlocks := write_preserves_locks hwrite
+  rw [hlocks]
+  exact release_kills_view hrelease
+
+theorem preserve {state state' : State} {op : Op} {effect : Effect}
+    (hinv : Inv state) (hstep : Step state op (.ok state' effect)) : Inv state' := by
+  cases hstep with
+  | allocHeap_ok hfit hfresh hissue =>
+    exact allocHeap_preserves_inv hinv (Step.allocHeap_ok hfit hfresh hissue)
+  | allocStack_ok hfit hfresh hframes hlock =>
+    exact allocStack_preserves_inv hinv (Step.allocStack_ok hfit hfresh hframes hlock)
+  | release_ok havail htoken hdelete hrelease =>
+    exact release_preserves_inv hinv (Step.release_ok havail htoken hdelete hrelease)
+  | enterFrame_ok =>
+    exact enterFrame_preserves_inv hinv Step.enterFrame_ok
+  | acquireFrame_ok hframes hacquire =>
+    exact acquireFrame_preserves_inv hinv (Step.acquireFrame_ok hframes hacquire)
+  | exitFrame_ok hframes hexit =>
+    exact exitFrame_preserves_inv hinv (Step.exitFrame_ok hframes hexit)
+  | copy_ok havail0 =>
+    exact copy_preserves_inv hinv (Step.copy_ok havail0)
+  | move_ok havail0 hmove =>
+    exact move_preserves_inv hinv (Step.move_ok havail0 hmove)
+  | derive_ok havail0 hderive =>
+    exact derive_preserves_inv hinv (Step.derive_ok havail0 hderive)
+  | read_ok havail0 haccess hcell hwidth hpositive =>
+    exact read_preserves_inv hinv
+      (Step.read_ok havail0 haccess hcell hwidth hpositive)
+  | write_ok havail0 hvalue0 hwidth0 hpositive0 haccess0 =>
+    exact write_preserves_inv hinv
+      (Step.write_ok havail0 hvalue0 hwidth0 hpositive0 haccess0)
+
+theorem reachable_inv {state : State} (hreach : Reachable state) : Inv state := by
+  induction hreach with
+  | initial => exact initial_inv
+  | ok hreach hstep ih => exact preserve ih hstep
+
+theorem inv_inactive_heap_strict {state : State} (hinv : Inv state)
+    {object : Object} (hmem : object ∈ state.objects) {token : HeapToken}
+    (htoken : object.token = .heap token) (hnot : object ∉ state.activeObjects) :
+    token.key.val < (state.locks.heap token.slot).key.val := by
+  rcases hinv with
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hkeys⟩
+  exact hkeys object hmem token htoken hnot
+
+theorem inv_frame_history {state : State} (hinv : Inv state)
+    {object : Object} (hmem : object ∈ state.objects) {token : FrameToken}
+    (htoken : object.token = .frame token) :
+    token.key.val ≤ state.locks.frameCounter.val := by
+  rcases hinv with
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hfb, _, _⟩
+  exact hfb object hmem token htoken
+
+theorem issue_not_live_of_strict {heap heap' : HeapLocks} {slot : Slot}
+    {issued token : HeapToken}
+    (hissue : issue heap slot = some (heap', issued))
+    (hstrict : token.key.val < (heap token.slot).key.val) :
+    ¬ heapLive heap' token := by
+  intro hlive
+  unfold heapLive at hlive
+  obtain ⟨key, hfree, hadv, hslot, hheap'⟩ := issue_result hissue
+  by_cases hs : token.slot = slot
+  · have hstrict' : token.key.val < key.val := by
+      have h := hstrict
+      rw [hs, hfree] at h
+      exact h
+    have hlive' : issued.key = token.key := by
+      have h := hlive
+      rw [hheap', hs] at h
+      simpa [setSlot, SlotState.key] using h
+    have hkeyVal : issued.key.val = token.key.val := by rw [hlive']
+    have hlt := advance_increases hadv
+    omega
+  · have h := hlive
+    rw [hheap', setSlot, ite_eq_right hs] at h
+    have hval : (heap token.slot).key.val = token.key.val := by
+      rw [h]
+    omega
+
+theorem release_not_live_of_strict {heap heap' : HeapLocks} {released token : HeapToken}
+    (hrelease : release heap released = some heap')
+    (hstrict : token.key.val < (heap token.slot).key.val) :
+    ¬ heapLive heap' token := by
+  intro hlive
+  unfold heapLive at hlive
+  rcases release_result hrelease with ⟨hslotKey, next, hadv, hheap'⟩
+  by_cases hs : token.slot = released.slot
+  · have hstrict' : token.key.val < released.key.val := by
+      have h := hstrict
+      rw [hs, hslotKey] at h
+      exact h
+    have hlive' : next = token.key := by
+      have h := hlive
+      rw [hheap', hs] at h
+      simpa [setSlot, SlotState.key] using h
+    have hkeyVal : next.val = token.key.val := by rw [hlive']
+    have hslotVal : (heap released.slot).key.val = released.key.val :=
+      congrArg (fun key : Key => key.val) hslotKey
+    have hlt := advance_increases hadv
+    omega
+  · have h := hlive
+    rw [hheap', setSlot, ite_eq_right hs] at h
+    have hval : (heap token.slot).key.val = token.key.val := by
+      rw [h]
+    omega
+
+theorem inv_framesMatch {state : State} (hinv : Inv state) :
+    FramesMatch state.frames state.locks.frameStack := by
+  rcases hinv with ⟨_, _, _, _, _, hfm, _⟩
+  exact hfm
+
+/-- Inactive historical objects have dead credentials. -/
+def InactiveNotLive (state : State) : Prop :=
+  ∀ object ∈ state.objects, object ∉ state.activeObjects →
+    ¬ live state.locks object.token
+
+theorem initial_inactiveNotLive : InactiveNotLive initialState := by
+  intro object hmem hnot
+  simp [initialState] at hmem
+  cases hmem
+  exact (hnot (by simp [initialState])).elim
+
+theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect : Effect}
+    (hinv : Inv state) (hcomp : InactiveNotLive state)
+    (hstep : Step state op (.ok state' effect)) : InactiveNotLive state' := by
+  cases hstep with
+  | allocHeap_ok hfit hfresh hissue =>
+    rename_i heap' issued
+    intro object hmem hnot
+    rw [List.mem_cons] at hmem
+    rcases hmem with rfl | hmemOld
+    · exfalso
+      exact hnot (List.mem_cons.mpr (Or.inl rfl))
+    · have hnotOld : object ∉ state.activeObjects := by
+        intro ha
+        exact hnot (List.mem_cons.mpr (Or.inr ha))
+      cases htok : object.token with
+      | heap token =>
+        have hstrict := inv_inactive_heap_strict hinv hmemOld htok hnotOld
+        intro hlive
+        exact issue_not_live_of_strict hissue hstrict
+          (by simpa [live] using hlive)
+      | frame token =>
+        have hold := hcomp object hmemOld hnotOld
+        intro hlive
+        exact hold (by simpa [live, frameLive, htok] using hlive)
+      | static slot key =>
+        have hold := hcomp object hmemOld hnotOld
+        intro hlive
+        exact hold (by simpa [live, staticKey, htok] using hlive)
+  | allocStack_ok hfit hfresh hframes hlock =>
+    intro object hmem hnot
+    rw [List.mem_cons] at hmem
+    rcases hmem with rfl | hmemOld
+    · exfalso
+      exact hnot (List.mem_cons.mpr (Or.inl rfl))
+    · have hnotOld : object ∉ state.activeObjects := by
+        intro ha
+        exact hnot (List.mem_cons.mpr (Or.inr ha))
+      exact hcomp object hmemOld hnotOld
+  | release_ok havail htoken hdelete hrelease =>
+    rename_i view token heap'
+    intro object hmem hnot
+    by_cases hOldActive : object ∈ state.activeObjects
+    · have hidentEq : object.identity = view.identity := by
+        by_cases heq : object.identity = view.identity
+        · exact heq
+        · exfalso
+          apply hnot
+          rw [mem_removeActiveObject_iff]
+          exact ⟨hOldActive, heq⟩
+      rcases release_view_active hinv havail hdelete with
+        ⟨target, hTargetActive, hTargetIdent, hTargetTok⟩
+      have htargetMem : target ∈ state.objects :=
+        inv_active_recorded hinv target hTargetActive
+      have hObjEq : object = target :=
+        inv_objectsUnique hinv object target hmem htargetMem
+          (hidentEq.trans hTargetIdent.symm)
+      have htargetToken : object.token = .heap token := by
+        rw [hObjEq, hTargetTok, htoken]
+      rw [htargetToken]
+      intro hlive
+      have hlive' : heapLive heap' token := by
+        simpa [live] using hlive
+      exact release_old_not_live hrelease hlive'
+    · cases htok : object.token with
+      | heap token =>
+        have hstrict := inv_inactive_heap_strict hinv hmem htok hOldActive
+        intro hlive
+        exact release_not_live_of_strict hrelease hstrict
+          (by simpa [live] using hlive)
+      | frame token =>
+        have hold := hcomp object hmem hOldActive
+        intro hlive
+        exact hold (by simpa [live, frameLive, htok] using hlive)
+      | static slot key =>
+        have hold := hcomp object hmem hOldActive
+        intro hlive
+        exact hold (by simpa [live, staticKey, htok] using hlive)
+  | enterFrame_ok =>
+    intro object hmem hnot
+    have hold := hcomp object hmem hnot
+    intro hlive
+    apply hold
+    simpa [live, heapLive, frameLive, staticKey, enterFrame] using hlive
+  | acquireFrame_ok hframes hacquire =>
+    rename_i frame rest locks' token
+    intro object hmem hnot
+    rcases acquireFrame_result hacquire with
+      ⟨existing, stackTail, hlock, htoken, hlocks⟩ |
+      ⟨stackTail, next, hlock, hdepth, hadv, hdepthEq, hkeyEq, hheapEq,
+       hfslotsEq, hstackEq, hfdepthEq, hfcounterEq⟩
+    · subst token
+      subst locks'
+      exact hcomp object hmem hnot
+    · have hold := hcomp object hmem hnot
+      cases htok : object.token with
+      | heap ht =>
+        intro hlive
+        exact hold (by simpa [live, heapLive, hheapEq, htok] using hlive)
+      | static s k =>
+        intro hlive
+        exact hold (by simpa [live, staticKey, htok] using hlive)
+      | frame ft =>
+        intro hlive
+        by_cases hd : ft.depth = token.depth
+        · exfalso
+          unfold live frameLive at hlive
+          have hkeyEq' : next = ft.key := by
+            have h := hlive.2
+            rw [hfslotsEq, setFrameSlot, ite_eq_left hd] at h
+            cases h
+            rfl
+          have hbound := inv_frame_history hinv hmem htok
+          have hlt := advance_increases hadv
+          have hval : next.val = ft.key.val := by rw [hkeyEq']
+          omega
+        · have hold' : ¬ live state.locks (Token.frame ft) := by
+            simpa [htok] using hold
+          apply hold'
+          unfold live frameLive at hlive ⊢
+          refine ⟨hlive.1, ?_⟩
+          have hs := hlive.2
+          rw [hfslotsEq, setFrameSlot, ite_eq_right hd] at hs
+          exact hs
+  | exitFrame_ok hframes hexit =>
+    rename_i frame rest locks' popped
+    rcases exitFrame_result hexit with
+      ⟨restStack, hlock, hpopped, hlocks⟩ |
+      ⟨poppedToken, restStack, hlock, hpopped, hheapEq, hstackEq,
+       hfdepthEq, hfslotsEq, hfcounterEq⟩
+    · subst popped
+      subst locks'
+      intro object hmem hnot
+      have hfmHead := inv_framesMatch hinv
+      rw [hframes, hlock] at hfmHead
+      rcases framesMatch_none_tail hfmHead with ⟨hframeEmpty, _⟩
+      have hactiveEq : removeActiveObjects state.activeObjects frame.objects =
+          state.activeObjects := by
+        simp [removeActiveObjects, hframeEmpty]
+      by_cases hOldActive : object ∈ state.activeObjects
+      · exact (hnot (by simpa [hactiveEq] using hOldActive)).elim
+      · have hold := hcomp object hmem hOldActive
+        intro hlive
+        apply hold
+        simpa [live, heapLive, frameLive, staticKey] using hlive
+    · subst popped
+      intro object hmem hnot
+      have hfmHead := inv_framesMatch hinv
+      rw [hframes, hlock] at hfmHead
+      rcases framesMatch_some_tail hfmHead with ⟨htailMatch, hframeTokens⟩
+      by_cases hOldActive : object ∈ state.activeObjects
+      · have hwitness : ∃ item ∈ frame.objects, item.identity = object.identity := by
+          by_cases hw : ∃ item ∈ frame.objects, item.identity = object.identity
+          · exact hw
+          · exfalso
+            apply hnot
+            rw [mem_removeActiveObjects_iff]
+            refine ⟨hOldActive, ?_⟩
+            intro item hitem heq
+            exact hw ⟨item, hitem, heq⟩
+        rcases hwitness with ⟨item, hitem, hidentEq⟩
+        have hframeMem : frame ∈ state.frames := by
+          rw [hframes]
+          exact List.mem_cons_self
+        have hitemObj : item ∈ state.objects :=
+          inv_frame_objects_recorded hinv hframeMem hitem
+        have hObjEq : item = object :=
+          inv_objectsUnique hinv item object hitemObj hmem hidentEq
+        have htokenEq : object.token = .frame poppedToken := by
+          rw [← hObjEq]
+          exact hframeTokens item hitem
+        intro hlive
+        rw [htokenEq] at hlive
+        unfold live frameLive at hlive
+        have hslot := hlive.2
+        rw [hfslotsEq, setFrameSlot, ite_eq_left rfl] at hslot
+        cases hslot
+      · have hold := hcomp object hmem hOldActive
+        intro hlive
+        cases htok : object.token with
+        | heap ht =>
+          rw [htok] at hlive
+          exact hold (by simpa [live, heapLive, hheapEq, htok] using hlive)
+        | static s k =>
+          rw [htok] at hlive
+          exact hold (by simpa [live, staticKey, htok] using hlive)
+        | frame ft =>
+          rw [htok] at hlive
+          by_cases hd : ft.depth = poppedToken.depth
+          · exfalso
+            unfold live frameLive at hlive
+            have hslot := hlive.2
+            rw [hfslotsEq, setFrameSlot, ite_eq_left hd] at hslot
+            cases hslot
+          · have hold' : ¬ live state.locks (Token.frame ft) := by
+              simpa [htok] using hold
+            apply hold'
+            unfold live frameLive at hlive ⊢
+            refine ⟨hlive.1, ?_⟩
+            have hs := hlive.2
+            rw [hfslotsEq, setFrameSlot, ite_eq_right hd] at hs
+            exact hs
+  | copy_ok havail0 =>
+    simpa [InactiveNotLive] using hcomp
+  | move_ok havail0 hmove =>
+    simpa [InactiveNotLive] using hcomp
+  | derive_ok havail0 hderive =>
+    simpa [InactiveNotLive] using hcomp
+  | read_ok havail0 haccess hcell hwidth hpositive =>
+    simpa [InactiveNotLive] using hcomp
+  | write_ok havail0 hvalue0 hwidth0 hpositive0 haccess0 =>
+    simpa [InactiveNotLive] using hcomp
+
+theorem reachable_inactiveNotLive {state : State} (hreach : Reachable state) :
+    InactiveNotLive state := by
+  induction hreach with
+  | initial => exact initial_inactiveNotLive
+  | ok hreach hstep ih => exact inactiveNotLive_preserves_step (reachable_inv hreach) ih hstep
+
+theorem live_iff_active {state : State} (hreach : Reachable state)
+    {object : Object} (hmem : object ∈ state.objects) :
+    live state.locks object.token ↔ object ∈ state.activeObjects := by
+  constructor
+  · intro hlive
+    by_cases hactive : object ∈ state.activeObjects
+    · exact hactive
+    · exact (reachable_inactiveNotLive hreach object hmem hactive hlive).elim
+  · intro hactive
+    exact (inv_active_live (reachable_inv hreach) hactive).1
+
+theorem failed_step_no_effect {state : State} {op : Op} {code : String}
+    (_hstep : Step state op (.terminated code)) :
+    (Outcome.terminated code).effect? = none ∧
+      (Outcome.terminated code).nextState? = none :=
+  ⟨terminated_has_no_effect code, terminated_has_no_next_state code⟩
 
 end YianSafety

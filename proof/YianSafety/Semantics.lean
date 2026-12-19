@@ -102,6 +102,14 @@ theorem TypedValue.width_toValue (content : TypedValue) :
     content.toValue.width = content.width := by
   cases content <;> rfl
 
+theorem TypedValue.toValue_ofValue (value : Value) :
+    (TypedValue.ofValue value).toValue = value := by
+  cases value <;> rfl
+
+theorem TypedValue.width_ofValue (value : Value) :
+    (TypedValue.ofValue value).width = value.width := by
+  cases value <;> rfl
+
 /-- One storage cell: owning allocation identity and typed payload. -/
 structure Cell where
   owner : ObjectId
@@ -494,13 +502,15 @@ inductive Step : State → Op → Outcome → Prop
       (havailable : pointerAvailable state view)
       (haccess : accessOK state view offset byteCount)
       (hcell : state.storage (view.origin.base + offset) = some cell)
-      (hwidth : cell.content.width = byteCount) :
+      (hwidth : cell.content.width = byteCount)
+      (hpositive : 0 < byteCount) :
       Step state (.read view offset byteCount)
         (.ok ({ state with values := cell.content.toValue :: state.values })
           (.read view offset byteCount cell.content.toValue))
   | read_fail {state : State} {view : View} {offset byteCount : Nat}
       (hfails : ¬ (pointerAvailable state view ∧
         accessOK state view offset byteCount ∧
+        0 < byteCount ∧
         ∃ cell, state.storage (view.origin.base + offset) = some cell ∧
           cell.content.width = byteCount)) :
       Step state (.read view offset byteCount) (.terminated "read")
@@ -508,6 +518,7 @@ inductive Step : State → Op → Outcome → Prop
       (havailable : pointerAvailable state view)
       (hvalue : valueAvailable state value)
       (hwidth : value.width = byteCount)
+      (hpositive : 0 < byteCount)
       (haccess : accessOK state view offset byteCount) :
       Step state (.write view offset byteCount value)
         (.ok ({ state with
@@ -516,7 +527,8 @@ inductive Step : State → Op → Outcome → Prop
           (.write view offset byteCount value))
   | write_fail {state : State} {view : View} {offset byteCount : Nat} {value : Value}
       (hfails : ¬ (pointerAvailable state view ∧ valueAvailable state value ∧
-        value.width = byteCount ∧ accessOK state view offset byteCount)) :
+        0 < byteCount ∧ value.width = byteCount ∧
+        accessOK state view offset byteCount)) :
       Step state (.write view offset byteCount value) (.terminated "write")
 
 /-- States reachable from the legal initial state through successful steps. -/
@@ -583,11 +595,11 @@ theorem read_succeeds_ignores_objects (state : State) (view : View)
       StepSucceeds { state with objects := objects } (.read view offset byteCount) := by
   constructor <;> rintro ⟨state', effect, h⟩
   · cases h with
-    | read_ok havail haccess hcell hwidth =>
-      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth⟩
+    | read_ok havail haccess hcell hwidth hpositive =>
+      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth hpositive⟩
   · cases h with
-    | read_ok havail haccess hcell hwidth =>
-      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth⟩
+    | read_ok havail haccess hcell hwidth hpositive =>
+      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth hpositive⟩
 
 theorem write_succeeds_ignores_objects (state : State) (view : View)
     (offset byteCount : Nat) (value : Value) (objects : List Object) :
@@ -595,25 +607,47 @@ theorem write_succeeds_ignores_objects (state : State) (view : View)
       StepSucceeds { state with objects := objects } (.write view offset byteCount value) := by
   constructor <;> rintro ⟨state', effect, h⟩
   · cases h with
-    | write_ok havail hvalue hwidth haccess =>
-      exact ⟨_, _, Step.write_ok havail hvalue hwidth haccess⟩
+    | write_ok havail hvalue hwidth hpositive haccess =>
+      exact ⟨_, _, Step.write_ok havail hvalue hwidth hpositive haccess⟩
   · cases h with
-    | write_ok havail hvalue hwidth haccess =>
-      exact ⟨_, _, Step.write_ok havail hvalue hwidth haccess⟩
+    | write_ok havail hvalue hwidth hpositive haccess =>
+      exact ⟨_, _, Step.write_ok havail hvalue hwidth hpositive haccess⟩
 
 theorem write_ok_width {state state' : State} {view : View} {offset byteCount : Nat}
     {value : Value} {effect : Effect}
     (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
     value.width = byteCount := by
   cases hstep with
-  | write_ok havail hvalue hwidth haccess => exact hwidth
+  | write_ok havail hvalue hwidth hpositive haccess => exact hwidth
+
+theorem write_ok_positive_width {state state' : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
+    0 < byteCount := by
+  cases hstep with
+  | write_ok havail hvalue hwidth hpositive haccess => exact hpositive
+
+theorem zero_width_write_fails (state : State) (view : View) (offset : Nat)
+    (value : Value) :
+    Step state (.write view offset 0 value) (.terminated "write") := by
+  apply Step.write_fail
+  intro h
+  rcases h with ⟨_, _, hpositive, _, _⟩
+  exact Nat.lt_irrefl 0 hpositive
+
+theorem zero_width_read_fails (state : State) (view : View) (offset : Nat) :
+    Step state (.read view offset 0) (.terminated "read") := by
+  apply Step.read_fail
+  intro h
+  rcases h with ⟨_, _, hpositive, _⟩
+  exact Nat.lt_irrefl 0 hpositive
 
 theorem write_width_mismatch_fails {state : State} {view : View} {offset byteCount : Nat}
     {value : Value} (hwidth : value.width ≠ byteCount) :
     Step state (.write view offset byteCount value) (.terminated "write") := by
   apply Step.write_fail
   intro h
-  rcases h with ⟨_, _, hsame, _⟩
+  rcases h with ⟨_, _, _, hsame, _⟩
   exact hwidth hsame
 
 theorem view_write_width {state state' : State} {view valueView : View}
@@ -680,10 +714,17 @@ theorem read_ok_value_width {state state' : State} {view : View} {offset byteCou
     (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
     ∃ value, effect = Effect.read view offset byteCount value ∧ value.width = byteCount := by
   cases hstep with
-  | read_ok havail haccess hcell hwidth =>
+  | read_ok havail haccess hcell hwidth hpositive =>
     refine ⟨_, rfl, ?_⟩
     rw [TypedValue.width_toValue]
     exact hwidth
+
+theorem read_ok_positive_width {state state' : State} {view : View}
+    {offset byteCount : Nat} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    0 < byteCount := by
+  cases hstep with
+  | read_ok havail haccess hcell hwidth hpositive => exact hpositive
 
 theorem scalar_one_byte_write_width (bits : Nat) :
     (Value.scalar 1 bits).width = 1 :=
