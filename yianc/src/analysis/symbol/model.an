@@ -1,6 +1,7 @@
 from std.core.ops import PartialEq;
 from yianc.common.ids import NameId, TypeId, SymbolId, UnitId, DefId;
 from yianc.common.location import SourceSpan;
+from yianc.types.model import AccessMode;
 
 derive(PartialEq)
 pub enum SymbolKind {
@@ -19,7 +20,7 @@ pub struct Symbol {
     pub type_id: TypeId,
     pub unit: UnitId,
     pub span: Option<SourceSpan>,
-    pub is_public: bool,
+    pub access: AccessMode,
     pub is_static: bool,
     pub ffi_only: bool,
     pub const_origin: Option<SymbolId>,

@@ -1,0 +1,10 @@
+from mylib.counter import Counter, create;
+
+impl Counter {
+    pub fn raw() -> u64 { self.count }
+}
+
+fn main() {
+    let counter = create();
+    assert counter.raw() == 0: "dependency impl field";
+}

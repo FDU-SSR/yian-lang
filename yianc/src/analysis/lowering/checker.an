@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.resolution.types import resolve_type;
-from yianc.types.model import TypeData;
+from yianc.types.model import TypeData, AccessMode;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Cast, Unary, Let as HirLet, If as HirIf, Binary as HirBinary, Unary as HirUnary, PatternLet as HirPatternLet;
@@ -248,7 +248,7 @@ impl ExprChecker {
         }
 
         let symbol = self.ctx.symbols.add(Symbol(interned, kind, type_id, self.unit,
-            Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), false, false, false,
+            Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), AccessMode.Private, false, false,
             Option<SymbolId>.None, Option<DefId>.None));
 
         if !self.ctx.symbols.bind(self.scope, interned, symbol, replace) {

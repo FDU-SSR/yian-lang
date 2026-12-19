@@ -1,0 +1,6 @@
+pub(package) fn recipe_helper() -> u64 { 5 }
+
+pub trait PackageRecipe {
+    fn recipe() -> u64;
+    derive struct fn recipe() -> u64 { recipe_helper() }
+}

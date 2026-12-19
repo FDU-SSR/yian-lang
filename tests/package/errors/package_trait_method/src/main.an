@@ -1,0 +1,5 @@
+pub trait Walk {
+    pub(package) fn walk() -> i32;
+}
+
+fn main() {}

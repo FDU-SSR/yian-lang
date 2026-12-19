@@ -1,0 +1,13 @@
+pub struct Counter {
+    pub(package) count: u64,
+}
+
+impl Counter {
+    static pub(package) fn make() -> Self { Self(count=0) }
+    pub(package) fn bump() { self.count += 1; }
+    pub fn value() -> u64 { self.count }
+}
+
+pub(package) fn fresh() -> Counter { Counter.make() }
+
+pub fn create() -> Counter { fresh() }

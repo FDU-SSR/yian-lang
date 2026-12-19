@@ -1,0 +1,3 @@
+from mylib.counter import fresh as package_fresh;
+
+fn main() {}

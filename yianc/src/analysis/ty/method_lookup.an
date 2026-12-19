@@ -2,7 +2,7 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.types.callable import store_signature;
 from yianc.types.space import TypeSpace, ERROR_TYPE_ID, UNIT_TYPE_ID;
-from yianc.types.model import Parameter;
+from yianc.types.model import Parameter, AccessMode;
 from yianc.analysis.ty.display import type_text;
 from yianc.common.ids import TypeId, NameId, ImplId, HirId;
 from yianc.common.location import SourceSpan;
@@ -94,8 +94,8 @@ enum MethodArguments {
 // Explicit method arguments constrain each isolated candidate before value arguments and bounds.
 fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
     arguments: MethodArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
-    candidates: Vec<MethodCandidate>&, allow_deref: bool) -> Result<(Option<SourceSpan>, Vec<TraitQuery>), AnalysisError> {
-        let private_span = Option<SourceSpan>.None;
+    candidates: Vec<MethodCandidate>&, allow_deref: bool) -> Result<(Option<AccessMode>, Vec<TraitQuery>), AnalysisError> {
+        let hidden = Option<AccessMode>.None;
         let reason = Vec<TraitQuery>.new();
         defer reason.drop();
         let related = 0u64;
@@ -143,8 +143,8 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
             }
 
             // Default to visible for compiler-internal entries without a callable body.
-            let method_public = true;
-            let method_span = Option<SourceSpan>.None;
+            let visible = true;
+            let access = AccessMode.Public;
 
             match ctx.types.require(method) {
                 Nominal(definition, method_arguments) => {
@@ -153,8 +153,8 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
                         Method(value) => value,
                         _ => @panic("method registry contains a non-method"),
                     };
-                    method_public = body.is_public;
-                    method_span = Option<SourceSpan>.Some(header.header().span);
+                    access = body.access;
+                    visible = ctx.visible_from(body.access, record.span.unit, span.unit);
 
                     match explicit {
                         Some(values) => {
@@ -215,7 +215,6 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
                 reason.drop();
                 reason = Vec<TraitQuery>.new();
             }
-            let visible = method_public || record.span.unit == span.unit;
             let outcome = conditions(ctx, id, &substitutions, 0, budget, &active, span)?;
             let passed = match &outcome {
                 Matched(..) => true,
@@ -243,9 +242,8 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
 
             let candidate = normalize(ctx, substitute(ctx.types, method, &substitutions)?, span)?;
             let rank = if record.trait_id.is_none() { 2u32 } else { 1u32 };
-            // Private methods are callable only from the unit that declares their impl.
-            if !method_public && record.span.unit != span.unit {
-                if private_span.is_none() { private_span = method_span; }
+            if !visible {
+                if hidden.is_none() { hidden = Option<AccessMode>.Some(access); }
                 index += 1;
                 continue;
             }
@@ -255,7 +253,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
 
         let causes = reason;
         reason = Vec<TraitQuery>.new();
-        Result<(Option<SourceSpan>, Vec<TraitQuery>), AnalysisError>.Ok((private_span, causes))
+        Result<(Option<AccessMode>, Vec<TraitQuery>), AnalysisError>.Ok((hidden, causes))
     }
 
 pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
@@ -284,11 +282,11 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameI
     arguments: MethodArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
         let candidates = Vec<MethodCandidate>.new();
         defer candidates.drop();
-        let (private_span, causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, false)?;
+        let (hidden, causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, false)?;
         defer causes.drop();
         if allow_deref && candidates.is_empty() && !(arguments matches MethodArguments.Unspecified) {
-            let (converted_private, converted_causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, true)?;
-            if private_span.is_none() { private_span = converted_private; }
+            let (converted_hidden, converted_causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, true)?;
+            if hidden.is_none() { hidden = converted_hidden; }
             causes.drop();
             causes = converted_causes;
         }
@@ -314,13 +312,19 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameI
         match select_candidate(ctx, &candidates, Option<SourceSpan>.Some(span), description.as_str())? {
             Some(value) => Result<TypeId, AnalysisError>.Ok(value),
             None => {
-                if required.is_none() && private_span.is_some() {
-                    let message = String.new();
-                    defer message.drop();
-                    message.push_str(description.as_str());
-                    message.push_str(" is private to its defining module");
-                    return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Access,
-                        Option<SourceSpan>.Some(span), message.as_str()));
+                if required.is_none() {
+                    if let Some(access) = hidden {
+                        let message = String.new();
+                        defer message.drop();
+                        message.push_str(description.as_str());
+                        if access == AccessMode.Package {
+                            message.push_str(" is only visible within its defining package");
+                        } else {
+                            message.push_str(" is private to its defining module");
+                        }
+                        return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Access,
+                            Option<SourceSpan>.Some(span), message.as_str()));
+                    }
                 }
                 if required.is_some() {
                     let message = String.from("No matching implementation of ");

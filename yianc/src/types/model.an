@@ -10,6 +10,7 @@ derive(PartialEq)
 pub enum AccessMode {
     Private,
     Public,
+    Package,
 }
 
 derive(PartialEq)
@@ -108,7 +109,7 @@ pub struct CallableDefinition {
     pub is_ffi: bool,
     pub is_extern: bool,
     pub ffi_only: bool,
-    pub is_public: bool,
+    pub access: AccessMode,
     // Only parameters after this prefix belong to the method's explicit argument list.
     pub inherited_generics: u64,
 }

@@ -11,6 +11,7 @@ pub enum AttrKind {
     PubFfi,
     Ffi,
     Static,
+    PubPackage,
 }
 
 impl AttrKind {
@@ -20,6 +21,7 @@ impl AttrKind {
             PubFfi => "pub(ffi)",
             Ffi => "ffi",
             Static => "static",
+            PubPackage => "pub(package)",
         }
     }
 }

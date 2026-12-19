@@ -137,6 +137,7 @@ class AttrKind(Enum):
     PubFfi = "pub(ffi)"
     Ffi = "ffi"
     Static = "static"
+    PubPackage = "pub(package)"
 
 
 @dataclass

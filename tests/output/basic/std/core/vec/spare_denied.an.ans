@@ -1,0 +1,1 @@
+error[E399]: method 'spare' on Vec<u8> is only visible within its defining package

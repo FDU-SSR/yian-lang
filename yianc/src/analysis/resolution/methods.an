@@ -5,7 +5,7 @@ from yianc.analysis.resolution.declarations import collect_generics, has_attr;
 from yianc.analysis.resolution.definitions import parameters, annotations;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.types.model import DefinitionHeader, NominalKind, DefinitionBody, CallableDefinition, AssociatedType;
+from yianc.types.model import DefinitionHeader, NominalKind, DefinitionBody, CallableDefinition, AssociatedType, AccessMode;
 from yianc.common.ids import UnitId, ScopeId, TypeId, DefId, NameId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
@@ -22,7 +22,7 @@ from yianc.types.space import UNIT_TYPE_ID;
 fn bind_self(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, type_id: TypeId) {
     let name = ctx.names.intern("Self");
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, type_id, unit, Option<SourceSpan>.None,
-        false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+        AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
     ctx.symbols.bind(scope, name, symbol, false);
 }
 
@@ -40,11 +40,14 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
         seen.push(attr.data.kind);
     }
 
-    if has_attr(syntax.data.attrs, AttrKind.PubFfi) && (!has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.Pub)) {
+    if has_attr(syntax.data.attrs, AttrKind.PubFfi) && (!has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubPackage)) {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "pub(ffi) requires an ffi method and excludes pub"));
     }
+    if has_attr(syntax.data.attrs, AttrKind.Pub) && has_attr(syntax.data.attrs, AttrKind.PubPackage) {
+        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "use only one visibility modifier"));
+    }
 
-    if trait_member && (has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) {
+    if trait_member && (has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubPackage) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) {
         return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access,
             "trait methods are always public and cannot declare 'pub'"));
     }
@@ -92,7 +95,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     };
     let params = parameters(ctx, unit, scope, &syntax.data.params)?;
 
-    if has_attr(syntax.data.attrs, AttrKind.Pub) {
+    if has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubPackage) {
         let exposed = contains_ffi(ctx.types, result, false);
 
         for parameter in params {
@@ -107,8 +110,15 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
         }
     }
 
+    let access = if trait_member || has_attr(syntax.data.attrs, AttrKind.Pub) {
+        AccessMode.Public
+    } elif has_attr(syntax.data.attrs, AttrKind.PubPackage) {
+        AccessMode.Package
+    } else {
+        AccessMode.Private
+    };
     ctx.types.finish_definition(definition, DefinitionBody.Method(CallableDefinition(params, result, Option<TypeId>.Some(receiver),
-        has_attr(syntax.data.attrs, AttrKind.Static), body.is_none(), has_attr(syntax.data.attrs, AttrKind.Ffi), false, has_attr(syntax.data.attrs, AttrKind.PubFfi), trait_member || has_attr(syntax.data.attrs, AttrKind.Pub), previous.len())));
+        has_attr(syntax.data.attrs, AttrKind.Static), body.is_none(), has_attr(syntax.data.attrs, AttrKind.Ffi), false, has_attr(syntax.data.attrs, AttrKind.PubFfi), access, previous.len())));
 
     match body {
         Some(value) => {

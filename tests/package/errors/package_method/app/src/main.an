@@ -1,0 +1,6 @@
+from mylib.counter import create;
+
+fn main() {
+    let counter = create();
+    counter.bump();
+}

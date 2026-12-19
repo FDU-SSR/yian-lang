@@ -1,0 +1,6 @@
+from mylib.counter import create;
+
+fn main() {
+    let counter = create();
+    assert counter.count == 0: "package field";
+}

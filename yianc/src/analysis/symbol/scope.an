@@ -1,4 +1,5 @@
 from yianc.common.ids import NameId, SymbolId, ScopeId, TypeId;
+from yianc.types.model import AccessMode;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from std.collections.hash_set import HashSet;
 from std.collections.arena import Arena;
@@ -98,7 +99,7 @@ impl SymbolSpace {
                 Alias => "alias",
                 Module => "module",
             };
-            let public_text = if symbol.is_public { "1" } else { "0" };
+            let public_text = if symbol.access == AccessMode.Public { "1" } else { "0" };
             let line = f"{index}\t{kind}\t{symbol.unit.id}\t{public_text}\t{names.text(symbol.name)}\n";
             defer line.drop();
             if let Err(problem) = append(path, line.as_slice()) { problem.drop(); }

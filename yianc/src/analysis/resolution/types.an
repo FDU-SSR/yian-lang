@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState, DefaultState;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.types.model import TypeData, NominalKind, AssociatedType;
+from yianc.types.model import TypeData, NominalKind, AssociatedType, AccessMode;
 from yianc.types.substitution import substitute;
 from yianc.types.const_expression import const_unary, const_binary;
 from yianc.analysis.constant.value import ConstValue;
@@ -56,7 +56,7 @@ fn ensure_self(ctx: ResolutionContext&, declaration: Declaration&) {
     let trait_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
     let receiver = ctx.types.self_type(trait_id);
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, receiver, declaration.unit,
-        Option<SourceSpan>.None, false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+        Option<SourceSpan>.None, AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
     ctx.symbols.bind(declaration.scope, name, symbol, false);
 }
 

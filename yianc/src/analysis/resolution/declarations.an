@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.types.model import NominalKind, DefinitionHeader;
+from yianc.types.model import NominalKind, DefinitionHeader, AccessMode;
 from yianc.common.ids import UnitId, ScopeId, TypeId, DefId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Item, Identifier, GenericParam, Attr;
@@ -46,9 +46,13 @@ fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[],
     if has_attr(attrs, AttrKind.Pub) && has_attr(attrs, AttrKind.PubFfi) {
         return Result<(), AnalysisError>.Err(ctx.error(unit, item.span, DiagnosticCode.Access, "use either pub or pub(ffi)"));
     }
+    if (has_attr(attrs, AttrKind.Pub) && has_attr(attrs, AttrKind.PubPackage)) ||
+        (has_attr(attrs, AttrKind.PubFfi) && has_attr(attrs, AttrKind.PubPackage)) {
+        return Result<(), AnalysisError>.Err(ctx.error(unit, item.span, DiagnosticCode.Access, "use only one visibility modifier"));
+    }
 
     if external {
-        if !ctx.permissions.get(unit.id).unwrap().allows_ffi || has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.Ffi) || has_attr(attrs, AttrKind.Static) {
+        if !ctx.permissions.get(unit.id).unwrap().allows_ffi || has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubPackage) || has_attr(attrs, AttrKind.Ffi) || has_attr(attrs, AttrKind.Static) {
             return Result<(), AnalysisError>.Err(ctx.error(unit, item.span, DiagnosticCode.Access, "invalid or unauthorized FFI declaration"));
         }
     } elif has_attr(attrs, AttrKind.Static) || (function && has_attr(attrs, AttrKind.PubFfi) && !has_attr(attrs, AttrKind.Ffi)) {
@@ -74,7 +78,7 @@ pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, g
             Constant(..) => ctx.types.const_generic(interned, TypeId(ERROR_TYPE_ID)),
         };
         let symbol = ctx.symbols.add(Symbol(interned, SymbolKind.Type, type_id, unit,
-            Option<SourceSpan>.Some(ctx.span(unit, name.span)), false, false, false,
+            Option<SourceSpan>.Some(ctx.span(unit, name.span)), AccessMode.Private, false, false,
             Option<SymbolId>.None, Option<DefId>.None));
 
         if !ctx.symbols.bind(scope, interned, symbol, false) {
@@ -131,9 +135,15 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
             TypeId(ERROR_TYPE_ID)
         },
     };
+    let access = if has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubFfi) {
+        AccessMode.Public
+    } elif has_attr(attrs, AttrKind.PubPackage) {
+        AccessMode.Package
+    } else {
+        AccessMode.Private
+    };
     let symbol = ctx.symbols.add(Symbol(name_id, kind, type_id, unit,
-        Option<SourceSpan>.Some(ctx.span(unit, name.span)),
-        has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubFfi), false,
+        Option<SourceSpan>.Some(ctx.span(unit, name.span)), access, false,
         has_attr(attrs, AttrKind.PubFfi), Option<SymbolId>.None, definition));
 
     if !ctx.symbols.bind(parent, name_id, symbol, false) {

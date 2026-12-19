@@ -140,6 +140,8 @@ class GlobalResolve:
                     res.add(SymbolAttribute.Public)
                 case AST.AttrKind.PubFfi:
                     res.add(SymbolAttribute.FfiPublic)
+                case AST.AttrKind.PubPackage:
+                    continue
                 case _:
                     continue
         return res

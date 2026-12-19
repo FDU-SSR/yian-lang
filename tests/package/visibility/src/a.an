@@ -1,14 +1,17 @@
 pub struct Counter {
-    pub count: i32,
+    pub(package) count: i32,
     hidden: i32,
 }
 
 impl Counter {
     static fn hidden_new(count: i32) -> Self { Self(count=count, hidden=count + 1) }
     fn hidden_value() -> i32 { self.hidden }
-    static pub fn make(count: i32) -> Self { Self(count=count, hidden=count + 1) }
+    static pub(package) fn make() -> Self { Self(count=0, hidden=1) }
     pub fn shown() -> i32 { self.count }
+    pub(package) fn bump() { self.count += 1; }
 }
+
+pub(package) fn fresh() -> Counter { Counter.make() }
 
 pub fn same_module() -> i32 {
     let counter = Counter.hidden_new(4);
@@ -29,4 +32,43 @@ impl Dog {
 impl Walk for Dog {
     fn walk() -> i32 { 7 }
     static fn kind() -> i32 { 3 }
+}
+
+pub(package) typedef PackageCount = u64;
+
+pub(package) const PACKAGE_CONST: u64 = 7;
+
+pub(package) struct PackageRecord {
+    pub(package) value: u64,
+}
+
+pub(package) enum PackageChoice {
+    Empty,
+    Value { amount: u64 },
+}
+
+pub(package) trait PackageWalk {
+    fn label() -> u64;
+}
+
+impl PackageWalk for PackageRecord {
+    fn label() -> u64 { self.value + 1 }
+}
+
+pub(package) struct PackageBox<T> {
+    pub(package) value: T,
+}
+
+impl<T> PackageBox<T> {
+    static pub(package) fn make(value: T) -> Self { Self(value=value) }
+    pub(package) fn get() -> T { self.value }
+}
+
+pub(package) fn identity<T>(value: T) -> T { value }
+
+pub(package) fn recipe_helper() -> u64 { 5 }
+
+pub(package) trait PackageRecipe {
+    fn recipe() -> u64;
+    derive struct fn recipe() -> u64 { recipe_helper() }
 }

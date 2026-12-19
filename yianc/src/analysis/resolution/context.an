@@ -12,6 +12,7 @@ from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.analysis.constant.evaluate import ConstantEvaluator;
 from yianc.types.space import TypeSpace;
+from yianc.types.model import AccessMode;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.frontend.unit import UnitTable;
 from yianc.frontend.ast.node import Item, GenericParam;
@@ -100,13 +101,32 @@ pub struct ResolutionContext {
 }
 
 impl ResolutionContext {
+    // Visibility compares the defining and using units; package access also checks current graph ownership.
+    pub fn visible_from(access: AccessMode, defined: UnitId, used: UnitId) -> bool {
+        if defined == used {
+            return true;
+        }
+        match access {
+            Public => true,
+            Private => false,
+            Package => {
+                let defined_path = self.units.file(defined).path();
+                let used_path = self.units.file(used).path();
+                match (self.source_info.owner(defined_path.as_str()), self.source_info.owner(used_path.as_str())) {
+                    (Some(left), Some(right)) => left.name.as_str() == right.name.as_str(),
+                    _ => false,
+                }
+            },
+        }
+    }
+
     // A lexical reference can cross modules through a recipe's definition scope.
     pub fn lookup(unit: UnitId, scope: ScopeId, name: NameId, span: Span) -> Result<Option<SymbolId>, AnalysisError> {
         let result = self.symbols.lookup(scope, name);
         if let Some(id) = result {
             let symbol = self.symbols.get(id).unwrap();
             if symbol.unit != unit && self.symbols.module_scope(scope) != self.scopes[unit.id] {
-                if !symbol.is_public {
+                if !self.visible_from(symbol.access, symbol.unit, unit) {
                     return Result<Option<SymbolId>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
                         Option<SourceSpan>.Some(self.span(unit, span)), "derivation recipe references private name '", self.names.text(name), "'"));
                 }

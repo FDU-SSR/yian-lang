@@ -60,6 +60,17 @@ fn main() {
     assert *s_utf8.pop().unwrap() == 'é': "pop should return the two-byte character";
     assert s_utf8 == "A": "pop should remove both bytes";
 
+    let s_pushed_utf8: String = String.new();
+    s_pushed_utf8.push('é');
+    s_pushed_utf8.push('字');
+    s_pushed_utf8.push('🦀');
+    assert s_pushed_utf8 == "é字🦀": "push should encode multi-byte characters";
+    let pushed_bytes = s_pushed_utf8.as_slice();
+    assert pushed_bytes.len() == 9u64: "multi-byte push byte count";
+    assert pushed_bytes[0] == 0xC3u8 && pushed_bytes[1] == 0xA9u8: "two-byte push bytes";
+    assert pushed_bytes[2] == 0xE5u8 && pushed_bytes[3] == 0xADu8 && pushed_bytes[4] == 0x97u8: "three-byte push bytes";
+    assert pushed_bytes[5] == 0xF0u8 && pushed_bytes[6] == 0x9Fu8 && pushed_bytes[7] == 0xA6u8 && pushed_bytes[8] == 0x80u8: "four-byte push bytes";
+
     // Test clear.
     let s_clear: String = String.from("NotEmpty");
     s_clear.clear();

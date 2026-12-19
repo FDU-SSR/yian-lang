@@ -1,0 +1,9 @@
+from mylib.counter import create, run_round;
+from mylib.other import internal_round_trip;
+
+fn main() {
+    let counter = create();
+    assert counter.value() == 0: "public wrapper";
+    assert internal_round_trip() == 3: "same package helper calls";
+    assert run_round(42u64) == 42u64: "public generic caller";
+}

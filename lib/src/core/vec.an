@@ -181,13 +181,13 @@ impl<T> Vec<T> {
     // Reserve `additional` elements and return a writable pointer at `len`.
     // Callers write at most `additional` elements, then update the length with advance_len.
     // The caller initializes the slots before advancing the length.
-    pub fn spare(additional: u64) -> T* {
+    pub(package) fn spare(additional: u64) -> T* {
         self.reserve(additional);
         return self.ptr() + self.raw_vec.len;
     }
 
     // Advance the length after writing `count` elements.
-    pub fn advance_len(count: u64) {
+    pub(package) fn advance_len(count: u64) {
         self.raw_vec.len += count;
     }
 

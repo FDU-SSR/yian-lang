@@ -1,0 +1,3 @@
+pub pub(package) fn helper() {}
+
+fn main() {}

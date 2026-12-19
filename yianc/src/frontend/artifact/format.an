@@ -4,7 +4,7 @@ from yianc.frontend.source import Position, Span;
 // YAST module-tree envelope: 4-byte magic and a little-endian u32 version precede the
 // encoded Program. Module-tree values and the YAST codec live in yast.an.
 pub const MAGIC: u8[4] = [b'Y', b'A', b'S', b'T'];
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 pub const HEADER_BYTES: u64 = 8;
 
 // Append-only byte writer for the module-tree encoding.

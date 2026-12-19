@@ -1,0 +1,5 @@
+[package]
+name = "package_extern"
+kind = "bin"
+version = "0.1.0"
+ffi = true

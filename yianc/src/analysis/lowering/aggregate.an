@@ -426,7 +426,7 @@ impl ExprChecker {
         };
         let header = self.ctx.types.definition(definition).unwrap().header();
 
-        if field.access == AccessMode.Public || header.unit == self.unit {
+        if self.ctx.visible_from(field.access, header.unit, self.unit) {
             return Result<(), AnalysisError>.Ok(());
         }
 
@@ -437,7 +437,11 @@ impl ExprChecker {
         let name = type_text(self.ctx, type_id);
         defer name.drop();
         message.push_str(name.as_str());
-        message.push_str("' is private to its defining module");
+        if field.access == AccessMode.Package {
+            message.push_str("' is only visible within its defining package");
+        } else {
+            message.push_str("' is private to its defining module");
+        }
         Result<(), AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Access, message.as_str()))
     }
 }

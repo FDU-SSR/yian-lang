@@ -2,6 +2,7 @@ from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.resolution.types import resolve_type;
 from yianc.types.substitution import substitute;
 from yianc.analysis.ty.projection import normalize;
+from yianc.types.model import AccessMode;
 from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.analysis.symbol.model import SymbolKind, Symbol;
 from yianc.analysis.hir.pattern import PatternNode, PatternKind, BindPattern, EnumPattern, TuplePattern, StructPattern, LiteralPattern, OrPattern, RangePattern, SequencePattern;
@@ -282,7 +283,7 @@ impl ExprChecker {
 
                 if expected == TypeId(STR_TYPE_ID) {
                     let name = self.ctx.names.intern("%literal_pattern");
-                    let symbol = self.ctx.symbols.add(Symbol(name, SymbolKind.Variable, expected, self.unit, Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+                    let symbol = self.ctx.symbols.add(Symbol(name, SymbolKind.Variable, expected, self.unit, Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
                     let actual = self.node(span, expected, true, HirKind.Var(symbol));
                     let condition = self.overloaded_binary(span, BinaryOperator.Eq, actual, converted)?;
                     PatternKind.LiteralPattern(LiteralPattern(constant.value, Option<HirId>.Some(condition), Option<SymbolId>.Some(symbol)))

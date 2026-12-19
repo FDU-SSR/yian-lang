@@ -11,13 +11,11 @@ fn main() {
     defer v2.drop();
     assert v2.capacity() == 10: "with_capacity should be 10";
 
-    // ptr access
-    let ptr = v2.spare(2);
-    ptr[0] = 100;
-    ptr[1] = 200;
-    v2.advance_len(2);
-    assert v2.as_slice()[0] == 100: "pointer access failed 1";
-    assert v2.as_slice()[1] == 200: "pointer access failed 2";
+    // push access
+    v2.push(100);
+    v2.push(200);
+    assert v2.as_slice()[0] == 100: "push access failed 1";
+    assert v2.as_slice()[1] == 200: "push access failed 2";
 
     v.push(0);
     assert v.capacity() == 4: "grow empty vector failed";

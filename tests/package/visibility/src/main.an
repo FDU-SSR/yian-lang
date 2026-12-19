@@ -1,11 +1,45 @@
-from visibility.a import Counter, Dog, same_module;
+from visibility.a import Counter, Dog, same_module, fresh, PackageCount, PACKAGE_CONST, PackageChoice, PackageWalk, PackageRecord, PackageBox, identity, PackageRecipe;
+
+derive(PackageRecipe)
+struct LocalRecipe { value: u64 }
 
 fn main() {
-    let counter = Counter.make(3);
-    assert counter.shown() == 3: "public method";
-    assert counter.count == 3: "public field";
+    let package = 5;
+    assert package == 5: "package remains a local variable name";
+
+    let counter = Counter.make();
+    counter.bump();
+    assert counter.shown() == 1: "public method";
+    assert counter.count == 1: "package field";
+    counter.count = 4;
+    assert counter.count == 4: "package field write";
+
+    let imported = fresh();
+    imported.bump();
+    imported.bump();
+    assert imported.count == 2: "package function and field";
+
     assert same_module() == 5: "same-module private method and field";
     let dog = Dog.make(1);
     assert dog.walk() == 7: "trait instance method";
     assert Dog.kind() == 3: "trait static method";
+
+    let count: PackageCount = PACKAGE_CONST;
+    assert count == 7: "package typedef and constant";
+    let choice = PackageChoice.Value(amount=count);
+    let amount = match choice {
+        PackageChoice.Value(amount=value) => value,
+        PackageChoice.Empty => 0,
+    };
+    assert amount == 7: "package enum";
+
+    let record = PackageRecord(value=9);
+    assert record.value == 9: "package struct field";
+    assert PackageWalk.label<PackageRecord>(&record) == 10: "package trait";
+
+    let boxed = PackageBox<u64>.make(11);
+    assert boxed.get() == 11: "package generic static and instance methods";
+    assert identity(12u64) == 12u64: "package generic function";
+    let recipe = LocalRecipe(value=1);
+    assert recipe.recipe() == 5: "package derivation recipe";
 }

@@ -1,0 +1,4 @@
+[package]
+name = "package_trait_method"
+kind = "bin"
+version = "0.1.0"

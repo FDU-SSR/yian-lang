@@ -276,14 +276,12 @@ fn read_source(reader: Reader&, capacity: u64) -> Result<u64, IoError> {
             return Result<u64, IoError>.Ok(val=count);
         },
         Input.Stream(source) => {
-            let spare: u64 = capacity;
-            let start: u8* = reader.raw_buffer.spare(spare);
-            let target: u8[] = start[0u64..spare];
-            let count = source.read(target)?;
-            if count > spare {
+            let bytes: u8[RAW_BUFFER_CAPACITY] = [0u8; RAW_BUFFER_CAPACITY];
+            let count = source.read(bytes[0u64..capacity])?;
+            if count > capacity {
                 return Result<u64, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "read callback returned more bytes than requested"));
             }
-            reader.raw_buffer.advance_len(count);
+            reader.raw_buffer.extend_from_slice(bytes[0u64..count]);
             return Result<u64, IoError>.Ok(val=count);
         },
     }

@@ -77,10 +77,19 @@ fn attributes(parser: Parser&, derives: Vec<DeriveSpec>&) -> Option<Vec<Attr>> {
             parser.advance();
             if parser.at_punct(PunctuatorKind.LParen) {
                 parser.advance();
-                parser.take_keyword(KeywordKind.Ffi);
+                let visibility = if parser.at_keyword(KeywordKind.Ffi) {
+                    parser.advance();
+                    AttrKind.PubFfi
+                } elif parser.peek().is_identifier() && parser.peek().value() == "package" {
+                    parser.advance();
+                    AttrKind.PubPackage
+                } else {
+                    parser.take_keyword(KeywordKind.Ffi);
+                    AttrKind.PubFfi
+                };
                 parser.take_punct(PunctuatorKind.RParen);
                 parser.ready()?;
-                AttrKind.PubFfi
+                visibility
             } else { AttrKind.Pub }
         } elif parser.at_keyword(KeywordKind.Ffi) {
             parser.advance();

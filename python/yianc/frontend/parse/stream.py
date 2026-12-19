@@ -24,6 +24,12 @@ TERM_FAT_ARROW = frozenset({Tok.PunctuatorKind.FatArrow})
 EMPTY_SET: frozenset[Tok.PunctuatorKind] = frozenset()
 
 
+def _modifier_token(token: Token | None) -> bool:
+    return (isinstance(token, Tok.Keyword) and token.kind is Tok.KeywordKind.Ffi) or (
+        isinstance(token, Tok.Identifier) and token.name == "package"
+    )
+
+
 class TokenStream:
     def __init__(self, tokens: list[Token], *, editor: bool = False):
         self.__tokens = tokens
@@ -42,9 +48,9 @@ class TokenStream:
             ahead += 1
             attribute_open = self.peek_nth(ahead)
             if token.kind is Tok.KeywordKind.Pub and isinstance(attribute_open, Tok.Punctuator) and attribute_open.kind is Tok.PunctuatorKind.LParen:
-                ffi = self.peek_nth(ahead + 1)
+                modifier = self.peek_nth(ahead + 1)
                 close = self.peek_nth(ahead + 2)
-                if not (isinstance(ffi, Tok.Keyword) and ffi.kind is Tok.KeywordKind.Ffi and
+                if not (_modifier_token(modifier) and
                         isinstance(close, Tok.Punctuator) and close.kind is Tok.PunctuatorKind.RParen):
                     return False
                 ahead += 3
@@ -139,9 +145,19 @@ class TokenStream:
                     next_token = self.peek()
                     if isinstance(next_token, Tok.Punctuator) and next_token.kind == Tok.PunctuatorKind.LParen:
                         self.advance()
-                        self.consume_keyword(Tok.KeywordKind.Ffi)
-                        self.consume_punctuator(Tok.PunctuatorKind.RParen)
-                        attrs.append(AST.Attr(span=span, kind=AST.AttrKind.PubFfi))
+                        modifier = self.peek()
+                        if isinstance(modifier, Tok.Keyword) and modifier.kind is Tok.KeywordKind.Ffi:
+                            self.advance()
+                            self.consume_punctuator(Tok.PunctuatorKind.RParen)
+                            attrs.append(AST.Attr(span=span, kind=AST.AttrKind.PubFfi))
+                        elif isinstance(modifier, Tok.Identifier) and modifier.name == "package":
+                            self.advance()
+                            self.consume_punctuator(Tok.PunctuatorKind.RParen)
+                            attrs.append(AST.Attr(span=span, kind=AST.AttrKind.PubPackage))
+                        else:
+                            self.consume_keyword(Tok.KeywordKind.Ffi)
+                            self.consume_punctuator(Tok.PunctuatorKind.RParen)
+                            attrs.append(AST.Attr(span=span, kind=AST.AttrKind.PubFfi))
                     else:
                         attrs.append(AST.Attr(span=span, kind=AST.AttrKind.Pub))
                 case Tok.Keyword(kind=Tok.KeywordKind.Ffi, span=span):

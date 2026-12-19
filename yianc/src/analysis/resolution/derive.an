@@ -12,7 +12,7 @@ from yianc.frontend.ast.node import DeriveSpec;
 from yianc.frontend.derive import expand_methods, validate_tags, field_type_name;
 from yianc.frontend.desugar.propagation import validate_propagation;
 from yianc.frontend.prepare import DeriveDiagnostic;
-from yianc.types.model import StructField;
+from yianc.types.model import StructField, AccessMode;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
@@ -23,7 +23,7 @@ fn diagnostic(problem: DeriveDiagnostic) -> AnalysisError {
 
 fn bind_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, name: NameId, value: TypeId) {
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, value, unit, Option<SourceSpan>.None,
-        false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+        AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
     ctx.symbols.bind(scope, name, symbol, false);
 }
 

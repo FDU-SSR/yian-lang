@@ -1,0 +1,14 @@
+from mylib.counter import Counter, fresh;
+
+pub fn internal_round_trip() -> u64 {
+    let counter = Counter.make();
+    counter.bump();
+    assert counter.count == 1: "same package static method and field";
+    let other = fresh();
+    other.bump();
+    other.bump();
+    assert other.count == 2: "same package function";
+    other.count += 1;
+    assert other.count == 3: "same package field write";
+    other.value()
+}

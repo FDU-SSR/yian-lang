@@ -4,7 +4,7 @@ from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.types.substitution import substitute, materialize;
 from yianc.types.substitution import has_generic;
 from std.collections.hash_set import HashSet;
-from yianc.types.model import NominalKind, Parameter;
+from yianc.types.model import NominalKind, Parameter, AccessMode;
 from yianc.analysis.ty.trait_object import object_methods;
 from yianc.analysis.ty.display import type_text;
 from yianc.common.ids import TypeId;
@@ -314,7 +314,7 @@ pub fn validate_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisErro
                         }
                     },
                     Function(body) => {
-                        validate_callable(ctx, &body.parameters, body.result, body.is_ffi && !body.is_public, body.is_extern, span)?;
+                        validate_callable(ctx, &body.parameters, body.result, body.is_ffi && body.access == AccessMode.Private, body.is_extern, span)?;
                     },
                     Method(body) => {
                         validate_callable(ctx, &body.parameters, body.result, body.is_ffi, false, span)?;

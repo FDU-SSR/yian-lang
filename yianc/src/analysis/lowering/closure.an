@@ -58,7 +58,7 @@ impl ExprChecker {
             let type_id = default_type(self.ctx, self.type_of(value));
             value = self.coerce(value, type_id)?;
             let symbol = self.ctx.symbols.add(Symbol(name, SymbolKind.Parameter, type_id, self.unit,
-                Option<SourceSpan>.Some(self.ctx.span(self.unit, capture.span)), false, false, false, Option<SymbolId>.None, Option<DefId>.None));
+                Option<SourceSpan>.Some(self.ctx.span(self.unit, capture.span)), AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
 
             if !self.ctx.symbols.bind(scope, name, symbol, false) {
                 return Result<HirId, AnalysisError>.Err(self.error(capture.span, "duplicate closure capture"));
@@ -83,7 +83,7 @@ impl ExprChecker {
         defer call_text.drop();
         let call_name = self.ctx.names.intern(call_text.as_str());
         let definition = self.ctx.types.register(DefinitionHeader(NominalKind.Function, call_name, location, self.unit), empty.clone());
-        self.ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(parameter_types.clone(), result, Option<TypeId>.None, false, false, false, false, false, false, 0)));
+        self.ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(parameter_types.clone(), result, Option<TypeId>.None, false, false, false, false, false, AccessMode.Private, 0)));
         let call_type = self.ctx.types.instance(definition, &empty)?;
         self.ctx.callable_scopes.insert(definition, scope);
         self.ctx.closure_captures.insert(definition, captured_symbols.take());

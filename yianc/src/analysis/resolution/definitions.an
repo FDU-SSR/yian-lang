@@ -13,6 +13,7 @@ from yianc.frontend.source import Span;
 from yianc.analysis.ty.validation import contains_ffi;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
+from std.core.ops import Index;
 from yianc.types.space import ERROR_TYPE_ID, UNIT_TYPE_ID;
 
 pub fn parameters(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, syntax: SyntaxParameter[]) -> Result<Vec<Parameter>, AnalysisError> {
@@ -142,8 +143,27 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             let resolved = parameters(ctx, unit, scope, params)?;
             let definition = *declaration.definition.unwrap();
             let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
+            let access = if has_attr(attrs, AttrKind.Pub) {
+                AccessMode.Public
+            } elif has_attr(attrs, AttrKind.PubPackage) {
+                AccessMode.Package
+            } else {
+                AccessMode.Private
+            };
+            let exposed = contains_ffi(ctx.types, result, false);
+            let parameter_index = 0u64;
+            while parameter_index < resolved.len() {
+                if contains_ffi(ctx.types, resolved[parameter_index].type_id, false) {
+                    exposed = true;
+                }
+                parameter_index += 1;
+            }
+            if access == AccessMode.Package && exposed {
+                resolved.drop();
+                return Result<(), AnalysisError>.Err(ctx.error(unit, declaration.item.span, DiagnosticCode.Access, "C ABI types require a private or pub(ffi) ffi fn signature"));
+            }
             ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(resolved, result, Option<TypeId>.None,
-                false, false, has_attr(attrs, AttrKind.Ffi), false, has_attr(attrs, AttrKind.PubFfi), has_attr(attrs, AttrKind.Pub), 0)));
+                false, false, has_attr(attrs, AttrKind.Ffi), false, has_attr(attrs, AttrKind.PubFfi), access, 0)));
             ctx.definitions.register(Procedure(definition, type_id, unit, *body, DefinitionKind.Function, params));
         },
         StructDef(attrs = attrs, fields = fields, ..) => {
@@ -151,7 +171,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
             rollback values.drop();
 
             for field in *fields {
-                if field.data.attrs.len() > 1 || (field.data.attrs.len() == 1 && field.data.attrs[0].data.kind != AttrKind.Pub) {
+                if field.data.attrs.len() > 1 || (field.data.attrs.len() == 1 && field.data.attrs[0].data.kind != AttrKind.Pub && field.data.attrs[0].data.kind != AttrKind.PubPackage) {
                     return Result<(), AnalysisError>.Err(ctx.error(unit, field.span, DiagnosticCode.Access, "invalid structure field modifier"));
                 }
 
@@ -166,11 +186,13 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                 let type_id = resolve_type(ctx, unit, scope, field.data.field_type)?;
                 let access = if has_attr(field.data.attrs, AttrKind.Pub) {
                     AccessMode.Public
+                } elif has_attr(field.data.attrs, AttrKind.PubPackage) {
+                    AccessMode.Package
                 } else {
                     AccessMode.Private
                 };
 
-                if access == AccessMode.Public && has_attr(attrs, AttrKind.Pub) && contains_ffi(ctx.types, type_id, false) {
+                if access != AccessMode.Private && (has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubPackage)) && contains_ffi(ctx.types, type_id, false) {
                     return Result<(), AnalysisError>.Err(ctx.error(unit, field.span, DiagnosticCode.Access, "public structure field cannot expose a C ABI type"));
                 }
 
@@ -207,7 +229,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
 
                     let type_id = resolve_type(ctx, unit, scope, field.data.var_type)?;
 
-                    if has_attr(attrs, AttrKind.Pub) && contains_ffi(ctx.types, type_id, false) {
+                    if (has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubPackage)) && contains_ffi(ctx.types, type_id, false) {
                         return Result<(), AnalysisError>.Err(ctx.error(unit, field.span, DiagnosticCode.Access, "public enum payload cannot expose a C ABI type"));
                     }
 
@@ -265,7 +287,7 @@ fn resolve_one_definition(ctx: ResolutionContext&, index: u64) -> Result<(), Ana
                         None => TypeId(UNIT_TYPE_ID),
                     };
                     commit;
-                    ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Function(CallableDefinition(values, result, Option<TypeId>.None, false, true, true, true, false, false, 0)));
+                    ctx.types.finish_definition(*declaration.definition.unwrap(), DefinitionBody.Function(CallableDefinition(values, result, Option<TypeId>.None, false, true, true, true, false, AccessMode.Private, 0)));
                 }
             }
         },

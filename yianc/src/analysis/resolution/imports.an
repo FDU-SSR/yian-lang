@@ -64,7 +64,7 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: Un
         return Result<bool, AnalysisError>.Ok(false);
     }
 
-    if !record.is_public {
+    if !ctx.visible_from(record.access, record.unit, unit) {
         return Result<bool, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
             Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' exists in the imported unit but is not declared 'pub'"));
     }
@@ -159,7 +159,7 @@ fn check_std_try_symbol(ctx: ResolutionContext&, unit: UnitId, target: UnitId, n
         return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
             Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' is not found in the imported unit"));
     }
-    if !record.is_public {
+    if !ctx.visible_from(record.access, record.unit, unit) {
         return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
             Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' exists in the imported unit but is not declared 'pub'"));
     }

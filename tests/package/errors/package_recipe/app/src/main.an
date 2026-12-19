@@ -1,0 +1,9 @@
+from mylib.lib import PackageRecipe;
+
+derive(PackageRecipe)
+struct LocalRecipe { value: u64 }
+
+fn main() {
+    let recipe = LocalRecipe(value=1);
+    assert recipe.recipe() == 5: "package recipe helper";
+}

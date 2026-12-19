@@ -101,7 +101,7 @@ fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fix
     let callable = *types.instance(function_definition, &empty).unwrap();
     types.finish_definition(function_definition,
         DefinitionBody.Function(CallableDefinition(Vec<Parameter>.new(), nothing, Option<TypeId>.None,
-        false, false, false, false, false, false, 0)));
+        false, false, false, false, false, AccessMode.Private, 0)));
 
     let payload_definition = definition(types, names, "Data", NominalKind.Struct, location, Vec<TypeId>.new());
     let payload = *types.instance(payload_definition, &empty).unwrap();
