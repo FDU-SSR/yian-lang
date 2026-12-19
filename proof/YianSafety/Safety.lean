@@ -10,10 +10,6 @@ terminated outcomes produce no effect and no successor state.
 
 namespace YianSafety
 
-/-- A view whose source allocation identity is currently active. -/
-def ViewActive (state : State) (view : View) : Prop :=
-  ∃ object ∈ state.activeObjects, object.identity = view.identity
-
 /-- A single emitted effect is safe relative to the pre-state. -/
 def SafeEffect : State → Effect → Prop
   | state, .allocateHeap origin token =>
@@ -56,18 +52,13 @@ def SafeEffect : State → Effect → Prop
             child.origin = parent.origin ∧ child.token = parent.token ∧
             Within child.bytes parent.bytes
   | state, .read view offset byteCount value =>
-      pointerAvailable state view ∧ ViewActive state view ∧
-        accessOK state view offset byteCount ∧
+      ReadCheck state view offset byteCount ∧ ActiveId state view.identity ∧
         Within { start := offset, extent := byteCount } view.origin.userRange ∧
-        0 < byteCount ∧
         ∃ cell : Cell, state.storage (view.origin.base + offset) = some cell ∧
-          cell.content.toValue = value ∧ cell.content.width = byteCount ∧
-          CellValid state (view.origin.base + offset) cell
+          cell.content = value ∧ CellValid state (view.origin.base + offset) cell
   | state, .write view offset byteCount value =>
-      pointerAvailable state view ∧ ViewActive state view ∧
-        valueAvailable state value ∧ ValueSourced state value ∧
-        value.width = byteCount ∧ 0 < byteCount ∧
-        accessOK state view offset byteCount ∧
+      WriteCheck state view offset byteCount value ∧ ActiveId state view.identity ∧
+        ValueSourced state value ∧
         Within { start := offset, extent := byteCount } view.origin.userRange
 
 theorem moveResult_monotone {view child : View} {stride : Stride}
@@ -102,7 +93,7 @@ theorem applyDerivation_monotone {locks : Locks} {view child : View}
 theorem step_view_active {state : State} (hreach : Reachable state)
     {view : View} (havailable : pointerAvailable state view)
     (hlive : live state.locks view.token) :
-    ViewActive state view := by
+    ActiveId state view.identity := by
   have hinv := reachable_inv hreach
   rcases inv_pointerAvailable_sourced hinv havailable with ⟨object, hmem, hident⟩
   have htemplate : object.token = view.token :=
@@ -135,7 +126,7 @@ theorem safe_effect_of_step {state state' : State} {op : Op} {effect : Effect}
         simpa [Object.identity, View.identity] using congrArg ObjectId.token hident
       exact htokOwner.trans htok
     have hownerMem : owner ∈ state.objects :=
-      inv_active_recorded hinv owner hactive
+      hinv.activeRecorded.1 owner hactive
     have hkind : owner.kind = .heap := by
       rcases hownerToken with ⟨token, htokenOwner⟩
       exact reachable_heap_kind_of_heap_token hreach hownerMem htokenOwner
@@ -160,21 +151,15 @@ theorem safe_effect_of_step {state state' : State} {op : Op} {effect : Effect}
     rename_i view offset byteCount cell
     have hactive := step_view_active hreach havail haccess.1
     have hwithin := accessOK_within_origin haccess
-    have hvalid := inv_storageTyped hinv (view.origin.base + offset) cell hcell
-    exact ⟨havail, hactive, haccess, hwithin, hpositive, cell, hcell, rfl, hwidth, hvalid⟩
+    have hvalid := hinv.storage (view.origin.base + offset) cell hcell
+    exact ⟨⟨havail, haccess, hpositive, cell, hcell, hwidth⟩, hactive, hwithin,
+      cell, hcell, rfl, hvalid⟩
   | write_ok havail hvalue hwidth hpositive haccess =>
     rename_i view offset byteCount value
     have hactive := step_view_active hreach havail haccess.1
     have hwithin := accessOK_within_origin haccess
-    have hsourced : ValueSourced state value := by
-      cases value with
-      | scalar width bits => trivial
-      | pointer storedView =>
-        have hp : pointerAvailable state storedView := by
-          simpa [valueAvailable] using hvalue
-        have hvs := inv_pointerAvailable_sourced hinv hp
-        simpa [ValueSourced] using hvs
-    exact ⟨havail, hactive, hvalue, hsourced, hwidth, hpositive, haccess, hwithin⟩
+    exact ⟨⟨havail, hvalue, hpositive, hwidth, haccess⟩, hactive,
+      inv_valueAvailable_sourced hinv hvalue, hwithin⟩
 
 /-- Safety of a single outcome relative to the state before its step. -/
 def SafeOutcome (state : State) : Outcome → Prop
@@ -245,25 +230,19 @@ theorem step_total (state : State) (op : Op) :
     StepSucceeds state op ∨ ∃ code, Step state op (.terminated code) := by
   cases op with
   | allocHeap slot origin =>
-    by_cases h : fitsExtent32 origin.requested ∧ FreshOrigin state origin ∧
-        ∃ result : HeapLocks × HeapToken, issue state.locks.heap slot = some result
+    by_cases h : AllocHeapCheck state slot origin
     · rcases h with ⟨hfit, hfresh, hp⟩
       rcases hp with ⟨⟨heap', token⟩, hissue⟩
       exact Or.inl ⟨_, _, Step.allocHeap_ok hfit hfresh hissue⟩
     · exact Or.inr ⟨"allocHeap", Step.allocHeap_fail h⟩
   | allocStack origin =>
-    by_cases h : fitsExtent32 origin.requested ∧ FreshOrigin state origin ∧
-        ∃ frame rest token stack,
-          state.frames = frame :: rest ∧
-            state.locks.frameStack = some token :: stack
+    by_cases h : AllocStackCheck state origin
     · rcases h with ⟨hfit, hfresh, hp⟩
       rcases hp with ⟨frame, rest, token, stack, hframes, hlock⟩
       exact Or.inl ⟨_, _, Step.allocStack_ok hfit hfresh hframes hlock⟩
     · exact Or.inr ⟨"allocStack", Step.allocStack_fail h⟩
   | release view =>
-    by_cases h : pointerAvailable state view ∧ ∃ token heap',
-        view.token = .heap token ∧ deleteOK state view ∧
-          release state.locks.heap token = some heap'
+    by_cases h : ReleaseCheck state view
     · rcases h with ⟨havail, hp⟩
       rcases hp with ⟨token, heap', htoken, hdelete, hrelease⟩
       exact Or.inl ⟨_, _, Step.release_ok havail htoken hdelete hrelease⟩
@@ -271,16 +250,12 @@ theorem step_total (state : State) (op : Op) :
   | enterFrame =>
     exact Or.inl ⟨_, _, Step.enterFrame_ok (state := state)⟩
   | acquireFrame =>
-    by_cases h : ∃ frame rest locks' token,
-        state.frames = frame :: rest ∧
-          acquireFrame state.locks = some (locks', token)
+    by_cases h : AcquireFrameCheck state
     · rcases h with ⟨frame, rest, locks', token, hframes, hacquire⟩
       exact Or.inl ⟨_, _, Step.acquireFrame_ok hframes hacquire⟩
     · exact Or.inr ⟨"acquireFrame", Step.acquireFrame_fail h⟩
   | exitFrame =>
-    by_cases h : ∃ frame rest locks' popped,
-        state.frames = frame :: rest ∧
-          exitFrame state.locks = some (locks', popped)
+    by_cases h : ExitFrameCheck state
     · rcases h with ⟨frame, rest, locks', popped, hframes, hexit⟩
       exact Or.inl ⟨_, _, Step.exitFrame_ok hframes hexit⟩
     · exact Or.inr ⟨"exitFrame", Step.exitFrame_fail h⟩
@@ -289,31 +264,22 @@ theorem step_total (state : State) (op : Op) :
     · exact Or.inl ⟨_, _, Step.copy_ok h⟩
     · exact Or.inr ⟨"copy", Step.copy_fail h⟩
   | move view stride elements next =>
-    by_cases h : pointerAvailable state view ∧
-        ∃ child, moveResult view stride elements next child
-    · rcases h with ⟨havail, ⟨child, hmove⟩⟩
+    by_cases h : MoveCheck state view stride elements next
+    · rcases h with ⟨havail, child, hmove⟩
       exact Or.inl ⟨_, _, Step.move_ok havail hmove⟩
     · exact Or.inr ⟨"move", Step.move_fail h⟩
   | derive view how =>
-    by_cases h : pointerAvailable state view ∧
-        ∃ child, applyDerivation state.locks view how = some child
-    · rcases h with ⟨havail, ⟨child, hderive⟩⟩
+    by_cases h : DeriveCheck state view how
+    · rcases h with ⟨havail, child, hderive⟩
       exact Or.inl ⟨_, _, Step.derive_ok havail hderive⟩
     · exact Or.inr ⟨"derive", Step.derive_fail h⟩
   | read view offset byteCount =>
-    by_cases h : pointerAvailable state view ∧
-        accessOK state view offset byteCount ∧
-        0 < byteCount ∧
-        ∃ cell, state.storage (view.origin.base + offset) = some cell ∧
-          cell.content.width = byteCount
-    · rcases h with ⟨havail, haccess, hpositive, hp⟩
-      rcases hp with ⟨cell, hcell, hwidth⟩
+    by_cases h : ReadCheck state view offset byteCount
+    · rcases h with ⟨havail, haccess, hpositive, cell, hcell, hwidth⟩
       exact Or.inl ⟨_, _, Step.read_ok havail haccess hcell hwidth hpositive⟩
     · exact Or.inr ⟨"read", Step.read_fail h⟩
   | write view offset byteCount value =>
-    by_cases h : pointerAvailable state view ∧ valueAvailable state value ∧
-        0 < byteCount ∧ value.width = byteCount ∧
-        accessOK state view offset byteCount
+    by_cases h : WriteCheck state view offset byteCount value
     · rcases h with ⟨havail, hvalue, hpositive, hwidth, haccess⟩
       exact Or.inl ⟨_, _, Step.write_ok havail hvalue hwidth hpositive haccess⟩
     · exact Or.inr ⟨"write", Step.write_fail h⟩

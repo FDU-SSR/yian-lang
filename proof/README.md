@@ -38,9 +38,9 @@ import YianSafety
 EOF
 ```
 
-当前工作区已验证：`lake build YianSafety` 退出 0（15 jobs）；已对 5 个模块的 285 条显式定理逐条执行
-`#print axioms`。其中 55 条无公理，66 条仅依赖 `propext`，102 条依赖
-`propext` 与 `Classical.choice`，2 条依赖 `propext` 与 `Quot.sound`，60 条依赖
+当前工作区已验证：`lake build YianSafety` 退出 0（15 jobs）；已对 5 个模块的 283 条显式定理逐条执行
+`#print axioms`。其中 57 条无公理，72 条仅依赖 `propext`，90 条依赖
+`propext` 与 `Classical.choice`，2 条依赖 `propext` 与 `Quot.sound`，62 条依赖
 `propext`、`Classical.choice`、`Quot.sound` 的子集；没有 `sorryAx`、自定义公理、
 `sorry`、`admit`、`unsafe` 或 `native_decide`。`memory_safety` 依赖
 `[propext, Classical.choice, Quot.sound]`。
@@ -100,9 +100,9 @@ open YianSafety
 | --- | --- |
 | `YianSafety.Lifetime` | `Key`、`Slot`、`Token`、`Locks`；`advance`、`issue`、`release`、`live`；`retired_never_live`、`exitFrame_retired_never_live_of_reachable`、`issue_none_of_key_limit`、`acquireFrame_none_of_key_limit` |
 | `YianSafety.View` | `ByteRange`、`Within`、`Origin`、`View`、`ViewStep`、`ViewSteps`；`stepOK`、`inBounds`、`sliceToReference`、`fieldReference`；`view_monotone`、`view_steps_monotone`、`access_within_view`、`access_within_origin`、`fieldReference_slice_element`、`sliceToReference_none_of_not_live`、`sliceToReference_succeeds` |
-| `YianSafety.Semantics` | `ObjectId`、`Object`、`Cell`、`State`、`Initial`、`Op`、`Effect`、`Outcome`、`Step`、`Reachable`、`StepSucceeds`；类型化宽度 `View.storageWidth`/`Value.width`；`pointerAvailable`、`valueAvailable`、`accessOK`、`deleteOK`；`initialState`、`initialState_reachable` |
-| `YianSafety.Invariant` | `Inv`（17 项）、`initial_inv`、`preserve`、`reachable_inv`、`live_iff_active`、`unique_delete_root`、各操作 `*_preserves_inv`、`write_ok_strict_region`、`read_after_write_succeeds`、`pointer_write_read_source`、`stale_view_ops_fail`、`release_after_release_fails`、`e3_alias_release_fails` |
-| `YianSafety.Safety` | `SafeEffect`、`ViewActive`、`SafeOutcome`、`TraceSafe`、`Run`；`safe_effect_of_step`、`step_safe`、`run_traceSafe`、`memory_safety`、`step_total`、`step_terminated_of_not_succeeds`、`memory_safety_nonempty` |
+| `YianSafety.Semantics` | `ObjectId`、`Object`、`Cell`、`State`、`Initial`、`Op`、`Effect`、`Outcome`、`Step`、`Reachable`、`StepSucceeds`；`Cell.content : Value` 与共享宽度 `View.storageWidth`/`Value.width`；共享操作检查 `AllocHeapCheck`、`ReadCheck`、`WriteCheck` 等；`pointerAvailable`、`valueAvailable`、`accessOK`、`deleteOK`、`ActiveId`；`initialState`、`initialState_reachable` |
+| `YianSafety.Invariant` | 具名结构 `Inv`（17 个字段）、`initial_inv`、`preserve`、`reachable_inv`、`live_iff_active`、`unique_delete_root`、各操作 `*_preserves_inv`、`write_ok_strict_region`、`read_after_write_succeeds`、`pointer_write_read_source`、`stale_view_ops_fail`、`release_after_release_fails`、`e3_alias_release_fails` |
+| `YianSafety.Safety` | `SafeEffect`、`SafeOutcome`、`TraceSafe`、`Run`；`safe_effect_of_step`、`step_safe`、`run_traceSafe`、`memory_safety`、`step_total`、`step_terminated_of_not_succeeds`、`memory_safety_nonempty` |
 
 其中 `Inv` 包含对象身份唯一、临时值与存储中指针的来源、类型化存储单元归属与载荷来源、
 锁帧/键约束、活动记录与凭据对应、活动区间隔离、历史堆/帧键上界以及非活动堆键严格落后
@@ -224,7 +224,7 @@ V1 时间安全、V2 空间安全、V3 释放安全与 V4 前提闭合的定理�
 | 失效切片不能转引用 | `sliceToReference` 接收 `Locks` 并检查 `sliceViewCheck`（活性、非空、非零地址、64 位跨度、堆范围）；`sliceToReference_none_of_not_live` 拒绝失效切片，`sliceToReference_succeeds` 给出合法对照 | V2；切片到引用规则 |
 | 跨元素字段取址 | `View.fieldBaseOK` 检查完整基元素可访问、切片基步长一致、起点不越过切片、对齐与元素下标；`fieldReference_slice_element` 将字段锁定在所选基元素内 | V2；字段布局与范围保持 |
 | 释放根、历史身份与活动记录 | `pointerAvailable` 与 `deleteOK` 只在显式检查下放行；`HeapInactiveKeysStrict`、`ActiveHeapTokensUnique` 与 `unique_delete_root` 推出唯一活动堆根；`release_view_active`、`release_after_release_fails`、`e3_alias_release_fails` 覆盖释放后失效 | V3；释放安全与旧别名 |
-| ABI 宽度与零宽存取 | `View.storageWidth` 区分 24/24/16 字节；`Value.width`/`TypedValue.width` 共用宽度规则；`write_ok`/`read_ok` 要求宽度匹配且 `0 < byteCount`；`pointer_write_wrong_width_fails`、`reference_write_wrong_width_fails`、`zero_width_read_fails`、`zero_width_write_fails`、`write_ok_strict_region` | V4；类型化读写、E1 与末尾空视图 |
+| ABI 宽度与零宽存取 | `View.storageWidth` 区分 24/24/16 字节；存储单元与临时值共用 `Value.width` 宽度规则，`ReadCheck`/`WriteCheck` 与 `write_ok`/`read_ok` 要求宽度匹配且 `0 < byteCount`；`pointer_write_wrong_width_fails`、`reference_write_wrong_width_fails`、`zero_width_read_fails`、`zero_width_write_fails`、`write_ok_strict_region` | V4；类型化读写、E1 与末尾空视图 |
 | 可达前提与效果安全 | `initial_inv`、`preserve`、`reachable_inv`、`live_iff_active`、`InactiveNotLive` 闭合前态活动性与来源；`step_total`、`memory_safety_nonempty`、`memory_safety` 闭合覆盖与非空性 | V4–V5；最终整体定理 |
 
 ### 5.2 未决风险与对外主张边界

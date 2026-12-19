@@ -81,39 +81,10 @@ theorem reference_value_width {origin : Origin} {token : Token} {stride : Stride
     (Value.pointer (.reference origin token stride offset authorized)).width = 16 :=
   rfl
 
-/-- A typed memory cell: scalar or pointer payload together with its byte width. -/
-inductive TypedValue where
-  | scalar (width : Nat) (bits : Nat)
-  | pointer (view : View)
-
-def TypedValue.width : TypedValue → Nat
-  | .scalar width _ => width
-  | .pointer view => view.storageWidth
-
-def TypedValue.toValue : TypedValue → Value
-  | .scalar width bits => .scalar width bits
-  | .pointer view => .pointer view
-
-def TypedValue.ofValue : Value → TypedValue
-  | .scalar width bits => .scalar width bits
-  | .pointer view => .pointer view
-
-theorem TypedValue.width_toValue (content : TypedValue) :
-    content.toValue.width = content.width := by
-  cases content <;> rfl
-
-theorem TypedValue.toValue_ofValue (value : Value) :
-    (TypedValue.ofValue value).toValue = value := by
-  cases value <;> rfl
-
-theorem TypedValue.width_ofValue (value : Value) :
-    (TypedValue.ofValue value).width = value.width := by
-  cases value <;> rfl
-
 /-- One storage cell: owning allocation identity and typed payload. -/
 structure Cell where
   owner : ObjectId
-  content : TypedValue
+  content : Value
 
 /-- Addressed typed storage: absolute byte address to typed cell. -/
 abbrev Storage := Nat → Option Cell
@@ -228,11 +199,6 @@ def FramesMatch : List Frame → List (Option FrameToken) → Prop
       FramesMatch rest tail
   | _, _ => False
 
-def heapTokenOf : Token → Option HeapToken
-  | .heap token => some token
-  | .frame _ => none
-  | .static _ _ => none
-
 /-- Access requires a live credential and a valid spatial span in the view. -/
 def accessOK (state : State) (view : View) (accessOffset byteCount : Nat) : Prop :=
   live state.locks view.token ∧ view.accessOK accessOffset byteCount
@@ -269,10 +235,6 @@ def ValueSourced (state : State) : Value → Prop
   | .scalar _ _ => True
   | .pointer view => ViewSourced state view
 
-def TypedValueSourced (state : State) : TypedValue → Prop
-  | .scalar _ _ => True
-  | .pointer view => ViewSourced state view
-
 def CellWithinObject (state : State) (address : Nat) (cell : Cell) : Prop :=
   ∃ object ∈ state.objects,
     object.identity = cell.owner ∧
@@ -280,7 +242,7 @@ def CellWithinObject (state : State) (address : Nat) (cell : Cell) : Prop :=
     address + cell.content.width ≤ object.origin.base + object.origin.requested
 
 def CellValid (state : State) (address : Nat) (cell : Cell) : Prop :=
-  CellWithinObject state address cell ∧ TypedValueSourced state cell.content
+  CellWithinObject state address cell ∧ ValueSourced state cell.content
 
 /-- One signed element movement of a full pointer. -/
 def moveResult (view : View) (stride : Stride) (elements : Int) (next : Nat)
@@ -378,6 +340,53 @@ theorem terminated_has_no_effect (code : String) :
     (Outcome.terminated code).effect? = none :=
   rfl
 
+/-- Shared success conditions for operation rules and failure decisions. -/
+abbrev AllocHeapCheck (state : State) (slot : Slot) (origin : Origin) : Prop :=
+  fitsExtent32 origin.requested ∧ FreshOrigin state origin ∧
+    ∃ result : HeapLocks × HeapToken, issue state.locks.heap slot = some result
+
+abbrev AllocStackCheck (state : State) (origin : Origin) : Prop :=
+  fitsExtent32 origin.requested ∧ FreshOrigin state origin ∧
+    ∃ frame rest token stack,
+      state.frames = frame :: rest ∧
+        state.locks.frameStack = some token :: stack
+
+abbrev ReleaseCheck (state : State) (view : View) : Prop :=
+  pointerAvailable state view ∧ ∃ token heap',
+    view.token = .heap token ∧ deleteOK state view ∧
+      release state.locks.heap token = some heap'
+
+abbrev AcquireFrameCheck (state : State) : Prop :=
+  ∃ frame rest locks' token,
+    state.frames = frame :: rest ∧
+      acquireFrame state.locks = some (locks', token)
+
+abbrev ExitFrameCheck (state : State) : Prop :=
+  ∃ frame rest locks' popped,
+    state.frames = frame :: rest ∧
+      exitFrame state.locks = some (locks', popped)
+
+abbrev MoveCheck (state : State) (view : View) (stride : Stride)
+    (elements : Int) (next : Nat) : Prop :=
+  pointerAvailable state view ∧
+    ∃ child, moveResult view stride elements next child
+
+abbrev DeriveCheck (state : State) (view : View) (how : Derivation) : Prop :=
+  pointerAvailable state view ∧
+    ∃ child, applyDerivation state.locks view how = some child
+
+abbrev ReadCheck (state : State) (view : View) (offset byteCount : Nat) : Prop :=
+  pointerAvailable state view ∧ accessOK state view offset byteCount ∧
+    0 < byteCount ∧
+    ∃ cell, state.storage (view.origin.base + offset) = some cell ∧
+      cell.content.width = byteCount
+
+abbrev WriteCheck (state : State) (view : View) (offset byteCount : Nat)
+    (value : Value) : Prop :=
+  pointerAvailable state view ∧ valueAvailable state value ∧
+    0 < byteCount ∧ value.width = byteCount ∧
+      accessOK state view offset byteCount
+
 /-- One checked operation step. -/
 inductive Step : State → Op → Outcome → Prop
   | allocHeap_ok {state : State} {slot : Slot} {origin : Origin}
@@ -395,8 +404,7 @@ inductive Step : State → Op → Outcome → Prop
             storage := clearStorageRange state.storage origin.base origin.requested }
           (.allocateHeap origin (.heap token)))
   | allocHeap_fail {state : State} {slot : Slot} {origin : Origin}
-      (hfails : ¬ (fitsExtent32 origin.requested ∧ FreshOrigin state origin ∧
-        ∃ result : HeapLocks × HeapToken, issue state.locks.heap slot = some result)) :
+      (hfails : ¬ AllocHeapCheck state slot origin) :
       Step state (.allocHeap slot origin) (.terminated "allocHeap")
   | allocStack_ok {state : State} {origin : Origin}
       {frame : Frame} {rest : List Frame} {token : FrameToken}
@@ -415,10 +423,7 @@ inductive Step : State → Op → Outcome → Prop
             storage := clearStorageRange state.storage origin.base origin.requested }
           (.allocateStack origin (.frame token)))
   | allocStack_fail {state : State} {origin : Origin}
-      (hfails : ¬ (fitsExtent32 origin.requested ∧ FreshOrigin state origin ∧
-        ∃ frame rest token stack,
-          state.frames = frame :: rest ∧
-          state.locks.frameStack = some token :: stack)) :
+      (hfails : ¬ AllocStackCheck state origin) :
       Step state (.allocStack origin) (.terminated "allocStack")
   | release_ok {state : State} {view : View}
       {token : HeapToken} {heap' : HeapLocks}
@@ -432,9 +437,7 @@ inductive Step : State → Op → Outcome → Prop
                 activeObjects := removeActiveObject state.activeObjects view.identity })
           (.releaseHeap view))
   | release_fail {state : State} {view : View}
-      (hfails : ¬ (pointerAvailable state view ∧ ∃ token heap',
-        view.token = .heap token ∧ deleteOK state view ∧
-        release state.locks.heap token = some heap')) :
+      (hfails : ¬ ReleaseCheck state view) :
       Step state (.release view) (.terminated "release")
   | enterFrame_ok {state : State} :
       Step state .enterFrame
@@ -450,9 +453,7 @@ inductive Step : State → Op → Outcome → Prop
       Step state .acquireFrame
         (.ok ({ state with locks := locks' }) (.acquireFrame token))
   | acquireFrame_fail {state : State}
-      (hfails : ¬ ∃ frame rest locks' token,
-        state.frames = frame :: rest ∧
-        acquireFrame state.locks = some (locks', token)) :
+      (hfails : ¬ AcquireFrameCheck state) :
       Step state .acquireFrame (.terminated "acquireFrame")
   | exitFrame_ok {state : State} {frame : Frame} {rest : List Frame}
       {locks' : Locks} {popped : Option FrameToken}
@@ -465,9 +466,7 @@ inductive Step : State → Op → Outcome → Prop
                 activeObjects := removeActiveObjects state.activeObjects frame.objects })
           (.exitFrame popped))
   | exitFrame_fail {state : State}
-      (hfails : ¬ ∃ frame rest locks' popped,
-        state.frames = frame :: rest ∧
-        exitFrame state.locks = some (locks', popped)) :
+      (hfails : ¬ ExitFrameCheck state) :
       Step state .exitFrame (.terminated "exitFrame")
   | copy_ok {state : State} {view : View}
       (havailable : pointerAvailable state view) :
@@ -485,8 +484,7 @@ inductive Step : State → Op → Outcome → Prop
           (.move view child))
   | move_fail {state : State} {view : View} {stride : Stride} {elements : Int}
       {next : Nat}
-      (hfails : ¬ (pointerAvailable state view ∧
-        ∃ child, moveResult view stride elements next child)) :
+      (hfails : ¬ MoveCheck state view stride elements next) :
       Step state (.move view stride elements next) (.terminated "move")
   | derive_ok {state : State} {view : View} {how : Derivation} {child : View}
       (havailable : pointerAvailable state view)
@@ -495,8 +493,7 @@ inductive Step : State → Op → Outcome → Prop
         (.ok ({ state with values := .pointer child :: state.values })
           (.derive view child))
   | derive_fail {state : State} {view : View} {how : Derivation}
-      (hfails : ¬ (pointerAvailable state view ∧
-        ∃ child, applyDerivation state.locks view how = some child)) :
+      (hfails : ¬ DeriveCheck state view how) :
       Step state (.derive view how) (.terminated "derive")
   | read_ok {state : State} {view : View} {offset byteCount : Nat} {cell : Cell}
       (havailable : pointerAvailable state view)
@@ -505,14 +502,10 @@ inductive Step : State → Op → Outcome → Prop
       (hwidth : cell.content.width = byteCount)
       (hpositive : 0 < byteCount) :
       Step state (.read view offset byteCount)
-        (.ok ({ state with values := cell.content.toValue :: state.values })
-          (.read view offset byteCount cell.content.toValue))
+        (.ok ({ state with values := cell.content :: state.values })
+          (.read view offset byteCount cell.content))
   | read_fail {state : State} {view : View} {offset byteCount : Nat}
-      (hfails : ¬ (pointerAvailable state view ∧
-        accessOK state view offset byteCount ∧
-        0 < byteCount ∧
-        ∃ cell, state.storage (view.origin.base + offset) = some cell ∧
-          cell.content.width = byteCount)) :
+      (hfails : ¬ ReadCheck state view offset byteCount) :
       Step state (.read view offset byteCount) (.terminated "read")
   | write_ok {state : State} {view : View} {offset byteCount : Nat} {value : Value}
       (havailable : pointerAvailable state view)
@@ -523,12 +516,10 @@ inductive Step : State → Op → Outcome → Prop
       Step state (.write view offset byteCount value)
         (.ok ({ state with
                 storage := setStorageAt state.storage (view.origin.base + offset)
-                  { owner := view.identity, content := TypedValue.ofValue value } })
+                  { owner := view.identity, content := value } })
           (.write view offset byteCount value))
   | write_fail {state : State} {view : View} {offset byteCount : Nat} {value : Value}
-      (hfails : ¬ (pointerAvailable state view ∧ valueAvailable state value ∧
-        0 < byteCount ∧ value.width = byteCount ∧
-        accessOK state view offset byteCount)) :
+      (hfails : ¬ WriteCheck state view offset byteCount value) :
       Step state (.write view offset byteCount value) (.terminated "write")
 
 /-- States reachable from the legal initial state through successful steps. -/
@@ -715,9 +706,7 @@ theorem read_ok_value_width {state state' : State} {view : View} {offset byteCou
     ∃ value, effect = Effect.read view offset byteCount value ∧ value.width = byteCount := by
   cases hstep with
   | read_ok havail haccess hcell hwidth hpositive =>
-    refine ⟨_, rfl, ?_⟩
-    rw [TypedValue.width_toValue]
-    exact hwidth
+    exact ⟨_, rfl, hwidth⟩
 
 theorem read_ok_positive_width {state state' : State} {view : View}
     {offset byteCount : Nat} {effect : Effect}

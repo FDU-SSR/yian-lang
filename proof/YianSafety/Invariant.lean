@@ -101,37 +101,39 @@ theorem nodup_removeActiveObjects {active removed : List Object}
     exact nodup_removeActiveObject (ih h)
 
 /-- Structural invariant used by the reachability analysis. -/
-def Inv (state : State) : Prop :=
-  ObjectIdentitiesUnique state.objects ∧
-  ValuesSourced state ∧
-  StorageTyped state ∧
-  FrameStackInv state.locks ∧
-  FrameKeysBound state.locks ∧
-  FramesMatch state.frames state.locks.frameStack ∧
-  ActiveRecorded state ∧
-  ActiveObjectsLive state ∧
-  ActiveObjectsDisjoint state ∧
-  ActiveStackInFrame state ∧
-  ActiveStackDepthBound state ∧
-  ActiveHeapTokensUnique state ∧
-  FrameTokenObjectsActive state ∧
-  HeapHistoryBound state ∧
-  FrameHistoryBound state ∧
-  FrameObjectsRecorded state ∧
-  HeapInactiveKeysStrict state
+structure Inv (state : State) : Prop where
+  identities : ObjectIdentitiesUnique state.objects
+  values : ValuesSourced state
+  storage : StorageTyped state
+  frameStack : FrameStackInv state.locks
+  frameKeys : FrameKeysBound state.locks
+  framesMatch : FramesMatch state.frames state.locks.frameStack
+  activeRecorded : ActiveRecorded state
+  activeLive : ActiveObjectsLive state
+  activeDisjoint : ActiveObjectsDisjoint state
+  activeStackInFrame : ActiveStackInFrame state
+  activeStackDepth : ActiveStackDepthBound state
+  activeHeapTokens : ActiveHeapTokensUnique state
+  frameTokensActive : FrameTokenObjectsActive state
+  heapHistory : HeapHistoryBound state
+  frameHistory : FrameHistoryBound state
+  frameObjects : FrameObjectsRecorded state
+  inactiveHeapKeys : HeapInactiveKeysStrict state
 
 theorem initial_inv : Inv initialState := by
-  refine ⟨?_, ?_, ?_, initialLocks_stackInv, initialLocks_keysBound, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro o1 o2 h1 h2 hid
+  refine {
+    identities := ?_, values := ?_, storage := ?_
+    frameStack := initialLocks_stackInv, frameKeys := initialLocks_keysBound
+    framesMatch := by simp [initialState, initialLocks, FramesMatch]
+    activeRecorded := ?_, activeLive := ?_, activeDisjoint := ?_
+    activeStackInFrame := ?_, activeStackDepth := ?_, activeHeapTokens := ?_
+    frameTokensActive := ?_, heapHistory := ?_, frameHistory := ?_
+    frameObjects := ?_, inactiveHeapKeys := ?_ }
+  · intro o1 o2 h1 h2 _
     simp [initialState] at h1 h2
-    cases h1
-    cases h2
-    rfl
-  · intro value hmem
-    simp [initialState] at hmem
-  · intro address cell hcell
-    simp [initialState, emptyStorage] at hcell
-  · simp [initialState, initialLocks, FramesMatch]
+    rw [h1, h2]
+  · intro value hmem; simp [initialState] at hmem
+  · intro address cell hcell; simp [initialState, emptyStorage] at hcell
   · constructor
     · intro object hmem
       simp [initialState] at hmem
@@ -141,49 +143,45 @@ theorem initial_inv : Inv initialState := by
   · intro object hmem
     simp [initialState] at hmem
     cases hmem
-    unfold ObjectActive live staticObject staticKey
-    exact ⟨rfl, trivial⟩
+    simp [ObjectActive, live, staticObject, staticKey]
   · intro o1 o2 h1 h2 hne
     simp [initialState] at h1 h2
-    cases h1
-    cases h2
+    subst o1; subst o2
     exact (hne rfl).elim
-  · intro object hmem token htok
+  · intro object hmem token htoken
     simp [initialState] at hmem
     cases hmem
-    simp [staticObject] at htok
-  · intro object hmem token htok
+    simp [staticObject] at htoken
+  · intro object hmem token htoken
     simp [initialState] at hmem
     cases hmem
-    simp [staticObject] at htok
+    simp [staticObject] at htoken
   · constructor
-    · intro o1 o2 h1 h2 hk1 hk2 _htok
+    · intro o1 o2 h1 h2 hk1 hk2 _
       simp [initialState] at h1 h2
-      cases h1
-      cases h2
+      subst o1; subst o2
       simp [staticObject] at hk1
-    · intro o1 o2 h1 h2 hk1 hk2 _htok
+    · intro o1 o2 h1 h2 hk1 hk2 _
       simp [initialState] at h1 h2
-      cases h1
-      cases h2
+      subst o1
       rcases hk1 with ⟨token, htoken⟩
       simp [staticObject] at htoken
-  · intro object hmem token htok hstack
+  · intro object hmem token htoken hstack
     simp [initialState, initialLocks] at hstack
-  · intro object hmem token htok
+  · intro object hmem token htoken
     simp [initialState] at hmem
     cases hmem
-    simp [staticObject] at htok
-  · intro object hmem token htok
+    simp [staticObject] at htoken
+  · intro object hmem token htoken
     simp [initialState] at hmem
     cases hmem
-    simp [staticObject] at htok
+    simp [staticObject] at htoken
   · intro frame hmem
     simp [initialState] at hmem
-  · intro object hmem token htok
+  · intro object hmem token htoken
     simp [initialState] at hmem
     cases hmem
-    simp [staticObject] at htok
+    simp [staticObject] at htoken
 
 theorem initial_static_object :
     staticObject ∈ initialState.objects ∧ staticObject.kind = .static := by
@@ -216,20 +214,161 @@ theorem viewSourced_mono {state state' : State}
   rcases h with ⟨object, hmem, hidentity⟩
   exact ⟨object, hobjects object hmem, hidentity⟩
 
+theorem valueSourced_mono_objects {state state' : State}
+    (hobjects : ∀ object ∈ state.objects, object ∈ state'.objects)
+    {value : Value} (h : ValueSourced state value) : ValueSourced state' value := by
+  cases value with
+  | scalar width bits => trivial
+  | pointer view =>
+    have hs : ViewSourced state view := by simpa [ValueSourced] using h
+    simpa [ValueSourced] using viewSourced_mono hobjects hs
+
 theorem cellValid_mono_objects {state state' : State} {address : Nat} {cell : Cell}
     (hobjects : ∀ object ∈ state.objects, object ∈ state'.objects)
     (h : CellValid state address cell) : CellValid state' address cell := by
-  unfold CellValid at h ⊢
   rcases h with ⟨⟨object, hmem, howner, hlo, hhi⟩, hsource⟩
+  exact ⟨⟨object, hobjects object hmem, howner, hlo, hhi⟩,
+    valueSourced_mono_objects hobjects hsource⟩
+
+theorem identities_cons_new {objects : List Object} {object : Object}
+    (hid : ObjectIdentitiesUnique objects)
+    (hnew : ∀ old ∈ objects, object.identity ≠ old.identity) :
+    ObjectIdentitiesUnique (object :: objects) := by
+  intro o1 o2 h1 h2 heq
+  rw [List.mem_cons] at h1 h2
+  rcases h1 with rfl | h1
+  · rcases h2 with rfl | h2
+    · rfl
+    · exact (hnew o2 h2 heq).elim
+  · rcases h2 with rfl | h2
+    · exact (hnew o1 h1 heq.symm).elim
+    · exact hid o1 o2 h1 h2 heq
+
+theorem storageTyped_clearRange {state state' : State} {base length : Nat}
+    (h : StorageTyped state)
+    (hobjects : ∀ object ∈ state.objects, object ∈ state'.objects)
+    (hstorage : state'.storage = clearStorageRange state.storage base length) :
+    StorageTyped state' := by
+  intro address cell hcell
+  rw [hstorage] at hcell
+  by_cases hinside : base ≤ address ∧ address < base + length
+  · simp [clearStorageRange, hinside] at hcell
+  · simp only [clearStorageRange, hinside, ite_false] at hcell
+    exact cellValid_mono_objects hobjects (h address cell hcell)
+
+theorem activeRecorded_cons_new {state : State} {object : Object}
+    (h : ActiveRecorded state)
+    (hdistinct : ∀ old ∈ state.objects, object.identity ≠ old.identity) :
+    ActiveRecorded { state with
+      objects := object :: state.objects
+      activeObjects := object :: state.activeObjects } := by
   constructor
-  · exact ⟨object, hobjects object hmem, howner, hlo, hhi⟩
-  · cases hcontent : cell.content with
-    | scalar width bits =>
-      simp [TypedValueSourced]
-    | pointer view =>
-      rw [hcontent] at hsource
-      unfold TypedValueSourced at hsource
-      exact viewSourced_mono hobjects hsource
+  · intro target hmem
+    rw [List.mem_cons] at hmem
+    rcases hmem with rfl | hmem
+    · simp
+    · have hobj := h.1 target hmem
+      simp [hobj]
+  · rw [List.nodup_cons]
+    constructor
+    · intro hmem
+      exact (hdistinct object (h.1 object hmem)) rfl
+    · exact h.2
+
+theorem activeRecorded_restrict {state : State} {active' : List Object}
+    (hsub : ∀ object ∈ active', object ∈ state.activeObjects)
+    (hnodup : active'.Nodup) (h : ActiveRecorded state) :
+    ActiveRecorded { state with activeObjects := active' } :=
+  ⟨fun object hmem => h.1 object (hsub object hmem), hnodup⟩
+
+theorem activeDisjoint_restrict {state : State} {active' : List Object}
+    (hsub : ∀ object ∈ active', object ∈ state.activeObjects)
+    (h : ActiveObjectsDisjoint state) :
+    ActiveObjectsDisjoint { state with activeObjects := active' } := by
+  intro o1 o2 h1 h2 hne
+  exact h o1 o2 (hsub o1 h1) (hsub o2 h2) hne
+
+theorem activeDisjoint_cons_new {state : State} {object : Object}
+    (hdisj : ActiveObjectsDisjoint state)
+    (hobject : ∀ old ∈ state.activeObjects,
+      OriginsDisjoint object.origin old.origin) :
+    ActiveObjectsDisjoint
+      { state with activeObjects := object :: state.activeObjects } := by
+  intro o1 o2 h1 h2 hne
+  rw [List.mem_cons] at h1 h2
+  rcases h1 with rfl | h1
+  · rcases h2 with rfl | h2
+    · exact (hne rfl).elim
+    · exact hobject o2 h2
+  · rcases h2 with rfl | h2
+    · exact originsDisjoint_symm (hobject o1 h1)
+    · exact hdisj o1 o2 h1 h2 hne
+
+theorem activeHeapTokens_restrict {state : State} {active' : List Object}
+    (hsub : ∀ object ∈ active', object ∈ state.activeObjects)
+    (h : ActiveHeapTokensUnique state) :
+    ActiveHeapTokensUnique { state with activeObjects := active' } := by
+  constructor
+  · intro o1 o2 h1 h2 hk1 hk2 htok
+    exact h.1 o1 o2 (hsub o1 h1) (hsub o2 h2) hk1 hk2 htok
+  · intro o1 o2 h1 h2 hk1 hk2 htok
+    exact h.2 o1 o2 (hsub o1 h1) (hsub o2 h2) hk1 hk2 htok
+
+theorem activeStackInFrame_restrict {state : State} {active' : List Object}
+    (hsub : ∀ object ∈ active', object ∈ state.activeObjects)
+    (h : ActiveStackInFrame state) :
+    ActiveStackInFrame { state with activeObjects := active' } := by
+  intro object hmem token htoken
+  exact h object (hsub object hmem) token htoken
+
+theorem activeHeapTokens_cons_heap {state : State} {object : Object}
+    (h : ActiveHeapTokensUnique state)
+    (hfresh : ∀ old ∈ state.activeObjects, object.token ≠ old.token) :
+    ActiveHeapTokensUnique
+      { state with activeObjects := object :: state.activeObjects } := by
+  constructor
+  · intro o1 o2 h1 h2 hk1 hk2 htok
+    rw [List.mem_cons] at h1 h2
+    rcases h1 with rfl | h1
+    · rcases h2 with rfl | h2
+      · rfl
+      · exact (hfresh o2 h2 htok).elim
+    · rcases h2 with rfl | h2
+      · exact (hfresh o1 h1 htok.symm).elim
+      · exact h.1 o1 o2 h1 h2 hk1 hk2 htok
+  · intro o1 o2 h1 h2 hk1 hk2 htok
+    rw [List.mem_cons] at h1 h2
+    rcases h1 with rfl | h1
+    · rcases h2 with rfl | h2
+      · rfl
+      · exact (hfresh o2 h2 htok).elim
+    · rcases h2 with rfl | h2
+      · exact (hfresh o1 h1 htok.symm).elim
+      · exact h.2 o1 o2 h1 h2 hk1 hk2 htok
+
+theorem activeHeapTokens_cons_nonheap {state : State} {object : Object}
+    (h : ActiveHeapTokensUnique state)
+    (hkind : object.kind ≠ .heap)
+    (htoken : ∀ token : HeapToken, object.token ≠ .heap token) :
+    ActiveHeapTokensUnique
+      { state with activeObjects := object :: state.activeObjects } := by
+  constructor
+  · intro o1 o2 h1 h2 hk1 hk2 htok
+    rw [List.mem_cons] at h1 h2
+    rcases h1 with rfl | h1
+    · exact (hkind hk1).elim
+    · rcases h2 with rfl | h2
+      · exact (hkind hk2).elim
+      · exact h.1 o1 o2 h1 h2 hk1 hk2 htok
+  · intro o1 o2 h1 h2 hk1 hk2 htok
+    rw [List.mem_cons] at h1 h2
+    rcases h1 with rfl | h1
+    · rcases hk1 with ⟨token, htokenEq⟩
+      exact (htoken token htokenEq).elim
+    · rcases h2 with rfl | h2
+      · rcases hk2 with ⟨token, htokenEq⟩
+        exact (htoken token htokenEq).elim
+      · exact h.2 o1 o2 h1 h2 hk1 hk2 htok
 
 theorem heapState_preserved_by_issue {heap heap' : HeapLocks} {slot : Slot}
     {issued token : HeapToken}
@@ -327,26 +466,29 @@ theorem enterFrame_preserves_inv {state state' : State} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state .enterFrame (.ok state' effect)) :
     Inv state' := by
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | enterFrame_ok =>
-    refine ⟨hid, hval, hstor, enterFrame_stackInv hfs, enterFrame_keysBound hfkb,
-      ?_, hactrec, ?_, hactdisj, ?_, hactdepth, hhtuniq, ?_, hhb, hfb, ?_, ?_⟩
-    · simpa [enterFrame, FramesMatch] using hfm
+    refine { hinv with
+      frameStack := enterFrame_stackInv hinv.frameStack
+      frameKeys := enterFrame_keysBound hinv.frameKeys
+      framesMatch := by simpa [enterFrame, FramesMatch] using hinv.framesMatch
+      activeLive := ?_
+      activeStackInFrame := ?_
+      frameTokensActive := ?_
+      frameObjects := ?_ }
     · intro object hmem
-      exact objectActive_of_heap_slots (hactlive object hmem) rfl rfl
+      exact objectActive_of_heap_slots (hinv.activeLive object hmem) rfl rfl
     · intro object hmem token htoken
-      rcases hastack object hmem token htoken with ⟨frame0, hf0mem, hobjmem⟩
+      rcases hinv.activeStackInFrame object hmem token htoken with
+        ⟨frame0, hf0mem, hobjmem⟩
       exact ⟨frame0, by simp [hf0mem], hobjmem⟩
-    · intro object hmem token htok hstack
-      exact hftobj object hmem token htok (by simpa [enterFrame] using hstack)
+    · intro object hmem token htoken hstack
+      exact hinv.frameTokensActive object hmem token htoken
+        (by simpa [enterFrame] using hstack)
     · intro frame hmem object hobj
       rcases List.mem_cons.mp hmem with rfl | hmemOld
       · simp at hobj
-      · exact hfor frame hmemOld object hobj
-    · exact hkeys
+      · exact hinv.frameObjects frame hmemOld object hobj
 
 theorem acquireFrame_result {locks locks' : Locks} {token : FrameToken}
     (h : acquireFrame locks = some (locks', token)) :
@@ -489,6 +631,22 @@ theorem framesMatch_object_token_mem {frames : List Frame}
         rcases hrec with ⟨token, htok, hmem⟩
         exact ⟨token, htok, List.mem_cons.mpr (Or.inr hmem)⟩
 
+theorem activeStackInFrame_removeActiveObjects {state : State}
+    {frame : Frame} {rest : List Frame}
+    (hinv : Inv state) (hframes : state.frames = frame :: rest)
+    {object : Object} {frameToken : FrameToken}
+    (hmem : object ∈ removeActiveObjects state.activeObjects frame.objects)
+    (htoken : object.token = .frame frameToken) :
+    ∃ frame0 ∈ rest, object ∈ frame0.objects := by
+  rcases mem_removeActiveObjects_iff.mp hmem with ⟨hOldActive, hNotRemoved⟩
+  rcases hinv.activeStackInFrame object hOldActive frameToken htoken with
+    ⟨frame0, hf0mem, hobjmem⟩
+  rw [hframes] at hf0mem
+  rcases List.mem_cons.mp hf0mem with hEq | hrest
+  · subst frame0
+    exact (hNotRemoved object hobjmem rfl).elim
+  · exact ⟨frame0, hrest, hobjmem⟩
+
 theorem objectActive_acquire_new {state : State} {object : Object} {locks' : Locks}
     {token : FrameToken} {next : Key}
     (hactive : ObjectActive state object)
@@ -582,10 +740,6 @@ theorem acquireFrame_preserves_inv {state state' : State} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state .acquireFrame (.ok state' effect)) :
     Inv state' := by
-  have hinv0 := hinv
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | acquireFrame_ok hframes hacquire =>
     rename_i frame rest locks' token
@@ -595,16 +749,20 @@ theorem acquireFrame_preserves_inv {state state' : State} {effect : Effect}
        hfslotsEq, hstackEq, hfdepthEq, hfcounterEq⟩
     · subst token
       subst locks'
-      simpa using hinv0
-    · have hfmHead := hfm
+      simpa using hinv
+    · have hfmHead := hinv.framesMatch
       rw [hframes, hlock] at hfmHead
       rcases framesMatch_none_tail hfmHead with ⟨hframeEmpty, htailMatch⟩
-      have hhb' : HeapHistoryBound { state with locks := locks' } := by
-        intro object hmem heapToken htoken
-        simpa [hheapEq] using hhb object hmem heapToken htoken
-      refine ⟨hid, hval, hstor, acquireFrame_stackInv hfs hacquire,
-        acquireFrame_keysBound hfkb hacquire, ?_, hactrec, ?_, hactdisj, hastack,
-        ?_, hhtuniq, ?_, hhb', ?_, hfor, ?_⟩
+      refine { hinv with
+        frameStack := acquireFrame_stackInv hinv.frameStack hacquire
+        frameKeys := acquireFrame_keysBound hinv.frameKeys hacquire
+        framesMatch := ?_
+        activeLive := ?_
+        activeStackDepth := ?_
+        frameTokensActive := ?_
+        heapHistory := ?_
+        frameHistory := ?_
+        inactiveHeapKeys := ?_ }
       · rw [hframes, hstackEq]
         simp only [FramesMatch]
         constructor
@@ -613,186 +771,132 @@ theorem acquireFrame_preserves_inv {state state' : State} {effect : Effect}
           simp at hobj
         · exact htailMatch
       · intro object hmem
-        exact objectActive_acquire_new (hactlive object hmem)
-          (hactdepth object hmem) hheapEq hdepthEq hfslotsEq
+        exact objectActive_acquire_new (hinv.activeLive object hmem)
+          (hinv.activeStackDepth object hmem) hheapEq hdepthEq hfslotsEq
       · intro object hmem frameToken htoken
-        have hlt := hactdepth object hmem frameToken htoken
+        have hlt := hinv.activeStackDepth object hmem frameToken htoken
         rw [hfdepthEq]
         omega
       · intro object hmem frameToken htoken hstack
         rw [hstackEq] at hstack
         rcases List.mem_cons.mp hstack with heq | htailMember
         · have htokenEq : frameToken = token := Option.some.inj heq
-          have hbound := hfb object hmem frameToken htoken
+          have hbound := hinv.frameHistory object hmem frameToken htoken
           rw [htokenEq, hkeyEq] at hbound
           have hlt := advance_increases hadv
           omega
-        · have hmemOld : some frameToken ∈ state.locks.frameStack := by
-            rw [hlock]
-            exact List.mem_cons.mpr (Or.inr htailMember)
-          exact hftobj object hmem frameToken htoken hmemOld
+        · exact hinv.frameTokensActive object hmem frameToken htoken
+            (by rw [hlock]; exact List.mem_cons.mpr (Or.inr htailMember))
+      · intro object hmem heapToken htoken
+        simpa [hheapEq] using hinv.heapHistory object hmem heapToken htoken
       · intro object hmem frameToken htoken
-        have hbound := hfb object hmem frameToken htoken
+        have hbound := hinv.frameHistory object hmem frameToken htoken
         rw [hfcounterEq]
         have hlt := advance_increases hadv
         omega
-      · simpa [HeapInactiveKeysStrict, hheapEq] using hkeys
+      · simpa [HeapInactiveKeysStrict, hheapEq] using hinv.inactiveHeapKeys
 
 theorem allocHeap_preserves_inv {state state' : State} {slot : Slot} {origin : Origin}
     {effect : Effect} (hinv : Inv state)
     (hstep : Step state (.allocHeap slot origin) (.ok state' effect)) :
     Inv state' := by
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | allocHeap_ok hfit hfresh hissue =>
     rename_i heap' issued
-    refine ⟨?_, ?_, ?_, hfs, hfkb, hfm, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · intro o1 o2 h1 h2 hidEq
-      rw [List.mem_cons] at h1 h2
-      rcases h1 with rfl | h1
-      · rcases h2 with rfl | h2
-        · rfl
-        · exact (new_heap_identity_distinct hissue hhb h2 hidEq).elim
-      · rcases h2 with rfl | h2
-        · exact (new_heap_identity_distinct hissue hhb h1 hidEq.symm).elim
-        · exact hid o1 o2 h1 h2 hidEq
+    obtain ⟨key, hfree, hadv, hslot, hheap'⟩ := issue_result hissue
+    have hnewId : ∀ old ∈ state.objects,
+        (initialHeapObject origin issued).identity ≠ old.identity :=
+      fun old hmem => new_heap_identity_distinct hissue hinv.heapHistory hmem
+    refine { hinv with
+      identities := identities_cons_new hinv.identities hnewId
+      values := ?_
+      storage := ?_
+      activeRecorded := activeRecorded_cons_new hinv.activeRecorded hnewId
+      activeLive := ?_
+      activeDisjoint := activeDisjoint_cons_new hinv.activeDisjoint (by
+        intro old hmem; exact (hfresh old hmem).2)
+      activeStackInFrame := ?_
+      activeStackDepth := ?_
+      activeHeapTokens := activeHeapTokens_cons_heap hinv.activeHeapTokens (by
+        intro old hmem heq
+        exact new_heap_not_same_token_active hissue hinv.activeLive hmem
+          (by simpa [initialHeapObject] using heq.symm))
+      frameTokensActive := ?_
+      heapHistory := ?_
+      frameHistory := ?_
+      frameObjects := ?_
+      inactiveHeapKeys := ?_ }
     · intro value hmem
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
       · exact ⟨initialHeapObject origin issued, by simp,
           by simp [initialHeapView, initialView, initialHeapObject, Object.identity,
             View.identity, View.origin, View.token]⟩
-      · have hs := hval value hmem
-        cases value with
-        | scalar bits => trivial
-        | pointer view =>
-          rcases (by simpa [ValueSourced] using hs : ViewSourced state view) with
-            ⟨object, hobj, hident⟩
-          exact ⟨object, by simp [hobj], hident⟩
-    · intro address cell hcell
-      by_cases hinside : origin.base ≤ address ∧ address < origin.base + origin.requested
-      · simp [clearStorageRange, hinside] at hcell
-      · simp only [clearStorageRange, hinside, ite_false] at hcell
-        exact cellValid_mono_objects (by intro object hmem; simp [hmem])
-          (hstor address cell hcell)
-    · constructor
-      · intro object hmem
-        rw [List.mem_cons] at hmem
-        rcases hmem with rfl | hmem
-        · simp
-        · have hobj := hactrec.1 object hmem
-          simp [hobj]
-      · rw [List.nodup_cons]
-        constructor
-        · intro hmem
-          have hobj := hactrec.1 (initialHeapObject origin issued) hmem
-          exact (new_heap_identity_distinct hissue hhb hobj) rfl
-        · exact hactrec.2
+      · exact valueSourced_mono_objects
+          (by intro object hobj; exact List.mem_cons.mpr (Or.inr hobj))
+          (hinv.values value hmem)
+    · exact storageTyped_clearRange hinv.storage
+        (by intro object hmem; exact List.mem_cons.mpr (Or.inr hmem)) rfl
     · intro object hmem
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
       · exact new_heap_object_live hissue
-      · exact issue_preserves_objectActive hissue (hactlive object hmem)
-    · intro o1 o2 h1 h2 hne
-      rw [List.mem_cons] at h1 h2
-      rcases h1 with rfl | h1
-      · rcases h2 with rfl | h2
-        · exact (hne rfl).elim
-        · exact (hfresh o2 h2).2
-      · rcases h2 with rfl | h2
-        · exact originsDisjoint_symm (hfresh o1 h1).2
-        · exact hactdisj o1 o2 h1 h2 hne
+      · exact issue_preserves_objectActive hissue (hinv.activeLive object hmem)
     · intro object hmem frameToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
       · simp [initialHeapObject] at htoken
-      · rcases hastack object hmem frameToken htoken with ⟨frame0, hf0mem, hobjmem⟩
+      · rcases hinv.activeStackInFrame object hmem frameToken htoken with
+          ⟨frame0, hf0mem, hobjmem⟩
         exact ⟨frame0, by simp [hf0mem], hobjmem⟩
-    · intro object hmem token htok
+    · intro object hmem frameToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · simp [initialHeapObject] at htok
-      · exact hactdepth object hmem token htok
-    · constructor
-      · intro o1 o2 h1 h2 hk1 hk2 htok
-        rw [List.mem_cons] at h1 h2
-        rcases h1 with rfl | h1
-        · rcases h2 with rfl | h2
-          · rfl
-          · exfalso
-            exact new_heap_not_same_token_active hissue hactlive h2
-              (by simpa [initialHeapObject] using htok.symm)
-        · rcases h2 with rfl | h2
-          · exfalso
-            exact new_heap_not_same_token_active hissue hactlive h1
-              (by simpa [initialHeapObject] using htok)
-          · exact hhtuniq.1 o1 o2 h1 h2 hk1 hk2 htok
-      · intro o1 o2 h1 h2 hk1 hk2 htok
-        rw [List.mem_cons] at h1 h2
-        rcases h1 with rfl | h1
-        · rcases h2 with rfl | h2
-          · rfl
-          · exfalso
-            exact new_heap_not_same_token_active hissue hactlive h2
-              (by rw [← htok]; rfl)
-        · rcases h2 with rfl | h2
-          · exfalso
-            exact new_heap_not_same_token_active hissue hactlive h1
-              (by rw [htok]; rfl)
-          · exact hhtuniq.2 o1 o2 h1 h2 hk1 hk2 htok
-    · intro object hmem token htok hstack
+      · simp [initialHeapObject] at htoken
+      · exact hinv.activeStackDepth object hmem frameToken htoken
+    · intro object hmem frameToken htoken hstack
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · simp [initialHeapObject] at htok
-      · have hobj := hftobj object hmem token htok hstack
-        simp [hobj]
-    · intro object hmem token htok
+      · simp [initialHeapObject] at htoken
+      · exact List.mem_cons.mpr (Or.inr
+          (hinv.frameTokensActive object hmem frameToken htoken hstack))
+    · intro object hmem token htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · simp [initialHeapObject] at htok
+      · simp [initialHeapObject] at htoken
         subst token
-        obtain ⟨key, hfree, hadv, hslot, hheap'⟩ := issue_result hissue
         simp [SlotState.key, hheap', hslot, setSlot]
-      · obtain ⟨key, hfree, hadv, hslot, hheap'⟩ := issue_result hissue
-        have hbound := hhb object hmem token htok
+      · have hbound := hinv.heapHistory object hmem token htoken
         by_cases hslotEq : token.slot = slot
         · have hboundKey : token.key.val ≤ key.val := by
             have h := hbound
             rw [hslotEq, hfree] at h
             exact h
           rw [hheap', hslotEq]
-          have hnew : (setSlot state.locks.heap slot (.inUse issued.key) slot).key = issued.key := by
+          have hnew : (setSlot state.locks.heap slot (.inUse issued.key) slot).key =
+              issued.key := by
             simp [setSlot, SlotState.key]
           rw [hnew]
           exact Nat.le_trans hboundKey (Nat.le_of_lt (advance_increases hadv))
         · simpa [hheap', setSlot, hslotEq] using hbound
-    · intro object hmem token htok
+    · intro object hmem frameToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · simp [initialHeapObject] at htok
-      · exact hfb object hmem token htok
+      · simp [initialHeapObject] at htoken
+      · exact hinv.frameHistory object hmem frameToken htoken
     · intro frame hmem object hobj
-      have hobjOld := hfor frame hmem object hobj
-      simp [hobjOld]
+      exact List.mem_cons.mpr (Or.inr (hinv.frameObjects frame hmem object hobj))
     · intro object hmem token htoken hnotactive
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmemOld
-      · exfalso
-        exact hnotactive (List.mem_cons.mpr (Or.inl rfl))
-      · have hnotOld : object ∉ state.activeObjects := by
-          intro ha
-          exact hnotactive (List.mem_cons.mpr (Or.inr ha))
-        have hstrict := hkeys object hmemOld token htoken hnotOld
-        obtain ⟨key, hfree, hadv, hslot, hheap'⟩ := issue_result hissue
+      · exact (hnotactive (List.mem_cons.mpr (Or.inl rfl))).elim
+      · have hnotOld : object ∉ state.activeObjects :=
+          fun ha => hnotactive (List.mem_cons.mpr (Or.inr ha))
+        have hstrict := hinv.inactiveHeapKeys object hmemOld token htoken hnotOld
         by_cases hslotEq : token.slot = slot
-        · have hkeyOld : (state.locks.heap token.slot).key = key := by
-            rw [hslotEq, hfree]
-            rfl
-          have hstrictKey : token.key.val < key.val := by
+        · have hstrictKey : token.key.val < key.val := by
             have hs := hstrict
-            rw [hkeyOld] at hs
+            rw [hslotEq, hfree] at hs
             exact hs
           rw [hheap', hslotEq]
           have hnew : (setSlot state.locks.heap slot (.inUse issued.key) slot).key =
@@ -807,43 +911,48 @@ theorem allocStack_preserves_inv {state state' : State} {origin : Origin}
     {effect : Effect} (hinv : Inv state)
     (hstep : Step state (.allocStack origin) (.ok state' effect)) :
     Inv state' := by
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | allocStack_ok hfit hfresh hframes hlock =>
     rename_i frame rest token stack
-    refine ⟨?_, ?_, ?_, hfs, hfkb, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · intro o1 o2 h1 h2 hidEq
-      rw [List.mem_cons] at h1 h2
-      rcases h1 with rfl | h1
-      · rcases h2 with rfl | h2
-        · rfl
-        · exact (new_stack_identity_distinct hfresh hftobj hlock h2 hidEq).elim
-      · rcases h2 with rfl | h2
-        · exact (new_stack_identity_distinct hfresh hftobj hlock h1 hidEq.symm).elim
-        · exact hid o1 o2 h1 h2 hidEq
+    have hnewId : ∀ old ∈ state.objects,
+        (initialStackObject origin token).identity ≠ old.identity :=
+      fun old hmem =>
+        new_stack_identity_distinct hfresh hinv.frameTokensActive hlock hmem
+    have hmemStack : some token ∈ state.locks.frameStack := by
+      rw [hlock]; simp
+    refine { hinv with
+      identities := identities_cons_new hinv.identities hnewId
+      values := ?_
+      storage := ?_
+      framesMatch := ?_
+      activeRecorded := activeRecorded_cons_new hinv.activeRecorded hnewId
+      activeLive := ?_
+      activeDisjoint := activeDisjoint_cons_new hinv.activeDisjoint (by
+        intro old hmem; exact (hfresh old hmem).2)
+      activeStackInFrame := ?_
+      activeStackDepth := ?_
+      activeHeapTokens := activeHeapTokens_cons_nonheap hinv.activeHeapTokens
+        (by simp [initialStackObject])
+        (by intro heapToken h; simp [initialStackObject] at h)
+      frameTokensActive := ?_
+      heapHistory := ?_
+      frameHistory := ?_
+      frameObjects := ?_
+      inactiveHeapKeys := ?_ }
     · intro value hmem
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
       · exact ⟨initialStackObject origin token, by simp,
           by simp [initialStackView, initialView, initialStackObject, Object.identity,
             View.identity, View.origin, View.token]⟩
-      · have hs := hval value hmem
-        cases value with
-        | scalar bits => trivial
-        | pointer view =>
-          rcases (by simpa [ValueSourced] using hs : ViewSourced state view) with
-            ⟨object, hobj, hident⟩
-          exact ⟨object, by simp [hobj], hident⟩
-    · intro address cell hcell
-      by_cases hinside : origin.base ≤ address ∧ address < origin.base + origin.requested
-      · simp [clearStorageRange, hinside] at hcell
-      · simp only [clearStorageRange, hinside, ite_false] at hcell
-        exact cellValid_mono_objects (by intro object hmem; simp [hmem])
-          (hstor address cell hcell)
-    · rw [hframes] at hfm ⊢
-      rw [hlock] at hfm ⊢
+      · exact valueSourced_mono_objects
+          (by intro object hobj; exact List.mem_cons.mpr (Or.inr hobj))
+          (hinv.values value hmem)
+    · exact storageTyped_clearRange hinv.storage
+        (by intro object hmem; exact List.mem_cons.mpr (Or.inr hmem)) rfl
+    · rw [hframes, hlock]
+      have hfm := hinv.framesMatch
+      rw [hframes, hlock] at hfm
       simp only [addFrameObject, FramesMatch] at hfm ⊢
       constructor
       · intro object hmem
@@ -852,109 +961,55 @@ theorem allocStack_preserves_inv {state state' : State} {origin : Origin}
         · exact ⟨token, rfl, rfl⟩
         · exact hfm.1 object hmem
       · exact hfm.2
-    · constructor
-      · intro object hmem
-        rw [List.mem_cons] at hmem
-        rcases hmem with rfl | hmem
-        · simp
-        · have hobj := hactrec.1 object hmem
-          simp [hobj]
-      · rw [List.nodup_cons]
-        constructor
-        · intro hmem
-          have hobj := hactrec.1 (initialStackObject origin token) hmem
-          exact (new_stack_identity_distinct hfresh hftobj hlock hobj) rfl
-        · exact hactrec.2
     · intro object hmem
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · exact new_stack_object_live hfs hlock
-      · exact hactlive object hmem
-    · intro o1 o2 h1 h2 hne
-      rw [List.mem_cons] at h1 h2
-      rcases h1 with rfl | h1
-      · rcases h2 with rfl | h2
-        · exact (hne rfl).elim
-        · exact (hfresh o2 h2).2
-      · rcases h2 with rfl | h2
-        · exact originsDisjoint_symm (hfresh o1 h1).2
-        · exact hactdisj o1 o2 h1 h2 hne
+      · exact new_stack_object_live hinv.frameStack hlock
+      · exact hinv.activeLive object hmem
     · intro object hmem frameToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
       · refine ⟨{ frame with objects := initialStackObject origin token :: frame.objects },
-          ?_, ?_⟩
-        · rw [hframes]
-          simp [addFrameObject]
-        · simp
-      · rcases hastack object hmem frameToken htoken with ⟨frame0, hf0mem, hobjmem⟩
+          by rw [hframes]; simp [addFrameObject], by simp⟩
+      · rcases hinv.activeStackInFrame object hmem frameToken htoken with
+          ⟨frame0, hf0mem, hobjmem⟩
         rw [hframes] at hf0mem
         rcases List.mem_cons.mp hf0mem with hEq | hrest
         · subst frame0
-          refine ⟨{ frame with objects := initialStackObject origin token :: frame.objects },
-            ?_, ?_⟩
-          · rw [hframes]
-            simp [addFrameObject]
-          · simp [hobjmem]
-        · refine ⟨frame0, ?_, hobjmem⟩
-          rw [hframes]
-          simp [addFrameObject, hrest]
+          exact ⟨{ frame with objects := initialStackObject origin token :: frame.objects },
+            by rw [hframes]; simp [addFrameObject], by simp [hobjmem]⟩
+        · exact ⟨frame0, by rw [hframes]; simp [addFrameObject, hrest], hobjmem⟩
     · intro object hmem frameToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · have hmemStack : some token ∈ state.locks.frameStack := by
-          rw [hlock]
-          simp
-        have hdepthLt := (frameStackValid_mem (by unfold FrameStackInv at hfs; exact hfs) hmemStack).2.2
+      · have hfs := hinv.frameStack
+        unfold FrameStackInv at hfs
+        have hdepthLt := (frameStackValid_mem hfs hmemStack).2.2
         have hframeEq : frameToken = token := by
-          have h := htoken
-          simp [initialStackObject] at h
-          exact h.symm
+          simpa [initialStackObject] using htoken.symm
         rw [hframeEq]
         exact hdepthLt
-      · exact hactdepth object hmem frameToken htoken
-    · constructor
-      · intro o1 o2 h1 h2 hk1 hk2 htok
-        rw [List.mem_cons] at h1 h2
-        rcases h1 with rfl | h1
-        · simp [initialStackObject] at hk1
-        · rcases h2 with rfl | h2
-          · simp [initialStackObject] at hk2
-          · exact hhtuniq.1 o1 o2 h1 h2 hk1 hk2 htok
-      · intro o1 o2 h1 h2 hk1 hk2 htok
-        rw [List.mem_cons] at h1 h2
-        rcases h1 with rfl | h1
-        · rcases hk1 with ⟨token, htoken⟩
-          simp [initialStackObject] at htoken
-        · rcases h2 with rfl | h2
-          · rcases hk2 with ⟨token, htoken⟩
-            simp [initialStackObject] at htoken
-          · exact hhtuniq.2 o1 o2 h1 h2 hk1 hk2 htok
-    · intro object hmem token htok hstack
+      · exact hinv.activeStackDepth object hmem frameToken htoken
+    · intro object hmem frameToken htoken hstack
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · simp
-      · have hobj := hftobj object hmem token htok hstack
-        simp [hobj]
-    · intro object hmem token htok
+      · exact List.mem_cons_self
+      · exact List.mem_cons.mpr (Or.inr
+          (hinv.frameTokensActive object hmem frameToken htoken hstack))
+    · intro object hmem heapToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · simp [initialStackObject] at htok
-      · exact hhb object hmem token htok
+      · simp [initialStackObject] at htoken
+      · exact hinv.heapHistory object hmem heapToken htoken
     · intro object hmem frameToken htoken
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
-      · have hmemFrame : some token ∈ state.locks.frameStack := by
-          rw [hlock]
-          simp
-        have hle := frameToken_history_le hfs hfkb hmemFrame
+      · have hle := frameToken_history_le hinv.frameStack hinv.frameKeys hmemStack
         have hframeEq : frameToken = token := by
-          have h := htoken
-          simp [initialStackObject] at h
-          exact h.symm
+          simpa [initialStackObject] using htoken.symm
         rw [hframeEq]
         exact hle
-      · exact hfb object hmem frameToken htoken
+      · exact hinv.frameHistory object hmem frameToken htoken
     · intro frame' hfmem object hobj
       rw [hframes] at hfmem
       change object ∈ initialStackObject origin token :: state.objects
@@ -963,27 +1018,22 @@ theorem allocStack_preserves_inv {state state' : State} {origin : Origin}
         simp only at hobj
         rcases List.mem_cons.mp hobj with rfl | hobjOld
         · exact List.mem_cons_self
-        · have hobjMem := hfor frame (by rw [hframes]; simp) object hobjOld
-          exact List.mem_cons.mpr (Or.inr hobjMem)
-      · have hobjMem := hfor frame' (by rw [hframes]; simp [hrest]) object hobj
-        exact List.mem_cons.mpr (Or.inr hobjMem)
+        · exact List.mem_cons.mpr (Or.inr
+            (hinv.frameObjects frame (by rw [hframes]; simp) object hobjOld))
+      · exact List.mem_cons.mpr (Or.inr
+          (hinv.frameObjects frame' (by rw [hframes]; simp [hrest]) object hobj))
     · intro object hmem token htoken hnotactive
       rw [List.mem_cons] at hmem
       rcases hmem with rfl | hmem
       · simp [initialStackObject] at htoken
-      · have hnotOld : object ∉ state.activeObjects := by
-          intro ha
-          exact hnotactive (List.mem_cons.mpr (Or.inr ha))
-        exact hkeys object hmem token htoken hnotOld
+      · have hnotOld : object ∉ state.activeObjects :=
+          fun ha => hnotactive (List.mem_cons.mpr (Or.inr ha))
+        exact hinv.inactiveHeapKeys object hmem token htoken hnotOld
 
 theorem exitFrame_preserves_inv {state state' : State} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state .exitFrame (.ok state' effect)) :
     Inv state' := by
-  have hinv0 := hinv
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | exitFrame_ok hframes hexit =>
     rename_i frame rest locks' popped
@@ -993,32 +1043,36 @@ theorem exitFrame_preserves_inv {state state' : State} {effect : Effect}
        hfdepthEq, hfslotsEq, hfcounterEq⟩
     · subst popped
       subst locks'
-      have hfmHead := hfm
+      have hfmHead := hinv.framesMatch
       rw [hframes, hlock] at hfmHead
       rcases framesMatch_none_tail hfmHead with ⟨hframeEmpty, htailMatch⟩
       have hactiveEq : removeActiveObjects state.activeObjects frame.objects =
           state.activeObjects := by
         simp [removeActiveObjects, hframeEmpty]
-      refine ⟨hid, hval, hstor, exitFrame_stackInv hfs hexit,
-        exitFrame_keysBound hfkb hexit, by simpa using htailMatch, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-      · constructor
-        · intro object hmem
-          have hmemActive : object ∈ state.activeObjects := by
-            simpa [hactiveEq] using hmem
-          exact hactrec.1 object hmemActive
-        · simpa [hactiveEq] using hactrec.2
+      have hsub : ∀ object ∈ removeActiveObjects state.activeObjects frame.objects,
+          object ∈ state.activeObjects := fun _ hmem => by
+        simpa [hactiveEq] using hmem
+      refine { hinv with
+        frameStack := exitFrame_stackInv hinv.frameStack hexit
+        frameKeys := exitFrame_keysBound hinv.frameKeys hexit
+        framesMatch := by simpa using htailMatch
+        activeRecorded := activeRecorded_restrict hsub
+          (by simpa [hactiveEq] using hinv.activeRecorded.2) hinv.activeRecorded
+        activeLive := ?_
+        activeDisjoint := activeDisjoint_restrict hsub hinv.activeDisjoint
+        activeStackInFrame := ?_
+        activeStackDepth := ?_
+        activeHeapTokens := activeHeapTokens_restrict hsub hinv.activeHeapTokens
+        frameTokensActive := ?_
+        frameObjects := ?_
+        inactiveHeapKeys := ?_ }
       · intro object hmem
-        have hmemActive : object ∈ state.activeObjects := by
-          simpa [hactiveEq] using hmem
-        exact objectActive_of_heap_slots (hactlive object hmemActive) rfl rfl
-      · intro o1 o2 h1 h2 hne
-        have h1a : o1 ∈ state.activeObjects := by simpa [hactiveEq] using h1
-        have h2a : o2 ∈ state.activeObjects := by simpa [hactiveEq] using h2
-        exact hactdisj o1 o2 h1a h2a hne
+        have hmemActive := hsub object hmem
+        exact objectActive_of_heap_slots (hinv.activeLive object hmemActive) rfl rfl
       · intro object hmem frameToken htoken
-        have hmemActive : object ∈ state.activeObjects := by
-          simpa [hactiveEq] using hmem
-        rcases hastack object hmemActive frameToken htoken with ⟨frame0, hf0mem, hobjmem⟩
+        have hmemActive := hsub object hmem
+        rcases hinv.activeStackInFrame object hmemActive frameToken htoken with
+          ⟨frame0, hf0mem, hobjmem⟩
         rw [hframes] at hf0mem
         rcases List.mem_cons.mp hf0mem with hEq | hrest
         · subst frame0
@@ -1026,65 +1080,49 @@ theorem exitFrame_preserves_inv {state state' : State} {effect : Effect}
           simp at hobjmem
         · exact ⟨frame0, hrest, hobjmem⟩
       · intro object hmem frameToken htoken
-        have hmemActive : object ∈ state.activeObjects := by
-          simpa [hactiveEq] using hmem
-        exact hactdepth object hmemActive frameToken htoken
-      · constructor
-        · intro o1 o2 h1 h2 hk1 hk2 htok
-          have h1a : o1 ∈ state.activeObjects := by simpa [hactiveEq] using h1
-          have h2a : o2 ∈ state.activeObjects := by simpa [hactiveEq] using h2
-          exact hhtuniq.1 o1 o2 h1a h2a hk1 hk2 htok
-        · intro o1 o2 h1 h2 hk1 hk2 htok
-          have h1a : o1 ∈ state.activeObjects := by simpa [hactiveEq] using h1
-          have h2a : o2 ∈ state.activeObjects := by simpa [hactiveEq] using h2
-          exact hhtuniq.2 o1 o2 h1a h2a hk1 hk2 htok
-      · intro object hmem token htoken hstack
-        have hmemOldStack : some token ∈ state.locks.frameStack := by
+        exact hinv.activeStackDepth object (hsub object hmem) frameToken htoken
+      · intro object hmem frameToken htoken hstack
+        have hOldActive := hinv.frameTokensActive object hmem frameToken htoken (by
           rw [hlock]
-          simpa using hstack
-        have hOldActive := hftobj object hmem token htoken hmemOldStack
+          exact List.mem_cons.mpr (Or.inr hstack))
         simpa [hactiveEq] using hOldActive
-      · intro object hmem heapToken htoken
-        exact hhb object hmem heapToken htoken
-      · intro object hmem frameToken htoken
-        exact hfb object hmem frameToken htoken
       · intro frame' hmem object hobj
         have hmemOld : frame' ∈ state.frames := by
           rw [hframes]
           exact List.mem_cons.mpr (Or.inr hmem)
-        exact hfor frame' hmemOld object hobj
+        exact hinv.frameObjects frame' hmemOld object hobj
       · intro object hmem token htoken hnotactive
         have hnotOld : object ∉ state.activeObjects := by
           intro ha
-          apply hnotactive
-          simpa [hactiveEq] using ha
-        exact hkeys object hmem token htoken hnotOld
+          exact hnotactive (by simpa [hactiveEq] using ha)
+        exact hinv.inactiveHeapKeys object hmem token htoken hnotOld
     · subst popped
-      have hfmHead := hfm
+      have hfmHead := hinv.framesMatch
       rw [hframes, hlock] at hfmHead
       rcases framesMatch_some_tail hfmHead with ⟨htailMatch, hframeTokens⟩
-      have hfs' : FrameStackInv locks' := exitFrame_stackInv hfs hexit
-      have witnessRest : ∀ {object : Object} {frameToken : FrameToken},
-          object ∈ removeActiveObjects state.activeObjects frame.objects →
-          object.token = .frame frameToken →
-          ∃ frame0 ∈ rest, object ∈ frame0.objects := by
-        intro object frameToken hmem htoken
-        rcases mem_removeActiveObjects_iff.mp hmem with ⟨hOldActive, hNotRemoved⟩
-        rcases hastack object hOldActive frameToken htoken with ⟨frame0, hf0mem, hobjmem⟩
-        rw [hframes] at hf0mem
-        rcases List.mem_cons.mp hf0mem with hEq | hrest
-        · subst frame0
-          exact (hNotRemoved object hobjmem rfl).elim
-        · exact ⟨frame0, hrest, hobjmem⟩
-      refine ⟨hid, hval, hstor, hfs', exitFrame_keysBound hfkb hexit,
-        by simpa [hstackEq] using htailMatch, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-      · constructor
-        · intro object hmem
-          exact hactrec.1 object (mem_removeActiveObjects_iff.mp hmem).1
-        · exact nodup_removeActiveObjects hactrec.2
+      have hfs' := exitFrame_stackInv hinv.frameStack hexit
+      have hsub : ∀ object ∈ removeActiveObjects state.activeObjects frame.objects,
+          object ∈ state.activeObjects :=
+        fun object hmem => (mem_removeActiveObjects_iff.mp hmem).1
+      refine { hinv with
+        frameStack := hfs'
+        frameKeys := exitFrame_keysBound hinv.frameKeys hexit
+        framesMatch := by simpa [hstackEq] using htailMatch
+        activeRecorded := activeRecorded_restrict hsub
+          (nodup_removeActiveObjects hinv.activeRecorded.2) hinv.activeRecorded
+        activeLive := ?_
+        activeDisjoint := activeDisjoint_restrict hsub hinv.activeDisjoint
+        activeStackInFrame := ?_
+        activeStackDepth := ?_
+        activeHeapTokens := activeHeapTokens_restrict hsub hinv.activeHeapTokens
+        frameTokensActive := ?_
+        heapHistory := ?_
+        frameHistory := ?_
+        frameObjects := ?_
+        inactiveHeapKeys := ?_ }
       · intro object hmem
-        rcases mem_removeActiveObjects_iff.mp hmem with ⟨hOldActive, hNotRemoved⟩
-        have hOldActiveObj := hactlive object hOldActive
+        have hOldActive := hsub object hmem
+        have hOldActiveObj := hinv.activeLive object hOldActive
         cases htk : object.token with
         | heap heapToken =>
           exact objectActive_nonframe_of_heap hOldActiveObj hheapEq
@@ -1093,111 +1131,82 @@ theorem exitFrame_preserves_inv {state state' : State} {effect : Effect}
           exact objectActive_nonframe_of_heap hOldActiveObj hheapEq
             (by intro token hf; rw [htk] at hf; cases hf)
         | frame frameToken =>
-          rcases witnessRest hmem htk with ⟨frame0, hf0mem, hobjmem⟩
+          rcases activeStackInFrame_removeActiveObjects hinv hframes hmem htk with ⟨frame0, hf0mem, hobjmem⟩
           rcases framesMatch_object_token_mem htailMatch hf0mem hobjmem with
             ⟨t, htokObj, hmemTail⟩
           have hmemLock : some t ∈ locks'.frameStack := by
-            rw [hstackEq]
-            exact hmemTail
+            rw [hstackEq]; exact hmemTail
           have hframeLive := frameStackValid_mem_frameLive hfs' hmemLock
           have hEq : frameToken = t := by
-            have h := htk.symm.trans htokObj
-            injection h
+            injection htk.symm.trans htokObj
           unfold ObjectActive
-          rw [htk]
-          constructor
-          · rw [hEq]
-            simpa [live] using hframeLive
-          · trivial
-      · intro o1 o2 h1 h2 hne
-        exact hactdisj o1 o2
-          (mem_removeActiveObjects_iff.mp h1).1
-          (mem_removeActiveObjects_iff.mp h2).1 hne
+          rw [htk, hEq]
+          exact ⟨by simpa [live] using hframeLive, trivial⟩
       · intro object hmem frameToken htoken
-        exact witnessRest hmem htoken
+        exact activeStackInFrame_removeActiveObjects hinv hframes hmem htoken
       · intro object hmem frameToken htoken
-        rcases witnessRest hmem htoken with ⟨frame0, hf0mem, hobjmem⟩
+        rcases activeStackInFrame_removeActiveObjects hinv hframes hmem htoken with ⟨frame0, hf0mem, hobjmem⟩
         rcases framesMatch_object_token_mem htailMatch hf0mem hobjmem with
           ⟨t, htokObj, hmemTail⟩
         have hmemLock : some t ∈ locks'.frameStack := by
-          rw [hstackEq]
-          exact hmemTail
-        have hdepthLt : t.depth.val < locks'.frameDepth.val := by
-          unfold FrameStackInv at hfs'
-          exact (frameStackValid_mem hfs' hmemLock).2.2
+          rw [hstackEq]; exact hmemTail
+        have hfs'' := hfs'
+        unfold FrameStackInv at hfs''
+        have hdepthLt : t.depth.val < locks'.frameDepth.val :=
+          (frameStackValid_mem hfs'' hmemLock).2.2
         have hEq : frameToken = t := by
-          have h := htoken.symm.trans htokObj
-          injection h
-        rw [hEq]
-        exact hdepthLt
-      · constructor
-        · intro o1 o2 h1 h2 hk1 hk2 htok
-          exact hhtuniq.1 o1 o2
-            (mem_removeActiveObjects_iff.mp h1).1
-            (mem_removeActiveObjects_iff.mp h2).1 hk1 hk2 htok
-        · intro o1 o2 h1 h2 hk1 hk2 htok
-          exact hhtuniq.2 o1 o2
-            (mem_removeActiveObjects_iff.mp h1).1
-            (mem_removeActiveObjects_iff.mp h2).1 hk1 hk2 htok
+          injection htoken.symm.trans htokObj
+        rwa [hEq]
       · intro object hmem token htoken hstack
         rw [hstackEq] at hstack
-        have hmemOldStack : some token ∈ state.locks.frameStack := by
+        have hOldActive := hinv.frameTokensActive object hmem token htoken (by
           rw [hlock]
-          exact List.mem_cons.mpr (Or.inr hstack)
-        have hOldActive := hftobj object hmem token htoken hmemOldStack
+          exact List.mem_cons.mpr (Or.inr hstack))
         rw [mem_removeActiveObjects_iff]
-        constructor
-        · exact hOldActive
-        · intro item hitem hident
-          have hframeMem : frame ∈ state.frames := by
-            rw [hframes]
-            exact List.mem_cons_self
-          have hitemObj : item ∈ state.objects := hfor frame hframeMem item hitem
-          have hobjMem : object ∈ state.objects := hactrec.1 object hOldActive
-          have heqObj : item = object := hid item object hitemObj hobjMem hident
-          have hobjInFrame : object ∈ frame.objects := by simpa [heqObj] using hitem
-          have htokTop := hframeTokens object hobjInFrame
-          have htokenEq : token = poppedToken := by
-            have h := htoken.symm.trans htokTop
-            injection h
-          rw [htokenEq] at hstack
-          have hrestValid : FrameStackValid state.locks.frameSlots restStack
-              poppedToken.depth.val := by
-            unfold FrameStackInv at hfs
-            rw [hlock] at hfs
-            simp only [FrameStackValid] at hfs
-            exact hfs.2.2.2
-          have hlt := (frameStackValid_mem hrestValid hstack).2.2
-          omega
+        refine ⟨hOldActive, ?_⟩
+        intro item hitem hident
+        have hframeMem : frame ∈ state.frames := by
+          rw [hframes]; exact List.mem_cons_self
+        have hitemObj := hinv.frameObjects frame hframeMem item hitem
+        have hobjMem := hinv.activeRecorded.1 object hOldActive
+        have heqObj := hinv.identities item object hitemObj hobjMem hident
+        have hobjInFrame : object ∈ frame.objects := by simpa [heqObj] using hitem
+        have htokTop := hframeTokens object hobjInFrame
+        have htokenEq : token = poppedToken := by
+          injection htoken.symm.trans htokTop
+        rw [htokenEq] at hstack
+        have hrestValid : FrameStackValid state.locks.frameSlots restStack
+            poppedToken.depth.val := by
+          have hfsOld := hinv.frameStack
+          unfold FrameStackInv at hfsOld
+          rw [hlock] at hfsOld
+          simp only [FrameStackValid] at hfsOld
+          exact hfsOld.2.2.2
+        have hlt := (frameStackValid_mem hrestValid hstack).2.2
+        omega
       · intro object hmem heapToken htoken
-        have hbound := hhb object hmem heapToken htoken
-        simpa [hheapEq] using hbound
+        simpa [hheapEq] using hinv.heapHistory object hmem heapToken htoken
       · intro object hmem frameToken htoken
-        have hbound := hfb object hmem frameToken htoken
-        simpa [hfcounterEq] using hbound
+        simpa [hfcounterEq] using hinv.frameHistory object hmem frameToken htoken
       · intro frame' hmem object hobj
         have hmemOld : frame' ∈ state.frames := by
-          rw [hframes]
-          exact List.mem_cons.mpr (Or.inr hmem)
-        exact hfor frame' hmemOld object hobj
+          rw [hframes]; exact List.mem_cons.mpr (Or.inr hmem)
+        exact hinv.frameObjects frame' hmemOld object hobj
       · intro object hmem token htoken hnotactive
         have hframeMem : frame ∈ state.frames := by
-          rw [hframes]
-          exact List.mem_cons_self
+          rw [hframes]; exact List.mem_cons_self
         have hnotOld : object ∉ state.activeObjects := by
           intro hactive
           apply hnotactive
           rw [mem_removeActiveObjects_iff]
-          constructor
-          · exact hactive
-          · intro item hitem hident
-            have hitemObj : item ∈ state.objects := hfor frame hframeMem item hitem
-            have heq : item = object := hid item object hitemObj hmem hident
-            have hframeTok := hframeTokens item hitem
-            rw [heq] at hframeTok
-            rw [htoken] at hframeTok
-            cases hframeTok
-        have hstrict := hkeys object hmem token htoken hnotOld
+          refine ⟨hactive, ?_⟩
+          intro item hitem hident
+          have hitemObj := hinv.frameObjects frame hframeMem item hitem
+          have heq := hinv.identities item object hitemObj hmem hident
+          have hframeTok := hframeTokens item hitem
+          rw [heq, htoken] at hframeTok
+          cases hframeTok
+        have hstrict := hinv.inactiveHeapKeys object hmem token htoken hnotOld
         simpa [hheapEq] using hstrict
 
 theorem deleteOK_live {state : State} {view : View} (h : deleteOK state view) :
@@ -1212,37 +1221,42 @@ theorem deleteOK_heapToken {state : State} {view : View} (h : deleteOK state vie
     ∃ token : HeapToken, view.token = .heap token :=
   h.2.2
 
-theorem inv_valuesSourced {state : State} (hinv : Inv state) : ValuesSourced state := by
-  rcases hinv with ⟨_, hval, _⟩
-  exact hval
-
-theorem inv_storageTyped {state : State} (hinv : Inv state) : StorageTyped state := by
-  rcases hinv with ⟨_, _, hstor, _⟩
-  exact hstor
-
 theorem inv_heap_live_active {state : State} (hinv : Inv state)
     {object : Object} (hmem : object ∈ state.objects)
     {token : HeapToken} (htoken : object.token = .heap token)
     (hkey : token.key.val = (state.locks.heap token.slot).key.val) :
     object ∈ state.activeObjects := by
-  rcases hinv with
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hkeys⟩
   by_cases hactive : object ∈ state.activeObjects
   · exact hactive
-  · have hstrict := hkeys object hmem token htoken hactive
+  · have hstrict := hinv.inactiveHeapKeys object hmem token htoken hactive
     omega
+
+theorem inv_valueAvailable_sourced {state : State} (hinv : Inv state)
+    {value : Value} (havailable : valueAvailable state value) :
+    ValueSourced state value := by
+  cases value with
+  | scalar width bits => trivial
+  | pointer view =>
+    have hs : ViewSourced state view := by
+      rcases havailable with hmem | ⟨address, cell, hcell, hcontent⟩
+      · have h := hinv.values (Value.pointer view) hmem
+        simpa [ValueSourced] using h
+      · have hcellValid := hinv.storage address cell hcell
+        unfold CellValid at hcellValid
+        rw [hcontent] at hcellValid
+        simpa [ValueSourced] using hcellValid.2
+    simpa [ValueSourced] using hs
 
 theorem inv_pointerAvailable_sourced {state : State} (hinv : Inv state)
     {view : View} (havailable : pointerAvailable state view) :
     ViewSourced state view := by
   rcases havailable with hmem | ⟨address, cell, hcell, hcontent⟩
-  · have hs := inv_valuesSourced hinv (Value.pointer view) hmem
+  · have hs := hinv.values (Value.pointer view) hmem
     simpa [ValueSourced] using hs
-  · have hcellValid := inv_storageTyped hinv address cell hcell
+  · have hcellValid := hinv.storage address cell hcell
     unfold CellValid at hcellValid
-    have hs : TypedValueSourced state cell.content := hcellValid.2
-    rw [hcontent] at hs
-    simpa [TypedValueSourced] using hs
+    rw [hcontent] at hcellValid
+    simpa [ValueSourced] using hcellValid.2
 
 theorem release_view_active {state : State} (hinv : Inv state) {view : View}
     (havailable : pointerAvailable state view) (hdelete : deleteOK state view) :
@@ -1261,99 +1275,42 @@ theorem release_view_active {state : State} (hinv : Inv state) {view : View}
   have hactive := inv_heap_live_active hinv hmem hobjToken hkey
   exact ⟨object, hactive, hident, htokenEq⟩
 
-theorem inv_objectsUnique {state : State} (hinv : Inv state) :
-    ObjectIdentitiesUnique state.objects := by
-  rcases hinv with ⟨hid, _⟩
-  exact hid
-
-theorem inv_active_recorded {state : State} (hinv : Inv state) :
-    ∀ object ∈ state.activeObjects, object ∈ state.objects := by
-  rcases hinv with ⟨_, _, _, _, _, _, hactrec, _⟩
-  exact hactrec.1
-
-theorem inv_active_nodup {state : State} (hinv : Inv state) :
-    state.activeObjects.Nodup := by
-  rcases hinv with ⟨_, _, _, _, _, _, hactrec, _⟩
-  exact hactrec.2
-
-theorem inv_active_live {state : State} (hinv : Inv state)
-    {object : Object} (hmem : object ∈ state.activeObjects) :
-    ObjectActive state object := by
-  rcases hinv with ⟨_, _, _, _, _, _, _, hactlive, _⟩
-  exact hactlive object hmem
-
-theorem inv_active_credential_live {state : State} (hinv : Inv state)
-    {object : Object} (hmem : object ∈ state.activeObjects) :
-    live state.locks object.token :=
-  (inv_active_live hinv hmem).1
-
-theorem inv_active_disjoint {state : State} (hinv : Inv state)
-    {o1 o2 : Object} (h1 : o1 ∈ state.activeObjects)
-    (h2 : o2 ∈ state.activeObjects) (hne : o1.identity ≠ o2.identity) :
-    OriginsDisjoint o1.origin o2.origin := by
-  rcases hinv with ⟨_, _, _, _, _, _, _, _, hactdisj, _⟩
-  exact hactdisj o1 o2 h1 h2 hne
-
-theorem inv_active_stack_in_frame {state : State} (hinv : Inv state)
-    {object : Object} (hmem : object ∈ state.activeObjects)
-    {token : FrameToken} (htoken : object.token = .frame token) :
-    ∃ frame ∈ state.frames, object ∈ frame.objects := by
-  rcases hinv with ⟨_, _, _, _, _, _, _, _, _, hastack, _⟩
-  exact hastack object hmem token htoken
-
-theorem inv_frame_token_objects_active {state : State} (hinv : Inv state)
-    {object : Object} (hmem : object ∈ state.objects)
-    {token : FrameToken} (htoken : object.token = .frame token)
-    (hstack : some token ∈ state.locks.frameStack) :
-    object ∈ state.activeObjects := by
-  rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, _, _, hftobj, _⟩
-  exact hftobj object hmem token htoken hstack
-
-theorem inv_active_heap_tokens_unique {state : State} (hinv : Inv state) :
-    ActiveHeapTokensUnique state := by
-  rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, _, hhtuniq, _⟩
-  exact hhtuniq
-
-theorem inv_frame_objects_recorded {state : State} (hinv : Inv state)
-    {frame : Frame} (hframe : frame ∈ state.frames)
-    {object : Object} (hobject : object ∈ frame.objects) :
-    object ∈ state.objects := by
-  rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfor, _⟩
-  exact hfor frame hframe object hobject
-
 theorem release_preserves_inv {state state' : State} {view : View} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state (.release view) (.ok state' effect)) : Inv state' := by
-  have hinv0 := hinv
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | release_ok havail htoken hdelete hrelease =>
     rename_i token heap'
     rcases release_result hrelease with ⟨hslotKey, next, hadv, hheap'⟩
-    have hactiveTarget := release_view_active hinv0 havail hdelete
-    refine ⟨hid, hval, hstor, hfs, hfkb, hfm, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · constructor
-      · intro object hmem
-        exact hactrec.1 object (mem_removeActiveObject_iff.mp hmem).1
-      · exact nodup_removeActiveObject hactrec.2
+    have hactiveTarget := release_view_active hinv havail hdelete
+    have hsub : ∀ object ∈ removeActiveObject state.activeObjects view.identity,
+        object ∈ state.activeObjects :=
+      fun object hmem => (mem_removeActiveObject_iff.mp hmem).1
+    refine { hinv with
+      activeRecorded := activeRecorded_restrict hsub
+        (nodup_removeActiveObject hinv.activeRecorded.2) hinv.activeRecorded
+      activeLive := ?_
+      activeDisjoint := activeDisjoint_restrict hsub hinv.activeDisjoint
+      activeStackInFrame := activeStackInFrame_restrict hsub hinv.activeStackInFrame
+      activeStackDepth := ?_
+      activeHeapTokens := activeHeapTokens_restrict hsub hinv.activeHeapTokens
+      frameTokensActive := ?_
+      heapHistory := ?_
+      inactiveHeapKeys := ?_ }
     · intro object hmem
       rcases mem_removeActiveObject_iff.mp hmem with ⟨hOldActive, hidentNe⟩
-      have hOldObj := hactlive object hOldActive
+      have hOldObj := hinv.activeLive object hOldActive
       cases htk : object.token with
       | frame frameToken =>
         unfold ObjectActive live heapLive frameLive staticKey at hOldObj ⊢
         rw [htk] at hOldObj ⊢
         dsimp only at hOldObj ⊢
-        rcases hOldObj with ⟨hlive, _⟩
-        exact ⟨hlive, trivial⟩
+        exact ⟨hOldObj.1, trivial⟩
       | static slot key =>
         unfold ObjectActive live heapLive frameLive staticKey at hOldObj ⊢
         rw [htk] at hOldObj ⊢
         dsimp only at hOldObj ⊢
-        rcases hOldObj with ⟨hlive, _⟩
-        exact ⟨hlive, trivial⟩
+        exact ⟨hOldObj.1, trivial⟩
       | heap heapToken =>
         unfold ObjectActive live heapLive at hOldObj
         rw [htk] at hOldObj
@@ -1363,30 +1320,25 @@ theorem release_preserves_inv {state state' : State} {view : View} {effect : Eff
           intro hslotEq
           rw [hslotEq] at hinuseOld
           rcases hactiveTarget with ⟨target, hTargetActive, hTargetIdent, hTargetTok⟩
-          have hTargetObj := hactlive target hTargetActive
+          have hTargetObj := hinv.activeLive target hTargetActive
           unfold ObjectActive live heapLive at hTargetObj
           have htargetToken : target.token = .heap token := hTargetTok.trans htoken
           rw [htargetToken] at hTargetObj
           dsimp only at hTargetObj
           rcases hTargetObj with ⟨_, hinuseTarget⟩
-          have hkeyInj := hinuseOld.symm.trans hinuseTarget
           have hkeyEq : heapToken.key = token.key := by
-            injection hkeyInj with hEq
+            injection hinuseOld.symm.trans hinuseTarget
           have htokEq : heapToken = token := by
-            cases heapToken with
-            | mk hslot hkey =>
-              cases token with
-              | mk tslot tkey =>
-                simp only [HeapToken.mk.injEq]
-                exact ⟨hslotEq, hkeyEq⟩
+            cases heapToken; cases token
+            simp only [HeapToken.mk.injEq]
+            exact ⟨hslotEq, hkeyEq⟩
           have hObjEq : object = target := by
-            apply hhtuniq.2 object target hOldActive hTargetActive
+            apply hinv.activeHeapTokens.2 object target hOldActive hTargetActive
             · exact ⟨heapToken, htk⟩
             · exact ⟨token, htargetToken⟩
             · rw [htk, htargetToken, htokEq]
           have hidentEq : object.identity = view.identity := by
-            rw [hObjEq]
-            exact hTargetIdent
+            rw [hObjEq]; exact hTargetIdent
           exact hidentNe hidentEq
         have hnewSlot : heap' heapToken.slot = .inUse heapToken.key := by
           rw [hheap', setSlot, ite_eq_right hdifferent]
@@ -1399,36 +1351,21 @@ theorem release_preserves_inv {state state' : State} {view : View} {effect : Eff
         unfold ObjectActive
         rw [htk]
         exact ⟨hnewLive, hnewSlot⟩
-    · intro o1 o2 h1 h2 hne
-      exact hactdisj o1 o2
-        (mem_removeActiveObject_iff.mp h1).1
-        (mem_removeActiveObject_iff.mp h2).1 hne
     · intro object hmem frameToken htoken
-      exact hastack object (mem_removeActiveObject_iff.mp hmem).1 frameToken htoken
-    · intro object hmem frameToken htoken
-      exact hactdepth object (mem_removeActiveObject_iff.mp hmem).1 frameToken htoken
-    · constructor
-      · intro o1 o2 h1 h2 hk1 hk2 htok
-        exact hhtuniq.1 o1 o2
-          (mem_removeActiveObject_iff.mp h1).1
-          (mem_removeActiveObject_iff.mp h2).1 hk1 hk2 htok
-      · intro o1 o2 h1 h2 hk1 hk2 htok
-        exact hhtuniq.2 o1 o2
-          (mem_removeActiveObject_iff.mp h1).1
-          (mem_removeActiveObject_iff.mp h2).1 hk1 hk2 htok
+      exact hinv.activeStackDepth object (mem_removeActiveObject_iff.mp hmem).1
+        frameToken htoken
     · intro object hmem frameToken hobjTok hstack
-      have hOldActive := hftobj object hmem frameToken hobjTok hstack
+      have hOldActive := hinv.frameTokensActive object hmem frameToken hobjTok hstack
       have hne : object.identity ≠ view.identity := by
         intro heq
-        have htokEq := congrArg ObjectId.token heq
-        have htokEq' : object.token = view.token := by
-          simpa [Object.identity, View.identity] using htokEq
-        rw [hobjTok, htoken] at htokEq'
-        cases htokEq'
+        have htokEq : object.token = view.token := by
+          simpa [Object.identity, View.identity] using congrArg ObjectId.token heq
+        rw [hobjTok, htoken] at htokEq
+        cases htokEq
       rw [mem_removeActiveObject_iff]
       exact ⟨hOldActive, hne⟩
     · intro object hmem heapToken hobjTok
-      have hbound := hhb object hmem heapToken hobjTok
+      have hbound := hinv.heapHistory object hmem heapToken hobjTok
       change heapToken.key.val ≤ (heap' heapToken.slot).key.val
       by_cases hslotEq : heapToken.slot = token.slot
       · have hnewKey : (heap' heapToken.slot).key = next := by
@@ -1450,10 +1387,8 @@ theorem release_preserves_inv {state state' : State} {view : View} {effect : Eff
           simp [setSlot, hslotEq, SlotState.key]
         rw [hnewKey]
         exact hbound
-    · exact hfb
-    · exact hfor
     · intro object hmem heapToken hobjTok hnotActive
-      have hbound := hhb object hmem heapToken hobjTok
+      have hbound := hinv.heapHistory object hmem heapToken hobjTok
       change heapToken.key.val < (heap' heapToken.slot).key.val
       by_cases hslotEq : heapToken.slot = token.slot
       · have hnewKey : (heap' heapToken.slot).key = next := by
@@ -1486,11 +1421,9 @@ theorem release_preserves_inv {state state' : State} {view : View} {effect : Eff
           have hheapTokenEq : heapToken = token := by
             have h1 : (.heap heapToken : Token) = .heap token :=
               hobjTok.symm.trans (hobjTokenEq.trans htoken)
-            injection h1 with hEq
+            injection h1
           rw [hheapTokenEq]
-        · have hstrict := hkeys object hmem heapToken hobjTok hOldActive
-          exact hstrict
-
+        · exact hinv.inactiveHeapKeys object hmem heapToken hobjTok hOldActive
 
 theorem unique_delete_root {state : State} (hinv : Inv state)
     {view1 view2 : View}
@@ -1503,7 +1436,7 @@ theorem unique_delete_root {state : State} (hinv : Inv state)
         object.token = view1.token := by
   rcases release_view_active hinv hav1 hdel1 with ⟨o1, h1active, hid1, ht1⟩
   rcases release_view_active hinv hav2 hdel2 with ⟨o2, h2active, hid2, ht2⟩
-  have hht := inv_active_heap_tokens_unique hinv
+  have hht := hinv.activeHeapTokens
   have htokObj : o1.token = o2.token := by
     rw [ht1, ht2, htokenEq]
   have h1exists : ∃ token : HeapToken, o1.token = .heap token := by
@@ -1591,24 +1524,7 @@ theorem objectTokenKind_preserves_step {state state' : State} {op : Op} {effect 
     rcases hmem with rfl | hmem
     · exact Or.inr (Or.inl ⟨rfl, token, rfl⟩)
     · exact hconsistent object hmem
-  | release_ok havail htoken hdelete hrelease =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | enterFrame_ok =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | acquireFrame_ok hframes hacquire =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | exitFrame_ok hframes hexit =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | copy_ok havail =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | move_ok havail hmove =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | derive_ok havail hderive =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | read_ok havail haccess hcell hwidth hpositive =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
-  | write_ok havail hvalue hwidth hpositive haccess =>
-    simpa [ObjectTokenKindConsistent] using hconsistent
+  | _ => simpa [ObjectTokenKindConsistent] using hconsistent
 
 theorem reachable_objectTokenKind {state : State} (hreach : Reachable state) :
     ObjectTokenKindConsistent state := by
@@ -1670,95 +1586,58 @@ theorem viewSourced_of_identity {state : State} {view child : View}
   rcases hs with ⟨object, hmem, hident⟩
   exact ⟨object, hmem, hident.trans hid.symm⟩
 
+theorem values_prepend_preserves_inv {state : State} {value : Value}
+    (hinv : Inv state) (hsource : ValueSourced state value) :
+    Inv { state with values := value :: state.values } := by
+  refine { hinv with values := ?_ }
+  intro candidate hmem
+  rw [List.mem_cons] at hmem
+  rcases hmem with rfl | hmem
+  · exact hsource
+  · exact hinv.values candidate hmem
+
 theorem copy_preserves_inv {state state' : State} {view : View} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state (.copy view) (.ok state' effect)) : Inv state' := by
-  have hsourced := inv_pointerAvailable_sourced (view := view) hinv
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | copy_ok havailable =>
-    have hviewSourced := hsourced havailable
-    refine ⟨hid, ?_, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    intro value hmem
-    rw [List.mem_cons] at hmem
-    rcases hmem with rfl | hmem
-    · rcases hviewSourced with ⟨object, hobj, hident⟩
-      exact ⟨object, by simp [hobj], hident⟩
-    · exact hval value hmem
+    have hsourced : ViewSourced state view :=
+      inv_pointerAvailable_sourced hinv havailable
+    exact values_prepend_preserves_inv hinv
+      (by simpa [ValueSourced] using hsourced)
 
 theorem move_preserves_inv {state state' : State} {view : View} {stride : Stride}
     {elements : Int} {next : Nat} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state (.move view stride elements next) (.ok state' effect)) :
     Inv state' := by
-  have hsourced := inv_pointerAvailable_sourced (view := view) hinv
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | move_ok havailable hmove =>
-    have hviewSourced := hsourced havailable
-    have hchildSourced := viewSourced_of_identity (moveResult_identity hmove) hviewSourced
-    refine ⟨hid, ?_, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    intro value hmem
-    rw [List.mem_cons] at hmem
-    rcases hmem with rfl | hmem
-    · rcases hchildSourced with ⟨object, hobj, hident⟩
-      exact ⟨object, by simp [hobj], hident⟩
-    · exact hval value hmem
+    have hsourced := inv_pointerAvailable_sourced hinv havailable
+    have hchild := viewSourced_of_identity (moveResult_identity hmove) hsourced
+    exact values_prepend_preserves_inv hinv (by simpa [ValueSourced] using hchild)
 
 theorem derive_preserves_inv {state state' : State} {view : View} {how : Derivation}
     {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state (.derive view how) (.ok state' effect)) :
     Inv state' := by
-  have hsourced := inv_pointerAvailable_sourced (view := view) hinv
-  rcases hinv with
-    ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-     hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
   cases hstep with
   | derive_ok havailable hderive =>
-    have hviewSourced := hsourced havailable
-    have hchildSourced := viewSourced_of_identity (applyDerivation_identity hderive) hviewSourced
-    refine ⟨hid, ?_, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    intro value hmem
-    rw [List.mem_cons] at hmem
-    rcases hmem with rfl | hmem
-    · rcases hchildSourced with ⟨object, hobj, hident⟩
-      exact ⟨object, by simp [hobj], hident⟩
-    · exact hval value hmem
+    have hsourced := inv_pointerAvailable_sourced hinv havailable
+    have hchild := viewSourced_of_identity (applyDerivation_identity hderive) hsourced
+    exact values_prepend_preserves_inv hinv (by simpa [ValueSourced] using hchild)
 
 theorem accessOK_within_origin {state : State} {view : View}
     {offset byteCount : Nat} (h : accessOK state view offset byteCount) :
     Within { start := offset, extent := byteCount } view.origin.userRange :=
   within_trans (access_within_view h.2) (View.authorized view)
 
-theorem valueSourced_mono_objects {state state' : State}
-    (hobjects : ∀ object ∈ state.objects, object ∈ state'.objects)
-    {value : Value} (h : ValueSourced state value) : ValueSourced state' value := by
-  cases value with
-  | scalar width bits => trivial
-  | pointer view =>
-    have hs : ViewSourced state view := by simpa [ValueSourced] using h
-    simpa [ValueSourced] using viewSourced_mono hobjects hs
-
 theorem cellValueSourced {state : State} {address : Nat} {cell : Cell}
     (hcity : CellValid state address cell) :
-    ValueSourced state cell.content.toValue := by
+    ValueSourced state cell.content := by
   unfold CellValid at hcity
-  rcases hcity with ⟨_, hsource⟩
-  cases hcontent : cell.content with
-  | scalar width bits =>
-    simp [TypedValue.toValue, ValueSourced]
-  | pointer view =>
-    rw [hcontent] at hsource
-    unfold TypedValueSourced at hsource
-    simpa [TypedValue.toValue, ValueSourced] using hsource
+  exact hcity.2
 
 theorem read_preserves_inv {state state' : State} {view : View} {offset byteCount : Nat}
     {effect : Effect}
@@ -1768,79 +1647,54 @@ theorem read_preserves_inv {state state' : State} {view : View} {offset byteCoun
   cases hstep with
   | read_ok havail haccess hcell hwidth hpositive =>
     rename_i cell
-    rcases hinv with
-      ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-       hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    refine ⟨hid, ?_, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    intro value hmem
-    rw [List.mem_cons] at hmem
-    rcases hmem with rfl | hmem
-    · have hcv := hstor (view.origin.base + offset) cell hcell
-      exact valueSourced_mono_objects (by intro object hobject; exact hobject)
-        (cellValueSourced hcv)
-    · exact valueSourced_mono_objects (by intro object hobject; exact hobject)
-        (hval value hmem)
+    have hvalid := hinv.storage (view.origin.base + offset) cell hcell
+    exact values_prepend_preserves_inv hinv hvalid.2
+
+theorem storageAt_preserves_inv {state : State} {address : Nat} {cell : Cell}
+    (hinv : Inv state) (hvalid : CellValid state address cell) :
+    Inv { state with storage := setStorageAt state.storage address cell } := by
+  refine { hinv with storage := ?_ }
+  intro other otherCell hcell
+  unfold setStorageAt at hcell
+  dsimp only at hcell
+  by_cases heq : other = address
+  · subst other
+    rw [ite_eq_left rfl] at hcell
+    cases hcell
+    exact cellValid_mono_objects (by intro object hmem; exact hmem) hvalid
+  · rw [ite_eq_right heq] at hcell
+    exact cellValid_mono_objects (by intro object hmem; exact hmem)
+      (hinv.storage other otherCell hcell)
 
 theorem write_preserves_inv {state state' : State} {view : View}
     {offset byteCount : Nat} {value : Value} {effect : Effect}
     (hinv : Inv state)
     (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
     Inv state' := by
-  have hinv0 := hinv
   cases hstep with
   | write_ok havail hvalue hwidth hpositive haccess =>
-    have hsourced := inv_pointerAvailable_sourced hinv0 havail
-    have haccessWithin := accessOK_within_origin haccess
-    rcases hinv with
-      ⟨hid, hval, hstor, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-       hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    rcases hsourced with ⟨owner, hownerMem, hownerIdent⟩
+    rcases inv_pointerAvailable_sourced hinv havail with ⟨owner, hownerMem, hownerIdent⟩
     have horigin : owner.origin = view.origin := by
       have h := congrArg ObjectId.origin hownerIdent
       simpa [Object.identity, View.identity] using h
     have hstop : offset + byteCount ≤ view.origin.requested := by
-      have h := haccessWithin.2
+      have h := (accessOK_within_origin haccess).2
       simpa [Within, ByteRange.stop, Origin.userRange] using h
-    have hwidthCell : (TypedValue.ofValue value).width = byteCount := by
-      rw [TypedValue.width_ofValue, hwidth]
     have hcellWithin : CellWithinObject state (view.origin.base + offset)
-        { owner := view.identity, content := TypedValue.ofValue value } := by
+        { owner := view.identity, content := value } := by
       refine ⟨owner, hownerMem, hownerIdent, ?_, ?_⟩
       · have hle : owner.origin.base ≤ owner.origin.base + offset :=
           Nat.le_add_right owner.origin.base offset
         simp [horigin]
       · rw [horigin]
-        change view.origin.base + offset + (TypedValue.ofValue value).width ≤
+        change view.origin.base + offset + value.width ≤
           view.origin.base + view.origin.requested
-        rw [hwidthCell]
+        rw [hwidth]
         omega
-    have hcontentSource : TypedValueSourced state (TypedValue.ofValue value) := by
-      cases value with
-      | scalar width bits => simp [TypedValue.ofValue, TypedValueSourced]
-      | pointer storedView =>
-        have hp : pointerAvailable state storedView := by
-          simpa [valueAvailable] using hvalue
-        have hvs := inv_pointerAvailable_sourced hinv0 hp
-        simpa [TypedValue.ofValue, TypedValueSourced] using hvs
     have hcellValid : CellValid state (view.origin.base + offset)
-        { owner := view.identity, content := TypedValue.ofValue value } :=
-      ⟨hcellWithin, hcontentSource⟩
-    refine ⟨hid, hval, ?_, hfs, hfkb, hfm, hactrec, hactlive, hactdisj,
-      hastack, hactdepth, hhtuniq, hftobj, hhb, hfb, hfor, hkeys⟩
-    intro address cell hcell
-    by_cases heq : address = view.origin.base + offset
-    · subst address
-      unfold setStorageAt at hcell
-      dsimp only at hcell
-      rw [ite_eq_left rfl] at hcell
-      cases hcell
-      exact cellValid_mono_objects (by intro object hobject; exact hobject) hcellValid
-    · unfold setStorageAt at hcell
-      dsimp only at hcell
-      rw [ite_eq_right heq] at hcell
-      exact cellValid_mono_objects (by intro object hobject; exact hobject)
-        (hstor address cell hcell)
+        { owner := view.identity, content := value } :=
+      ⟨hcellWithin, inv_valueAvailable_sourced hinv hvalue⟩
+    exact storageAt_preserves_inv hinv hcellValid
 
 theorem read_preserves_locks {state state' : State} {view : View}
     {offset byteCount : Nat} {effect : Effect}
@@ -1896,7 +1750,7 @@ theorem write_stores_cell {state state' : State} {view : View}
     {offset byteCount : Nat} {value : Value} {effect : Effect}
     (hstep : Step state (.write view offset byteCount value) (.ok state' effect)) :
     state'.storage (view.origin.base + offset) =
-      some { owner := view.identity, content := TypedValue.ofValue value } := by
+      some { owner := view.identity, content := value } := by
   cases hstep with
   | write_ok havail hvalue hwidth hpositive haccess =>
     unfold setStorageAt
@@ -1934,21 +1788,19 @@ theorem write_ok_written_authorized {state state' : State} {view : View}
   have hinv' := write_preserves_inv hinv hstep
   have hwidth := write_ok_width hstep
   have hcell := write_stores_cell hstep
-  have hstor := inv_storageTyped hinv'
+  have hstor := hinv'.storage
   have hvalid := hstor (view.origin.base + offset)
-    { owner := view.identity, content := TypedValue.ofValue value } hcell
+    { owner := view.identity, content := value } hcell
   unfold CellValid CellWithinObject at hvalid
   rcases hvalid with ⟨⟨owner, hmem, howner, hlo, hhi⟩, _⟩
   have hmem' : owner ∈ state.objects := by
     cases hstep
     exact hmem
-  have hwidthCell : (TypedValue.ofValue value).width = byteCount := by
-    rw [TypedValue.width_ofValue, hwidth]
   refine ⟨owner, hmem', howner, ?_, ?_⟩
   · cases hstep
     exact hlo
   · cases hstep
-    rw [hwidthCell] at hhi
+    rw [hwidth] at hhi
     exact hhi
 
 theorem write_ok_strict_region {state state' : State} {view : View}
@@ -1975,13 +1827,12 @@ theorem read_after_write_succeeds {state state' : State} {view : View}
         effect' = Effect.read view offset byteCount value := by
   have hwidth := write_ok_width hwrite
   have hpositive := write_ok_positive_width hwrite
-  let cell : Cell := { owner := view.identity, content := TypedValue.ofValue value }
+  let cell : Cell := { owner := view.identity, content := value }
   have hstored : state'.storage (view.origin.base + offset) = some cell :=
     write_stores_cell hwrite
   refine ⟨_, _, Step.read_ok (cell := cell) havailable haccess hstored ?_ hpositive, ?_⟩
-  · rw [TypedValue.width_ofValue]
-    exact hwidth
-  · simp [cell, TypedValue.toValue_ofValue]
+  · exact hwidth
+  · rfl
 
 theorem pointer_write_read_source {state state' : State} {view : View}
     {offset byteCount : Nat} {stored : View} {effect : Effect}
@@ -2077,22 +1928,6 @@ theorem reachable_inv {state : State} (hreach : Reachable state) : Inv state := 
   | initial => exact initial_inv
   | ok hreach hstep ih => exact preserve ih hstep
 
-theorem inv_inactive_heap_strict {state : State} (hinv : Inv state)
-    {object : Object} (hmem : object ∈ state.objects) {token : HeapToken}
-    (htoken : object.token = .heap token) (hnot : object ∉ state.activeObjects) :
-    token.key.val < (state.locks.heap token.slot).key.val := by
-  rcases hinv with
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hkeys⟩
-  exact hkeys object hmem token htoken hnot
-
-theorem inv_frame_history {state : State} (hinv : Inv state)
-    {object : Object} (hmem : object ∈ state.objects) {token : FrameToken}
-    (htoken : object.token = .frame token) :
-    token.key.val ≤ state.locks.frameCounter.val := by
-  rcases hinv with
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hfb, _, _⟩
-  exact hfb object hmem token htoken
-
 theorem issue_not_live_of_strict {heap heap' : HeapLocks} {slot : Slot}
     {issued token : HeapToken}
     (hissue : issue heap slot = some (heap', issued))
@@ -2146,11 +1981,6 @@ theorem release_not_live_of_strict {heap heap' : HeapLocks} {released token : He
       rw [h]
     omega
 
-theorem inv_framesMatch {state : State} (hinv : Inv state) :
-    FramesMatch state.frames state.locks.frameStack := by
-  rcases hinv with ⟨_, _, _, _, _, hfm, _⟩
-  exact hfm
-
 /-- Inactive historical objects have dead credentials. -/
 def InactiveNotLive (state : State) : Prop :=
   ∀ object ∈ state.objects, object ∉ state.activeObjects →
@@ -2162,89 +1992,85 @@ theorem initial_inactiveNotLive : InactiveNotLive initialState := by
   cases hmem
   exact (hnot (by simp [initialState])).elim
 
+theorem inactiveNotLive_add_active {state : State} {object : Object}
+    (h : InactiveNotLive state) :
+    InactiveNotLive { state with
+      objects := object :: state.objects
+      activeObjects := object :: state.activeObjects } := by
+  intro target hmem hnot hlive
+  rw [List.mem_cons] at hmem
+  rcases hmem with rfl | hmem
+  · exact hnot List.mem_cons_self
+  · have hnotOld : target ∉ state.activeObjects :=
+      fun ha => hnot (List.mem_cons.mpr (Or.inr ha))
+    exact h target hmem hnotOld hlive
+
+theorem inactiveNotLive_of_eq {state state' : State}
+    (h : InactiveNotLive state)
+    (hobjects : state'.objects = state.objects)
+    (hactive : state'.activeObjects = state.activeObjects)
+    (hlive : ∀ token, live state'.locks token ↔ live state.locks token) :
+    InactiveNotLive state' := by
+  intro object hmem hnot hliveObject
+  rw [hobjects] at hmem
+  rw [hactive] at hnot
+  exact h object hmem hnot ((hlive object.token).mp hliveObject)
+
 theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect : Effect}
     (hinv : Inv state) (hcomp : InactiveNotLive state)
     (hstep : Step state op (.ok state' effect)) : InactiveNotLive state' := by
   cases hstep with
   | allocHeap_ok hfit hfresh hissue =>
     rename_i heap' issued
-    intro object hmem hnot
-    rw [List.mem_cons] at hmem
-    rcases hmem with rfl | hmemOld
-    · exfalso
-      exact hnot (List.mem_cons.mpr (Or.inl rfl))
-    · have hnotOld : object ∉ state.activeObjects := by
-        intro ha
-        exact hnot (List.mem_cons.mpr (Or.inr ha))
+    intro object hmem hnot hlive
+    rcases List.mem_cons.mp hmem with rfl | hmemOld
+    · exact hnot (List.mem_cons.mpr (Or.inl rfl))
+    · have hnotOld : object ∉ state.activeObjects :=
+        fun ha => hnot (List.mem_cons.mpr (Or.inr ha))
       cases htok : object.token with
       | heap token =>
-        have hstrict := inv_inactive_heap_strict hinv hmemOld htok hnotOld
-        intro hlive
-        exact issue_not_live_of_strict hissue hstrict
-          (by simpa [live] using hlive)
+        exact issue_not_live_of_strict hissue
+          (hinv.inactiveHeapKeys object hmemOld token htok hnotOld)
+          (by simpa [live, htok] using hlive)
       | frame token =>
-        have hold := hcomp object hmemOld hnotOld
-        intro hlive
-        exact hold (by simpa [live, frameLive, htok] using hlive)
+        exact hcomp object hmemOld hnotOld
+          (by simpa [live, frameLive, htok] using hlive)
       | static slot key =>
-        have hold := hcomp object hmemOld hnotOld
-        intro hlive
-        exact hold (by simpa [live, staticKey, htok] using hlive)
+        exact hcomp object hmemOld hnotOld
+          (by simpa [live, staticKey, htok] using hlive)
   | allocStack_ok hfit hfresh hframes hlock =>
-    intro object hmem hnot
-    rw [List.mem_cons] at hmem
-    rcases hmem with rfl | hmemOld
-    · exfalso
-      exact hnot (List.mem_cons.mpr (Or.inl rfl))
-    · have hnotOld : object ∉ state.activeObjects := by
-        intro ha
-        exact hnot (List.mem_cons.mpr (Or.inr ha))
-      exact hcomp object hmemOld hnotOld
+    exact inactiveNotLive_add_active hcomp
   | release_ok havail htoken hdelete hrelease =>
     rename_i view token heap'
-    intro object hmem hnot
+    intro object hmem hnot hlive
     by_cases hOldActive : object ∈ state.activeObjects
-    · have hidentEq : object.identity = view.identity := by
-        by_cases heq : object.identity = view.identity
-        · exact heq
-        · exfalso
-          apply hnot
-          rw [mem_removeActiveObject_iff]
-          exact ⟨hOldActive, heq⟩
+    · have hident : object.identity = view.identity := by
+        by_cases hne : object.identity = view.identity
+        · exact hne
+        · exact (hnot (mem_removeActiveObject_iff.mpr ⟨hOldActive, hne⟩)).elim
       rcases release_view_active hinv havail hdelete with
         ⟨target, hTargetActive, hTargetIdent, hTargetTok⟩
-      have htargetMem : target ∈ state.objects :=
-        inv_active_recorded hinv target hTargetActive
-      have hObjEq : object = target :=
-        inv_objectsUnique hinv object target hmem htargetMem
-          (hidentEq.trans hTargetIdent.symm)
+      have hObj : object = target := hinv.identities object target hmem
+        (hinv.activeRecorded.1 target hTargetActive)
+        (hident.trans hTargetIdent.symm)
       have htargetToken : object.token = .heap token := by
-        rw [hObjEq, hTargetTok, htoken]
-      rw [htargetToken]
-      intro hlive
-      have hlive' : heapLive heap' token := by
-        simpa [live] using hlive
-      exact release_old_not_live hrelease hlive'
+        rw [hObj, hTargetTok, htoken]
+      rw [htargetToken] at hlive
+      exact release_old_not_live hrelease (by simpa [live] using hlive)
     · cases htok : object.token with
       | heap token =>
-        have hstrict := inv_inactive_heap_strict hinv hmem htok hOldActive
-        intro hlive
-        exact release_not_live_of_strict hrelease hstrict
-          (by simpa [live] using hlive)
+        exact release_not_live_of_strict hrelease
+          (hinv.inactiveHeapKeys object hmem token htok hOldActive)
+          (by simpa [live, htok] using hlive)
       | frame token =>
-        have hold := hcomp object hmem hOldActive
-        intro hlive
-        exact hold (by simpa [live, frameLive, htok] using hlive)
+        exact hcomp object hmem hOldActive
+          (by simpa [live, frameLive, htok] using hlive)
       | static slot key =>
-        have hold := hcomp object hmem hOldActive
-        intro hlive
-        exact hold (by simpa [live, staticKey, htok] using hlive)
+        exact hcomp object hmem hOldActive
+          (by simpa [live, staticKey, htok] using hlive)
   | enterFrame_ok =>
-    intro object hmem hnot
-    have hold := hcomp object hmem hnot
-    intro hlive
-    apply hold
-    simpa [live, heapLive, frameLive, staticKey, enterFrame] using hlive
+    exact inactiveNotLive_of_eq hcomp rfl rfl (fun token => by
+      cases token <;> simp [live, frameLive, enterFrame])
   | acquireFrame_ok hframes hacquire =>
     rename_i frame rest locks' token
     intro object hmem hnot
@@ -2252,8 +2078,7 @@ theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect 
       ⟨existing, stackTail, hlock, htoken, hlocks⟩ |
       ⟨stackTail, next, hlock, hdepth, hadv, hdepthEq, hkeyEq, hheapEq,
        hfslotsEq, hstackEq, hfdepthEq, hfcounterEq⟩
-    · subst token
-      subst locks'
+    · subst token; subst locks'
       exact hcomp object hmem hnot
     · have hold := hcomp object hmem hnot
       cases htok : object.token with
@@ -2273,7 +2098,7 @@ theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect 
             rw [hfslotsEq, setFrameSlot, ite_eq_left hd] at h
             cases h
             rfl
-          have hbound := inv_frame_history hinv hmem htok
+          have hbound := hinv.frameHistory object hmem ft htok
           have hlt := advance_increases hadv
           have hval : next.val = ft.key.val := by rw [hkeyEq']
           omega
@@ -2291,24 +2116,18 @@ theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect 
       ⟨restStack, hlock, hpopped, hlocks⟩ |
       ⟨poppedToken, restStack, hlock, hpopped, hheapEq, hstackEq,
        hfdepthEq, hfslotsEq, hfcounterEq⟩
-    · subst popped
-      subst locks'
-      intro object hmem hnot
-      have hfmHead := inv_framesMatch hinv
+    · subst popped; subst locks'
+      have hfmHead := hinv.framesMatch
       rw [hframes, hlock] at hfmHead
       rcases framesMatch_none_tail hfmHead with ⟨hframeEmpty, _⟩
       have hactiveEq : removeActiveObjects state.activeObjects frame.objects =
-          state.activeObjects := by
-        simp [removeActiveObjects, hframeEmpty]
-      by_cases hOldActive : object ∈ state.activeObjects
-      · exact (hnot (by simpa [hactiveEq] using hOldActive)).elim
-      · have hold := hcomp object hmem hOldActive
-        intro hlive
-        apply hold
-        simpa [live, heapLive, frameLive, staticKey] using hlive
+          state.activeObjects := by simp [removeActiveObjects, hframeEmpty]
+      refine inactiveNotLive_of_eq hcomp rfl hactiveEq ?_
+      intro token
+      cases token <;> simp [live, frameLive]
     · subst popped
       intro object hmem hnot
-      have hfmHead := inv_framesMatch hinv
+      have hfmHead := hinv.framesMatch
       rw [hframes, hlock] at hfmHead
       rcases framesMatch_some_tail hfmHead with ⟨htailMatch, hframeTokens⟩
       by_cases hOldActive : object ∈ state.activeObjects
@@ -2318,20 +2137,14 @@ theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect 
           · exfalso
             apply hnot
             rw [mem_removeActiveObjects_iff]
-            refine ⟨hOldActive, ?_⟩
-            intro item hitem heq
-            exact hw ⟨item, hitem, heq⟩
+            exact ⟨hOldActive, fun item hitem heq => hw ⟨item, hitem, heq⟩⟩
         rcases hwitness with ⟨item, hitem, hidentEq⟩
         have hframeMem : frame ∈ state.frames := by
-          rw [hframes]
-          exact List.mem_cons_self
-        have hitemObj : item ∈ state.objects :=
-          inv_frame_objects_recorded hinv hframeMem hitem
-        have hObjEq : item = object :=
-          inv_objectsUnique hinv item object hitemObj hmem hidentEq
+          rw [hframes]; exact List.mem_cons_self
+        have hObjEq : item = object := hinv.identities item object
+          (hinv.frameObjects frame hframeMem item hitem) hmem hidentEq
         have htokenEq : object.token = .frame poppedToken := by
-          rw [← hObjEq]
-          exact hframeTokens item hitem
+          rw [← hObjEq]; exact hframeTokens item hitem
         intro hlive
         rw [htokenEq] at hlive
         unfold live frameLive at hlive
@@ -2363,16 +2176,7 @@ theorem inactiveNotLive_preserves_step {state state' : State} {op : Op} {effect 
             have hs := hlive.2
             rw [hfslotsEq, setFrameSlot, ite_eq_right hd] at hs
             exact hs
-  | copy_ok havail0 =>
-    simpa [InactiveNotLive] using hcomp
-  | move_ok havail0 hmove =>
-    simpa [InactiveNotLive] using hcomp
-  | derive_ok havail0 hderive =>
-    simpa [InactiveNotLive] using hcomp
-  | read_ok havail0 haccess hcell hwidth hpositive =>
-    simpa [InactiveNotLive] using hcomp
-  | write_ok havail0 hvalue0 hwidth0 hpositive0 haccess0 =>
-    simpa [InactiveNotLive] using hcomp
+  | _ => simpa [InactiveNotLive] using hcomp
 
 theorem reachable_inactiveNotLive {state : State} (hreach : Reachable state) :
     InactiveNotLive state := by
@@ -2389,7 +2193,7 @@ theorem live_iff_active {state : State} (hreach : Reachable state)
     · exact hactive
     · exact (reachable_inactiveNotLive hreach object hmem hactive hlive).elim
   · intro hactive
-    exact (inv_active_live (reachable_inv hreach) hactive).1
+    exact ((reachable_inv hreach).activeLive object hactive).1
 
 theorem failed_step_no_effect {state : State} {op : Op} {code : String}
     (_hstep : Step state op (.terminated code)) :
