@@ -8,6 +8,7 @@
 | [Core](YianSafety/Core/) | 定义内存模型，证明每一步操作和有限执行轨迹的安全性 | [Lifetime](YianSafety/Core/Lifetime.lean) → [View](YianSafety/Core/View.lean) → [Semantics](YianSafety/Core/Semantics.lean) → [Invariant](YianSafety/Core/Invariant.lean) → [Safety](YianSafety/Core/Safety.lean) |
 | [Stdlib](YianSafety/Stdlib/) | 证明切片、Vec、String 和 Read 的局部契约 | [SliceContracts](YianSafety/Stdlib/SliceContracts.lean)、Vec 拆分模块 [Initialization](YianSafety/Stdlib/Initialization.lean) → [ReadContracts](YianSafety/Stdlib/ReadContracts.lean)，[Vec.Basic](YianSafety/Stdlib/Vec/Basic.lean) → [Vec.Allocation](YianSafety/Stdlib/Vec/Allocation.lean) → [Vec.Operations](YianSafety/Stdlib/Vec/Operations.lean) → [Vec.Bulk](YianSafety/Stdlib/Vec/Bulk.lean) → [Vec.Append](YianSafety/Stdlib/Vec/Append.lean)，[StringContracts](YianSafety/Stdlib/StringContracts.lean)，入口 [VecContracts](YianSafety/Stdlib/VecContracts.lean) |
 | [Analysis](YianSafety/Analysis/) | 分析 Live 检查的复用条件和指针元数据的必要性 | [LiveReuse](YianSafety/Analysis/LiveReuse.lean)、[Metadata](YianSafety/Analysis/Metadata.lean) |
+| [Authority](YianSafety/Authority/) | 前端包归属、受限预检、声明可见性、FFI 与派生/内部生成权限边界 | [Permission](YianSafety/Authority/Permission.lean)（全部声明为 `private`，在声明文件作用域核查） |
 
 阅读核心证明时可按箭头顺序从 `Lifetime` 开始。`Stdlib` 和 `Analysis` 下的声明均为 `private`，在各自声明文件内用 `#check` 核查；`VecContracts` 保留原入口文件并转发 `Core.Safety` 的公开接口。
 
@@ -336,3 +337,98 @@ V1 时间安全、V2 空间安全、V3 释放安全与 V4 前提闭合的定理�
 行数计量（原基线 3844 行）：`Initialization` 392、`ReadContracts` 721、`Vec.Basic` 199、`Vec.Allocation` 489、`Vec.Operations` 277、`Vec.Bulk` 431、`Vec.Append` 389、`StringContracts` 343、入口 `VecContracts` 469，合计 3710 行；Core 五文件模块头部净增 19 行，纳入计量总计 3729 行，净减 115 行（3.0%）。
 
 证明库的局部检查不等同于原生实现或全部源码路径的验证；原生编译与见证运行作为独立验证记录。
+
+## 9. 前端权限边界（Authority.Permission）
+
+[Permission.lean](YianSafety/Authority/Permission.lean) 是 `middle-end` 前端权限分类的可执行精简模型。它把源码路径字符串与图内包身份分开表示，由包图和单元登记计算两个权限位，并按阶段检查受限内建、声明访问、FFI 使用、派生展开及内部 lowering 事件。模块使用 `module`、默认标准环境、`namespace YianSafety`，全部声明均为 `private`；入口 `YianSafety.lean` 仅追加 `import YianSafety.Authority.Permission`，不新增、删除或修改公开 API，不改变既有证明。声明只在该文件作用域内可见，外部 `import YianSafety` 或 `import YianSafety.Authority.Permission` 均不可直接访问其内部结论。
+
+### 9.1 局部检查与公理
+
+在 `proof/` 内用固定 Lean 4.37.0 运行（先核对 `lake env lean --version` 与 `lean-toolchain`）：
+
+```bash
+lake env lean YianSafety/Authority/Permission.lean
+```
+
+也可在同一文件作用域追加下列检查（private 名称只在拼接后的文件作用域可见）：
+
+```bash
+file=YianSafety/Authority/Permission.lean
+{ cat "$file"; printf '\nnamespace YianSafety\n#check owner_unique\n#check permissions_local\n#check builtin_partition\n#check scan_authorized\n#check scan_first_denial\n#check visible_authorized\n#check ffi_use_authorized\n#check generated_rechecked\n#check instantiation_preserves_owner\n#check internal_origin\n#check accepted_authorized\n#print axioms accepted_authorized\nend YianSafety\n'; } | lake env lean --stdin
+```
+
+2026-12-20 对 `Permission.lean` 与上述声明执行局部检查，退出 0，无警告；`#print axioms` 只出现 `propext`、`Classical.choice`、`Quot.sound` 的子集（部分引理无公理），未使用 `sorry`、`admit`、自定义公理或 `native_decide`。`accepted_authorized` 依赖 `[propext, Classical.choice, Quot.sound]`。入口 `lake build YianSafety` 结果见 §9.6。
+
+### 9.2 模型结论与调用方式
+
+| 领域 | 主要定义与私有结论 | 含义 |
+| --- | --- | --- |
+| 包归属与权限位 | `Graph`、`Package`、`permissionsAtLocation`、`permissionsOfUnit`、`WellFormed`、`owner_unique`、`permissions_local`、`same_name_owner_same_package`、无归属/未登记单元引理、`importsAllowed`/`DependencyAllowed`、`demoGraph` | 权限只由当前图中单元位置 → 唯一 owner → 该 owner 的两个布尔标志给出；无 owner 或未登记单元默认两位为假；依赖边只影响导入查找，不授予权限；同名不同路径的 `duplicateGraph` 违反 `WellFormed`。`permissions_local` 说明固定位置、owner 和包标志时，改依赖、其他包权限、调用者或别名不改变该单元两位。 |
+| 受限预检 | `BuiltinKind`（30 个构造子）、独立分类谓词 `isRestricted`/`isFfiBuiltin`/`isUnrestricted` 与 `unrestrictedKinds`/`ffiKinds`/`restrictedKinds`、`builtin_partition`、独立归纳关系 `OccursRestricted`、有序出现列表 `occurrenceListExpr`/`occurrenceListArgs`、直接递归扫描 `scanRestrictedExpr`/`scanRestrictedList`、`checkRestrictedExpr`、`scan_first_denial`、`scanRestrictedExpr_eq_head`、`occurs_iff_mem_occList`、`checkRestrictedUnits_first`、`checkOriginalRestricted_first`、`scan_authorized` | 分类不接受调用方填写的“安全”标志；`builtin_partition` 由独立列表与直接谓词核对 10+4+16=30、全构造子、互斥与两两不相交。扫描器不读取规格列表，独立按源码顺序先查本节点再递归子树。`scanRestrictedExpr_eq_head` 证明扫描结果等于有序出现列表首项，`occurs_iff_mem_occList` 证明归纳出现关系与列表成员一致；因此 `scan_first_denial` 返回的 `occ` 是首个出现。对任意 `units : List (UnitId × Expr)`，`checkRestrictedUnits_first` 给出 `occurrenceListUnits units = before ++ occ :: after`、`before` 全部单元权限为真、`occ` 所属单元权限为假且失败字段精确匹配；`checkOriginalRestricted_first` 是其 `p.trees` 特化。权限位为真时短路跳过专门扫描；规格侧独立量化全部原树和派生树出现位置（`Authorized.restricted`、`scan_authorized`）。 |
+| 可见性与导入 | `AccessMode`、`DeclKind`、`Decl`、`visibleFrom`、`VisibleCondition`、`visible_authorized`、`ImportRoute`、`ImportSite`、`ImportAuthorized`、`PreludeSourceValid`、`checkPreludeSource`、`isStdUnit`、`preludeEntries`、`DependencyAllowed` | 同单元始终可见；`pub` 跨单元可见；`private` 仅同单元；`pub(package)` 仅在两个单元均有位置、均归属同一包时允许（双重缺失 owner 拒绝）。导入先查目标包、依赖、入口、声明存在性，再检查可见性与 `ffi_only` 导入权限；声明解析后必须满足 `packageOfUnit g d.unit = some site.targetPkg`，即输入的目标包编号绑定目标声明真实所属包，否则以 `importPackageMismatch` 拒绝，之后才按真实目标包检查依赖。`prelude` 不是任意路由标记：`checkPreludeSource`/`PreludeSourceValid` 要求目标包 `name = stdPackageName`、目标单元归属该包、`isStdUnit g site.useUnit = false`、`(targetLoc, d.symbolName) ∈ preludeEntries`（对应 `imports.an` 的固定 13 项条目表）；伪标进入口模块报 `preludeSource`（E399），同站显式导入仍报 E307。`prelude` 与显式/传播导入分开建模；导入别名只改变绑定名。 |
+| 声明与 FFI | `DeclAuthorized`、`checkDecl`、`checkCurrentFfi`、`FunctionFfiAuthorized`、`FfiAuthorized`、`ffi_use_authorized`、`ReferenceFfiAuthorized`、`checkImport`、`checkDerives` | 声明 `ffi`/`pub(ffi)`、`extern`、`opaque` 需要所属包 `ffi=true`；`pub`/`pub(package)` 签名不得暴露 C ABI 类型（`pub(ffi)`/私有 FFI 可保留）；`trait` 方法必须公开且无显式可见性修饰符。FFI 内建、`extern` 调用和 `ffi_only` 调用要求当前函数 `is_ffi`；`pub`/`pub(package)` 安全签名的普通调用不要求调用者变成 FFI，也不把包权限传给调用方。`ffi_use_authorized` 从当前函数 `is_ffi` 与声明检查推出所属包的 FFI 位。 |
+| 派生、实例化与内部生成 | `Program`（仅 `decl`/`declIds`/`trees`/`imports`/`derives`）、`Decl.generic`、`DefinitionBody`、`rootBody`、`findBodyInTrees`/`findDefinitionBody`、`checkGenericCallBody`、`ReferenceHasBody`/`ReferenceGenericAuthorized`、`checkDerive`、`checkDerives`、`DeriveAuthorized`、`generated_rechecked`、`resolvedBodyUnit`、`instantiation_preserves_owner`、`indexInternalEvents`、`patternInternalEvents`、`factsOfExpr`、`internal_origin`、`accepted_authorized` | 函数体与源码树统一存在 `Program.trees` 的 `.callableBody` 节点，不再维护可彼此脱节的 `Program.body`/`Program.instances` 表。`DefinitionBody p d unit body` 表示树根存在 `unit = d` 且 `selected = true` 的 `callableBody` 定义；选中的泛型调用（`d.generic = true` 且调用的 `RefUse` 属 `isCallLikeUse`）由 `walkSelected` 调用 `checkGenericCallBody`，必须找到 `findDefinitionBody p target = some (unit, body)` 且 `unit = d.unit`，否则报 `missingBody`；调用点可见性仍由同一 `checkAccess` 检查，定义体受限出现由原树 `OccursRestricted.callableBody` 与定义单元权限覆盖。`walkSelected_spec` 对选中的引用证明 `ReferenceSafe`（可见且泛型调用具有 `DefinitionBody`），`generic_authorized` 进一步绑定定义体受限权限，`Authorized.generic` 量化全部 `programReferences`，接入 `accepted_authorized`。`mixedProgram` 保留 unit 0 对 S 公开泛型的调用（`mixedCallRef`）与 unit 3 定义体；对照 `generic_call_without_definition_body_denied`、`generic_call_requires_visible_site`、`generic_body_checked_at_definition_unit`。派生请求必须明确 `failed` 或 `expanded tree`，生成树按目标单元权限单独受限扫描（`generated_rechecked`），目标无权限不能因配方定义在受信包而放行。内部 `SliceRange`、`Alloc`、`SliceGetPtr`/`SliceGetLen`、`Panic` 由源码形状和 lowering 分支导出，包含 `Expr.sequencePattern` 切片模式匹配合成的 `SliceGetLen`/`SliceGetPtr`；`internal_origin` 反查合法来源；直接 `@slice_range` 仍按 AST 受限内建处理。`accepted_authorized` 将各阶段成功合成 `Authorized`。 |
+
+调用总定理的示意（外部消费者不依赖私有名称）：
+
+```lean
+-- 在 Permission.lean 文件作用域内：
+-- have hs := accepted_authorized hcheck
+-- have hr := hs.restricted occurrence
+-- have hv := hs.visible reference
+-- have hf := hs.ffi operation
+```
+
+`Accepted` 只表示在该精简模型下任意 `Graph` 与 `Program` 的检查通过蕴含独立的 `Authorized` 条件（`WellFormed` 仅用于 `owner_unique`、`same_name_owner_same_package` 等图身份引理，不再作为总定理未使用前提）；不推出反向命题，也不证明原生编译器完整正确性。
+
+### 9.3 30 个内建的核对分组
+
+对照 `yianc/src/frontend/ast/atoms.an` 的 `BuiltinKind` 全部 30 个构造子、`spelling()`、`from_text()` 和 `analysis/passes/restricted.an` 的 `RestrictedVisitor`：
+
+| 分类 | 数量 | 构造子（`BuiltinKind`） | 预检行为 |
+| --- | --- | --- | --- |
+| 非受限（仍递归检查嵌套表达式） | 10 | `SizeOf`、`AlignOf`、`Implements`、`Panic`、`Append`、`Write`、`Print`、`Println`、`Eprint`、`Eprintln` | 不要求 `allow_restricted`，继续遍历参数 |
+| FFI 专用 | 4 | `FfiAddr`、`FfiParts`、`FfiNull`、`FfiPtrCast` | 不由 E501 受限扫描拦截；另由 FFI lowering 要求当前函数 `is_ffi`（E499） |
+| 受限 | 16 | `Undef`、`Dangling`、`BitCast`、`Alloc`、`Realloc`、`RuntimeFail`、`AssumeInit`、`MemCopy`、`SliceFromParts`、`SliceRange`、`SliceGetPtr`、`SliceGetLen`、`StrFromParts`、`StrGetPtr`、`StrGetLen`、`ArgBytes` | 直接出现在源 AST 时要求所属单元包的 `allows_restricted`，否则 E501 并指向该节点位置 |
+
+`from_text` 对完整 30 个拼写都有对应，未知拼写由解析阶段报错而不是作为普通内建通过预检。`builtin_partition` 证明 10+4+16=30、全构造子覆盖，并用独立的分类谓词 `isRestricted`/`isFfiBuiltin`/`isUnrestricted` 与独立分组列表核对每项归属和互斥；模型给出嵌套普通内建参数中的 `@alloc`、未选 `comptime` 分支中的 `@alloc`、同一树两个违规定位首项、S 包允许 `@slice_get_len`、仅有 FFI 位的包仍拒绝 `@bitcast`、四个 FFI 内建通过专门受限扫描等证据。
+
+### 9.4 源码对应与阶段边界
+
+模型与生产路径的静态对应如下（README 只记录当前源码事实；未列出的布局/类型算法属于外部前提）：
+
+| 主题 | 生产源码与检查位置 | 阶段、首个诊断与拒绝位置 | 模型对应与核对要点 |
+| --- | --- | --- | --- |
+| 包图与权限来源 | `yianc/src/package/model.an`（`add_package`、`declare_module`、`owner`、`visible`、`location_key`、`is_entry`）；`package/source_info.an`（`allows_restricted`、`allows_ffi`、`imports_allowed`）；`analysis/driver.an:63-81`；`analysis/permissions.an`；`package/resource.an`/`metadata.an`/`unit.an` 与 `preprocess/unit.an`；`anx` 清单读写权限位 | `classify_sources` 在编译开始按 `UnitId` 从 `unit.file.path` 查当前 `SourceInfo`；无 owner 返回两位 false。图/清单/产物真实性由构建方保证 | `Graph` 的 `package`、`locationOwner`、`unitLocation` 分别对应 `PackageMap` 的包、模块位置表与单元表；`permissionsOfUnit` 仅查当前 owner；`WellFormed` 包名唯一、owner 指向真实包；`permissions_local` 证明依赖/其他包改动不改变权限；`duplicateGraph` 复核同名冲突前提。`importsAllowed` 的 ownerless 分支只查图内存在目标，`ownerless_import_lookup_no_permission` 证明它不授予权限。 |
+| 受限预检顺序 | `yianc/src/analysis/passes/restricted.an:15-70`（`RestrictedVisitor.enter`、`check_program`、`check_restricted`）；`frontend/ast/walk.an:37-126`（进入本节点、递归字段/列表、Stop/错误传播）；`frontend/parse/expr.an:436-471`（`builtin_expr`）；`analysis/driver.an:77-81` | 原始 AST 在 `collect_declarations` 之前按单元索引扫描；无权限时首个受限节点返回 `DiagnosticCode.Restricted`（E501），阶段 Restricted，位置为该单元内节点 span；允许时短路不扫描 | `OccursRestricted` 是覆盖全部 `Expr` 构造子的独立归纳出现关系；`occurrenceListExpr`/`occurrenceListArgs` 给出前序有序出现列表，`occurs_iff_mem_occList` 证明其成员恰为归纳出现，`scanRestrictedExpr_eq_head` 证明直接递归扫描器返回该列表首项。`checkRestrictedUnits_first` 对任意单元列表给出 `before ++ occ :: after`、`before` 全为允许单元、`occ` 属拒绝单元且失败字段匹配；`checkOriginalRestricted_first` 覆盖 `p.trees`，因此 `scan_first_denial` 的位置确为按遍历顺序的首个应拒绝项且此前无更早违规。`checkRestrictedExpr` 仅在权限位为真时短路；`scan_authorized`/`Authorized.restricted` 对原树和派生树出现位置独立量化权限归属。 |
+| 声明可见性与成员 | `analysis/resolution/context.an:105-143`（`visible_from`、recipe `lookup`）；`declarations.an:22-63,95-155`（属性与 access）；`methods.an:29-130`（方法、trait/impl 可见性与 `pub(ffi)`）；`definitions.an:129-297`（函数/字段/枚举/`extern`/`opaque`）；`ty/method_lookup.an:145-160,315-327`（成员隐藏 E399）；`lowering/aggregate.an:422-446`（字段访问 E399）；`ty/impl_check.an` 与 `resolution/derive.an` 处理默认方法/派生 | 顶层函数、常量、typedef、结构体、枚举、trait、字段读写/构造、固有静态/实例方法都按声明定义单元与使用单元比较；`pub(package)` 需要双方 owner 同时存在且为同包；两个不同单元均无 owner 时拒绝。导入不可见为 E305（NotPublic），`pub(package)`/私有成员调用/字段为 E399（Access），非依赖 E309，入口模块 E307，产物/声明缺失 E304 | `visibleFrom`、`VisibleCondition` 与 `visible_authorized` 表达同一三态规则；`ImportAuthorized`/`checkImports` 覆盖显式、别名、prelude、传播路径，分别先检查目标包存在、依赖、入口、声明存在，再确认 `packageOfUnit g d.unit = some site.targetPkg`（目标包绑定真实所属包），随后检查可见性、`ffi_only` 导入权限。`prelude` 仅当 `checkPreludeSource` 证明目标为 `std` 包固定 `preludeEntries` 导出且不在 std 提供单元中通过：合法条目 `prelude_std_source_allowed` 接受，任意入口伪标 `prelude_entry_spoof_denied` 报 `preludeSource`（E399），同站显式导入 `explicit_entry_import_still_denied` 仍 E307，std 自身 `prelude_not_injected_into_std_unit` 被拒绝；其余显式导入不适用预检入口豁免。`checkAccess`/`walkSelected` 对函数值、方法、字段、外部 impl 与配方自由名逐项检查；实证程序覆盖包内跨单元方法调用、外部私有成员/字段拒绝、别名导入、import 非依赖/入口拒绝。 |
+| FFI 声明、导入、调用 | `analysis/resolution/declarations.an`（属性检查与 `extern`）；`methods.an:43-121`（方法 `ffi`/`pub(ffi)` 与签名限制）；`definitions.an:138-167,271-291`；`imports.an:56-105,150-170`（导入 `ffi_only` 的包许可）；`lowering/calls.an:210-320`（`ffi_only` 调用、C ABI 签名）；`lowering/builtins.an:108-116`（FFI 内建）；`lowering/literals.an:106-168`（C 标量/别名）；`lowering/types.an:22-24`；`passes/type_check.an:132-163`（`procedure.unit` 与 `callable.is_ffi`） | 声明需要包 `ffi=true` 才允许 `ffi`/`pub(ffi)`/`extern`/`opaque`；`pub`/`pub(package)` 的 C ABI 签名报 E399/E499；导入 `ffi_only` 符号需要导入方包 `ffi`（Ffi import 失败 E399 Access）；FFI 内建、`extern` 与 `ffi_only` 调用必须当前函数 `is_ffi`，否则 E499（`ExprChecker.error`）；单个违规例的错误码/位置按 source span 记录 | `DeclAuthorized`、`checkDecl` 分别检查声明修饰符、FFI 包位和 C 签名；`FunctionFfiAuthorized` 绑定 `callable.is_ffi` 与声明所属包；`ffi_use_authorized` 约束 `FfiAuthorized`；`checkCurrentFfi` 证明调用者上下文确实是已登记且 unit 匹配的 FFI 函数。正反例覆盖无 FFI 包声明、无许可导入、有包许可的普通函数调用 `extern`/`@ffi_parts` 仍 E499、合法 `ffi fn` 通过、公开安全包装调用且调用者权限不变、`pub(package) ffi` 安全签名可用而暴露 C 类型被拒绝、未选分支的受限扫描与 FFI 类型检查分离。 |
+| 函数体、泛型、trait 与回调 | `analysis/passes/type_check.an:132-163`（`procedure.unit`、`recipe_scopes`、`callable.is_ffi`）；`analysis/ty/impl_check.an`（默认方法替换/签名）；`analysis/resolution/methods.an`（impl/trait）；`lowering/closure.an`（闭包体单元） | 接收者/参数/类型先解析，函数体以登记的 `Procedure.unit` 和 `CallableDefinition.is_ffi` 检查；默认方法属于 trait，显式 impl 属于 impl 所在单元；跨包调用和回调不改变调用方权限 | `Body` 通过 `Program.trees` 的 `callableBody` 节点与 `Program.findDecl` 查找声明，`Program` 不另存 body/instances 表；`checkCurrentFfi` 要求声明单元与当前单元一致、`isFfi=true`；选中的泛型调用由 `checkGenericCallBody` 要求 `findDefinitionBody p target = some (unit, _)` 且 `unit = d.unit`，`DefinitionBody` 绑定源码树中 `selected=true` 的声明体，调用点可见性由 `checkAccess`、定义体受限权限由 `OccursRestricted.callableBody` 覆盖。`ReferenceSafe`/`ReferenceGenericAuthorized` 与 `Authorized.generic` 把调用—定义体对应接入总定理；`mixedProgram` 的 U→S 泛型调用（`mixedCallRef`）与 unit 3 定义体、回调/包装体均由 `accepted_authorized` 覆盖；删除定义体保留调用被 `generic_call_without_definition_body_denied` 精确拒绝，不可见调用被 `generic_call_requires_visible_site` 拒绝，定义单元无受限权限被 `generic_body_checked_at_definition_unit` 拒绝。`instantiation_preserves_owner` 以 `findDefinitionBody` 证明实例化点不改变定义单元。 |
+| 派生配方与生成树 | `analysis/resolution/derive.an:59-203`（`derive_one`：`expand_methods` → `validate_propagation` → `check_program(unit, generated)` → `validate_propagation_imports` → `resolve_import` → `resolve_methods`）；`resolution/context.an:123-143`（配方自由名 `lookup` 的可见性/FFI/依赖）；`frontend/derive.an` | 生成树关联派生目标 `unit`；先按目标单元权限做受限检查（E501），再检查传播导入/名字；自由名在配方定义作用域绑定，但按使用派生单元检查可见性（E305）、`ffi_only` 包许可（E399）与依赖（E499）；展开失败或显式失败不得由空列表替代 | `DeriveRequest` 要求 `DeriveResult.failed` 或 `expanded tree`；`checkDerive` 先 `checkRestrictedExpr`（目标权限）再 `walkSelected`（自由名/访问）；`generated_rechecked` 与 `Authorized.generated` 证明生成树每个受限出现均有目标包权限；`recipePrivateDeniedProgram`、`recipeDependencyDeniedProgram`、`recipe_package_name_same_package_allowed`/`external_denied` 验证自由名与包内外规则。 |
+| lowering 合成与内部事件 | `analysis/lowering/pointers.an:131-146`（`s[lo..hi]` 直接生成 HIR `SliceRange`；`p[lo..hi]` 走重载 Index；`s[i]` 为 `SliceAccess`，`p[i]` 为 Add+Deref）；`analysis/lowering/builtins.an:57-328`（显式内建按类型 shaping/传递 HIR）；`analysis/lowering/format.an:250-255,796-820` 与 `source_control.an:78-100`（合成 `Panic`）；`codegen/lowering/expression.an:280-299,359-370`（`DynValue`/`DynBuffer` 合成 `Alloc`，`SliceAccess` 合成 `SliceGetPtr`/`SliceGetLen`）；`codegen/lowering/patterns.an:245-260`（切片序列模式合成 `SliceGetLen`/`SliceGetPtr`）；`analysis/lowering/conversion.an` 的 `BitCast` 是 HIR Cast 而非受限 Builtin | 原始受限预检只针对 AST，不把生成阶段插入的内部操作当成调用方 AST 节点；直接 `@slice_range`/`@slice_from_parts` 仍受 E501。`s[lo..hi]` 由源码分支与接收者/索引类型形状生成内部 `SliceRange`；`s[i]`/切片模式测试生成 `SliceGetPtr`/`SliceGetLen`；`dyn` lowering 合成 `Alloc`；格式化/断言合成 `Panic`。内部事件不带调用方“权限”标签，且不得由任意输入字段直接指定 `internal` 内建 | `factsOfExpr` 统一选支遍历并产出引用、FFI 与内部事件；`Expr.indexExpr` 由 `ValueShape` 导出：slice+u64Range→`SliceRange`；slice+integer→`SliceGetPtr`/`SliceGetLen`；pointer 两种下标不归为 `SliceRange`；`Expr.dynValue`/`dynBuffer`→`Alloc`；`formatSite`→`Panic`；`Expr.sequencePattern`（shape=slice）→`SliceGetLen`/`SliceGetPtr`。`internal_origin` 证明事件具有匹配的源码形状和来源；`internal_shape_examples`、`slice_pattern_internal_events` 与 `mixed_program_internal_events_valid` 展示可反查；`changed_owner_is_denied`/`revoked_package_permission_is_denied` 展示仅改操作归属或包权限即精确拒绝。 |
+| 指针/切片路径（与 proof 既有模型对接） | `docs/security.md §5`、`docs/grammar/08.expressions.md`、`16.runtime_errors.md`、`yianc/docs/dev/10.cfg_ir.md`、`12.llvm_codegen.md`、`codegen/llvm/memory.an`（`offset_full_pointer`、`SliceRange`/`SliceFromParts`/`Step` guards） | 运行时 `S001`（越界/顺序/长度）、`S002`（live/访问）、`S004`（位移/偏移/地址回绕/视图范围）由后续代码生成与运行时检查负责；fat 指针步进可暂时越过末端但需可表示，范围构造在构造点核对 | 本模块只判定源码/生成归属及 A 的权限资格，不证明地址语义；`s[lo..hi]` 的内部 `SliceRange` 允许语法形状而不要求调用方受限位；`p[lo..hi]` 重载与 `s[i]`/`p[i]` 不误归为受限 AST 节点。运行时安全分别交给 B/D/E/F；常量偏移/端点/范围检查不在本模型输入中（结果不依赖运行时偏移）。 |
+
+静态核对夹具和期望：
+
+- `tests/basic/error/lib/restricted_path.err.an`（用户目录名 `lib` 仍是普通包；只有 `@slice_from_parts` 报 E501，未归到目录名/`dyn` 形式），`tests/basic/type/implements_unselected_restricted.err.an`（未选 `comptime` 分支中的 `@alloc` 仍报 E501）。
+- `tests/package/restricted_permission/src/main.an` 与 `lib/package.anx`（`allow_restricted=true` 的包可调用 `@slice_get_len`）；`tests/package/ffi_bad_import`（无 `ffi` 的依赖方导入 `ffi_only` 符号报权限错误）；`tests/package/ffi_bad_call`（包有 `ffi=true` 但普通 `fn main` 直接调用 `extern` 仍报 E499）；`tests/package/errors/package_import`（别名导入包内名仍 E305）、`package_method`（同包外调用包内方法 E399）、`package_field`/`package_field_impl`（包外读包内字段/外部 impl 读包内字段 E399）。
+- `tests/basic/std/core/vec/spare_denied.err.an`、`advance_len_denied.err.an`（`pub(package)` 方法仅定义包内可见，独立源码报 E399）；`tests/package/ffi_permission`（无 `ffi=true` 声明 `ffi fn` 被拒）；`tests/package/ffi_scalar` 与 `tests/package/ffi_anx_test`（合法 `ffi fn` 与安全公开包装调用对照）；`tests/package/visibility`/`visibility_cross` 与 `tests/package/migrated`（包内/跨包字段、方法、trait 方法、别名与入口规则）。
+- 模型回归对照：`import_target_package_must_match_owner`（A 仅依赖 B 时，伪造目标包 B 但声明真实归属 C 被 `importPackageMismatch` 拒绝）、`actual_target_package_checks_dependency`（填真实 C 时按依赖报 E309）、`prelude_std_source_allowed`/`prelude_entry_spoof_denied`/`explicit_entry_import_still_denied`/`prelude_not_injected_into_std_unit`（固定 std 条目合法、任意入口伪标拒绝、显式入口仍 E307、std 自身不注入）、`mixed_generic_call_authorized` 与 `generic_call_without_definition_body_denied`/`generic_call_requires_visible_site`/`generic_body_checked_at_definition_unit`（选中泛型调用导出定义体对应、缺体/不可见/定义单元受限权限精确拒绝）、`slice_pattern_internal_events`（切片模式合成受限内建内部事件）。
+- 以上夹具的输出文本仅作静态核对记录，本次局部验证未运行测试驱动或原生程序；模型以命名函数、`checkProgram` 结果和独立 `Authorized` 证明对应这些规则。
+
+### 9.5 结论层级、未覆盖范围与后续交接
+
+`accepted_authorized` 的结论是该精简模型内的条件定理：对任意图 `g` 和精简程序 `p`（良构性仅用于独立的包身份引理），若 `checkProgram` 返回 `.accepted`，则 `Authorized` 的受限、可见性、FFI、声明、导入、派生、泛型调用定义体对应和内部事件条件全部成立；检查失败返回首个阶段/单元/位置/原因，受限预检的任意单元列表首错定理 `checkRestrictedUnits_first` 与正反例的精确拒绝结果均在局部 Lean 检查中验证。该结论不声称编译器等价、解析器/类型检查器正确性或运行时内存安全。
+
+未覆盖或作为外部前提的事项：
+
+- 词法/解析、未知拼写拒绝、宏/传播展开到实际 AST、完整类型推断、重载与 trait 选择、ABI 类型分类、布局/常量求值、源码到精简程序的投影忠实性；模型只假设引用已指向真实声明、C 类型种类已判定，类型/解析错误不属于本模型证明。
+- 清单、包图与已编译产物的真实性；`PackageMap` 同名冲突的 AX007 与编译器内部断言是不同检查层，模型以 `WellFormed` 引理和反例区分；`ffi`/`allow_restricted` 的最终来源仍由构建/清单信任方提供。`preludeEntries` 以固定 `LocKey × symbolName` 整数编码抽象 `imports.an` 的 13 项 std 条目；std 包名/模块位置编码与源码投影的对应由外部前提保证。
+- 运行时指针范围、fat 步进、地址回绕、切片范围和执行时错误 S001/S002/S004，由后续 B/D/E/F 工作项负责；本模块不修改 `Core`、`Stdlib`、`Analysis`、原生编译器、清单、测试夹具或构建配置，也不减弱既有证明范围。
+- 包装函数内部是否按预期初始化、`Read`/回调是否写满缓冲、`@assume_init`/`unsafe` 责任和 FFI 外部 C 内存有效性，属于 D/E/F 的契约与后续验证；本模块只证明 A 侧的源码权限归属与授予边界。
+
+交接：`B`/`D` 使用 §9.4 的切片路径与合成事件清单核对指针范围检查；`D` 使用 30 项内建和 FFI 判定表；`E` 使用公开包装、包内调用与回调的归属/可见性结论；`F` 使用 `Authorized`/`accepted_authorized` 的投影假设边界。任何新的合成受限路径、公开接口或清单权限语义变化都需重新审查本模型；后续工作项需要各自的授权与验证范围。
+
+### 9.6 构建记录
+
+在 `proof/` 内已执行 `lake env lean YianSafety/Authority/Permission.lean`，并通过文件作用域的 `#check`/`#print axioms` 检查；`lake build YianSafety` 构建通过（41 jobs，无警告，退出码 0）。入口 `proof/YianSafety.lean` 仅追加一行 `import YianSafety.Authority.Permission`。从入口或直接导入 `YianSafety.Authority.Permission` 后，`YianSafety.accepted_authorized` 均不可见（仅报 `unknownIdentifier`），旧入口 `memory_safety` 仍可检查且公理为 `[propext, Classical.choice, Quot.sound]`。

@@ -7,5 +7,6 @@ import YianSafety.Stdlib.SliceContracts
 import YianSafety.Stdlib.VecContracts
 import YianSafety.Analysis.LiveReuse
 import YianSafety.Analysis.Metadata
+import YianSafety.Authority.Permission
 
 /-! # YIAN memory safety -/
