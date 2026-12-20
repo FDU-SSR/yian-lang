@@ -1,7 +1,6 @@
 // Fat-pointer arithmetic underflow negative test.
 //
-// CheckElementArith:0 ≤ index + offset ≤ size。
-// p-1: offset -1 makes index negative, violating arithmetic validity and exiting with code 1.
+// Offsets do not wrap: subtracting one from offset zero fails with S004.
 
 fn main() {
     let p: i32* = dyn[4] 0i32;
@@ -10,6 +9,6 @@ fn main() {
     p[2] = 3;
     p[3] = 4;
 
-    let q: i32* = p - 1; // Index zero minus one is negative, failing CheckElementArith with a safety error.
-    assert false: "unreachable"
+    let q: i32* = p - 1; // Subtracting past offset zero fails with a safety error.
+    assert q == p: "unreachable"
 }

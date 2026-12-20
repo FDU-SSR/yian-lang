@@ -4,6 +4,10 @@
 //
 // Expected output: 0
 
+fn keep_pointer(p: u64*) -> u64* {
+    p
+}
+
 fn main() {
     let arr: i32* = dyn[5] 0i32;
     arr[0] = 10;
@@ -40,4 +44,57 @@ fn main() {
     // writing through a derived pointer is visible at the base
     *(p + 2) = 99;
     assert arr[2] == 99: "write through p+2 visible at arr[2]";
+
+    // Moving beyond the object is representable and preserves pointer fields.
+    let far: u64* = dyn[10] 0u64;
+    let root: u64* = far;
+    far += 100;
+    let derived: u64* = &*far;
+    assert derived == far: "derived == far";
+    assert derived > root: "derived > root";
+    assert derived - root == 100: "derived - root == 100";
+    assert root - derived == -100: "root - derived == -100";
+    far -= 100;
+    *far = 42;
+    assert *root == 42: "*root == 42 after moving back";
+
+    // Passing and returning an out-of-bounds pointer preserves all fields.
+    let left: u64* = root + 11;
+    let right: u64* = root + 13;
+    let passed: u64* = keep_pointer(right);
+    assert passed == right: "returned pointer equals input";
+    assert passed - root == 13: "returned pointer offset";
+    assert right - left == 2: "two out-of-bounds pointers differ";
+    assert left - right == -2: "reverse out-of-bounds difference";
+    assert left < right: "out-of-bounds ordering";
+    assert right > left: "out-of-bounds reverse ordering";
+    del root;
+
+    // The four-element overflow example now succeeds by moving back first.
+    let four: i32* = dyn[4] 0i32;
+    four[0] = 1;
+    four[1] = 2;
+    four[2] = 3;
+    four[3] = 4;
+    let past: i32* = four + 5;
+    assert past - four == 5: "four-element pointer may move past end";
+    let tail: i32[] = four + 4;
+    assert tail.len() == 0: "one-past pointer forms an empty slice";
+    let restored: i32* = past - 5;
+    assert restored == four: "moving back restores root";
+    assert *restored == 1: "read after moving back";
+    *restored = 11;
+    assert four[0] == 11: "write after moving back";
+    del four;
+
+    // A u8 pointer reaches the maximum byte offset and returns.
+    let bytes: u8* = dyn[4] 0u8;
+    let limit: u8* = bytes + 0xFFFFFFFFu64;
+    assert limit - bytes == 4294967295: "maximum byte offset difference";
+    assert bytes - limit == -4294967295: "reverse maximum byte difference";
+    let bytes_back: u8* = limit - 0xFFFFFFFFu64;
+    assert bytes_back == bytes: "maximum byte offset returns";
+    *bytes_back = 7;
+    assert bytes[0] == 7: "write after maximum offset round trip";
+    del bytes;
 }

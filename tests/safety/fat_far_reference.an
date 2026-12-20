@@ -1,0 +1,10 @@
+// Converting a moved-out pointer to a reference checks the whole element
+// span and fails with S001.
+
+fn main() {
+    let p: u64* = dyn[10] 0u64;
+    p[0] = 1;
+    p += 100;
+    let r: u64& = p;
+    *r = 42;
+}

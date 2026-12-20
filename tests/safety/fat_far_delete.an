@@ -1,0 +1,8 @@
+// Releasing a moved-out pointer fails the root-offset check with S006.
+
+fn main() {
+    let p: u64* = dyn[10] 0u64;
+    p[0] = 1;
+    p += 100;
+    del p;
+}

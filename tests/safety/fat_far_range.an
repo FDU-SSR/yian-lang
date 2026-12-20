@@ -1,0 +1,10 @@
+// A range with an out-of-bounds start fails the slice constructor's source
+// check with S004 even when the requested length is zero.
+
+fn main() {
+    let p: u64* = dyn[10] 0u64;
+    p[0] = 1;
+    p += 100;
+    let s: u64[] = p[0u64..0];
+    assert s.len() == 0: "unreachable";
+}

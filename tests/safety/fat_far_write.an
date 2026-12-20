@@ -1,0 +1,9 @@
+// A live allocation with a pointer moved beyond the extent still rejects a
+// write through that pointer with S002.
+
+fn main() {
+    let p: u64* = dyn[10] 0u64;
+    p[0] = 1;
+    p += 100;
+    *p = 42;
+}

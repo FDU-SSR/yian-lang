@@ -1,0 +1,15 @@
+// Field address-taking from a moved-out pointer checks the complete parent
+// element first and fails with S001.
+
+struct Pair {
+    first: u64,
+    second: u64,
+}
+
+fn main() {
+    let p: Pair* = dyn[10] Pair(1, 2);
+    p[0].first = 3;
+    p += 100;
+    let field: u64* = &p.second;
+    *field = 7;
+}

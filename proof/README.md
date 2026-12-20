@@ -38,11 +38,14 @@ import YianSafety
 #check YianSafety.memory_safety
 #check YianSafety.memory_safety_nonempty
 #check YianSafety.step_total
+#check YianSafety.stepOK
+#check YianSafety.stepOK_fitsOffset32
+#check YianSafety.fullPointerToSlice_bounds
 #print axioms YianSafety.memory_safety
 EOF
 ```
 
-2026-12-20 使用 Lean 4.37.0 对 `StringContracts` 与 `Vec.Append` 执行单模块构建，并在各声明文件与入口作用域完成局部检查；上述 6 项声明检查和公理检查均通过。当前源码的 `lake build YianSafety` 构建通过（39 jobs，无警告）。
+2026-12-20 使用 Lean 4.37.0 对 `StringContracts` 与 `Vec.Append` 执行单模块构建，并在各声明文件与入口作用域完成局部检查；上述声明检查与公理检查均通过。当前源码的 `lake build YianSafety` 构建通过（39 jobs，无警告）。`Core/View.lean` 与 `Core/Semantics.lean` 中新增的往返与拒绝引理为私有声明，在各自文件作用域核查。
 
 `Stdlib` 和 `Analysis` 的局部检查公理均不含 `sorryAx`、自定义公理或 `native_decide`，只出现 `propext`、
 `Classical.choice`、`Quot.sound` 的子集（详见 §8）。`Core` 的 5 个模块共 283 条显式定理
@@ -155,7 +158,10 @@ open YianSafety
 ### 3.2 明确的实现/布局契约
 
 - 固定合法布局与 ABI 宽度：完整指针 24 字节、切片 24 字节、普通引用 16 字节；具体布局与
-  `View` 的授权关系由 `View.authorized` 和 `View.accessOK` 表达。
+  `View` 的授权关系由 `View.authorized` 和 `View.accessOK` 表达。完整指针的两个 32 位字段只约束
+  偏移与范围位宽（`fullPointerFieldsFit32`）；`offset ≤ extent` 不是存储不变量，而由 `inBounds`
+  在访问、引用、字段和切片构造点要求。`initialView` 以偏移 0 和请求范围构造，`moveResult`
+  保留 origin/token/extent 与原授权并以 `stepOK` 约束结果偏移。
 - 分配器返回的原点满足 `fitsExtent32 origin.requested`，且与所有活动对象满足
   `FreshOrigin`（源不同且请求区间与活动对象请求区间按 `OriginsDisjoint` 隔离）。
 - 存储是类型化单元的部分函数；`read` 要求步前已有同宽单元，写入按显式值宽度检查。
@@ -204,7 +210,7 @@ open YianSafety
 
 | 对象/视图 | 覆盖内容 |
 | --- | --- |
-| 完整指针 | 24 B；`stepOK` 有符号步进、32 位偏移/范围、64 位地址跨度；`inBounds` 访问 |
+| 完整指针 | 24 B；`stepOK` 有符号步进、32 位结果偏移、64 位地址；`fullPointerFieldsFit32` 只约束偏移/范围位宽；`inBounds` 在访问与转换点要求 `offset ≤ extent` 与完整跨度；相反成功步进恢复原偏移，越界保存不能形成引用、字段或空切片 |
 | 切片 | 24 B；`fullPointerToSlice`、`subSlice`、`sliceToReference` 的 `sliceViewCheck`；末尾空切片允许但不能转引用 |
 | 单元素引用 | 16 B；`fullPointerToReference`、`sliceToReference`、`fieldReference`；访问要求完整元素跨度 |
 | 字段引用 | `FieldLayout`、`View.fieldBaseOK`、`fieldReference_slice_element`；基元素步长/对齐/下标/布局一致才可生成 |
@@ -217,7 +223,7 @@ open YianSafety
 | 轨迹 | 库内支撑定理 |
 | --- | --- |
 | E1 | `stale_view_ops_fail`、`release_then_read_keeps_old_invalid`、`release_then_write_keeps_old_invalid`、`release_keeps_old_copy_available`、`read_after_write_succeeds`、`pointer_write_read_source`；同址同槽复用后旧别名失效，新对象读写成功 |
-| E2 | `e2_local_instance`、`e2_end_reference_fails`、`e2_end_empty_slice`、`inBounds_at_extent_nonempty_fails`、`stepOK_above_extent_fails`；偏移 16 可形成空切片，末尾读/转引用失败，退回 12 读 4 字节成功 |
+| E2 | `e2_local_instance`、`e2_end_reference_fails`、`e2_end_empty_slice`、`inBounds_at_extent_nonempty_fails`、`stepOK_fitsOffset32`；地址前提为 `base + 20` 可表示；偏移 16 形成空切片且转引用失败，偏移 20 不可读并可回退到 12 读 4 字节成功 |
 | E3 | `unique_delete_root`、`delete_nonroot_fails`、`slice_delete_requires_zero_start`、`release_nonroot_fails`、`release_after_release_fails`、`e3_alias_release_fails`；根部短切片/首元素引用可释放，内部切片与同凭据重复释放终止 |
 
 E1–E3 的完整多步 `Run` 轨迹（包含成功初始化前缀、同址同槽复用及从最近成功前缀重新开始
@@ -240,7 +246,7 @@ V1 时间安全、V2 空间安全、V3 释放安全与 V4 前提闭合的定理�
 | --- | --- | --- |
 | 键/槽/帧耗尽与哨兵 | `Lifetime` 对 `KEY_LIMIT`、`FRAME_LOCK_SLOTS`、帧计数器与哨兵建模；`retired_never_live`、`exitFrame_retired_never_live_of_reachable`、`issue_none_of_key_limit`、`acquireFrame_none_of_key_limit`；安全说明 §4.3、§4.4 等已按有界递增与耗尽终止同步 | V1；键复用与帧退出结论 |
 | 失效切片不能转引用 | `sliceToReference` 接收 `Locks` 并检查 `sliceViewCheck`（活性、非空、非零地址、64 位跨度、堆范围）；`sliceToReference_none_of_not_live` 拒绝失效切片，`sliceToReference_succeeds` 给出合法对照 | V2；切片到引用规则 |
-| 跨元素字段取址 | `View.fieldBaseOK` 检查完整基元素可访问、切片基步长一致、起点不越过切片、对齐与元素下标；`fieldReference_slice_element` 将字段锁定在所选基元素内 | V2；字段布局与范围保持 |
+| 跨元素字段取址 | `fullPointerFieldsFit32` 只约束完整指针的偏移与范围位宽；`View.fieldBaseOK` 检查完整基元素可访问、切片基步长一致、起点不越过切片、对齐与元素下标；`fieldReference_slice_element` 将字段锁定在所选基元素内 | V2；字段布局与范围保持 |
 | 释放根、历史身份与活动记录 | `pointerAvailable` 与 `deleteOK` 只在显式检查下放行；`HeapInactiveKeysStrict`、`ActiveHeapTokensUnique` 与 `unique_delete_root` 推出唯一活动堆根；`release_view_active`、`release_after_release_fails`、`e3_alias_release_fails` 覆盖释放后失效 | V3；释放安全与旧别名 |
 | ABI 宽度与零宽存取 | `View.storageWidth` 区分 24/24/16 字节；存储单元与临时值共用 `Value.width` 宽度规则，`ReadCheck`/`WriteCheck` 与 `write_ok`/`read_ok` 要求宽度匹配且 `0 < byteCount`；`pointer_write_wrong_width_fails`、`reference_write_wrong_width_fails`、`zero_width_read_fails`、`zero_width_write_fails`、`write_ok_strict_region` | V4；类型化读写、E1 与末尾空视图 |
 | 可达前提与效果安全 | `initial_inv`、`preserve`、`reachable_inv`、`live_iff_active`、`InactiveNotLive` 闭合前态活动性与来源；`step_total`、`memory_safety_nonempty`、`memory_safety` 闭合覆盖与非空性 | V4–V5；最终整体定理 |
@@ -329,4 +335,4 @@ V1 时间安全、V2 空间安全、V3 释放安全与 V4 前提闭合的定理�
 
 行数计量（原基线 3844 行）：`Initialization` 392、`ReadContracts` 721、`Vec.Basic` 199、`Vec.Allocation` 489、`Vec.Operations` 277、`Vec.Bulk` 431、`Vec.Append` 389、`StringContracts` 343、入口 `VecContracts` 469，合计 3710 行；Core 五文件模块头部净增 19 行，纳入计量总计 3729 行，净减 115 行（3.0%）。
 
-未运行原生编译、原生测试、批量测试、工具链刷新或性能测量。上述局部检查不等同于全部源码路径或原生程序验证；未决契约缺口与实现差异记录在执行进度与问题记录中。
+证明库的局部检查不等同于原生实现或全部源码路径的验证；原生编译与见证运行作为独立验证记录。

@@ -89,9 +89,9 @@ def fitsOffset32 (offset : Nat) : Prop :=
 def fitsExtent32 (extent : Nat) : Prop :=
   extent ≤ FAT_MAX_EXTENT_BYTES
 
-/-- Stored full-pointer fields satisfy `offset <= extent <= FAT_MAX_EXTENT_BYTES`. -/
+/-- Stored pointer offset and extent fields are both representable in 32 bits. -/
 def fullPointerFieldsFit32 (offset extent : Nat) : Prop :=
-  fitsOffset32 offset ∧ fitsExtent32 extent ∧ offset ≤ extent
+  fitsOffset32 offset ∧ fitsExtent32 extent
 
 /-- A natural number is representable as an unsigned 64-bit address. -/
 def addressFits64 (address : Nat) : Prop :=
@@ -144,97 +144,89 @@ theorem signedByteDelta_spec {stride : Stride} {elements delta : Int}
   · rw [ite_eq_right hlim] at h
     simp at h
 
-/-- A signed element step succeeds at `next` within a range of extent `extent`. -/
-def stepOK (base offset extent : Nat) (stride : Stride) (elements : Int)
+/-- A signed element step succeeds at `next` when the result fits the offset field. -/
+def stepOK (base offset : Nat) (stride : Stride) (elements : Int)
     (next : Nat) : Prop :=
   ∃ delta : Int,
     signedByteDelta stride elements = some delta ∧
     (offset : Int) + delta = (next : Int) ∧
-    next ≤ extent ∧
+    fitsOffset32 next ∧
     addressFits64 (base + next)
 
-theorem stepOK_offset_eq {base offset extent : Nat} {stride : Stride}
+theorem stepOK_offset_eq {base offset : Nat} {stride : Stride}
     {elements : Int} {next : Nat}
-    (h : stepOK base offset extent stride elements next) :
+    (h : stepOK base offset stride elements next) :
     (offset : Int) + elements * (stride.bytes : Int) = (next : Int) := by
   rcases h with ⟨delta, hdelta, hnext, _⟩
   have hspec := (signedByteDelta_spec hdelta).1
   rw [hspec] at hnext
   exact hnext
 
-theorem stepOK_offset_closed {base offset extent : Nat} {stride : Stride}
+theorem stepOK_address_fits {base offset : Nat} {stride : Stride}
     {elements : Int} {next : Nat}
-    (h : stepOK base offset extent stride elements next) :
-    0 ≤ next ∧ next ≤ extent := by
-  rcases h with ⟨_, _, _, hle, _⟩
-  exact ⟨Nat.zero_le next, hle⟩
-
-theorem stepOK_address_fits {base offset extent : Nat} {stride : Stride}
-    {elements : Int} {next : Nat}
-    (h : stepOK base offset extent stride elements next) :
+    (h : stepOK base offset stride elements next) :
     addressFits64 (base + next) := by
   rcases h with ⟨_, _, _, _, haddr⟩
   exact haddr
 
-theorem stepOK_fitsOffset32 {base offset extent : Nat} {stride : Stride}
+theorem stepOK_fitsOffset32 {base offset : Nat} {stride : Stride}
     {elements : Int} {next : Nat}
-    (h : stepOK base offset extent stride elements next)
-    (hextent : fitsExtent32 extent) : fitsOffset32 next :=
-  Nat.le_trans (stepOK_offset_closed h).2 hextent
+    (h : stepOK base offset stride elements next) : fitsOffset32 next := by
+  rcases h with ⟨_, _, _, hfit, _⟩
+  exact hfit
 
-theorem stepOK_displacement_too_large_fails {base offset extent : Nat}
+theorem stepOK_displacement_too_large_fails {base offset : Nat}
     {stride : Stride} {elements : Int} {next : Nat}
     (hlim : FAT_MAX_EXTENT_BYTES < elements.natAbs * stride.bytes) :
-    ¬ stepOK base offset extent stride elements next := by
+    ¬ stepOK base offset stride elements next := by
   intro hstep
   rcases hstep with ⟨delta, hdelta, _⟩
   have hbound := (signedByteDelta_spec hdelta).2
   exact Nat.not_le_of_gt hlim hbound
 
-theorem stepOK_negative_fails {base offset extent : Nat} {stride : Stride}
+theorem stepOK_negative_fails {base offset : Nat} {stride : Stride}
     {elements : Int} {next : Nat}
     (hneg : (offset : Int) + elements * (stride.bytes : Int) < 0) :
-    ¬ stepOK base offset extent stride elements next := by
+    ¬ stepOK base offset stride elements next := by
   intro hstep
   have heq := stepOK_offset_eq hstep
   rw [heq] at hneg
   exact (Int.not_lt.mpr (Int.natCast_nonneg next)) hneg
 
-theorem stepOK_above_extent_fails {base offset extent : Nat} {stride : Stride}
-    {elements : Int} {next : Nat}
-    (habove : (extent : Int) < (offset : Int) + elements * (stride.bytes : Int)) :
-    ¬ stepOK base offset extent stride elements next := by
-  intro hstep
-  have heq := stepOK_offset_eq hstep
-  have hle := (stepOK_offset_closed hstep).2
-  have hleInt : (next : Int) ≤ (extent : Int) := Int.ofNat_le.mpr hle
-  rw [← heq] at hleInt
-  exact (Int.not_lt.mpr hleInt) habove
-
-theorem stepOK_address_overflow_fails {base offset extent : Nat} {stride : Stride}
+theorem stepOK_address_overflow_fails {base offset : Nat} {stride : Stride}
     {elements : Int} {next : Nat}
     (hover : ¬ addressFits64 (base + next)) :
-    ¬ stepOK base offset extent stride elements next :=
+    ¬ stepOK base offset stride elements next :=
   fun hstep => hover (stepOK_address_fits hstep)
 
 theorem stepOK_to_extent_succeeds {base offset extent : Nat} {stride : Stride}
     {elements : Int}
     (hlim : elements.natAbs * stride.bytes ≤ FAT_MAX_EXTENT_BYTES)
     (heq : (offset : Int) + elements * (stride.bytes : Int) = (extent : Int))
+    (hfit : fitsOffset32 extent)
     (haddr : addressFits64 (base + extent)) :
-    stepOK base offset extent stride elements extent := by
-  refine ⟨elements * (stride.bytes : Int), ?_, heq, Nat.le_refl _, haddr⟩
+    stepOK base offset stride elements extent := by
+  refine ⟨elements * (stride.bytes : Int), ?_, heq, hfit, haddr⟩
   simp [signedByteDelta, hlim]
 
-theorem stepOK_of_conditions {base offset extent : Nat} {stride : Stride}
+theorem stepOK_of_conditions {base offset : Nat} {stride : Stride}
     {elements : Int} {next : Nat}
     (hlim : elements.natAbs * stride.bytes ≤ FAT_MAX_EXTENT_BYTES)
     (heq : (offset : Int) + elements * (stride.bytes : Int) = (next : Int))
-    (hle : next ≤ extent)
+    (hle : fitsOffset32 next)
     (haddr : addressFits64 (base + next)) :
-    stepOK base offset extent stride elements next := by
+    stepOK base offset stride elements next := by
   refine ⟨elements * (stride.bytes : Int), ?_, heq, hle, haddr⟩
   simp [signedByteDelta, hlim]
+
+/-- A result outside the 32-bit offset field cannot be stored. -/
+private theorem stepOK_offset_too_large_fails {base offset : Nat} {stride : Stride}
+    {elements : Int} {next : Nat} (hnext : FAT_MAX_EXTENT_BYTES < next) :
+    ¬ stepOK base offset stride elements next := by
+  intro hstep
+  have hfit := stepOK_fitsOffset32 hstep
+  unfold fitsOffset32 at hfit
+  omega
 
 /-- Complete access-span check at a full-pointer offset. -/
 def inBounds (base offset extent byteCount : Nat) : Prop :=
@@ -317,10 +309,9 @@ def View.sliceLength? : View → Option Nat
   | _ => none
 
 theorem fullPointer_slice_within_range {offset extent : Nat}
-    (stride : Stride) (hfields : fullPointerFieldsFit32 offset extent) :
+    (stride : Stride) (hoff : offset ≤ extent) :
     Within { start := offset, extent := (extent - offset) / stride.bytes * stride.bytes }
       { start := 0, extent := extent } := by
-  have hoff : offset ≤ extent := hfields.2.2
   have hdiv : (extent - offset) / stride.bytes * stride.bytes ≤ extent - offset :=
     Nat.div_mul_le_self (extent - offset) stride.bytes
   have hsum : offset + (extent - offset) = extent := Nat.add_sub_of_le hoff
@@ -331,11 +322,11 @@ theorem fullPointer_slice_within_range {offset extent : Nat}
   exact ⟨Nat.zero_le offset, by simpa using hstop⟩
 
 theorem fullPointer_slice_within {origin : Origin} {offset extent : Nat}
-    (stride : Stride) (hfields : fullPointerFieldsFit32 offset extent)
+    (stride : Stride) (hoff : offset ≤ extent)
     (authorized : Within { start := 0, extent := extent } origin.userRange) :
     Within { start := offset, extent := (extent - offset) / stride.bytes * stride.bytes }
       origin.userRange :=
-  within_trans (fullPointer_slice_within_range stride hfields) authorized
+  within_trans (fullPointer_slice_within_range stride hoff) authorized
 
 theorem subSlice_within_parent {stride : Stride} {start length lo hi : Nat}
     (hlo : lo ≤ hi) (hhi : hi ≤ length) :
@@ -397,11 +388,11 @@ theorem slice_reference_within {origin : Origin} {stride : Stride} {start length
 /-- Convert a full pointer into a slice covering the remaining complete elements. -/
 def fullPointerToSlice (view : View) (stride : Stride) : Option View :=
   match view with
-  | .pointer origin token offset extent fields authorized =>
-      if _hbounds : inBounds origin.base offset extent 0 then
+  | .pointer origin token offset extent _fields authorized =>
+      if hbounds : inBounds origin.base offset extent 0 then
         some (.slice origin token stride offset
           ((extent - offset) / stride.bytes)
-          (fullPointer_slice_within stride fields authorized))
+          (fullPointer_slice_within stride (inBounds_offset_le_extent hbounds) authorized))
       else
         none
   | _ => none
@@ -1004,9 +995,10 @@ theorem view_monotone {parent child : View} (h : ViewStep parent child) :
   | pointerSlice hconv =>
     cases parent with
     | pointer origin token offset extent fields authorized =>
+      have hbounds := fullPointerToSlice_bounds hconv
       obtain ⟨auth, rfl⟩ := fullPointerToSlice_result hconv
       refine ⟨rfl, rfl, ?_⟩
-      exact fullPointer_slice_within_range _ fields
+      exact fullPointer_slice_within_range _ (inBounds_offset_le_extent hbounds)
     | slice origin token stride start length authorized => simp [fullPointerToSlice] at hconv
     | reference origin token stride offset authorized => simp [fullPointerToSlice] at hconv
   | subSlice hconv =>
@@ -1041,27 +1033,88 @@ theorem view_monotone {parent child : View} (h : ViewStep parent child) :
 def stride4 : Stride := ⟨4, by decide, by decide⟩
 
 /-- E2 movement and access boundaries for four four-byte elements with endpoint 16. -/
-theorem e2_local_instance (base : Nat) (haddr : addressFits64 (base + 16)) :
-    stepOK base 0 16 stride4 4 16 ∧
-    stepOK base 16 16 stride4 (-1) 12 ∧
+theorem e2_local_instance (base : Nat) (haddr : addressFits64 (base + 20)) :
+    stepOK base 0 stride4 4 16 ∧
+    stepOK base 16 stride4 (-1) 12 ∧
     inBounds base 12 16 4 ∧
     ¬ inBounds base 16 16 4 ∧
-    ¬ stepOK base 16 16 stride4 1 20 := by
+    stepOK base 16 stride4 1 20 ∧
+    ¬ inBounds base 20 16 4 ∧
+    stepOK base 20 stride4 (-2) 12 := by
+  have h16 : addressFits64 (base + 16) :=
+    Nat.lt_of_le_of_lt (Nat.add_le_add_left (by decide : 16 ≤ 20) base) haddr
   have h12 : addressFits64 (base + 12) :=
-    Nat.lt_of_le_of_lt (Nat.add_le_add_left (by decide : 12 ≤ 16) base) haddr
-  constructor
-  · exact stepOK_to_extent_succeeds (by decide) (by decide) haddr
-  constructor
-  · refine stepOK_of_conditions (by decide) (by decide) (by decide) h12
-  constructor
+    Nat.lt_of_le_of_lt (Nat.add_le_add_left (by decide : 12 ≤ 20) base) haddr
+  have hf16 : fitsOffset32 16 := by
+    unfold fitsOffset32
+    decide
+  have hf12 : fitsOffset32 12 := by
+    unfold fitsOffset32
+    decide
+  have hf20 : fitsOffset32 20 := by
+    unfold fitsOffset32
+    decide
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact stepOK_to_extent_succeeds (by decide) (by decide) hf16 h16
+  · exact stepOK_of_conditions (by decide) (by decide) hf12 h12
   · refine ⟨by decide, by decide, h12, ?_⟩
     rw [Nat.add_assoc]
-    exact haddr
-  constructor
+    exact h16
   · exact inBounds_at_extent_nonempty_fails (base := base) (extent := 16)
       (byteCount := 4) (by decide)
-  · exact stepOK_above_extent_fails (base := base) (offset := 16) (extent := 16)
-      (stride := stride4) (elements := 1) (next := 20) (by decide)
+  · exact stepOK_of_conditions (by decide) (by decide) hf20 haddr
+  · intro h
+    have hle := inBounds_offset_le_extent h
+    omega
+  · exact stepOK_of_conditions (by decide) (by decide) hf12 h12
+
+/-- An offset past the extent rejects every access width. -/
+private theorem inBounds_fails_of_offset_gt_extent {base offset extent byteCount : Nat}
+    (hgt : extent < offset) : ¬ inBounds base offset extent byteCount := by
+  intro h
+  have hle := inBounds_offset_le_extent h
+  omega
+
+/-- An offset past the extent cannot form a reference. -/
+private theorem fullPointer_reference_fails_of_offset_gt_extent
+    {origin : Origin} {token : Token} {offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    (hgt : extent < offset) (stride : Stride) :
+    ∀ result, fullPointerToReference
+      (.pointer origin token offset extent fields authorized) stride ≠ some result := by
+  intro result h
+  have hbounds := fullPointerToReference_bounds h
+  have hle := inBounds_offset_le_extent hbounds
+  omega
+
+/-- An offset past the extent cannot form a field reference. -/
+private theorem fullPointer_field_fails_of_offset_gt_extent
+    {origin : Origin} {token : Token} {offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    (hgt : extent < offset) (layout : FieldLayout) (baseOffset : Nat) :
+    ∀ result, fieldReference
+      (.pointer origin token offset extent fields authorized) layout baseOffset ≠ some result := by
+  intro result h
+  have hbase := fieldReference_bounds h
+  unfold View.accessOK at hbase
+  rcases hbase with ⟨_, hbounds⟩
+  have hle := inBounds_offset_le_extent hbounds
+  omega
+
+/-- An offset past the extent cannot form even an empty slice. -/
+private theorem fullPointer_empty_slice_fails_of_offset_gt_extent
+    {origin : Origin} {token : Token} {offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    (hgt : extent < offset) (stride : Stride) :
+    ∀ result, fullPointerToSlice
+      (.pointer origin token offset extent fields authorized) stride ≠ some result := by
+  intro result h
+  have hbounds := fullPointerToSlice_bounds h
+  have hle := inBounds_offset_le_extent hbounds
+  omega
 
 /-- Zero or more view derivation steps. -/
 inductive ViewSteps : View → View → Prop

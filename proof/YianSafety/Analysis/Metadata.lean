@@ -182,12 +182,13 @@ private theorem rootBits_eq_initial :
 private def stride1 : Stride := ⟨1, by decide, by decide⟩
 
 private theorem stepOK_root4 :
-    stepOK reachableOrigin.base 0 8 stride1 4 4 := by
+    stepOK reachableOrigin.base 0 stride1 4 4 := by
   refine ⟨(4 : Int), ?_, ?_, ?_, ?_⟩
   · unfold signedByteDelta stride1
     decide
   · rfl
-  · decide
+  · unfold fitsOffset32
+    decide
   · unfold addressFits64 U64_LIMIT reachableOrigin
     decide
 

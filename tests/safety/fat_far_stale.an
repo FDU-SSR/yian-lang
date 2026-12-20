@@ -1,0 +1,13 @@
+// A saved root releases the allocation while another pointer is moved out;
+// moving back does not revive the stale credential, so reading fails S002.
+
+fn main() {
+    let p: u64* = dyn[10] 0u64;
+    p[0] = 7;
+    let root: u64* = p;
+    p += 100;
+    del root;
+    p -= 100;
+    let value: u64 = *p;
+    assert value == 7: "unreachable";
+}

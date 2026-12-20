@@ -16,20 +16,22 @@ impl FunctionLowering {
         }
     }
 
+    // Offsets may move past the original extent; fields must stay representable
+    // and the stored offset must not truncate.
     fn offset_full_pointer(value: IrValue, delta: IrValue, subtract: bool, code: str) -> IrValue {
         let old_offset = self.pointer_offset_bytes(value);
         let next = if subtract {
             self.checked(self.builder.icmp(IntCompare.Ule, delta, old_offset, ""), code);
             self.builder.binary(BinaryOp.Sub, old_offset, delta, "")
         } else {
-            // Both operands fit in u32, so this addition cannot overflow in i64.
+            // Both operands are at most FAT_MAX_EXTENT_BYTES, so the i64 sum cannot overflow.
             self.builder.binary(BinaryOp.Add, old_offset, delta, "")
         };
         let integer = self.owner.module.int_type(64u32);
         let base = self.builder.cast(CastOp.Ptrtoint, self.builder.extract_value(value, 0u32, ""), integer, "");
         let address = self.builder.binary(BinaryOp.Add, base, next, "");
         let valid = self.builder.binary(BinaryOp.And,
-            self.builder.icmp(IntCompare.Ule, next, self.pointer_extent_bytes(value), ""),
+            self.builder.icmp(IntCompare.Ule, next, self.integer(FAT_MAX_EXTENT_BYTES), ""),
             self.builder.icmp(IntCompare.Uge, address, base, ""), "");
         self.checked(valid, code);
         self.builder.insert_value(value,
@@ -71,11 +73,9 @@ impl FunctionLowering {
                 self.pointer_word(type_id, first), self.pointer_word(type_id, second), "");
             let lhs_offset = self.pointer_offset_bytes(first);
             let rhs_offset = self.pointer_offset_bytes(second);
-            let valid = self.builder.binary(BinaryOp.And, self.builder.binary(BinaryOp.And, same, same_pair, ""),
-                self.builder.binary(BinaryOp.And,
-                self.builder.icmp(IntCompare.Ule, lhs_offset, self.pointer_extent_bytes(first), ""),
-                self.builder.icmp(IntCompare.Ule, rhs_offset, self.pointer_extent_bytes(second), ""), ""), "");
+            let valid = self.builder.binary(BinaryOp.And, same, same_pair, "");
             self.checked(valid, "S005");
+            // Zero-extended u32 offsets differ by at most 0xFFFFFFFF, so the i64 difference fits.
             let bytes = self.builder.binary(BinaryOp.Sub, lhs_offset, rhs_offset, "");
             let stride = module.const_int(integer, size);
             let remainder = self.builder.binary(BinaryOp.Srem, bytes, stride, "");

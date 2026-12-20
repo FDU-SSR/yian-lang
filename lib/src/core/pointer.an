@@ -7,10 +7,9 @@ impl<T> Index<Range<u64>> for T* {
         if (*range).start > (*range).end {
             @runtime_fail("S001");
         }
-        // Validate the end against the source pointer's remaining extent
-        // before forming the range length.  Pointer arithmetic performs the
-        // upper-bound check in fat mode; raw/no-check modes retain their
-        // existing diagnostic contract.
+        // Validate the end offset is representable before computing the range
+        // length so oversized ranges keep the pointer-arithmetic diagnostic.
+        // The full range is checked by @slice_from_parts(start, len).
         let end_ptr: T* = *self + (*range).end;
         let start: T* = *self + (*range).start;
         let len: u64 = (*range).end - (*range).start;

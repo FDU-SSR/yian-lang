@@ -1,16 +1,17 @@
 // Fat-pointer arithmetic overflow negative test.
 //
-// CheckElementArith:0 ≤ index + offset ≤ size。
-// p+5: index zero plus five exceeds size four, violating validity and exiting with code 1.
-// p+4 is valid one-past-end (index==size); only p+5 causes a safety error.
+// Moving within the 32-bit offset field is allowed, but adding one to the
+// maximum representable byte offset fails with S004 before the stored offset
+// could truncate.
 
 fn main() {
-    let p: i32* = dyn[4] 0i32;
+    let p: u8* = dyn[4] 0u8;
     p[0] = 1;
     p[1] = 2;
     p[2] = 3;
     p[3] = 4;
 
-    let q: i32* = p + 5; // Index zero plus five exceeds size four, failing CheckElementArith with a safety error.
-    assert false: "unreachable"
+    let far: u8* = p + 0xFFFFFFFFu64;
+    let q: u8* = far + 1u64; // offset 0x100000000 is not representable
+    assert q == p: "unreachable"
 }

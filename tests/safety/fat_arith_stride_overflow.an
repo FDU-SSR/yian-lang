@@ -1,0 +1,10 @@
+// Fat-pointer arithmetic stride overflow negative test.
+//
+// A u64 element stride multiplies 0x20000000 elements to 2^32 bytes, which
+// exceeds FAT_MAX_EXTENT_BYTES and fails with S004.
+
+fn main() {
+    let p: u64* = dyn[4] 0u64;
+    let q: u64* = p + 0x20000000u64; // 0x20000000 * 8 == 0x100000000
+    assert q == p: "unreachable"
+}

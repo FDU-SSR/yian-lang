@@ -253,17 +253,68 @@ def moveResult (view : View) (stride : Stride) (elements : Int) (next : Nat)
     (child : View) : Prop :=
   match view with
   | .pointer origin token offset extent fields authorized =>
-      ∃ h : stepOK origin.base offset extent stride elements next,
+      ∃ h : stepOK origin.base offset stride elements next,
         child = .pointer origin token next extent
-          ⟨stepOK_fitsOffset32 h fields.2.1, fields.2.1, (stepOK_offset_closed h).2⟩
+          ⟨stepOK_fitsOffset32 h, fields.2⟩
           authorized
   | _ => False
+
+/-- Opposite successful moves restore the offset, origin, credential and extent. -/
+private theorem moveResult_roundtrip {view child back : View} {stride : Stride}
+    {elements : Int} {next finalOffset : Nat}
+    (hforward : moveResult view stride elements next child)
+    (hback : moveResult child stride (-elements) finalOffset back) :
+    back.rootOffset = view.rootOffset ∧
+      back.origin = view.origin ∧ back.token = view.token ∧
+      back.bytes = view.bytes := by
+  cases view with
+  | pointer origin token offset extent fields authorized =>
+    unfold moveResult at hforward
+    rcases hforward with ⟨hforwardStep, rfl⟩
+    unfold moveResult at hback
+    rcases hback with ⟨hbackStep, rfl⟩
+    have hforwardEq := stepOK_offset_eq hforwardStep
+    have hbackEq := stepOK_offset_eq hbackStep
+    rw [Int.neg_mul] at hbackEq
+    have hfinal : finalOffset = offset := by omega
+    exact ⟨hfinal, rfl, rfl, rfl⟩
+  | slice origin token stride start length authorized => simp [moveResult] at hforward
+  | reference origin token stride offset authorized => simp [moveResult] at hforward
+
+/-- A round trip preserves every legal access span of the original view. -/
+private theorem moveResult_roundtrip_inBounds {view child back : View}
+    {stride : Stride} {elements : Int} {next finalOffset : Nat}
+    (hforward : moveResult view stride elements next child)
+    (hback : moveResult child stride (-elements) finalOffset back) :
+    ∀ offset byteCount,
+      inBounds back.origin.base offset back.bytes.extent byteCount ↔
+        inBounds view.origin.base offset view.bytes.extent byteCount := by
+  have hrestore := moveResult_roundtrip hforward hback
+  rw [hrestore.2.1, hrestore.2.2.2]
+  exact fun _ _ => Iff.rfl
+
+/-- Access through the moved view still requires the original credential to be live. -/
+private theorem moveResult_access_requires_live {state : State} {view child : View}
+    {stride : Stride} {elements : Int} {next offset byteCount : Nat}
+    (hmove : moveResult view stride elements next child)
+    (haccess : accessOK state child offset byteCount) :
+    live state.locks view.token := by
+  have htoken : child.token = view.token := by
+    cases view with
+    | pointer origin token offsetValue extent fields authorized =>
+      unfold moveResult at hmove
+      rcases hmove with ⟨_, rfl⟩
+      rfl
+    | slice origin token strideValue start length authorized => simp [moveResult] at hmove
+    | reference origin token strideValue offsetValue authorized => simp [moveResult] at hmove
+  have hlive : live state.locks child.token := haccess.1
+  rwa [htoken] at hlive
 
 /-- Initial full pointer for a freshly allocated object. -/
 def initialView (origin : Origin) (token : Token)
     (hfit : fitsExtent32 origin.requested) : View :=
   .pointer origin token 0 origin.requested
-    ⟨Nat.zero_le _, hfit, Nat.zero_le _⟩
+    ⟨Nat.zero_le _, hfit⟩
     (within_refl { start := 0, extent := origin.requested })
 
 def initialHeapObject (origin : Origin) (token : HeapToken) : Object :=

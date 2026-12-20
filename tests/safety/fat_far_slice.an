@@ -1,0 +1,10 @@
+// Implicit conversion of a moved-out pointer to a slice checks the source
+// span and fails with S004.
+
+fn main() {
+    let p: u64* = dyn[10] 0u64;
+    p[0] = 1;
+    p += 100;
+    let s: u64[] = p;
+    assert s.len() == 0: "unreachable";
+}
