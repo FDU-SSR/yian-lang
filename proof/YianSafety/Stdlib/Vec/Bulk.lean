@@ -38,11 +38,6 @@ private structure SlotCopySpec (before after : VecState) (dest src count : Nat) 
   move : SlotMoveSpec before after dest src count
   disjoint : slotRangesDisjoint dest src count
 
-private theorem copy_spec_is_move {before after : VecState} {dest src count : Nat}
-    (h : SlotCopySpec before after dest src count) :
-    SlotMoveSpec before after dest src count :=
-  h.move
-
 private theorem nonzero_overlap_not_copy_spec {before after : VecState}
     {dest src count : Nat} (hoverlap : ¬ slotRangesDisjoint dest src count) :
     ¬ SlotCopySpec before after dest src count := by
@@ -98,11 +93,15 @@ private structure InsertStep (before shifted after : VecState) (index : Nat)
   source : ValueSourced shifted.mem.state value
   afterEq : after = insertWritten shifted index value
 
-private def insertIndexCheck (len index : Nat) : Except String Unit :=
-  if index ≤ len then .ok () else .error "S001"
+private inductive BulkFailure where
+  | outOfBounds
+  deriving DecidableEq
 
-private theorem insert_oob_is_s001 (len index : Nat) (h : len < index) :
-    insertIndexCheck len index = .error "S001" ∧
+private def insertIndexCheck (len index : Nat) : Except BulkFailure Unit :=
+  if index ≤ len then .ok () else .error .outOfBounds
+
+private theorem insert_oob_rejected (len index : Nat) (h : len < index) :
+    insertIndexCheck len index = .error .outOfBounds ∧
       ∀ {before shifted after : VecState} {value : Value},
         before.len = len → ¬ InsertStep before shifted after index value := by
   constructor
@@ -210,33 +209,6 @@ private theorem insert_step_tail {before shifted after : VecState} {index : Nat}
   rw [← hbeforeAddr]
   exact hcopied
 
-private theorem insert_middle_preserves_outer_frame {before shifted after : VecState}
-    {index : Nat} {value : Value} (h : InsertStep before shifted after index value) :
-    after.len = before.len + 1 ∧
-      (∀ i, i < index → after.mem.state.storage (after.mem.slotAddr i) =
-        before.mem.state.storage (before.mem.slotAddr i)) :=
-  ⟨insert_step_len h, fun _ hi => insert_step_prefix h hi⟩
-private theorem insert_middle_three {before shifted after : VecState} {value : Value}
-    (h : InsertStep before shifted after 1 value) (hlen : before.len = 3) :
-    after.len = 4 ∧
-      after.mem.state.storage (after.mem.slotAddr 0) =
-        before.mem.state.storage (before.mem.slotAddr 0) ∧
-      (∀ cellS, before.mem.state.storage (before.mem.slotAddr 1) = some cellS →
-        after.mem.state.storage (after.mem.slotAddr 2) =
-          some { cellS with owner := after.mem.owner }) ∧
-      (∀ cellS, before.mem.state.storage (before.mem.slotAddr 2) = some cellS →
-        after.mem.state.storage (after.mem.slotAddr 3) =
-          some { cellS with owner := after.mem.owner }) ∧
-      ∃ cell, after.mem.state.storage (after.mem.slotAddr 1) = some cell ∧
-        cell.content = value ∧ cell.owner = after.mem.owner := by
-  obtain ⟨cell, hcell, hcontent, howner⟩ := insert_step_value h
-  refine ⟨by rw [insert_step_len h, hlen], ?_, ?_, ?_, cell, hcell, hcontent, howner⟩
-  · exact insert_step_prefix h (by decide)
-  · intro cellS hS
-    exact insert_step_tail h (j := 0) (by rw [hlen]; decide) hS
-  · intro cellS hS
-    exact insert_step_tail h (j := 1) (by rw [hlen]; decide) hS
-
 private theorem insert_tail_zero_move {before shifted after : VecState} {index : Nat}
     {value : Value} (_h : InsertStep before shifted after index value)
     (htail : index = before.len) :
@@ -252,11 +224,11 @@ private structure RemoveStep (before shifted after : VecState) (index : Nat)
   returnedRead : readSlotValue before index = some returned
   afterEq : after = { shifted with len := before.len - 1 }
 
-private def removeIndexCheck (len index : Nat) : Except String Unit :=
-  if index < len then .ok () else .error "S001"
+private def removeIndexCheck (len index : Nat) : Except BulkFailure Unit :=
+  if index < len then .ok () else .error .outOfBounds
 
-private theorem remove_oob_is_s001 (len index : Nat) (h : len ≤ index) :
-    removeIndexCheck len index = .error "S001" ∧
+private theorem remove_oob_rejected (len index : Nat) (h : len ≤ index) :
+    removeIndexCheck len index = .error .outOfBounds ∧
       ∀ {before shifted after : VecState} {returned : Value},
         before.len = len → ¬ RemoveStep before shifted after index returned := by
   constructor
@@ -293,22 +265,6 @@ private theorem remove_tail_zero_move {before shifted after : VecState}
     (htail : index = before.len - 1) :
     before.len - 1 - index = 0 := by
   omega
-
-private theorem remove_head_shifts_three {before shifted after : VecState}
-    {returned : Value} (h : RemoveStep before shifted after 0 returned)
-    (hlen : before.len = 3) :
-    after.len = 2 ∧
-      (∀ cellS, before.mem.state.storage (before.mem.slotAddr 1) = some cellS →
-        after.mem.state.storage (after.mem.slotAddr 0) =
-          some { cellS with owner := after.mem.owner }) ∧
-      (∀ cellS, before.mem.state.storage (before.mem.slotAddr 2) = some cellS →
-        after.mem.state.storage (after.mem.slotAddr 1) =
-          some { cellS with owner := after.mem.owner }) := by
-  refine ⟨by rw [remove_step_len h, hlen], ?_, ?_⟩
-  · intro cellS hcell
-    exact remove_step_tail h (j := 0) (by rw [hlen]; decide) hcell
-  · intro cellS hcell
-    exact remove_step_tail h (j := 1) (by rw [hlen]; decide) hcell
 
 /-- `swap_remove`: either removing the last slot (no copy) or copying the
 last slot content into `index` and then lowering the length. -/
@@ -374,58 +330,5 @@ private theorem swap_remove_step_outside_untouched {before : VecState} {index : 
         simp [writeVecSlot, writeSlot]
       exact writeVecSlot_storage_other (v := before) (i := index)
         (value := lastCell.content) (addr := addr) hnot.symm
-
-private theorem swap_remove_head_three {before : VecState} {returned : Value}
-    {after : VecState} (h : SwapRemoveStep before 0 returned after)
-    (hlen : before.len = 3) :
-    after.len = 2 ∧
-      ∃ cellS, before.mem.state.storage (before.mem.slotAddr 2) = some cellS ∧
-        after.mem.state.storage (after.mem.slotAddr 0) =
-          some { cellS with owner := after.mem.owner } ∧
-        after.mem.state.storage (after.mem.slotAddr 1) =
-          before.mem.state.storage (before.mem.slotAddr 1) ∧
-        ∃ cellR, before.mem.state.storage (before.mem.slotAddr 0) = some cellR ∧
-          cellR.content = returned := by
-  cases h with
-  | last hpos hidx hret => omega
-  | copy hlt hret lastCell hlast =>
-      have hlast' : before.mem.state.storage (before.mem.slotAddr 2) = some lastCell := by
-        simpa [hlen] using hlast
-      have hdest : (swapRemoveAfter before 0 lastCell.content).mem.state.storage
-          ((swapRemoveAfter before 0 lastCell.content).mem.slotAddr 0) =
-            some { lastCell with owner := (swapRemoveAfter before 0 lastCell.content).mem.owner } := by
-        simpa [swapRemoveAfter, writeVecSlot, writeSlot, SlotMemory.slotAddr] using
-          (writeVecSlot_storage_self (v := before) (i := 0) (value := lastCell.content))
-      have h1 : (swapRemoveAfter before 0 lastCell.content).mem.state.storage
-          ((swapRemoveAfter before 0 lastCell.content).mem.slotAddr 1) =
-            before.mem.state.storage (before.mem.slotAddr 1) := by
-        have hne : before.mem.slotAddr 0 ≠ before.mem.slotAddr 1 :=
-          slotAddr_ne before.mem (by decide)
-        simpa [swapRemoveAfter, writeVecSlot, writeSlot, SlotMemory.slotAddr] using
-          (writeVecSlot_storage_other (v := before) (i := 0)
-            (value := lastCell.content) hne)
-      obtain ⟨cellR, hR, hcR⟩ := readSlotValue_some_storage hret
-      refine ⟨by rw [swap_remove_step_len (SwapRemoveStep.copy hlt hret lastCell hlast), hlen],
-        lastCell, by simpa [hlen] using hlast, ?_, ?_, cellR, hR, hcR⟩
-      · simpa [hlen] using hdest
-      · exact h1
-
-private theorem swap_remove_last_three {before : VecState} {returned : Value}
-    {after : VecState} (h : SwapRemoveStep before 2 returned after)
-    (hlen : before.len = 3) :
-    after.len = 2 ∧ after = { before with len := 2 } ∧
-      after.mem.state.storage = before.mem.state.storage ∧
-      ∃ cellR, before.mem.state.storage (before.mem.slotAddr 2) = some cellR ∧
-        cellR.content = returned := by
-  cases h with
-  | last hpos hidx hret =>
-      have hlast : 2 = before.len - 1 := hidx
-      have hafter : ({ before with len := before.len - 1 } : VecState) =
-          { before with len := 2 } := by
-        simp [hlen]
-      refine ⟨by simp [hlen], hafter, rfl, ?_⟩
-      obtain ⟨cellR, hR, hcR⟩ := readSlotValue_some_storage hret
-      exact ⟨cellR, hR, hcR⟩
-  | copy hlt hret lastCell hlast => omega
 
 end YianSafety

@@ -379,32 +379,4 @@ private theorem metadata_hidden_fields_not_recoverable_for_operation :
     ⟨l2, p2, q2, h2, r2, n2⟩,
     ⟨l3, p3, q3, h3, r3, n3⟩⟩
 
-/-- Candidate table inputs for product review: the fields that remain visible,
-the condition under which a candidate could be reconsidered, and the
-additional behavior/cost that must be supplied by a recovery function. -/
-private inductive CandidateStatus where
-  | keep
-  | conditionalHide
-  | unresolved
-
-private structure MetadataCandidate where
-  field : PtrField
-  status : CandidateStatus
-  remaining : String
-  reviewRequirement : String
-
-private def candidateTable : List MetadataCandidate :=
-  [ { field := .offset, status := .keep,
-      remaining := "data, word, extent",
-      reviewRequirement :=
-        "rebase data to effective address only if root release/move can still distinguish root position" },
-    { field := .extent, status := .conditionalHide,
-      remaining := "data, word, offset",
-      reviewRequirement :=
-        "supply recovery from allocation metadata with an access/cost proof and defined error on stale addresses" },
-    { field := .word, status := .keep,
-      remaining := "data, offset, extent",
-      reviewRequirement :=
-        "replace the lock-table identity lookup with an equivalent observation proving old-credential rejection" } ]
-
 end YianSafety

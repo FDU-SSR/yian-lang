@@ -232,20 +232,65 @@ private theorem ownerless_import_lookup_no_permission {g : Graph} {u : UnitId}
   · simp [importsAllowed, hp]
   · exact unit_owner_none_permissions hu ho
 
-/-! ## Concrete ownership examples -/
+/-! ## Abstract identities, prelude table and witness graph -/
 
-/-- A small well-formed graph:
-* 1 = user package U (no restricted/FFI permission), depending on std
-* 2 = trusted std package S (both permissions)
+/-- Witness graph used by the accepted program:
+* 1 = user package U (no restricted/FFI permission), entry location 102,
+  depending on packages 2 and 5
+* 2 = trusted package T (both permissions)
 * 3 = restricted-only package R
 * 4 = FFI-only package F
-Locations use symbolic integer keys: 101 is `user/lib/request.an` (still U),
-102 `user/src/main.an`, 103 `user/src/alias.an`, 201/202 std modules, etc. -/
+* 5 = standard package std (name 90, both permissions); unit 8 maps to
+  location 511 owned by package 5
+Locations use symbolic integer keys: 101 `user/lib/request.an` (U),
+102 `user/src/main.an` (U), 103 `user/src/alias.an` (U), 201/202 locations of
+trusted package T, 301 restricted-only R, 401 FFI-only F, 511 std. -/
 private def stdPackageName : PackageName := 90
 
+/-- Static counterpart of the thirteen `(module, symbol)` entries in
+`yianc/src/analysis/resolution/imports.an` `inject_prelude`: `Option`, `Result`,
+`Vec`, `String`, `Range`, `Ordering`, `Clone`, `Ptr`, `Slice`, `Array`,
+`Never`, `Drop`, `exit`.  Module locations and symbol keys are named for the
+source module and symbol; only equality of the abstract keys is observed. -/
+private def preludeCoreOption : LocKey := 511
+private def preludeCoreResult : LocKey := 512
+private def preludeCoreVec : LocKey := 513
+private def preludeCoreString : LocKey := 514
+private def preludeCoreRange : LocKey := 515
+private def preludeCoreOps : LocKey := 516
+private def preludeCoreClone : LocKey := 517
+private def preludeCoreBuiltinTypes : LocKey := 518
+private def preludeCoreDrop : LocKey := 519
+private def preludeCoreEnv : LocKey := 520
+
+private def preludeSymOption : Nat := 1
+private def preludeSymResult : Nat := 2
+private def preludeSymVec : Nat := 3
+private def preludeSymString : Nat := 4
+private def preludeSymRange : Nat := 5
+private def preludeSymOrdering : Nat := 6
+private def preludeSymClone : Nat := 7
+private def preludeSymPtr : Nat := 8
+private def preludeSymSlice : Nat := 9
+private def preludeSymArray : Nat := 10
+private def preludeSymNever : Nat := 11
+private def preludeSymDrop : Nat := 12
+private def preludeSymExit : Nat := 13
+
 private def preludeEntries : List (LocKey × Nat) :=
-  [(511, 1), (512, 2), (513, 3), (514, 4), (515, 5), (516, 6), (517, 7),
-   (518, 8), (518, 9), (518, 10), (518, 11), (519, 12), (520, 13)]
+  [(preludeCoreOption, preludeSymOption),
+   (preludeCoreResult, preludeSymResult),
+   (preludeCoreVec, preludeSymVec),
+   (preludeCoreString, preludeSymString),
+   (preludeCoreRange, preludeSymRange),
+   (preludeCoreOps, preludeSymOrdering),
+   (preludeCoreClone, preludeSymClone),
+   (preludeCoreBuiltinTypes, preludeSymPtr),
+   (preludeCoreBuiltinTypes, preludeSymSlice),
+   (preludeCoreBuiltinTypes, preludeSymArray),
+   (preludeCoreBuiltinTypes, preludeSymNever),
+   (preludeCoreDrop, preludeSymDrop),
+   (preludeCoreEnv, preludeSymExit)]
 
 private def demoPackage : PackageId → Option Package
   | 1 => some { name := 10, allowsRestricted := false, allowsFfi := false,
@@ -287,69 +332,6 @@ private def demoGraph : Graph := {
   package := demoPackage
   locationOwner := demoOwner
   unitLocation := demoUnitLocation }
-
-private theorem demoGraph_wellFormed : WellFormed demoGraph := by
-  constructor
-  · intro loc pid h
-    change demoOwner loc = some pid at h
-    unfold demoOwner at h
-    split at h <;> simp at h
-    all_goals
-      rw [← h]
-      exact ⟨_, rfl⟩
-  · intro p q pkp pkq hp hq hname
-    change demoPackage p = some pkp at hp
-    change demoPackage q = some pkq at hq
-    unfold demoPackage at hp hq
-    split at hp <;> split at hq <;> simp_all
-    all_goals
-      rw [← hp, ← hq] at hname
-      simp at hname
-
-private theorem demo_permissions_examples :
-    permissionsOfUnit demoGraph 0 = noPermissions ∧
-    permissionsOfUnit demoGraph 1 = noPermissions ∧
-    permissionsOfUnit demoGraph 2 = noPermissions ∧
-    permissionsOfUnit demoGraph 3 = { restricted := true, ffi := true } ∧
-    permissionsOfUnit demoGraph 4 = { restricted := true, ffi := true } ∧
-    permissionsOfUnit demoGraph 5 = { restricted := true, ffi := false } ∧
-    permissionsOfUnit demoGraph 6 = { restricted := false, ffi := true } ∧
-    permissionsOfUnit demoGraph 7 = noPermissions ∧
-    permissionsOfUnit demoGraph 8 = { restricted := true, ffi := true } := by
-  decide
-
-private def duplicatePackage : PackageId → Option Package
-  | 5 => some { name := 77, allowsRestricted := false, allowsFfi := false,
-                dependencies := [], entry := none }
-  | 6 => some { name := 77, allowsRestricted := false, allowsFfi := false,
-                dependencies := [], entry := none }
-  | _ => none
-
-private def duplicateOwner : LocKey → Option PackageId
-  | 501 => some 5
-  | 601 => some 6
-  | _ => none
-
-private def duplicateGraph : Graph := {
-  package := duplicatePackage
-  locationOwner := duplicateOwner
-  unitLocation := fun _ => none }
-
-private theorem duplicate_name_breaks_wellFormed : ¬ WellFormed duplicateGraph := by
-  intro hwf
-  have h5 : duplicateGraph.package 5 =
-      some { name := 77, allowsRestricted := false, allowsFfi := false,
-              dependencies := [], entry := none } := by rfl
-  have h6 : duplicateGraph.package 6 =
-      some { name := 77, allowsRestricted := false, allowsFfi := false,
-              dependencies := [], entry := none } := by rfl
-  have hsame : (5 : PackageId) = 6 := hwf.name_unique h5 h6 rfl
-  exact (by decide : ¬ (5 : PackageId) = 6) hsame
-
-private theorem demo_ownerless_import_lookup :
-    importsAllowed demoGraph none 2 = true ∧
-    permissionsOfUnit demoGraph 7 = noPermissions := by
-  decide
 
 /-! ## Restricted builtin classification -/
 
@@ -507,55 +489,7 @@ private inductive Expr where
   | formatSite (loc : Nat) (args : List Expr) : Expr
   | sequencePattern (loc : Nat) (shape : ValueShape) (subject : Expr) : Expr
 
-private inductive CheckStage where
-  | classify
-  | restricted
-  | resolve
-  | typecheck
-  | derive
-  deriving DecidableEq
-
-private inductive ErrorCode where
-  | e304
-  | e305
-  | e307
-  | e308
-  | e309
-  | e399
-  | e499
-  | e501
-  deriving DecidableEq
-
-private inductive Reason where
-  | restrictedBuiltin (kind : BuiltinKind)
-  | invalidDeclaration
-  | declarationFfi
-  | declarationSignature
-  | missingPackage
-  | missingUnit
-  | missingDecl
-  | dependency
-  | entryModule
-  | notPublic
-  | importFfi
-  | importPackageMismatch
-  | preludeSource
-  | missingBody
-  | recipeDependency
-  | derivationFailed
-  | callRequiresFfi
-  | callFfiOnly
-  | invalidUse
-  | internalError
-  deriving DecidableEq
-
-private structure Failure where
-  stage : CheckStage
-  code : ErrorCode
-  unit : Option UnitId
-  loc : Option Nat
-  reason : Reason
-  deriving DecidableEq
+private abbrev CheckResult := Option Unit
 
 private structure RawRestrictedOccurrence where
   unit : UnitId
@@ -663,15 +597,13 @@ mutual
 end
 
 private def checkRestrictedExpr (allowed : Bool) (u : UnitId) (e : Expr) :
-    Option Failure :=
+    CheckResult :=
   if allowed then
     none
   else
     match scanRestrictedExpr u e with
     | none => none
-    | some occ =>
-        some { stage := .restricted, code := .e501, unit := some u,
-               loc := some occ.loc, reason := .restrictedBuiltin occ.kind }
+    | some _ => some ()
 
 private theorem noOccursList_cons {u : UnitId} {x : Expr} {xs : List Expr} :
     NoOccursRestrictedList u (x :: xs) ↔
@@ -688,323 +620,257 @@ private theorem noOccursList_cons {u : UnitId} {x : Expr} {xs : List Expr} :
     · exact h.1 occ ho
     · exact h.2 y htail occ ho
 
-/- Ordered preorder listing of all restricted occurrences in an expression. -/
 mutual
-  private def occurrenceListExpr (u : UnitId) (e : Expr) :
-      List RawRestrictedOccurrence :=
-    match e with
-    | .leaf _ => []
-    | .builtin loc kind args =>
-        (if kind.isRestricted then
-          [{ unit := u, loc := loc, kind := kind }]
-         else []) ++ occurrenceListArgs u args
-    | .access _ _ _ _ args => occurrenceListArgs u args
-    | .condition _ _ _ cond thenBranch elseBranch =>
-        occurrenceListExpr u cond ++
-          (occurrenceListExpr u thenBranch ++ occurrenceListExpr u elseBranch)
-    | .callableBody _ _ _ body => occurrenceListExpr u body
-    | .seq nodes => occurrenceListArgs u nodes
-    | .indexExpr _ _ _ receiver index =>
-        occurrenceListExpr u receiver ++ occurrenceListExpr u index
-    | .dynValue _ _ initial => occurrenceListExpr u initial
-    | .dynBuffer _ _ count element =>
-        occurrenceListExpr u count ++ occurrenceListExpr u element
-    | .formatSite _ args => occurrenceListArgs u args
-    | .sequencePattern _ _ subject => occurrenceListExpr u subject
-
-  private def occurrenceListArgs (u : UnitId) (xs : List Expr) :
-      List RawRestrictedOccurrence :=
-    match xs with
-    | [] => []
-    | x :: rest => occurrenceListExpr u x ++ occurrenceListArgs u rest
-end
-
-mutual
-  private theorem scanRestrictedExpr_eq_head (u : UnitId) (e : Expr) :
-      scanRestrictedExpr u e = (occurrenceListExpr u e).head? := by
+  /-- Without permission, the executable scanner succeeds exactly when no
+  restricted builtin occurs anywhere in the expression, covering every
+  constructor including unselected branches and nested arguments. -/
+  private theorem scanRestrictedExpr_none_iff (u : UnitId) (e : Expr) :
+      scanRestrictedExpr u e = none ↔ NoOccursRestricted u e := by
     cases e with
-    | leaf loc => rfl
+    | leaf loc =>
+        constructor
+        · intro _ occ ho; cases ho
+        · intro _; rfl
     | builtin loc kind args =>
         cases hk : kind.isRestricted with
         | true =>
-            simp [scanRestrictedExpr, occurrenceListExpr, hk]
+            constructor
+            · intro h
+              simp [scanRestrictedExpr, hk] at h
+            · intro hno
+              exact (hno { unit := u, loc := loc, kind := kind }
+                (OccursRestricted.builtin hk)).elim
         | false =>
-            simp [scanRestrictedExpr, occurrenceListExpr, hk,
-              scanRestrictedList_eq_head u args]
+            have hstep : scanRestrictedExpr u (.builtin loc kind args) =
+                scanRestrictedList u args := by
+              simp [scanRestrictedExpr, hk]
+            rw [hstep, scanRestrictedList_none_iff u args]
+            constructor
+            · intro hlist occ ho
+              cases ho with
+              | builtin h => simp [hk] at h
+              | builtinArg hmem harg => exact hlist _ hmem occ harg
+            · intro hno x hx occ hocc
+              exact hno occ (OccursRestricted.builtinArg hx hocc)
     | access loc target use route args =>
-        simp [scanRestrictedExpr, occurrenceListExpr, scanRestrictedList_eq_head u args]
+        have hstep : scanRestrictedExpr u (.access loc target use route args) =
+            scanRestrictedList u args := rfl
+        rw [hstep, scanRestrictedList_none_iff u args]
+        constructor
+        · intro hlist occ ho
+          cases ho with
+          | accessArg hmem harg => exact hlist _ hmem occ harg
+        · intro hno x hx occ hocc
+          exact hno occ (OccursRestricted.accessArg hx hocc)
     | condition loc comptime chosen cond thenBranch elseBranch =>
-        simp only [scanRestrictedExpr, occurrenceListExpr, List.head?_append]
-        rw [← scanRestrictedExpr_eq_head u cond,
-            ← scanRestrictedExpr_eq_head u thenBranch,
-            ← scanRestrictedExpr_eq_head u elseBranch]
-        cases scanRestrictedExpr u cond <;> simp
-        cases scanRestrictedExpr u thenBranch <;> simp
-    | callableBody loc decl selected body =>
-        simp [scanRestrictedExpr, occurrenceListExpr, scanRestrictedExpr_eq_head u body]
-    | seq nodes =>
-        simp [scanRestrictedExpr, occurrenceListExpr, scanRestrictedList_eq_head u nodes]
-    | indexExpr loc receiverShape indexShape receiver index =>
-        simp only [scanRestrictedExpr, occurrenceListExpr, List.head?_append]
-        rw [← scanRestrictedExpr_eq_head u receiver,
-            ← scanRestrictedExpr_eq_head u index]
-        cases scanRestrictedExpr u receiver <;> simp
-    | dynValue loc elementShape initial =>
-        simp [scanRestrictedExpr, occurrenceListExpr, scanRestrictedExpr_eq_head u initial]
-    | dynBuffer loc elementShape count element =>
-        simp only [scanRestrictedExpr, occurrenceListExpr, List.head?_append]
-        rw [← scanRestrictedExpr_eq_head u count,
-            ← scanRestrictedExpr_eq_head u element]
-        cases scanRestrictedExpr u count <;> simp
-    | formatSite loc args =>
-        simp [scanRestrictedExpr, occurrenceListExpr, scanRestrictedList_eq_head u args]
-    | sequencePattern loc shape subject =>
-        simp [scanRestrictedExpr, occurrenceListExpr, scanRestrictedExpr_eq_head u subject]
-
-  private theorem scanRestrictedList_eq_head (u : UnitId) (xs : List Expr) :
-      scanRestrictedList u xs = (occurrenceListArgs u xs).head? := by
-    cases xs with
-    | nil => rfl
-    | cons x rest =>
-        simp only [occurrenceListArgs, List.head?_append]
-        rw [← scanRestrictedExpr_eq_head u x,
-            ← scanRestrictedList_eq_head u rest]
-        simp [scanRestrictedList]
-        cases scanRestrictedExpr u x <;> simp
-end
-
-private def OccursRestrictedArgs (u : UnitId) (xs : List Expr)
-    (occ : RawRestrictedOccurrence) : Prop :=
-  ∃ x, x ∈ xs ∧ OccursRestricted u x occ
-
-mutual
-  private theorem occurs_iff_mem_occList (u : UnitId) (e : Expr)
-      (occ : RawRestrictedOccurrence) :
-      OccursRestricted u e occ ↔ occ ∈ occurrenceListExpr u e := by
-    cases e with
-    | leaf _ =>
-        constructor
-        · intro h; cases h
-        · intro h; simp [occurrenceListExpr] at h
-    | builtin loc kind args =>
-        cases hk : kind.isRestricted with
-        | true =>
-            simp only [occurrenceListExpr, hk, ite_true, List.mem_append,
-              List.mem_singleton]
-            constructor
-            · intro h
-              cases h with
-              | builtin _ => exact Or.inl rfl
-              | builtinArg hm harg =>
-                  exact Or.inr
-                    ((occursArgs_iff_mem_occList u args occ).mp ⟨_, hm, harg⟩)
-            · intro h
-              rcases h with hself | hargs
-              · rw [hself]; exact OccursRestricted.builtin hk
-              · rcases (occursArgs_iff_mem_occList u args occ).mpr hargs with
-                  ⟨x, hx, hocc⟩
-                exact OccursRestricted.builtinArg hx hocc
-        | false =>
-            simp only [occurrenceListExpr, hk, Bool.false_eq_true, ite_false,
-              List.nil_append]
-            constructor
-            · intro h
-              cases h with
-              | builtin hk' => simp [hk] at hk'
-              | builtinArg hm harg =>
-                  exact (occursArgs_iff_mem_occList u args occ).mp ⟨_, hm, harg⟩
-            · intro hm
-              rcases (occursArgs_iff_mem_occList u args occ).mpr hm with
-                ⟨x, hx, hocc⟩
-              exact OccursRestricted.builtinArg hx hocc
-    | access _ _ _ _ args =>
-        simp only [occurrenceListExpr]
-        constructor
-        · intro h
-          cases h with
-          | accessArg hm harg =>
-              exact (occursArgs_iff_mem_occList u args occ).mp ⟨_, hm, harg⟩
-        · intro hm
-          rcases (occursArgs_iff_mem_occList u args occ).mpr hm with
-            ⟨x, hx, hocc⟩
-          exact OccursRestricted.accessArg hx hocc
-    | condition _ _ _ cond thenBranch elseBranch =>
-        simp only [occurrenceListExpr, List.mem_append]
-        constructor
-        · intro h
-          cases h with
-          | cond h => exact Or.inl ((occurs_iff_mem_occList u cond occ).mp h)
-          | thenBranch h =>
-              exact Or.inr (Or.inl ((occurs_iff_mem_occList u thenBranch occ).mp h))
-          | elseBranch h =>
-              exact Or.inr (Or.inr ((occurs_iff_mem_occList u elseBranch occ).mp h))
-        · intro h
-          rcases h with h | h | h
-          · exact OccursRestricted.cond ((occurs_iff_mem_occList u cond occ).mpr h)
-          · exact OccursRestricted.thenBranch
-              ((occurs_iff_mem_occList u thenBranch occ).mpr h)
-          · exact OccursRestricted.elseBranch
-              ((occurs_iff_mem_occList u elseBranch occ).mpr h)
-    | callableBody _ _ _ body =>
-        simp only [occurrenceListExpr]
-        constructor
-        · intro h
-          cases h with
-          | callableBody h => exact (occurs_iff_mem_occList u body occ).mp h
-        · intro hm
-          exact OccursRestricted.callableBody
-            ((occurs_iff_mem_occList u body occ).mpr hm)
-    | seq nodes =>
-        simp only [occurrenceListExpr]
-        constructor
-        · intro h
-          cases h with
-          | seq hm h =>
-              exact (occursArgs_iff_mem_occList u nodes occ).mp ⟨_, hm, h⟩
-        · intro hm
-          rcases (occursArgs_iff_mem_occList u nodes occ).mpr hm with
-            ⟨x, hx, hocc⟩
-          exact OccursRestricted.seq hx hocc
-    | indexExpr _ _ _ receiver index =>
-        simp only [occurrenceListExpr, List.mem_append]
-        constructor
-        · intro h
-          cases h with
-          | indexReceiver h =>
-              exact Or.inl ((occurs_iff_mem_occList u receiver occ).mp h)
-          | indexIndex h =>
-              exact Or.inr ((occurs_iff_mem_occList u index occ).mp h)
-        · intro h
-          rcases h with h | h
-          · exact OccursRestricted.indexReceiver
-              ((occurs_iff_mem_occList u receiver occ).mpr h)
-          · exact OccursRestricted.indexIndex
-              ((occurs_iff_mem_occList u index occ).mpr h)
-    | dynValue _ _ initial =>
-        simp only [occurrenceListExpr]
-        constructor
-        · intro h
-          cases h with
-          | dynValueArg h => exact (occurs_iff_mem_occList u initial occ).mp h
-        · intro hm
-          exact OccursRestricted.dynValueArg
-            ((occurs_iff_mem_occList u initial occ).mpr hm)
-    | dynBuffer _ _ count element =>
-        simp only [occurrenceListExpr, List.mem_append]
-        constructor
-        · intro h
-          cases h with
-          | dynBufferCount h =>
-              exact Or.inl ((occurs_iff_mem_occList u count occ).mp h)
-          | dynBufferElement h =>
-              exact Or.inr ((occurs_iff_mem_occList u element occ).mp h)
-        · intro h
-          rcases h with h | h
-          · exact OccursRestricted.dynBufferCount
-              ((occurs_iff_mem_occList u count occ).mpr h)
-          · exact OccursRestricted.dynBufferElement
-              ((occurs_iff_mem_occList u element occ).mpr h)
-    | formatSite _ args =>
-        simp only [occurrenceListExpr]
-        constructor
-        · intro h
-          cases h with
-          | formatArg hm harg =>
-              exact (occursArgs_iff_mem_occList u args occ).mp ⟨_, hm, harg⟩
-        · intro hm
-          rcases (occursArgs_iff_mem_occList u args occ).mpr hm with
-            ⟨x, hx, hocc⟩
-          exact OccursRestricted.formatArg hx hocc
-    | sequencePattern _ _ subject =>
-        simp only [occurrenceListExpr]
-        constructor
-        · intro h
-          cases h with
-          | sequenceSubject h =>
-              exact (occurs_iff_mem_occList u subject occ).mp h
-        · intro hm
-          exact OccursRestricted.sequenceSubject
-            ((occurs_iff_mem_occList u subject occ).mpr hm)
-
-  private theorem occursArgs_iff_mem_occList (u : UnitId) (xs : List Expr)
-      (occ : RawRestrictedOccurrence) :
-      OccursRestrictedArgs u xs occ ↔ occ ∈ occurrenceListArgs u xs := by
-    cases xs with
-    | nil => simp [OccursRestrictedArgs, occurrenceListArgs]
-    | cons x rest =>
-        simp only [OccursRestrictedArgs, occurrenceListArgs, List.mem_append]
-        constructor
-        · intro h
-          rcases h with ⟨y, hy, hocc⟩
-          rcases List.mem_cons.mp hy with hyx | ht
-          · subst y
-            exact Or.inl ((occurs_iff_mem_occList u x occ).mp hocc)
-          · exact Or.inr
-              ((occursArgs_iff_mem_occList u rest occ).mp ⟨y, ht, hocc⟩)
-        · intro h
-          rcases h with hh | ht
-          · exact ⟨x, List.mem_cons_self,
-              (occurs_iff_mem_occList u x occ).mpr hh⟩
-          · rcases (occursArgs_iff_mem_occList u rest occ).mpr ht with
-              ⟨y, hy, hocc⟩
-            exact ⟨y, List.mem_cons_of_mem x hy, hocc⟩
-end
-
-private theorem scanRestrictedExpr_spec (u : UnitId) (e : Expr) :
-    (scanRestrictedExpr u e = none ↔ NoOccursRestricted u e) ∧
-    (∀ occ, scanRestrictedExpr u e = some occ → OccursRestricted u e occ) := by
-  constructor
-  · rw [scanRestrictedExpr_eq_head]
-    constructor
-    · intro hn occ ho
-      have hmem := (occurs_iff_mem_occList u e occ).mp ho
-      have hnil : occurrenceListExpr u e = [] := List.head?_eq_none_iff.mp hn
-      rw [hnil] at hmem
-      exact List.not_mem_nil hmem
-    · intro hno
-      cases hlist : occurrenceListExpr u e with
-      | nil => simp
-      | cons x xs =>
-          exact False.elim (hno x ((occurs_iff_mem_occList u e x).mpr (by simp [hlist])))
-  · intro occ hscan
-    rw [scanRestrictedExpr_eq_head] at hscan
-    rcases List.head?_eq_some_iff.mp hscan with ⟨tail, hlist⟩
-    exact (occurs_iff_mem_occList u e occ).mpr (by simp [hlist])
-
-private theorem scanRestrictedList_spec (u : UnitId) (xs : List Expr) :
-    (scanRestrictedList u xs = none ↔ NoOccursRestrictedList u xs) ∧
-    (∀ occ, scanRestrictedList u xs = some occ →
-      ∃ x, x ∈ xs ∧ OccursRestricted u x occ) := by
-  induction xs with
-  | nil =>
-      refine ⟨?_, ?_⟩
-      · simp [scanRestrictedList, NoOccursRestrictedList]
-      · intro occ h; simp [scanRestrictedList] at h
-  | cons x rest ih =>
-      have hx := scanRestrictedExpr_spec u x
-      refine ⟨?_, ?_⟩
-      · cases hsx : scanRestrictedExpr u x with
+        have hstep : scanRestrictedExpr u
+            (.condition loc comptime chosen cond thenBranch elseBranch) =
+            match scanRestrictedExpr u cond with
+            | some occ => some occ
+            | none =>
+                match scanRestrictedExpr u thenBranch with
+                | some occ => some occ
+                | none => scanRestrictedExpr u elseBranch := rfl
+        rw [hstep]
+        cases hc : scanRestrictedExpr u cond with
         | some occ =>
-            have hocc := hx.2 occ hsx
-            have hnoX : ¬ NoOccursRestricted u x := fun h => h occ hocc
-            simp [scanRestrictedList, hsx, noOccursList_cons, hnoX]
-        | none =>
-            have hnoX := hx.1.mp hsx
-            simp only [scanRestrictedList, hsx]
-            rw [ih.1, noOccursList_cons]
             constructor
-            · intro hrestNo; exact ⟨hnoX, hrestNo⟩
-            · intro h; exact h.2
-      · intro occ hscan
-        cases hsx : scanRestrictedExpr u x with
-        | some xocc =>
-            simp [scanRestrictedList, hsx] at hscan
-            subst hscan
-            exact ⟨x, List.mem_cons_self, hx.2 xocc hsx⟩
+            · intro h; cases h
+            · intro hno
+              exfalso
+              have hnc : ¬ NoOccursRestricted u cond := by
+                intro h; rw [(scanRestrictedExpr_none_iff u cond).mpr h] at hc; cases hc
+              apply hnc
+              intro c hco
+              exact hno c (OccursRestricted.cond hco)
         | none =>
-            simp [scanRestrictedList, hsx] at hscan
-            rcases ih.2 occ hscan with ⟨y, hy, hyo⟩
-            exact ⟨y, List.mem_cons_of_mem x hy, hyo⟩
+            cases ht : scanRestrictedExpr u thenBranch with
+            | some occ =>
+                constructor
+                · intro h; cases h
+                · intro hno
+                  exfalso
+                  have hnt : ¬ NoOccursRestricted u thenBranch := by
+                    intro h; rw [(scanRestrictedExpr_none_iff u thenBranch).mpr h] at ht; cases ht
+                  apply hnt
+                  intro t hto
+                  exact hno t (OccursRestricted.thenBranch hto)
+            | none =>
+                have hnCond : NoOccursRestricted u cond :=
+                  (scanRestrictedExpr_none_iff u cond).mp hc
+                have hnThen : NoOccursRestricted u thenBranch :=
+                  (scanRestrictedExpr_none_iff u thenBranch).mp ht
+                rw [scanRestrictedExpr_none_iff u elseBranch]
+                constructor
+                · intro hnElse occ ho
+                  cases ho with
+                  | cond h => exact hnCond occ h
+                  | thenBranch h => exact hnThen occ h
+                  | elseBranch h => exact hnElse occ h
+                · intro hno
+                  intro occ ho
+                  exact hno occ (OccursRestricted.elseBranch ho)
+    | callableBody loc decl selected body =>
+        have hstep : scanRestrictedExpr u (.callableBody loc decl selected body) =
+            scanRestrictedExpr u body := rfl
+        rw [hstep, scanRestrictedExpr_none_iff u body]
+        constructor
+        · intro hno occ ho
+          cases ho with
+          | callableBody h => exact hno occ h
+        · intro hno occ ho
+          exact hno occ (OccursRestricted.callableBody ho)
+    | seq nodes =>
+        have hstep : scanRestrictedExpr u (.seq nodes) =
+            scanRestrictedList u nodes := rfl
+        rw [hstep, scanRestrictedList_none_iff u nodes]
+        constructor
+        · intro hlist occ ho
+          cases ho with
+          | seq hmem harg => exact hlist _ hmem occ harg
+        · intro hno x hx occ hocc
+          exact hno occ (OccursRestricted.seq hx hocc)
+    | indexExpr loc receiverShape indexShape receiver index =>
+        have hstep : scanRestrictedExpr u
+            (.indexExpr loc receiverShape indexShape receiver index) =
+            match scanRestrictedExpr u receiver with
+            | some occ => some occ
+            | none => scanRestrictedExpr u index := rfl
+        rw [hstep]
+        cases hr : scanRestrictedExpr u receiver with
+        | some occ =>
+            constructor
+            · intro h; cases h
+            · intro hno
+              exfalso
+              have hnr : ¬ NoOccursRestricted u receiver := by
+                intro h; rw [(scanRestrictedExpr_none_iff u receiver).mpr h] at hr; cases hr
+              apply hnr
+              intro r hro
+              exact hno r (OccursRestricted.indexReceiver hro)
+        | none =>
+            have hnR : NoOccursRestricted u receiver :=
+              (scanRestrictedExpr_none_iff u receiver).mp hr
+            rw [scanRestrictedExpr_none_iff u index]
+            constructor
+            · intro hnI occ ho
+              cases ho with
+              | indexReceiver h => exact hnR occ h
+              | indexIndex h => exact hnI occ h
+            · intro hno
+              intro occ ho
+              exact hno occ (OccursRestricted.indexIndex ho)
+    | dynValue loc elementShape initial =>
+        have hstep : scanRestrictedExpr u (.dynValue loc elementShape initial) =
+            scanRestrictedExpr u initial := rfl
+        rw [hstep, scanRestrictedExpr_none_iff u initial]
+        constructor
+        · intro hno occ ho
+          cases ho with
+          | dynValueArg h => exact hno occ h
+        · intro hno occ ho
+          exact hno occ (OccursRestricted.dynValueArg ho)
+    | dynBuffer loc elementShape count element =>
+        have hstep : scanRestrictedExpr u (.dynBuffer loc elementShape count element) =
+            match scanRestrictedExpr u count with
+            | some occ => some occ
+            | none => scanRestrictedExpr u element := rfl
+        rw [hstep]
+        cases hc : scanRestrictedExpr u count with
+        | some occ =>
+            constructor
+            · intro h; cases h
+            · intro hno
+              exfalso
+              have hnc : ¬ NoOccursRestricted u count := by
+                intro h; rw [(scanRestrictedExpr_none_iff u count).mpr h] at hc; cases hc
+              apply hnc
+              intro c hco
+              exact hno c (OccursRestricted.dynBufferCount hco)
+        | none =>
+            have hnC : NoOccursRestricted u count :=
+              (scanRestrictedExpr_none_iff u count).mp hc
+            rw [scanRestrictedExpr_none_iff u element]
+            constructor
+            · intro hnE occ ho
+              cases ho with
+              | dynBufferCount h => exact hnC occ h
+              | dynBufferElement h => exact hnE occ h
+            · intro hno
+              intro occ ho
+              exact hno occ (OccursRestricted.dynBufferElement ho)
+    | formatSite loc args =>
+        have hstep : scanRestrictedExpr u (.formatSite loc args) =
+            scanRestrictedList u args := rfl
+        rw [hstep, scanRestrictedList_none_iff u args]
+        constructor
+        · intro hlist occ ho
+          cases ho with
+          | formatArg hmem harg => exact hlist _ hmem occ harg
+        · intro hno x hx occ hocc
+          exact hno occ (OccursRestricted.formatArg hx hocc)
+    | sequencePattern loc shape subject =>
+        have hstep : scanRestrictedExpr u (.sequencePattern loc shape subject) =
+            scanRestrictedExpr u subject := rfl
+        rw [hstep, scanRestrictedExpr_none_iff u subject]
+        constructor
+        · intro hno occ ho
+          cases ho with
+          | sequenceSubject h => exact hno occ h
+        · intro hno occ ho
+          exact hno occ (OccursRestricted.sequenceSubject ho)
+
+  private theorem scanRestrictedList_none_iff (u : UnitId) (xs : List Expr) :
+      scanRestrictedList u xs = none ↔ NoOccursRestrictedList u xs := by
+    cases xs with
+    | nil => simp [scanRestrictedList, NoOccursRestrictedList]
+    | cons x rest =>
+        have hstep : scanRestrictedList u (x :: rest) =
+            match scanRestrictedExpr u x with
+            | some occ => some occ
+            | none => scanRestrictedList u rest := rfl
+        rw [hstep]
+        rw [noOccursList_cons]
+        cases hx : scanRestrictedExpr u x with
+        | some occ =>
+            constructor
+            · intro h; cases h
+            · intro hno
+              exfalso
+              have hxnone : scanRestrictedExpr u x = none :=
+                (scanRestrictedExpr_none_iff u x).mpr hno.1
+              rw [hx] at hxnone
+              cases hxnone
+        | none =>
+            constructor
+            · intro hrest
+              exact ⟨(scanRestrictedExpr_none_iff u x).mp hx,
+                (scanRestrictedList_none_iff u rest).mp hrest⟩
+            · intro h
+              exact (scanRestrictedList_none_iff u rest).mpr h.2
+end
+
+private theorem checkRestrictedExpr_none_iff {allowed : Bool} {u : UnitId}
+    {e : Expr} :
+    checkRestrictedExpr allowed u e = none ↔
+      allowed = true ∨ NoOccursRestricted u e := by
+  cases allowed with
+  | true => simp [checkRestrictedExpr]
+  | false =>
+      have hc : checkRestrictedExpr false u e = none ↔
+          scanRestrictedExpr u e = none := by
+        unfold checkRestrictedExpr
+        cases scanRestrictedExpr u e with
+        | none => simp
+        | some occ => simp
+      rw [hc, scanRestrictedExpr_none_iff]
+      simp
+
+private theorem check_false_none_no_occ {u : UnitId} {e : Expr}
+    (h : checkRestrictedExpr false u e = none) : NoOccursRestricted u e := by
+  rcases (checkRestrictedExpr_none_iff).mp h with htrue | hno
+  · simp at htrue
+  · exact hno
 
 private theorem occurs_unit {u : UnitId} {e : Expr}
     {occ : RawRestrictedOccurrence} (h : OccursRestricted u e occ) :
@@ -1025,116 +891,6 @@ private theorem occurs_unit {u : UnitId} {e : Expr}
   | dynBufferElement _ ih => exact ih
   | formatArg _ _ ih => exact ih
   | sequenceSubject _ ih => exact ih
-
-private theorem occList_mem_unit {u : UnitId} {e : Expr}
-    {occ : RawRestrictedOccurrence} (hmem : occ ∈ occurrenceListExpr u e) :
-    occ.unit = u :=
-  occurs_unit ((occurs_iff_mem_occList u e occ).mpr hmem)
-
-private theorem check_false_none_no_occ {u : UnitId} {e : Expr}
-    (h : checkRestrictedExpr false u e = none) : NoOccursRestricted u e := by
-  unfold checkRestrictedExpr at h
-  simp only [Bool.false_eq_true, ite_false] at h
-  cases hs : scanRestrictedExpr u e with
-  | none =>
-      exact (scanRestrictedExpr_spec u e).1.mp hs
-  | some occ => simp [hs] at h
-
-private theorem checkRestrictedExpr_some_occ {allowed : Bool} {u : UnitId}
-    {e : Expr} {f : Failure}
-    (h : checkRestrictedExpr allowed u e = some f) :
-    allowed = false ∧
-      ∃ occ tail, occurrenceListExpr u e = occ :: tail ∧
-        f = { stage := .restricted, code := .e501, unit := some u,
-              loc := some occ.loc, reason := .restrictedBuiltin occ.kind } := by
-  cases allowed with
-  | true => simp [checkRestrictedExpr] at h
-  | false =>
-      unfold checkRestrictedExpr at h
-      simp only [Bool.false_eq_true, ite_false] at h
-      cases hs : scanRestrictedExpr u e with
-      | none => simp [hs] at h
-      | some occ =>
-          simp only [hs, Option.some.injEq] at h
-          have hhead : (occurrenceListExpr u e).head? = some occ := by
-            rw [← scanRestrictedExpr_eq_head]
-            exact hs
-          rcases List.head?_eq_some_iff.mp hhead with ⟨tail, hlist⟩
-          refine ⟨rfl, occ, tail, hlist, ?_⟩
-          exact h.symm
-
-private theorem checkRestrictedExpr_none_allowed {allowed : Bool} {u : UnitId}
-    {e : Expr} (h : checkRestrictedExpr allowed u e = none) :
-    ∀ occ, occ ∈ occurrenceListExpr u e → allowed = true := by
-  cases allowed with
-  | true => intro occ _; rfl
-  | false =>
-      intro occ hmem
-      have hno := check_false_none_no_occ (by simpa using h)
-      exact False.elim (hno occ ((occurs_iff_mem_occList u e occ).mpr hmem))
-
-private theorem scan_first_denial {u : UnitId} {e : Expr} {f : Failure}
-    (h : checkRestrictedExpr false u e = some f) :
-    ∃ occ tail, occurrenceListExpr u e = occ :: tail ∧
-      OccursRestricted u e occ ∧
-      f = { stage := .restricted, code := .e501, unit := some u,
-            loc := some occ.loc, reason := .restrictedBuiltin occ.kind } := by
-  rcases checkRestrictedExpr_some_occ h with ⟨_, occ, tail, hlist, hf⟩
-  refine ⟨occ, tail, hlist, ?_, hf⟩
-  exact (occurs_iff_mem_occList u e occ).mpr (by simp [hlist])
-
-private def treeOrdinary : Expr := .leaf 1
-
-private theorem ordinary_leaf_passes :
-    checkRestrictedExpr false 0 treeOrdinary = none := rfl
-
-private def treeNestedAlloc : Expr :=
-  .builtin 10 .SizeOf [.builtin 11 .Alloc [.leaf 12]]
-
-private theorem nested_builtin_arg_rejected :
-    checkRestrictedExpr false 0 treeNestedAlloc =
-      some { stage := .restricted, code := .e501, unit := some 0,
-             loc := some 11, reason := .restrictedBuiltin .Alloc } := rfl
-
-private def treeUnselectedBranch : Expr :=
-  .condition 20 true true (.leaf 21) (.leaf 22) (.builtin 23 .Alloc [.leaf 24])
-
-private theorem unselected_branch_rejected :
-    checkRestrictedExpr false 0 treeUnselectedBranch =
-      some { stage := .restricted, code := .e501, unit := some 0,
-             loc := some 23, reason := .restrictedBuiltin .Alloc } := rfl
-
-private def treeTwoViolations : Expr :=
-  .seq [.builtin 30 .Alloc [.leaf 31], .builtin 32 .BitCast [.leaf 33]]
-
-private theorem first_violation_reported :
-    checkRestrictedExpr false 0 treeTwoViolations =
-      some { stage := .restricted, code := .e501, unit := some 0,
-             loc := some 30, reason := .restrictedBuiltin .Alloc } := rfl
-
-private def treeSliceGetLen : Expr :=
-  .builtin 40 .SliceGetLen [.leaf 41]
-
-private theorem trusted_package_allows_slice_get_len :
-    checkRestrictedExpr (permissionsOfUnit demoGraph 3).restricted 3 treeSliceGetLen = none := rfl
-
-private def treeBitCast : Expr :=
-  .builtin 50 .BitCast [.leaf 51]
-
-private theorem ffi_flag_does_not_allow_bitcast :
-    checkRestrictedExpr (permissionsOfUnit demoGraph 6).restricted 6 treeBitCast =
-      some { stage := .restricted, code := .e501, unit := some 6,
-             loc := some 50, reason := .restrictedBuiltin .BitCast } := rfl
-
-private def treeFfiBuiltins : Expr :=
-  .seq [.builtin 60 .FfiAddr [.leaf 61],
-        .builtin 62 .FfiParts [.leaf 63],
-        .builtin 64 .FfiNull [.leaf 65],
-        .builtin 66 .FfiPtrCast [.leaf 67]]
-
-private theorem ffi_builtins_pass_restricted_scan :
-    checkRestrictedExpr false 0 treeFfiBuiltins = none := rfl
-
 
 /-! ## Visibility, declarations, imports and programs -/
 
@@ -1231,23 +987,30 @@ private theorem visible_condition_to_from {g : Graph} {access : AccessMode}
       · simp [hsame]
       · simp [hsame, h1, h2, ho1, ho2, hp1, hp2, hname]
 
-private def mkFailure (stage : CheckStage) (code : ErrorCode)
-    (unit : Option UnitId) (loc : Option Nat) (reason : Reason) : Failure :=
-  { stage := stage, code := code, unit := unit, loc := loc, reason := reason }
+private theorem same_package_visibility_requires_owner {g : Graph} {a b : UnitId}
+    (h : visibleFrom g .pkg a b = true) (hne : a ≠ b) :
+    ∃ (l1 l2 : LocKey) (p1 p2 : PackageId) (pk1 pk2 : Package),
+      g.unitLocation a = some l1 ∧ g.unitLocation b = some l2 ∧
+      g.locationOwner l1 = some p1 ∧ g.locationOwner l2 = some p2 ∧
+      g.package p1 = some pk1 ∧ g.package p2 = some pk2 ∧
+      pk1.name = pk2.name := by
+  have hvc := visible_from_condition h
+  cases hvc with
+  | sameUnit heq => exact absurd heq hne
+  | samePackage h1 h2 ho1 ho2 hp1 hp2 hname =>
+      exact ⟨_, _, _, _, _, _, h1, h2, ho1, ho2, hp1, hp2, hname⟩
 
-
-
-private def firstFailureOf {α : Type} (f : α → Option Failure) :
-    List α → Option Failure
+private def checksInOrder {α : Type} (f : α → CheckResult) :
+    List α → CheckResult
   | [] => none
   | x :: xs =>
       match f x with
-      | some failure => some failure
-      | none => firstFailureOf f xs
+      | some () => some ()
+      | none => checksInOrder f xs
 
-private def firstFailureOpt (a b : Option Failure) : Option Failure :=
+private def checksThen (a b : CheckResult) : CheckResult :=
   match a with
-  | some failure => some failure
+  | some () => some ()
   | none => b
 
 private def needsFfiDeclaration (d : Decl) : Bool :=
@@ -1269,28 +1032,18 @@ private def signatureInvalid (d : Decl) : Bool :=
     (decide (d.access = .pkg) ||
       (decide (d.access = .pub) && !d.ffiOnly))
 
-private def signatureErrorCode (d : Decl) : ErrorCode :=
-  if decide (d.kind = .method) || decide (d.kind = .traitMethod) ||
-      decide (d.access = .pkg) then
-    .e399
-  else
-    .e499
-
-private def checkDecl (g : Graph) (d : Decl) : Option Failure :=
+private def checkDecl (g : Graph) (d : Decl) : CheckResult :=
   match g.unitLocation d.unit with
-  | none =>
-      some (mkFailure .resolve .e399 (some d.unit) (some d.loc) .missingUnit)
+  | none => some ()
   | some _ =>
       let perm := permissionsOfUnit g d.unit
       if needsFfiDeclaration d && !perm.ffi then
-        some (mkFailure .resolve .e399 (some d.unit) (some d.loc) .declarationFfi)
+        some ()
       else if invalidDeclarationModifier d then
-        some (mkFailure .resolve .e399 (some d.unit) (some d.loc) .invalidDeclaration)
+        some ()
       else if signatureInvalid d then
-        some (mkFailure .resolve (signatureErrorCode d) (some d.unit) (some d.loc)
-          .declarationSignature)
-      else
-        none
+        some ()
+      else none
 
 private def DeclAuthorized (g : Graph) (d : Decl) : Prop :=
   (needsFfiDeclaration d = true → (permissionsOfUnit g d.unit).ffi = true) ∧
@@ -1408,54 +1161,38 @@ private theorem findDecl_some_mem {p : Program} {id : DeclId} {d : Decl}
     exact ⟨hmem, h⟩
   · simp at h
 
-private def resolvedBodyUnit (p : Program) (decl : DeclId) (_site : UnitId) :
-    Option UnitId :=
-  match p.findDecl decl with
-  | none => none
-  | some d =>
-      match findDefinitionBody p decl with
-      | some (unit, _) => if unit = d.unit then some d.unit else none
-      | none => none
-
-private theorem resolvedBodyUnit_site_irrelevant {p : Program} {decl : DeclId}
-    {d : Decl} {unit : UnitId} {body : Expr} {site : UnitId}
-    (hd : p.findDecl decl = some d)
-    (hb : findDefinitionBody p decl = some (unit, body)) (hu : unit = d.unit) :
-    resolvedBodyUnit p decl site = some d.unit := by
-  simp [resolvedBodyUnit, hd, hb, hu]
-
-private def checkUnitRegistered (g : Graph) (u : UnitId) : Option Failure :=
+private def checkUnitRegistered (g : Graph) (u : UnitId) : CheckResult :=
   match g.unitLocation u with
   | some _ => none
-  | none => some (mkFailure .resolve .e399 (some u) none .missingUnit)
+  | none => some ()
 
-private def checkDeclarations (g : Graph) (p : Program) : Option Failure :=
-  firstFailureOf (fun id =>
+private def checkDeclarations (g : Graph) (p : Program) : CheckResult :=
+  checksInOrder (fun id =>
     match p.decl id with
-    | none => some (mkFailure .resolve .e399 none none .missingDecl)
+    | none => some ()
     | some d => checkDecl g d) p.declIds
 
-private def checkRegistration (g : Graph) (p : Program) : Option Failure :=
-  let syntaxCheck := firstFailureOf (fun entry => checkUnitRegistered g entry.1) p.trees
-  let declCheck := firstFailureOf (fun id =>
+private def checkRegistration (g : Graph) (p : Program) : CheckResult :=
+  let syntaxCheck := checksInOrder (fun entry => checkUnitRegistered g entry.1) p.trees
+  let declCheck := checksInOrder (fun id =>
     match p.decl id with
-    | none => some (mkFailure .resolve .e399 none none .missingDecl)
+    | none => some ()
     | some d => checkUnitRegistered g d.unit) p.declIds
-  let importCheck := firstFailureOf (fun site =>
-    firstFailureOpt (checkUnitRegistered g site.useUnit)
+  let importCheck := checksInOrder (fun site =>
+    checksThen (checkUnitRegistered g site.useUnit)
       (checkUnitRegistered g site.targetUnit)) p.imports
-  let deriveCheck := firstFailureOf (fun req => checkUnitRegistered g req.targetUnit)
+  let deriveCheck := checksInOrder (fun req => checkUnitRegistered g req.targetUnit)
     p.derives
-  firstFailureOpt syntaxCheck <|
-    firstFailureOpt declCheck <|
-      firstFailureOpt importCheck deriveCheck
+  checksThen syntaxCheck <|
+    checksThen declCheck <|
+      checksThen importCheck deriveCheck
 
 private def checkRestrictedUnits (g : Graph) (units : List (UnitId × Expr)) :
-    Option Failure :=
-  firstFailureOf (fun entry =>
+    CheckResult :=
+  checksInOrder (fun entry =>
     checkRestrictedExpr (permissionsOfUnit g entry.1).restricted entry.1 entry.2) units
 
-private def checkOriginalRestricted (g : Graph) (p : Program) : Option Failure :=
+private def checkOriginalRestricted (g : Graph) (p : Program) : CheckResult :=
   checkRestrictedUnits g p.trees
 
 private def isCallLikeUse : RefUse → Bool
@@ -1470,150 +1207,145 @@ private def requiresCurrentFfi (d : Decl) (use : RefUse) : Bool :=
   d.ffiOnly || decide (d.kind = .externFn) ||
     (d.exposesCAbi && isCallLikeUse use)
 
-private def checkCurrentFfi (p : Program) (u : UnitId) (cur : Option DeclId)
-    (stage : CheckStage) (loc : Nat) (reason : Reason) : Option Failure :=
+private def checkCurrentFfi (p : Program) (u : UnitId) (cur : Option DeclId) :
+    CheckResult :=
   match cur with
-  | none => some (mkFailure stage .e499 (some u) (some loc) reason)
+  | none => some ()
   | some id =>
       match p.findDecl id with
-      | none => some (mkFailure stage .e399 (some u) (some loc) .missingDecl)
+      | none => some ()
       | some d =>
           if d.unit = u then
             if d.isFfi then none
-            else some (mkFailure stage .e499 (some u) (some loc) reason)
+            else some ()
           else
-            some (mkFailure stage .e399 (some u) (some loc) .missingDecl)
+            some ()
 
-private def recipeFreeCheck (g : Graph) (stage : CheckStage) (u : UnitId)
-    (d : Decl) (route : RefRoute) : Option Failure :=
+private def recipeFreeCheck (g : Graph) (u : UnitId)
+    (d : Decl) (route : RefRoute) : CheckResult :=
   if route = .recipeFree then
     if d.ffiOnly && !(permissionsOfUnit g u).ffi then
-      some (mkFailure stage .e399 (some u) none .importFfi)
+      some ()
     else
       match packageOfUnit g d.unit with
       | none => none
       | some targetPkg =>
           if importsAllowed g (packageOfUnit g u) targetPkg then none
-          else some (mkFailure stage .e499 (some u) none .recipeDependency)
+          else some ()
   else
     none
 
-private def checkAccess (g : Graph) (p : Program) (stage : CheckStage)
-    (u : UnitId) (cur : Option DeclId) (loc : Nat) (target : DeclId)
-    (use : RefUse) (route : RefRoute) : Option Failure :=
+private def checkAccess (g : Graph) (p : Program)
+    (u : UnitId) (cur : Option DeclId)
+    (target : DeclId) (use : RefUse) (route : RefRoute) : CheckResult :=
   match p.findDecl target with
-  | none => some (mkFailure stage .e399 (some u) (some loc) .missingDecl)
+  | none => some ()
   | some d =>
       if !visibleFrom g d.access d.unit u then
-        let code := if route = .recipeFree then .e305 else .e399
-        some (mkFailure stage code (some u) (some loc) .notPublic)
+        some ()
       else if decide (d.kind = .externFn) && decide (use = .functionValue) then
-        some (mkFailure stage .e399 (some u) (some loc) .invalidUse)
+        some ()
       else
-        let recipe := recipeFreeCheck g stage u d route
-        match recipe with
-        | some failure =>
-            some { failure with loc := some loc }
+        match recipeFreeCheck g u d route with
+        | some () => some ()
         | none =>
             if requiresCurrentFfi d use then
-              let reason := if d.ffiOnly then .callFfiOnly else .callRequiresFfi
-              checkCurrentFfi p u cur stage loc reason
+              checkCurrentFfi p u cur
             else
               none
 
-private def checkGenericCallBody (p : Program) (u : UnitId) (loc : Nat)
-    (target : DeclId) (use : RefUse) : Option Failure :=
+private def checkGenericCallBody (p : Program)
+    (target : DeclId) (use : RefUse) : CheckResult :=
   match p.findDecl target with
-  | none => some (mkFailure .typecheck .e399 (some u) (some loc) .missingDecl)
+  | none => some ()
   | some d =>
       if d.generic && isCallLikeUse use then
         match findDefinitionBody p target with
         | some (unit, _) =>
             if unit = d.unit then none
-            else some (mkFailure .typecheck .e399 (some u) (some loc) .missingBody)
-        | none => some (mkFailure .typecheck .e399 (some u) (some loc) .missingBody)
+            else some ()
+        | none => some ()
       else
         none
 
 mutual
-  private def walkSelected (g : Graph) (p : Program) (stage : CheckStage)
-      (u : UnitId) (cur : Option DeclId) : Expr → Option Failure
+  private def walkSelected (g : Graph) (p : Program)
+      (u : UnitId) (cur : Option DeclId) : Expr → CheckResult
     | .leaf _ => none
-    | .builtin loc kind args =>
+    | .builtin _loc kind args =>
         let ffiCheck :=
           if kind.isFfiBuiltin then
-            checkCurrentFfi p u cur stage loc .callRequiresFfi
+            checkCurrentFfi p u cur
           else
             none
         match ffiCheck with
-        | some failure => some failure
-        | none => walkSelectedList g p stage u cur args
-    | .access loc target use route args =>
-        match checkAccess g p stage u cur loc target use route with
-        | some failure => some failure
+        | some () => some ()
+        | none => walkSelectedList g p u cur args
+    | .access _loc target use route args =>
+        match checkAccess g p u cur target use route with
+        | some () => some ()
         | none =>
-            match checkGenericCallBody p u loc target use with
-            | some failure => some failure
-            | none => walkSelectedList g p stage u cur args
-    | .condition _ comptime chosen cond thenBranch elseBranch =>
-        match walkSelected g p stage u cur cond with
-        | some failure => some failure
+            match checkGenericCallBody p target use with
+            | some () => some ()
+            | none => walkSelectedList g p u cur args
+    | .condition _loc comptime chosen cond thenBranch elseBranch =>
+        match walkSelected g p u cur cond with
+        | some () => some ()
         | none =>
             if comptime then
-              if chosen then walkSelected g p stage u cur thenBranch
-              else walkSelected g p stage u cur elseBranch
+              if chosen then walkSelected g p u cur thenBranch
+              else walkSelected g p u cur elseBranch
             else
-              match walkSelected g p stage u cur thenBranch with
-              | some failure => some failure
-              | none => walkSelected g p stage u cur elseBranch
-    | .callableBody loc decl selected body =>
+              match walkSelected g p u cur thenBranch with
+              | some () => some ()
+              | none => walkSelected g p u cur elseBranch
+    | .callableBody _loc decl selected body =>
         if selected then
           match p.findDecl decl with
-          | none => some (mkFailure stage .e399 (some u) (some loc) .missingDecl)
+          | none => some ()
           | some d =>
               if d.unit = u then
-                walkSelected g p stage u (some decl) body
+                walkSelected g p u (some decl) body
               else
-                some (mkFailure stage .e399 (some u) (some loc) .missingDecl)
+                some ()
         else
           none
-    | .seq nodes => walkSelectedList g p stage u cur nodes
-    | .indexExpr _ _ _ receiver index =>
-        match walkSelected g p stage u cur receiver with
-        | some failure => some failure
-        | none => walkSelected g p stage u cur index
-    | .dynValue _ _ initial => walkSelected g p stage u cur initial
-    | .dynBuffer _ _ count element =>
-        match walkSelected g p stage u cur count with
-        | some failure => some failure
-        | none => walkSelected g p stage u cur element
-    | .formatSite _ args => walkSelectedList g p stage u cur args
-    | .sequencePattern _ _ subject => walkSelected g p stage u cur subject
+    | .seq nodes => walkSelectedList g p u cur nodes
+    | .indexExpr _loc _ _ receiver index =>
+        match walkSelected g p u cur receiver with
+        | some () => some ()
+        | none => walkSelected g p u cur index
+    | .dynValue _loc _ initial => walkSelected g p u cur initial
+    | .dynBuffer _loc _ count element =>
+        match walkSelected g p u cur count with
+        | some () => some ()
+        | none => walkSelected g p u cur element
+    | .formatSite _loc args => walkSelectedList g p u cur args
+    | .sequencePattern _loc _ subject => walkSelected g p u cur subject
 
-  private def walkSelectedList (g : Graph) (p : Program) (stage : CheckStage)
-      (u : UnitId) (cur : Option DeclId) (xs : List Expr) : Option Failure :=
+  private def walkSelectedList (g : Graph) (p : Program)
+      (u : UnitId) (cur : Option DeclId) (xs : List Expr) : CheckResult :=
     match xs with
     | [] => none
     | x :: rest =>
-        match walkSelected g p stage u cur x with
-        | some failure => some failure
-        | none => walkSelectedList g p stage u cur rest
+        match walkSelected g p u cur x with
+        | some () => some ()
+        | none => walkSelectedList g p u cur rest
 end
 
 private def checkImportAfterEntry (g : Graph) (p : Program)
-    (site : ImportSite) : Option Failure :=
+    (site : ImportSite) : CheckResult :=
   match p.findDecl site.targetDecl with
-  | none => some (mkFailure .resolve .e304 (some site.useUnit) (some site.loc) .missingDecl)
+  | none => some ()
   | some d =>
       if d.unit ≠ site.targetUnit then
-        some (mkFailure .resolve .e304 (some site.useUnit) (some site.loc) .missingDecl)
+        some ()
       else if packageOfUnit g d.unit ≠ some site.targetPkg then
-        some (mkFailure .resolve .e399 (some site.useUnit) (some site.loc)
-          .importPackageMismatch)
+        some ()
       else if !visibleFrom g d.access d.unit site.useUnit then
-        some (mkFailure .resolve .e305 (some site.useUnit) (some site.loc) .notPublic)
+        some ()
       else if d.ffiOnly && !(permissionsOfUnit g site.useUnit).ffi then
-        some (mkFailure .resolve .e399 (some site.useUnit) (some site.loc) .importFfi)
+        some ()
       else
         none
 
@@ -1638,40 +1370,37 @@ private inductive PreludeSourceValid (g : Graph) (p : Program)
       (tloc, d.symbolName) ∈ preludeEntries →
       PreludeSourceValid g p site
 
-private def rejectPrelude (site : ImportSite) : Option Failure :=
-  some (mkFailure .resolve .e399 (some site.useUnit) (some site.loc) .preludeSource)
-
 private def checkPreludeSource (g : Graph) (p : Program)
-    (site : ImportSite) : Option Failure :=
+    (site : ImportSite) : CheckResult :=
   match g.unitLocation site.targetUnit with
-  | none => rejectPrelude site
+  | none => some ()
   | some tloc =>
       match g.package site.targetPkg with
-      | none => rejectPrelude site
+      | none => some ()
       | some pkg =>
           if pkg.name = stdPackageName ∧
               g.locationOwner tloc = some site.targetPkg ∧
               isStdUnit g site.useUnit = false then
             match p.findDecl site.targetDecl with
-            | none => rejectPrelude site
+            | none => some ()
             | some d =>
                 if d.unit = site.targetUnit ∧
                     decide ((tloc, d.symbolName) ∈ preludeEntries) then
                   none
                 else
-                  rejectPrelude site
+                  some ()
           else
-            rejectPrelude site
+            some ()
 
 private theorem checkPreludeSource_none_valid {g : Graph} {p : Program}
     {site : ImportSite} (h : checkPreludeSource g p site = none) :
     PreludeSourceValid g p site := by
   unfold checkPreludeSource at h
   cases hloc : g.unitLocation site.targetUnit with
-  | none => simp [hloc, rejectPrelude] at h
+  | none => simp [hloc] at h
   | some tloc =>
       cases hpkg : g.package site.targetPkg with
-      | none => simp [hloc, hpkg, rejectPrelude] at h
+      | none => simp [hloc, hpkg] at h
       | some pkg =>
           simp only [hloc, hpkg] at h
           by_cases hcond : pkg.name = stdPackageName ∧
@@ -1681,7 +1410,7 @@ private theorem checkPreludeSource_none_valid {g : Graph} {p : Program}
             cases hd : p.findDecl site.targetDecl with
             | none =>
                 rw [hd] at h
-                simp [rejectPrelude] at h
+                simp at h
             | some d =>
                 simp only [hd] at h
                 by_cases hdcond : d.unit = site.targetUnit ∧
@@ -1691,82 +1420,76 @@ private theorem checkPreludeSource_none_valid {g : Graph} {p : Program}
                   exact PreludeSourceValid.valid hloc hpkg hname howner hstd hd
                     hdcond.1 (of_decide_eq_true hdcond.2)
                 · rw [ite_eq_right hdcond] at h
-                  simp [rejectPrelude] at h
+                  simp at h
           · rw [ite_eq_right hcond] at h
-            simp [rejectPrelude] at h
+            simp at h
 
 private def checkImport (g : Graph) (p : Program) (site : ImportSite) :
-    Option Failure :=
+    CheckResult :=
   match g.package site.targetPkg with
-  | none => some (mkFailure .resolve .e308 (some site.useUnit) (some site.loc) .missingPackage)
+  | none => some ()
   | some _ =>
       match g.unitLocation site.targetUnit with
-      | none => some (mkFailure .resolve .e304 (some site.useUnit) (some site.loc) .missingUnit)
+      | none => some ()
       | some targetLoc =>
           if !importsAllowed g (packageOfUnit g site.useUnit) site.targetPkg then
-            some (mkFailure .resolve .e309 (some site.useUnit) (some site.loc) .dependency)
+            some ()
           else if site.route = .prelude then
             match checkPreludeSource g p site with
-            | some failure => some failure
+            | some () => some ()
             | none => checkImportAfterEntry g p site
           else if isEntryLocation g targetLoc then
-            some (mkFailure .resolve .e307 (some site.useUnit) (some site.loc) .entryModule)
+            some ()
           else
             checkImportAfterEntry g p site
 
-private def checkImports (g : Graph) (p : Program) : Option Failure :=
-  firstFailureOf (checkImport g p) p.imports
+private def checkImports (g : Graph) (p : Program) : CheckResult :=
+  checksInOrder (checkImport g p) p.imports
 
 private def checkDerive (g : Graph) (p : Program) (req : DeriveRequest) :
-    Option Failure :=
+    CheckResult :=
   match req.result with
-  | .failed loc =>
-      some (mkFailure .resolve .e399 (some req.targetUnit) (some loc) .derivationFailed)
+  | .failed _ => some ()
   | .expanded tree =>
       match checkRestrictedExpr (permissionsOfUnit g req.targetUnit).restricted
           req.targetUnit tree with
-      | some failure => some failure
+      | some () => some ()
       | none =>
-          match walkSelected g p .resolve req.targetUnit none tree with
-          | some failure => some failure
+          match walkSelected g p req.targetUnit none tree with
+          | some () => some ()
           | none => none
 
-private def checkDerives (g : Graph) (p : Program) : Option Failure :=
-  firstFailureOf (checkDerive g p) p.derives
+private def checkDerives (g : Graph) (p : Program) : CheckResult :=
+  checksInOrder (checkDerive g p) p.derives
 
-private def checkSelected (g : Graph) (p : Program) : Option Failure :=
-  firstFailureOf (fun entry =>
-    walkSelected g p .typecheck entry.1 none entry.2) p.trees
+private def checkSelected (g : Graph) (p : Program) : CheckResult :=
+  checksInOrder (fun entry =>
+    walkSelected g p entry.1 none entry.2) p.trees
 
 private inductive CheckOutcome where
   | accepted
-  | rejected (failure : Failure)
+  | rejected
   deriving DecidableEq
-
-private def mkRejected (stage : CheckStage) (code : ErrorCode)
-    (unit : Option UnitId) (loc : Option Nat) (reason : Reason) : CheckOutcome :=
-  .rejected (mkFailure stage code unit loc reason)
 
 private def checkProgram (g : Graph) (p : Program) : CheckOutcome :=
   match checkOriginalRestricted g p with
-  | some failure => .rejected failure
+  | some () => .rejected
   | none =>
       match checkRegistration g p with
-      | some failure => .rejected failure
+      | some () => .rejected
       | none =>
           match checkDeclarations g p with
-          | some failure => .rejected failure
+          | some () => .rejected
           | none =>
               match checkImports g p with
-              | some failure => .rejected failure
+              | some () => .rejected
               | none =>
                   match checkDerives g p with
-                  | some failure => .rejected failure
+                  | some () => .rejected
                   | none =>
                       match checkSelected g p with
-                      | some failure => .rejected failure
+                      | some () => .rejected
                       | none => .accepted
-
 
 /-! ## Internal lowering events, references and FFI operations -/
 
@@ -1774,75 +1497,6 @@ private def concatMapList {α β : Type} (f : α → List β) (xs : List α) : L
   match xs with
   | [] => []
   | x :: rest => f x ++ concatMapList f rest
-
-private def occurrenceListUnits (units : List (UnitId × Expr)) :
-    List RawRestrictedOccurrence :=
-  concatMapList (fun entry => occurrenceListExpr entry.1 entry.2) units
-
-private theorem checkRestrictedUnits_first {g : Graph}
-    {units : List (UnitId × Expr)} {f : Failure}
-    (h : checkRestrictedUnits g units = some f) :
-    ∃ before occ after,
-      occurrenceListUnits units = before ++ occ :: after ∧
-      (∀ o, o ∈ before → (permissionsOfUnit g o.unit).restricted = true) ∧
-      (permissionsOfUnit g occ.unit).restricted = false ∧
-      f = { stage := .restricted, code := .e501, unit := some occ.unit,
-            loc := some occ.loc, reason := .restrictedBuiltin occ.kind } := by
-  induction units with
-  | nil => simp [checkRestrictedUnits, firstFailureOf] at h
-  | cons entry rest ih =>
-      simp only [checkRestrictedUnits, firstFailureOf] at h
-      cases hhead : checkRestrictedExpr (permissionsOfUnit g entry.1).restricted
-          entry.1 entry.2 with
-      | some fhead =>
-          simp only [hhead, Option.some.injEq] at h
-          have hsome := checkRestrictedExpr_some_occ hhead
-          rcases hsome with ⟨hdenied, occ, tail, hlist, hf⟩
-          have hmem : occ ∈ occurrenceListExpr entry.1 entry.2 := by
-            simp [hlist]
-          have hunit := occList_mem_unit hmem
-          refine ⟨[], occ, tail ++ occurrenceListUnits rest, ?_, ?_, ?_, ?_⟩
-          · simp [occurrenceListUnits, concatMapList, hlist]
-          · intro o ho
-            cases ho
-          · rw [hunit]
-            exact hdenied
-          · rw [← h, hunit]
-            exact hf
-      | none =>
-          simp only [hhead] at h
-          have hrest : checkRestrictedUnits g rest = some f := by
-            simpa [checkRestrictedUnits] using h
-          rcases ih hrest with ⟨before, occ, after, hlist, hbefore, hocc, hf⟩
-          have hheadAllowed : ∀ o, o ∈ occurrenceListExpr entry.1 entry.2 →
-              (permissionsOfUnit g o.unit).restricted = true := by
-            intro o ho
-            have hmemUnit := occList_mem_unit ho
-            rw [hmemUnit]
-            exact checkRestrictedExpr_none_allowed hhead o ho
-          refine ⟨occurrenceListExpr entry.1 entry.2 ++ before,
-            occ, after, ?_, ?_, hocc, hf⟩
-          · have hconcat : concatMapList
-                (fun entry => occurrenceListExpr entry.1 entry.2) rest =
-                before ++ occ :: after := by
-              simpa [occurrenceListUnits] using hlist
-            simp only [occurrenceListUnits, concatMapList, hconcat]
-            rw [List.append_assoc]
-          · intro o ho
-            rw [List.mem_append] at ho
-            rcases ho with hprefix | hbeforeMem
-            · exact hheadAllowed o hprefix
-            · exact hbefore o hbeforeMem
-
-private theorem checkOriginalRestricted_first {g : Graph} {p : Program}
-    {f : Failure} (h : checkOriginalRestricted g p = some f) :
-    ∃ before occ after,
-      occurrenceListUnits p.trees = before ++ occ :: after ∧
-      (∀ o, o ∈ before → (permissionsOfUnit g o.unit).restricted = true) ∧
-      (permissionsOfUnit g occ.unit).restricted = false ∧
-      f = { stage := .restricted, code := .e501, unit := some occ.unit,
-            loc := some occ.loc, reason := .restrictedBuiltin occ.kind } :=
-  checkRestrictedUnits_first h
 
 private theorem mem_concatMapList {α β : Type} {f : α → List β}
     {xs : List α} {y : β} (h : y ∈ concatMapList f xs) :
@@ -2037,17 +1691,9 @@ private def refsOfExpr (p : Program) (u : UnitId) (cur : Option DeclId)
     (e : Expr) : List RawReference :=
   (factsOfExpr p u cur e).refs
 
-private def refsOfExprList (p : Program) (u : UnitId) (cur : Option DeclId)
-    (xs : List Expr) : List RawReference :=
-  (factsOfExprList p u cur xs).refs
-
 private def ffiOpsExpr (p : Program) (u : UnitId) (cur : Option DeclId)
     (e : Expr) : List RawFfiOperation :=
   (factsOfExpr p u cur e).ffiOps
-
-private def ffiOpsExprList (p : Program) (u : UnitId) (cur : Option DeclId)
-    (xs : List Expr) : List RawFfiOperation :=
-  (factsOfExprList p u cur xs).ffiOps
 
 private def internalEventsExpr (u : UnitId) (e : Expr) : List InternalEvent :=
   (factsOfExpr emptyProgram u none e).internals
@@ -2238,16 +1884,16 @@ private structure Authorized (g : Graph) (p : Program) : Prop where
 private theorem bool_eq_false_of_ne_true {b : Bool} (h : ¬ b = true) : b = false := by
   cases b <;> simp_all
 
-private theorem firstFailureOf_none {α : Type} {f : α → Option Failure}
-    {xs : List α} (h : firstFailureOf f xs = none) {x : α} (hmem : x ∈ xs) :
+private theorem checksInOrder_none {α : Type} {f : α → CheckResult}
+    {xs : List α} (h : checksInOrder f xs = none) {x : α} (hmem : x ∈ xs) :
     f x = none := by
   induction xs with
   | nil => cases hmem
   | cons y ys ih =>
       cases hy : f y with
-      | some failure => simp [firstFailureOf, hy] at h
+      | some failure => simp [checksInOrder, hy] at h
       | none =>
-          simp [firstFailureOf, hy] at h
+          simp [checksInOrder, hy] at h
           rcases List.mem_cons.mp hmem with rfl | hrest
           · exact hy
           · exact ih h hrest
@@ -2337,10 +1983,10 @@ private theorem checkDecl_none_authorized {g : Graph} {d : Decl}
 private theorem checkDeclarations_none {g : Graph} {p : Program}
     (h : checkDeclarations g p = none) : DeclarationsAuthorized g p := by
   intro id hmem d hd
-  have hf := firstFailureOf_none
+  have hf := checksInOrder_none
     (f := fun id =>
       match p.decl id with
-      | none => some (mkFailure .resolve .e399 none none .missingDecl)
+      | none => some ()
       | some d => checkDecl g d)
     h hmem
   simp [hd] at hf
@@ -2350,8 +1996,8 @@ private def CurrentFfiValid (p : Program) (u : UnitId) (cur : Option DeclId) : P
   ∃ id d, cur = some id ∧ p.findDecl id = some d ∧ d.unit = u ∧ d.isFfi = true
 
 private theorem checkCurrentFfi_none {p : Program} {u : UnitId}
-    {cur : Option DeclId} {stage : CheckStage} {loc : Nat} {reason : Reason}
-    (h : checkCurrentFfi p u cur stage loc reason = none) :
+    {cur : Option DeclId}
+    (h : checkCurrentFfi p u cur = none) :
     CurrentFfiValid p u cur := by
   unfold checkCurrentFfi at h
   cases cur with
@@ -2473,7 +2119,7 @@ private theorem checkImports_none {g : Graph} {p : Program}
     (h : checkImports g p = none) :
     ∀ site, site ∈ p.imports → ImportAuthorized g p site := by
   intro site hmem
-  exact checkImport_none_authorized (firstFailureOf_none h hmem)
+  exact checkImport_none_authorized (checksInOrder_none h hmem)
 
 private theorem checkDerive_none_authorized {g : Graph} {p : Program}
     {req : DeriveRequest} (h : checkDerive g p req = none) :
@@ -2489,7 +2135,7 @@ private theorem checkDerive_none_authorized {g : Graph} {p : Program}
           req.targetUnit tree with
       | some failure => simp [hr] at h
       | none =>
-          cases hw : walkSelected g p .resolve req.targetUnit none tree with
+          cases hw : walkSelected g p req.targetUnit none tree with
           | some failure => simp [hr, hw] at h
           | none =>
               intro occ hmem
@@ -2499,7 +2145,7 @@ private theorem checkDerives_none {g : Graph} {p : Program}
     (h : checkDerives g p = none) :
     ∀ req, req ∈ p.derives → DeriveAuthorized g p req := by
   intro req hmem
-  exact checkDerive_none_authorized (firstFailureOf_none h hmem)
+  exact checkDerive_none_authorized (checksInOrder_none h hmem)
 
 private theorem originalRestricted_none_authorized {g : Graph} {p : Program}
     (h : checkOriginalRestricted g p = none)
@@ -2507,7 +2153,7 @@ private theorem originalRestricted_none_authorized {g : Graph} {p : Program}
     (hmem : (u, e) ∈ p.trees) (ho : OccursRestricted u e occ) :
     (permissionsOfUnit g u).restricted = true := by
   unfold checkOriginalRestricted at h
-  exact restricted_none_implies_allowed (firstFailureOf_none h hmem) ho
+  exact restricted_none_implies_allowed (checksInOrder_none h hmem) ho
 
 private theorem deriveRestricted_none_authorized {g : Graph} {p : Program}
     {req : DeriveRequest} {tree : Expr} {occ : RawRestrictedOccurrence}
@@ -2520,9 +2166,9 @@ private theorem deriveRestricted_none_authorized {g : Graph} {p : Program}
   rw [hres] at hauth
   exact hauth occ ho
 
-private theorem recipeFreeCheck_none {g : Graph} {stage : CheckStage}
+private theorem recipeFreeCheck_none {g : Graph}
     {u : UnitId} {d : Decl} {route : RefRoute}
-    (h : recipeFreeCheck g stage u d route = none) :
+    (h : recipeFreeCheck g u d route = none) :
     (route = .recipeFree →
       match packageOfUnit g d.unit with
       | none => True
@@ -2543,9 +2189,9 @@ private theorem recipeFreeCheck_none {g : Graph} {stage : CheckStage}
         exact importsAllowed_sound himp
 
 private theorem checkAccess_none_visibility {g : Graph} {p : Program}
-    {stage : CheckStage} {u : UnitId} {cur : Option DeclId} {loc : Nat}
+    {u : UnitId} {cur : Option DeclId}
     {target : DeclId} {use : RefUse} {route : RefRoute}
-    (h : checkAccess g p stage u cur loc target use route = none) :
+    (h : checkAccess g p u cur target use route = none) :
     ∃ d, p.findDecl target = some d ∧ VisibleCondition g d.access d.unit u := by
   unfold checkAccess at h
   cases hfind : p.findDecl target with
@@ -2558,10 +2204,10 @@ private theorem checkAccess_none_visibility {g : Graph} {p : Program}
       exact ⟨d, rfl, visible_from_condition hvis⟩
 
 private theorem checkAccess_none_reference_ffi {g : Graph} {p : Program}
-    {stage : CheckStage} {u : UnitId} {cur : Option DeclId} {loc : Nat}
+    {u : UnitId} {cur : Option DeclId}
     {target : DeclId} {use : RefUse} {route : RefRoute}
     (hdecl : DeclarationsAuthorized g p)
-    (h : checkAccess g p stage u cur loc target use route = none) :
+    (h : checkAccess g p u cur target use route = none) :
     ReferenceFfiAuthorized g p u cur target use route := by
   unfold checkAccess at h
   cases hfind : p.findDecl target with
@@ -2576,8 +2222,8 @@ private theorem checkAccess_none_reference_ffi {g : Graph} {p : Program}
         cases hb : (decide (d.kind = .externFn) && decide (use = .functionValue)) with
         | false => rfl
         | true => simp [hfind, hvis, hb] at h
-      have hr : recipeFreeCheck g stage u d route = none := by
-        cases hr0 : recipeFreeCheck g stage u d route with
+      have hr : recipeFreeCheck g u d route = none := by
+        cases hr0 : recipeFreeCheck g u d route with
         | none => rfl
         | some failure => simp [hfind, hvis, hbadFalse, hr0] at h
       have hrecipe := recipeFreeCheck_none hr
@@ -2589,8 +2235,7 @@ private theorem checkAccess_none_reference_ffi {g : Graph} {p : Program}
           exact hrecipe
       | true =>
           have hcurCheck :
-              checkCurrentFfi p u cur stage loc
-                (if d.ffiOnly = true then .callFfiOnly else .callRequiresFfi) = none := by
+              checkCurrentFfi p u cur = none := by
             simp [hfind, hvis, hbadFalse, hr, hreq] at h
             exact h
           have hcurValid := checkCurrentFfi_none hcurCheck
@@ -2630,8 +2275,8 @@ private theorem facts_append_safe {g : Graph} {p : Program}
     · exact hb.2 op hop
 
 private theorem checkGenericCallBody_none_hasBody {p : Program}
-    {u : UnitId} {loc : Nat} {target : DeclId} {use : RefUse}
-    (h : checkGenericCallBody p u loc target use = none) :
+    {target : DeclId} {use : RefUse}
+    (h : checkGenericCallBody p target use = none) :
     ReferenceHasBodyFor p target use := by
   unfold checkGenericCallBody at h
   cases hfind : p.findDecl target with
@@ -2657,9 +2302,9 @@ private theorem checkGenericCallBody_none_hasBody {p : Program}
 
 mutual
   private theorem walkSelected_spec {g : Graph} {p : Program}
-      {stage : CheckStage} {u : UnitId} {cur : Option DeclId} {e : Expr}
+      {u : UnitId} {cur : Option DeclId} {e : Expr}
       (hdecl : DeclarationsAuthorized g p)
-      (h : walkSelected g p stage u cur e = none) :
+      (h : walkSelected g p u cur e = none) :
       FactsSafe g p (factsOfExpr p u cur e) := by
     cases e with
     | leaf loc =>
@@ -2668,7 +2313,7 @@ mutual
     | builtin loc kind args =>
         cases hkind : kind.isFfiBuiltin with
         | false =>
-            have hargs : walkSelectedList g p stage u cur args = none := by
+            have hargs : walkSelectedList g p u cur args = none := by
               simp [walkSelected, hkind] at h
               exact h
             have hself : FactsSafe g p
@@ -2678,10 +2323,10 @@ mutual
               (walkSelectedList_spec hdecl hargs)
             simpa [factsOfExpr, hkind, ExprFacts.append] using hall
         | true =>
-            cases hcur : checkCurrentFfi p u cur stage loc .callRequiresFfi with
+            cases hcur : checkCurrentFfi p u cur with
             | some failure => simp [walkSelected, hkind, hcur] at h
             | none =>
-                have hargs : walkSelectedList g p stage u cur args = none := by
+                have hargs : walkSelectedList g p u cur args = none := by
                   simp [walkSelected, hkind, hcur] at h
                   exact h
                 have hfun := functionFfiAuthorized_of_current hdecl
@@ -2701,13 +2346,13 @@ mutual
                   (walkSelectedList_spec hdecl hargs)
                 simpa [factsOfExpr, hkind, ExprFacts.append] using hall
     | access loc target use route args =>
-        cases hacc : checkAccess g p stage u cur loc target use route with
+        cases hacc : checkAccess g p u cur target use route with
         | some failure => simp [walkSelected, hacc] at h
         | none =>
-            cases hgen : checkGenericCallBody p u loc target use with
+            cases hgen : checkGenericCallBody p target use with
             | some failure => simp [walkSelected, hacc, hgen] at h
             | none =>
-                have hargs : walkSelectedList g p stage u cur args = none := by
+                have hargs : walkSelectedList g p u cur args = none := by
                   simp [walkSelected, hacc, hgen] at h
                   exact h
                 have hvis := checkAccess_none_visibility hacc
@@ -2744,7 +2389,7 @@ mutual
                   (walkSelectedList_spec hdecl hargs)
                 simpa [factsOfExpr, ExprFacts.append] using hall
     | condition loc comptime chosen cond thenBranch elseBranch =>
-        cases hc : walkSelected g p stage u cur cond with
+        cases hc : walkSelected g p u cur cond with
         | some failure => simp [walkSelected, hc] at h
         | none =>
             have hcondSpec := walkSelected_spec hdecl hc
@@ -2752,26 +2397,26 @@ mutual
             | true =>
                 cases chosen with
                 | true =>
-                    have hbr : walkSelected g p stage u cur thenBranch = none := by
+                    have hbr : walkSelected g p u cur thenBranch = none := by
                       simp [walkSelected, hc] at h
                       exact h
                     have hall := facts_append_safe hcondSpec
                       (walkSelected_spec hdecl hbr)
                     simpa [factsOfExpr] using hall
                 | false =>
-                    have hbr : walkSelected g p stage u cur elseBranch = none := by
+                    have hbr : walkSelected g p u cur elseBranch = none := by
                       simp [walkSelected, hc] at h
                       exact h
                     have hall := facts_append_safe hcondSpec
                       (walkSelected_spec hdecl hbr)
                     simpa [factsOfExpr] using hall
             | false =>
-                have hthen : walkSelected g p stage u cur thenBranch = none := by
-                  cases ht : walkSelected g p stage u cur thenBranch with
+                have hthen : walkSelected g p u cur thenBranch = none := by
+                  cases ht : walkSelected g p u cur thenBranch with
                   | some failure => simp [walkSelected, hc, ht] at h
                   | none => rfl
-                have helse : walkSelected g p stage u cur elseBranch = none := by
-                  cases ht : walkSelected g p stage u cur thenBranch with
+                have helse : walkSelected g p u cur elseBranch = none := by
+                  cases ht : walkSelected g p u cur thenBranch with
                   | some failure => simp [walkSelected, hc, ht] at h
                   | none =>
                       simp [walkSelected, hc, ht] at h
@@ -2791,24 +2436,24 @@ mutual
             | none => simp [walkSelected, hfind] at h
             | some d =>
                 by_cases hunit : d.unit = u
-                · have hbody : walkSelected g p stage u (some decl) body = none := by
+                · have hbody : walkSelected g p u (some decl) body = none := by
                     simp [walkSelected, hfind, hunit] at h
                     exact h
                   simpa [factsOfExpr] using
                     (walkSelected_spec hdecl hbody)
                 · simp [walkSelected, hfind, hunit] at h
     | seq nodes =>
-        have hnodes : walkSelectedList g p stage u cur nodes = none := by
+        have hnodes : walkSelectedList g p u cur nodes = none := by
           simp [walkSelected] at h
           exact h
         simpa [factsOfExpr] using walkSelectedList_spec hdecl hnodes
     | indexExpr loc receiverShape indexShape receiver index =>
-        have hleft : walkSelected g p stage u cur receiver = none := by
-          cases hx : walkSelected g p stage u cur receiver with
+        have hleft : walkSelected g p u cur receiver = none := by
+          cases hx : walkSelected g p u cur receiver with
           | some failure => simp [walkSelected, hx] at h
           | none => rfl
-        have hright : walkSelected g p stage u cur index = none := by
-          cases hx : walkSelected g p stage u cur receiver with
+        have hright : walkSelected g p u cur index = none := by
+          cases hx : walkSelected g p u cur receiver with
           | some failure => simp [walkSelected, hx] at h
           | none =>
               simp [walkSelected, hx] at h
@@ -2819,17 +2464,17 @@ mutual
         simpa [factsOfExpr, ExprFacts.append]
           using facts_update_internals_safe hall
     | dynValue loc elementShape initial =>
-        have hbody : walkSelected g p stage u cur initial = none := by
+        have hbody : walkSelected g p u cur initial = none := by
           simp [walkSelected] at h
           exact h
         exact facts_update_internals_safe (walkSelected_spec hdecl hbody)
     | dynBuffer loc elementShape count element =>
-        have hleft : walkSelected g p stage u cur count = none := by
-          cases hx : walkSelected g p stage u cur count with
+        have hleft : walkSelected g p u cur count = none := by
+          cases hx : walkSelected g p u cur count with
           | some failure => simp [walkSelected, hx] at h
           | none => rfl
-        have hright : walkSelected g p stage u cur element = none := by
-          cases hx : walkSelected g p stage u cur count with
+        have hright : walkSelected g p u cur element = none := by
+          cases hx : walkSelected g p u cur count with
           | some failure => simp [walkSelected, hx] at h
           | none =>
               simp [walkSelected, hx] at h
@@ -2840,32 +2485,32 @@ mutual
         simpa [factsOfExpr, ExprFacts.append]
           using facts_update_internals_safe hall
     | formatSite loc args =>
-        have hargs : walkSelectedList g p stage u cur args = none := by
+        have hargs : walkSelectedList g p u cur args = none := by
           simp [walkSelected] at h
           exact h
         exact facts_update_internals_safe (walkSelectedList_spec hdecl hargs)
     | sequencePattern loc shape subject =>
-        have hsub : walkSelected g p stage u cur subject = none := by
+        have hsub : walkSelected g p u cur subject = none := by
           simp [walkSelected] at h
           exact h
         exact facts_update_internals_safe (walkSelected_spec hdecl hsub)
 
   private theorem walkSelectedList_spec {g : Graph} {p : Program}
-      {stage : CheckStage} {u : UnitId} {cur : Option DeclId} {xs : List Expr}
+      {u : UnitId} {cur : Option DeclId} {xs : List Expr}
       (hdecl : DeclarationsAuthorized g p)
-      (h : walkSelectedList g p stage u cur xs = none) :
+      (h : walkSelectedList g p u cur xs = none) :
       FactsSafe g p (factsOfExprList p u cur xs) := by
     cases xs with
     | nil =>
         constructor <;> intro x hx <;>
           simp [factsOfExprList, ExprFacts.empty] at hx
     | cons x rest =>
-        have hx : walkSelected g p stage u cur x = none := by
-          cases hxx : walkSelected g p stage u cur x with
+        have hx : walkSelected g p u cur x = none := by
+          cases hxx : walkSelected g p u cur x with
           | some failure => simp [walkSelectedList, hxx] at h
           | none => rfl
-        have hrest : walkSelectedList g p stage u cur rest = none := by
-          cases hxx : walkSelected g p stage u cur x with
+        have hrest : walkSelectedList g p u cur rest = none := by
+          cases hxx : walkSelected g p u cur x with
           | some failure => simp [walkSelectedList, hxx] at h
           | none =>
               simp [walkSelectedList, hxx] at h
@@ -3047,39 +2692,39 @@ private theorem internal_origin {p : Program} {ev : InternalEvent}
   · exact internalEventsDerives_valid hderive
 
 
-private theorem firstFailureOf_tail {α : Type} {f : α → Option Failure}
-    {x : α} {xs : List α} (h : firstFailureOf f (x :: xs) = none) :
-    firstFailureOf f xs = none := by
-  have hx := firstFailureOf_none h (List.mem_cons_self)
-  simp [firstFailureOf, hx] at h
+private theorem checksInOrder_tail {α : Type} {f : α → CheckResult}
+    {x : α} {xs : List α} (h : checksInOrder f (x :: xs) = none) :
+    checksInOrder f xs = none := by
+  have hx := checksInOrder_none h (List.mem_cons_self)
+  simp [checksInOrder, hx] at h
   exact h
 
 private theorem checkDerive_none_walk {g : Graph} {p : Program}
     {req : DeriveRequest} {tree : Expr}
     (hres : req.result = .expanded tree) (h : checkDerive g p req = none) :
-    walkSelected g p .resolve req.targetUnit none tree = none := by
+    walkSelected g p req.targetUnit none tree = none := by
   unfold checkDerive at h
   rw [hres] at h
   cases hr : checkRestrictedExpr (permissionsOfUnit g req.targetUnit).restricted
       req.targetUnit tree with
   | some failure => simp [hr] at h
   | none =>
-      cases hw : walkSelected g p .resolve req.targetUnit none tree with
+      cases hw : walkSelected g p req.targetUnit none tree with
       | some failure => simp [hr, hw] at h
       | none => rfl
 
 private theorem syntax_refs_safe {g : Graph} {p : Program}
     (hdecl : DeclarationsAuthorized g p) {xs : List (UnitId × Expr)}
-    (h : firstFailureOf (fun entry =>
-      walkSelected g p .typecheck entry.1 none entry.2) xs = none)
+    (h : checksInOrder (fun entry =>
+      walkSelected g p entry.1 none entry.2) xs = none)
     {r : RawReference}
     (hmem : r ∈ concatMapList (fun entry => refsOfExpr p entry.1 none entry.2) xs) :
     ReferenceSafe g p r := by
   induction xs with
   | nil => simp [concatMapList] at hmem
   | cons entry rest ih =>
-      have hwalk := firstFailureOf_none h (List.mem_cons_self (a := entry))
-      have hrest := firstFailureOf_tail h
+      have hwalk := checksInOrder_none h (List.mem_cons_self (a := entry))
+      have hrest := checksInOrder_tail h
       have hspec := (walkSelected_spec hdecl hwalk).1
       simp [concatMapList] at hmem
       rcases hmem with hhead | htail
@@ -3088,16 +2733,16 @@ private theorem syntax_refs_safe {g : Graph} {p : Program}
 
 private theorem syntax_ffi_authorized {g : Graph} {p : Program}
     (hdecl : DeclarationsAuthorized g p) {xs : List (UnitId × Expr)}
-    (h : firstFailureOf (fun entry =>
-      walkSelected g p .typecheck entry.1 none entry.2) xs = none)
+    (h : checksInOrder (fun entry =>
+      walkSelected g p entry.1 none entry.2) xs = none)
     {op : RawFfiOperation}
     (hmem : op ∈ concatMapList (fun entry => ffiOpsExpr p entry.1 none entry.2) xs) :
     FfiAuthorized g p op := by
   induction xs with
   | nil => simp [concatMapList] at hmem
   | cons entry rest ih =>
-      have hwalk := firstFailureOf_none h (List.mem_cons_self (a := entry))
-      have hrest := firstFailureOf_tail h
+      have hwalk := checksInOrder_none h (List.mem_cons_self (a := entry))
+      have hrest := checksInOrder_tail h
       have hspec := (walkSelected_spec hdecl hwalk).2
       simp [concatMapList] at hmem
       rcases hmem with hhead | htail
@@ -3106,7 +2751,7 @@ private theorem syntax_ffi_authorized {g : Graph} {p : Program}
 
 private theorem derives_refs_safe {g : Graph} {p : Program}
     (hdecl : DeclarationsAuthorized g p) {ds : List DeriveRequest}
-    (h : firstFailureOf (checkDerive g p) ds = none)
+    (h : checksInOrder (checkDerive g p) ds = none)
     {r : RawReference}
     (hmem : r ∈ concatMapList (fun req =>
       match req.result with
@@ -3116,8 +2761,8 @@ private theorem derives_refs_safe {g : Graph} {p : Program}
   induction ds with
   | nil => simp [concatMapList] at hmem
   | cons req rest ih =>
-      have hreq := firstFailureOf_none h (List.mem_cons_self (a := req))
-      have hrest := firstFailureOf_tail h
+      have hreq := checksInOrder_none h (List.mem_cons_self (a := req))
+      have hrest := checksInOrder_tail h
       simp [concatMapList] at hmem
       rcases hmem with hhead | htail
       · cases hres : req.result with
@@ -3133,7 +2778,7 @@ private theorem derives_refs_safe {g : Graph} {p : Program}
 
 private theorem derives_ffi_authorized {g : Graph} {p : Program}
     (hdecl : DeclarationsAuthorized g p) {ds : List DeriveRequest}
-    (h : firstFailureOf (checkDerive g p) ds = none)
+    (h : checksInOrder (checkDerive g p) ds = none)
     {op : RawFfiOperation}
     (hmem : op ∈ concatMapList (fun req =>
       match req.result with
@@ -3143,8 +2788,8 @@ private theorem derives_ffi_authorized {g : Graph} {p : Program}
   induction ds with
   | nil => simp [concatMapList] at hmem
   | cons req rest ih =>
-      have hreq := firstFailureOf_none h (List.mem_cons_self (a := req))
-      have hrest := firstFailureOf_tail h
+      have hreq := checksInOrder_none h (List.mem_cons_self (a := req))
+      have hrest := checksInOrder_tail h
       simp [concatMapList] at hmem
       rcases hmem with hhead | htail
       · cases hres : req.result with
@@ -3169,14 +2814,14 @@ private theorem importReference_hasBody {p : Program} {site : ImportSite} :
 
 private theorem imports_list_refs_safe {g : Graph} {p : Program}
     {sites : List ImportSite}
-    (h : firstFailureOf (checkImport g p) sites = none) {r : RawReference}
+    (h : checksInOrder (checkImport g p) sites = none) {r : RawReference}
     (hmem : r ∈ concatMapList (fun site => [importReference site]) sites) :
     ReferenceSafe g p r := by
   induction sites with
   | nil => simp [concatMapList] at hmem
   | cons site rest ih =>
-      have hsite := firstFailureOf_none h (List.mem_cons_self (a := site))
-      have hrest := firstFailureOf_tail h
+      have hsite := checksInOrder_none h (List.mem_cons_self (a := site))
+      have hrest := checksInOrder_tail h
       simp [concatMapList] at hmem
       rcases hmem with hhead | htail
       · rw [hhead]
@@ -3199,7 +2844,7 @@ private theorem imports_ffi_authorized {g : Graph} {p : Program}
   unfold importFfiOps at hmem
   rcases List.mem_map.mp hmem with ⟨site, hsiteMem, rfl⟩
   unfold checkImports at h
-  have hsite := firstFailureOf_none h hsiteMem
+  have hsite := checksInOrder_none h hsiteMem
   have hauth := checkImport_none_authorized hsite
   rcases hauth with ⟨_pkg, _hpkg, _tloc, _hloc, _hdep, _hpre, _hentry,
     d, hfind, _hunit, _hpkgDecl, _hvis, hffi⟩
@@ -3327,20 +2972,89 @@ private theorem accepted_authorized {g : Graph} {p : Program}
   · intro ev
     exact internal_origin ev.property
 
-private theorem instantiation_preserves_owner {p : Program} {decl : DeclId}
-    {d : Decl} {unit : UnitId} {body : Expr} (hd : p.findDecl decl = some d)
-    (hb : findDefinitionBody p decl = some (unit, body)) (hu : unit = d.unit)
-    (site1 site2 : UnitId) :
-    resolvedBodyUnit p decl site1 = some d.unit ∧
-    resolvedBodyUnit p decl site2 = some d.unit := by
-  simp [resolvedBodyUnit, hd, hb, hu]
-
-
 private theorem scan_authorized {g : Graph} {p : Program}
     (hcheck : checkProgram g p = .accepted)
     {occ : RawRestrictedOccurrence} (ho : ProgramRestrictedOccurs p occ) :
     (permissionsOfUnit g occ.unit).restricted = true :=
   (accepted_authorized hcheck).restricted occ ho
+
+private theorem restricted_occurrence_without_permission_rejected {g : Graph}
+    {p : Program} {occ : RawRestrictedOccurrence}
+    (ho : ProgramRestrictedOccurs p occ)
+    (hno : (permissionsOfUnit g occ.unit).restricted ≠ true) :
+    checkProgram g p ≠ .accepted := by
+  intro hacc
+  exact hno (scan_authorized hacc ho)
+
+private theorem generated_occurrence_without_permission_rejected {g : Graph}
+    {p : Program} {req : DeriveRequest} {tree : Expr}
+    {occ : RawRestrictedOccurrence}
+    (hmem : req ∈ p.derives) (hres : req.result = .expanded tree)
+    (ho : OccursRestricted req.targetUnit tree occ)
+    (hno : (permissionsOfUnit g req.targetUnit).restricted ≠ true) :
+    checkProgram g p ≠ .accepted := by
+  intro hacc
+  exact hno (generated_rechecked hacc hmem hres occ ho)
+
+private theorem invisible_reference_rejected {g : Graph} {p : Program}
+    {r : RawReference} (hmem : r ∈ programReferences p)
+    (hno : ¬ VisibleAuthorized g p r) :
+    checkProgram g p ≠ .accepted := by
+  intro hacc
+  exact hno (visible_authorized hacc hmem)
+
+private theorem accepted_generic_call_has_definition_body {g : Graph} {p : Program}
+    {r : RawReference} {d : Decl}
+    (hacc : checkProgram g p = .accepted)
+    (hmem : r ∈ programReferences p)
+    (hfind : p.findDecl r.target = some d)
+    (hgeneric : d.generic = true) (huse : isCallLikeUse r.use = true) :
+    ∃ unit body, unit = d.unit ∧ DefinitionBody p r.target unit body := by
+  have hg := generic_authorized hacc hmem
+  unfold ReferenceGenericAuthorized at hg
+  simp only [hfind] at hg
+  have hcond : d.generic = true ∧ isCallLikeUse r.use = true := ⟨hgeneric, huse⟩
+  rw [ite_eq_left hcond] at hg
+  rcases hg with ⟨unit, body, hunit, hbody, _⟩
+  exact ⟨unit, body, hunit, hbody⟩
+
+private theorem generic_call_without_body_rejected {g : Graph} {p : Program}
+    {r : RawReference} {d : Decl}
+    (hmem : r ∈ programReferences p)
+    (hfind : p.findDecl r.target = some d)
+    (hgeneric : d.generic = true) (huse : isCallLikeUse r.use = true)
+    (hno : ¬ ∃ unit body, unit = d.unit ∧ DefinitionBody p r.target unit body) :
+    checkProgram g p ≠ .accepted := by
+  intro hacc
+  exact hno (accepted_generic_call_has_definition_body hacc hmem hfind hgeneric huse)
+
+private theorem accepted_import_authorized {g : Graph} {p : Program}
+    (hacc : checkProgram g p = .accepted) {site : ImportSite}
+    (hmem : site ∈ p.imports) :
+    ImportAuthorized g p site :=
+  (accepted_authorized hacc).imports site hmem
+
+private theorem import_package_mismatch_rejected {g : Graph} {p : Program}
+    {site : ImportSite} {d : Decl}
+    (hmem : site ∈ p.imports)
+    (hfind : p.findDecl site.targetDecl = some d)
+    (hmis : packageOfUnit g d.unit ≠ some site.targetPkg) :
+    checkProgram g p ≠ .accepted := by
+  intro hacc
+  have hauth := accepted_import_authorized hacc hmem
+  rcases hauth with ⟨_pkg, _hpkg, _tloc, _hloc, _hdep, _hpre, _hentry,
+    d', hfind', _hunit, hpkg, _hvis, _hffi⟩
+  rw [hfind] at hfind'
+  cases hfind'
+  exact hmis hpkg
+
+private theorem no_function_ffi_authorized_none {g : Graph} {p : Program}
+    {u : UnitId} : ¬ FunctionFfiAuthorized g p u none := by
+  rintro ⟨id, d, hid, _, _, _⟩
+  cases hid
+
+
+/-! ## Minimal mathematical witnesses -/
 
 private def mkDecl (id : DeclId) (loc : Nat) (unit : UnitId)
     (kind : DeclKind) (access : AccessMode)
@@ -3365,296 +3079,163 @@ private def mkProgram (ds : List Decl) (trees : List (UnitId × Expr))
     imports := imports
     derives := derives }
 
-private def importSite (loc : Nat) (useUnit targetUnit : UnitId)
-    (targetDecl : DeclId) (targetPkg : PackageId)
-    (route : ImportRoute := .explicit) (alias : Bool := false) : ImportSite :=
-  { loc := loc, useUnit := useUnit, targetUnit := targetUnit,
-    targetDecl := targetDecl, targetPkg := targetPkg, route := route, alias := alias }
-
-private def declUPriv : Decl := mkDecl 2 1002 0 .function .priv
-private def declUPkg : Decl := mkDecl 3 1003 0 .function .pkg
-private def declWrapperS : Decl := mkDecl 9 1009 3 .function .pub false true false
-private def declSecretFfi : Decl := mkDecl 8 1008 3 .function .pub true true false
-private def declExternAbs : Decl := mkDecl 10 1010 3 .externFn .priv false true true
-private def declPkgFfiBad : Decl := mkDecl 11 1011 3 .function .pkg true true true
-private def declPkgFfiSafe : Decl := mkDecl 12 1012 3 .function .pkg false true false
-private def declSpare : Decl := mkDecl 5 1005 3 .method .pkg
-private def declAdvanceLen : Decl := mkDecl 6 1006 3 .method .pkg
-private def declStringPush : Decl := mkDecl 7 1007 4 .method .pub
-private def declFieldPkg : Decl := mkDecl 14 1014 3 .field .pkg
-private def declFieldPub : Decl := mkDecl 15 1015 3 .field .pub
-private def declTraitMethod : Decl := mkDecl 16 1016 3 .traitMethod .pub
-private def declUCallback : Decl := mkDecl 17 1017 0 .function .pub
-private def declMainU : Decl := mkDecl 21 1021 0 .function .pub
-private def declOrdS : Decl := mkDecl 22 1022 3 .function .pub
-private def declFfiBody : Decl := mkDecl 23 1023 3 .function .priv false true false
-private def declBadFfiDecl : Decl := mkDecl 19 1019 0 .function .pub false true false
-private def declRApi : Decl := mkDecl 30 1030 5 .function .pub
-private def declSPrivate : Decl := mkDecl 31 1031 3 .function .priv
-private def declSMethod : Decl := mkDecl 32 1032 4 .method .pub
-private def declSField : Decl := mkDecl 33 1033 3 .field .pkg
-private def declDefaultMethod : Decl := mkDecl 34 1034 3 .method .pub
-private def declImplMethod : Decl := mkDecl 35 1035 0 .method .pub
-
-private theorem demo_visibility_rules :
-    visibleFrom demoGraph .priv 0 0 = true ∧
-    visibleFrom demoGraph .priv 0 1 = false ∧
-    visibleFrom demoGraph .pub 3 0 = true ∧
-    visibleFrom demoGraph .pkg 3 4 = true ∧
-    visibleFrom demoGraph .pkg 3 0 = false ∧
-    visibleFrom demoGraph .pkg 7 8 = false := by
-  decide
-
-private theorem demo_visibility_conditions :
-    VisibleCondition demoGraph .pkg 3 4 ∧
-    VisibleCondition demoGraph .pub 3 0 ∧
-    ¬ VisibleCondition demoGraph .pkg 3 0 := by
-  refine ⟨?_, ?_, ?_⟩
-  · exact visible_from_condition (by decide)
-  · exact visible_from_condition (by decide)
-  · intro h
-    have hv := visible_condition_to_from h
-    have hfalse : visibleFrom demoGraph .pkg 3 0 = false := by decide
-    rw [hfalse] at hv
-    cases hv
-
-
 private def declSPublic : Decl :=
   mkDecl 40 1040 3 .function .pub (generic := true)
 
-private def declStdOption : Decl :=
-  mkDecl 60 1060 8 .typeAlias .pub (symbolName := 1)
 private def declUMain : Decl := mkDecl 41 1041 0 .function .pub
 
-private def okProgram : Program :=
-  mkProgram
-    [declStringPush, declSpare, declAdvanceLen, declWrapperS, declUCallback, declMainU]
-    [ (4, .callableBody 2000 7 true
-        (.seq [.access 2001 5 .methodInstance .direct [],
-               .access 2002 6 .methodInstance .direct []])),
-      (3, .callableBody 2010 9 true
-        (.access 2011 17 .call .direct [])),
-      (0, .callableBody 2020 21 true
-        (.access 2021 9 .call .direct [])),
-      (0, .callableBody 2030 17 true (.leaf 2031)) ]
+private def declUCallback : Decl := mkDecl 17 1017 0 .function .pub
 
-private theorem okProgram_accepted :
-    checkProgram demoGraph okProgram = .accepted := by
-  decide
+/-- Any occurrence in either branch of a condition is rejected by the
+permission-free restricted scan, whether or not the branch is selected. -/
+private theorem restricted_branch_occurrence_rejected {u : UnitId}
+    {loc : Nat} {comptime chosen : Bool} {cond thenBranch elseBranch : Expr}
+    {occ : RawRestrictedOccurrence}
+    (ho : OccursRestricted u thenBranch occ ∨
+      OccursRestricted u elseBranch occ) :
+    checkRestrictedExpr false u
+      (.condition loc comptime chosen cond thenBranch elseBranch) = some () := by
+  cases h : checkRestrictedExpr false u
+      (.condition loc comptime chosen cond thenBranch elseBranch) with
+  | none =>
+      have hno := check_false_none_no_occ h
+      rcases ho with hb | hb
+      · exact (hno occ (OccursRestricted.thenBranch hb)).elim
+      · exact (hno occ (OccursRestricted.elseBranch hb)).elim
+  | some _ => rfl
 
-private theorem okProgram_authorized :
-    Authorized demoGraph okProgram :=
-  accepted_authorized okProgram_accepted
+/-- Refutes that a restricted occurrence can pass without permission. -/
+private theorem restricted_occurrence_rejected {u : UnitId} {e : Expr}
+    {occ : RawRestrictedOccurrence} (ho : OccursRestricted u e occ) :
+    checkRestrictedExpr false u e = some () := by
+  cases h : checkRestrictedExpr false u e with
+  | none => exact (check_false_none_no_occ h occ ho).elim
+  | some _ => rfl
 
-private def externalPackageMethodProgram : Program :=
-  mkProgram [declSpare, declMainU]
-    [(0, .callableBody 2100 21 true
-      (.access 2101 5 .methodInstance .direct []))]
+/-- FFI permission does not grant permission for a restricted builtin. -/
+private theorem ffi_permission_does_not_allow_restricted (perm : Permissions)
+    {u : UnitId} {loc : Nat} {kind : BuiltinKind} {args : List Expr}
+    (hffi : perm.ffi = true) (hrestricted : perm.restricted = false)
+    (hk : kind.isRestricted = true) :
+    checkRestrictedExpr perm.restricted u (.builtin loc kind args) = some () := by
+  rw [hrestricted]
+  have _h := hffi
+  exact restricted_occurrence_rejected
+    (OccursRestricted.builtin (u := u) (loc := loc) (kind := kind)
+      (args := args) hk)
 
-private theorem external_package_method_denied :
-    checkProgram demoGraph externalPackageMethodProgram =
-      mkRejected .typecheck .e399 (some 0) (some 2101) .notPublic := by
-  decide
+/-- Refutes substituting package FFI permission for a current FFI function:
+a non-FFI declaration fails the current-FFI check. -/
+private theorem checkCurrentFfi_rejects_non_ffi {p : Program} {u : UnitId}
+    {id : DeclId} {d : Decl} (hfind : p.findDecl id = some d)
+    (hunit : d.unit = u) (hffi : d.isFfi = false) :
+    checkCurrentFfi p u (some id) = some () := by
+  simp [checkCurrentFfi, hfind, hunit, hffi]
 
-private def packageImportDeniedProgram : Program :=
-  mkProgram [declSpare]
-    []
-    [importSite 2201 0 3 5 2 .explicit true]
+/-- Refutes skipping the current-FFI check for an FFI builtin on the selected
+branch. -/
+private theorem selected_ffi_builtin_rejected_without_ffi_function {g : Graph}
+    {p : Program} {u : UnitId} {cur : Option DeclId} {loc : Nat}
+    {kind : BuiltinKind} {args : List Expr}
+    (hk : kind.isFfiBuiltin = true)
+    (hcur : checkCurrentFfi p u cur = some ()) :
+    walkSelected g p u cur (.builtin loc kind args) = some () := by
+  simp [walkSelected, hk, hcur]
 
-private theorem cross_package_import_denied :
-    checkProgram demoGraph packageImportDeniedProgram =
-      mkRejected .resolve .e305 (some 0) (some 2201) .notPublic := by
-  decide
+/-- `walkSelected` descends only into the selected branch of a condition. -/
+private theorem condition_walks_only_selected_branch {g : Graph} {p : Program}
+    {u : UnitId} {cur : Option DeclId} {loc : Nat}
+    {cond thenBranch elseBranch : Expr}
+    (hcond : walkSelected g p u cur cond = none) :
+    walkSelected g p u cur
+        (.condition loc true true cond thenBranch elseBranch) =
+      walkSelected g p u cur thenBranch ∧
+    walkSelected g p u cur
+        (.condition loc true false cond thenBranch elseBranch) =
+      walkSelected g p u cur elseBranch := by
+  simp [walkSelected, hcond]
 
-private def nonDependencyImportProgram : Program :=
-  mkProgram []
-    []
-    [importSite 2301 4 0 999 1 .explicit false]
+/-- From the total theorem: an accepted FFI builtin operation is issued by an
+FFI function in a unit with FFI permission. -/
+private theorem accepted_ffi_builtin_requires_function_ffi {g : Graph}
+    {p : Program} {op : RawFfiOperation}
+    (hacc : checkProgram g p = .accepted)
+    (hmem : op ∈ programFfiOperations p) {kind : BuiltinKind}
+    (hkind : op.kind = .builtin kind) :
+    ∃ id d, op.current = some id ∧ p.findDecl id = some d ∧
+      d.unit = op.unit ∧ d.isFfi = true ∧
+      (permissionsOfUnit g op.unit).ffi = true := by
+  have hfun : FunctionFfiAuthorized g p op.unit op.current := by
+    simpa only [FfiAuthorized, hkind] using
+      (accepted_authorized hacc).ffi ⟨op, hmem⟩
+  simpa only [FunctionFfiAuthorized] using hfun
 
-private theorem non_dependency_import_denied :
-    checkProgram demoGraph nonDependencyImportProgram =
-      mkRejected .resolve .e309 (some 4) (some 2301) .dependency := by
-  decide
+/-- From the total theorem: an accepted FFI-needing declaration requires its
+package's FFI permission. -/
+private theorem accepted_declaration_requires_package_ffi {g : Graph}
+    {p : Program} {id : DeclId} {d : Decl}
+    (hacc : checkProgram g p = .accepted) (hid : id ∈ p.declIds)
+    (hdecl : p.decl id = some d) (hneed : needsFfiDeclaration d = true) :
+    (permissionsOfUnit g d.unit).ffi = true :=
+  (accepted_authorized hacc).declarations id hid d hdecl |>.1 hneed
 
-private def entryImportProgram : Program :=
-  mkProgram [declMainU]
-    []
-    [importSite 2401 1 0 21 1 .explicit false]
+/-- From the total theorem: an accepted prelude import satisfies the fixed
+standard source relation. -/
+private theorem accepted_prelude_import_source_valid {g : Graph}
+    {p : Program} {site : ImportSite}
+    (hacc : checkProgram g p = .accepted) (hmem : site ∈ p.imports)
+    (hroute : site.route = .prelude) :
+    PreludeSourceValid g p site := by
+  have hauth := (accepted_authorized hacc).imports site hmem
+  rcases hauth with ⟨_pkg, _hpkg, _tloc, _hloc, _hdep, hpre, _hentry,
+    _d, _hfind, _hunit, _hpkgd, _hvis, _hffi⟩
+  exact hpre hroute
 
-private theorem entry_import_denied :
-    checkProgram demoGraph entryImportProgram =
-      mkRejected .resolve .e307 (some 1) (some 2401) .entryModule := by
-  decide
+/-- From the total theorem: an accepted extern reference call requires an FFI
+current function and its unit's FFI permission. -/
+private theorem accepted_extern_reference_requires_function_ffi {g : Graph}
+    {p : Program} {op : RawFfiOperation}
+    (hacc : checkProgram g p = .accepted)
+    (hmem : op ∈ programFfiOperations p) {target : DeclId} {use : RefUse}
+    {route : RefRoute} {d : Decl}
+    (hkind : op.kind = .reference target use route)
+    (hfind : p.findDecl target = some d) (hextern : d.kind = .externFn) :
+    ∃ id df, op.current = some id ∧ p.findDecl id = some df ∧
+      df.unit = op.unit ∧ df.isFfi = true ∧
+      (permissionsOfUnit g op.unit).ffi = true := by
+  have hffi : ReferenceFfiAuthorized g p op.unit op.current target use route := by
+    simpa only [FfiAuthorized, hkind] using
+      (accepted_authorized hacc).ffi ⟨op, hmem⟩
+  unfold ReferenceFfiAuthorized at hffi
+  rw [hfind] at hffi
+  have hreq : requiresCurrentFfi d use = true := by
+    unfold requiresCurrentFfi
+    simp [hextern]
+  cases hb : (decide (d.kind = .externFn) && decide (use = .functionValue)) with
+  | true => simp [hb] at hffi
+  | false =>
+      simp only [hb, Bool.false_eq_true, ite_false, hreq, ite_true] at hffi
+      rcases hffi with ⟨hfun, _, _⟩
+      have hfun' := (by simpa only [FunctionFfiAuthorized] using hfun :
+        ∃ id df, op.current = some id ∧ p.findDecl id = some df ∧
+          df.unit = op.unit ∧ df.isFfi = true ∧
+          (permissionsOfUnit g op.unit).ffi = true)
+      exact hfun'
 
-private def ffiImportDeniedProgram : Program :=
-  mkProgram [declSecretFfi]
-    []
-    [importSite 2501 0 3 8 2 .explicit false]
-
-private theorem ffi_import_denied :
-    checkProgram demoGraph ffiImportDeniedProgram =
-      mkRejected .resolve .e399 (some 0) (some 2501) .importFfi := by
-  decide
-
-private def ffiImportAllowedProgram : Program :=
-  mkProgram [declSecretFfi]
-    []
-    [importSite 2502 4 3 8 2 .explicit false]
-
-private theorem ffi_import_allowed :
-    checkProgram demoGraph ffiImportAllowedProgram = .accepted := by
-  decide
-
-private def badFfiDeclProgram : Program :=
-  mkProgram [declBadFfiDecl] []
-
-private theorem ffi_declaration_denied :
-    checkProgram demoGraph badFfiDeclProgram =
-      mkRejected .resolve .e399 (some 0) (some 1019) .declarationFfi := by
-  decide
-
-private def ordinaryFfiBuiltinProgram : Program :=
-  mkProgram [declOrdS]
-    [(3, .callableBody 3000 22 true
-      (.builtin 3001 .FfiParts [.leaf 3002]))]
-
-private theorem ordinary_function_ffi_builtin_denied :
-    checkProgram demoGraph ordinaryFfiBuiltinProgram =
-      mkRejected .typecheck .e499 (some 3) (some 3001) .callRequiresFfi := by
-  decide
-
-private def ordinaryExternProgram : Program :=
-  mkProgram [declOrdS, declExternAbs]
-    [(3, .callableBody 3010 22 true
-      (.access 3011 10 .externCall .direct []))]
-
-private theorem ordinary_function_extern_denied :
-    checkProgram demoGraph ordinaryExternProgram =
-      mkRejected .typecheck .e499 (some 3) (some 3011) .callRequiresFfi := by
-  decide
-
-private def legalFfiProgram : Program :=
-  mkProgram [declFfiBody, declExternAbs]
-    [(3, .callableBody 3020 23 true
-      (.seq [.builtin 3021 .FfiParts [.leaf 3022],
-             .access 3023 10 .externCall .direct []]))]
-
-private theorem legal_ffi_function_allowed :
-    checkProgram demoGraph legalFfiProgram = .accepted := by
-  decide
-
-private def wrapperCallProgram : Program :=
-  mkProgram [declWrapperS, declMainU]
-    [(0, .callableBody 3030 21 true
-      (.access 3031 9 .call .direct []))]
-
-private theorem public_wrapper_call_allowed :
-    checkProgram demoGraph wrapperCallProgram = .accepted := by
-  decide
-
-private theorem public_wrapper_keeps_caller_permissions :
-    checkProgram demoGraph wrapperCallProgram = .accepted ∧
-    permissionsOfUnit demoGraph 0 = noPermissions := by
-  decide
-
-private def packagePrivateFfiCallProgram : Program :=
-  mkProgram [declPkgFfiSafe, declStringPush]
-    [(4, .callableBody 3040 7 true
-      (.access 3041 12 .call .direct []))]
-
-private theorem package_ffi_safe_call_allowed :
-    checkProgram demoGraph packagePrivateFfiCallProgram = .accepted := by
-  decide
-
-private def packagePrivateFfiBadSignatureProgram : Program :=
-  mkProgram [declPkgFfiBad] []
-
-private theorem package_ffi_bad_signature_denied :
-    checkProgram demoGraph packagePrivateFfiBadSignatureProgram =
-      mkRejected .resolve .e399 (some 3) (some 1011) .declarationSignature := by
-  decide
-
-private def unselectedFfiBranchProgram : Program :=
-  mkProgram [declOrdS]
-    [(3, .callableBody 3050 22 true
-      (.condition 3051 true true (.leaf 3052) (.leaf 3053)
-        (.builtin 3054 .FfiParts [.leaf 3055])))]
-
-private theorem unselected_ffi_branch_not_checked :
-    checkProgram demoGraph unselectedFfiBranchProgram = .accepted := by
-  decide
-
-private theorem unselected_restricted_branch_still_denied :
-    checkRestrictedExpr false 0
-      (.condition 3061 true true (.leaf 3062) (.leaf 3063)
-        (.builtin 3064 .Alloc [.leaf 3065])) =
-      some { stage := .restricted, code := .e501, unit := some 0,
-             loc := some 3064, reason := .restrictedBuiltin .Alloc } := by
-  decide
-
-
-private def recipePrivateDeniedProgram : Program :=
-  mkProgram [declSPrivate] [] [] [
-    { loc := 2601, targetUnit := 0, traitUnit := 3,
-      result := .expanded (.access 2602 31 .constantUse .recipeFree []) } ]
-
-private theorem recipe_private_name_denied :
-    checkProgram demoGraph recipePrivateDeniedProgram =
-      mkRejected .resolve .e305 (some 0) (some 2602) .notPublic := by
-  decide
-
-private def recipeDependencyDeniedProgram : Program :=
-  mkProgram [declRApi] [] [] [
-    { loc := 2611, targetUnit := 0, traitUnit := 3,
-      result := .expanded (.access 2612 30 .constantUse .recipeFree []) } ]
-
-private theorem recipe_missing_dependency_denied :
-    checkProgram demoGraph recipeDependencyDeniedProgram =
-      mkRejected .resolve .e499 (some 0) (some 2612) .recipeDependency := by
-  decide
-
-private def deriveDeniedProgram : Program :=
-  mkProgram [] [] [] [
-    { loc := 4000, targetUnit := 0, traitUnit := 3,
-      result := .expanded (.builtin 4001 .Alloc [.leaf 4002]) } ]
-
-private theorem generated_tree_target_unit_rechecked :
-    checkProgram demoGraph deriveDeniedProgram =
-      mkRejected .restricted .e501 (some 0) (some 4001)
-        (.restrictedBuiltin .Alloc) := by
-  decide
-
-private theorem generated_restricted_allowed_for_trusted_target :
-    checkProgram demoGraph
-      (mkProgram [] [] [] [
-        { loc := 4000, targetUnit := 3, traitUnit := 3,
-          result := .expanded (.builtin 4001 .Alloc [.leaf 4002]) } ]) =
-      .accepted := by
-  decide
-
-private theorem generated_rechecked_applies :
-    ∀ occ, OccursRestricted 3
-        (.builtin 4001 .Alloc [.leaf 4002]) occ →
-      (permissionsOfUnit demoGraph 3).restricted = true := by
-  intro occ hocc
-  have hacc : checkProgram demoGraph
-      (mkProgram [] [] [] [
-        { loc := 4000, targetUnit := 3, traitUnit := 3,
-          result := .expanded (.builtin 4001 .Alloc [.leaf 4002]) } ]) =
-      .accepted := by decide
-  exact generated_rechecked hacc (by simp [mkProgram])
-    (req := { loc := 4000, targetUnit := 3, traitUnit := 3,
-              result := .expanded (.builtin 4001 .Alloc [.leaf 4002]) }) rfl occ hocc
-
-private def deriveFailedProgram : Program :=
-  mkProgram [] [] [] [
-    { loc := 4010, targetUnit := 0, traitUnit := 3,
-      result := .failed 4010 } ]
-
-private theorem failed_derivation_rejected :
-    checkProgram demoGraph deriveFailedProgram =
-      mkRejected .resolve .e399 (some 0) (some 4010) .derivationFailed := by
-  decide
+/-- Pattern matching on a slice receiver emits the two internal slice events
+for every unit and source location; their origin records the pattern shape. -/
+private theorem sequence_pattern_internal_events (u : UnitId) (loc leafLoc : Nat) :
+    internalEventsExpr u (.sequencePattern loc .slice (.leaf leafLoc)) =
+      [{ unit := u, loc := loc, op := .sliceGetLen,
+         origin := .slicePattern .slice },
+       { unit := u, loc := loc, op := .sliceGetPtr,
+         origin := .slicePattern .slice }] ∧
+    ∀ ev, ev ∈ internalEventsExpr u (.sequencePattern loc .slice (.leaf leafLoc)) →
+      InternalEventValid ev := by
+  constructor
+  · simp [internalEventsExpr, factsOfExpr, ExprFacts.empty, patternInternalEvents]
+  · intro ev hev
+    exact internalEventsExpr_valid hev
 
 private def mixedPublicBody : Expr :=
   .seq [.builtin 4101 .SliceGetLen [.leaf 4102],
@@ -3666,11 +3247,11 @@ private def mixedPublicTree : Expr :=
 private def mixedProgram : Program :=
   mkProgram
     [declSPublic, declUMain, declUCallback]
-    [ (3, mixedPublicTree),
+    [(3, mixedPublicTree),
       (0, .callableBody 4110 41 true
         (.seq [.access 4111 40 .call .direct [],
                .indexExpr 4120 .slice .u64Range (.leaf 4121) (.leaf 4122)])),
-      (0, .callableBody 4140 17 true (.leaf 4141)) ]
+      (0, .callableBody 4140 17 true (.leaf 4141))]
     []
     [ { loc := 4130, targetUnit := 0, traitUnit := 3,
         result := .expanded
@@ -3692,7 +3273,7 @@ private theorem mixed_public_tree_mem : (3, mixedPublicTree) ∈ mixedProgram.tr
 
 private theorem mixed_restricted_occurs :
     OccursRestricted 3 mixedPublicTree mixedRestrictedOccurrence := by
-  unfold mixedPublicTree mixedPublicBody
+  unfold mixedPublicTree mixedPublicBody mixedRestrictedOccurrence
   apply OccursRestricted.callableBody
   apply OccursRestricted.seq
   · exact List.mem_cons_self
@@ -3704,286 +3285,11 @@ private theorem mixed_program_restricted_occurs :
 
 private theorem mixed_program_restricted_occurrence_authorized :
     ProgramRestrictedOccurs mixedProgram mixedRestrictedOccurrence ∧
-    (permissionsOfUnit demoGraph mixedRestrictedOccurrence.unit).restricted = true := by
+      (permissionsOfUnit demoGraph mixedRestrictedOccurrence.unit).restricted = true := by
   constructor
   · exact mixed_program_restricted_occurs
   · exact (accepted_authorized mixed_program_accepted).restricted
       mixedRestrictedOccurrence mixed_program_restricted_occurs
-
-private theorem mixed_program_caller_has_no_restricted_permission :
-    permissionsOfUnit demoGraph 0 = noPermissions := by
-  decide
-
-private theorem mixed_program_internal_event_nonempty :
-    ∃ ev, ev ∈ programInternalEvents mixedProgram := by
-  refine ⟨{ unit := 0, loc := 4120, op := .sliceRange,
-            origin := .sliceRangeSyntax .slice .u64Range }, ?_⟩
-  decide
-
-private theorem mixed_program_internal_events_valid :
-    ∀ ev, ev ∈ programInternalEvents mixedProgram → InternalEventValid ev := by
-  intro ev hmem
-  exact internal_origin hmem
-
-private def mixedProgramChangedOwner : Program :=
-  mkProgram [declUMain]
-    [(0, .callableBody 4200 41 true
-      (.builtin 4201 .SliceGetLen [.leaf 4202]))]
-
-private theorem changed_owner_is_denied :
-    checkProgram demoGraph mixedProgramChangedOwner =
-      mkRejected .restricted .e501 (some 0) (some 4201)
-        (.restrictedBuiltin .SliceGetLen) := by
-  decide
-
-private def revokedRestrictedGraph : Graph :=
-  { demoGraph with
-    package := fun id =>
-      match id with
-      | 2 => some { name := 20, allowsRestricted := false, allowsFfi := true,
-                    dependencies := [], entry := none }
-      | _ => demoGraph.package id }
-
-private theorem revoked_package_permission_is_denied :
-    checkProgram revokedRestrictedGraph mixedProgram =
-      mkRejected .restricted .e501 (some 3) (some 4101)
-        (.restrictedBuiltin .SliceGetLen) := by
-  decide
-
-private def sliceRangeShapeExpr : Expr :=
-  .indexExpr 5000 .slice .u64Range (.leaf 5001) (.leaf 5002)
-
-private def pointerRangeShapeExpr : Expr :=
-  .indexExpr 5010 .pointer .u64Range (.leaf 5011) (.leaf 5012)
-
-private def sliceIntegerShapeExpr : Expr :=
-  .indexExpr 5020 .slice .integer (.leaf 5021) (.leaf 5022)
-
-private def pointerIntegerShapeExpr : Expr :=
-  .indexExpr 5030 .pointer .integer (.leaf 5031) (.leaf 5032)
-
-private theorem internal_shape_examples :
-    internalEventsExpr 0 sliceRangeShapeExpr =
-      [{ unit := 0, loc := 5000, op := .sliceRange,
-         origin := .sliceRangeSyntax .slice .u64Range }] ∧
-    internalEventsExpr 0 pointerRangeShapeExpr = [] ∧
-    internalEventsExpr 0 sliceIntegerShapeExpr =
-      [{ unit := 0, loc := 5020, op := .sliceGetPtr,
-         origin := .sliceIntegerIndex .slice .integer },
-       { unit := 0, loc := 5020, op := .sliceGetLen,
-         origin := .sliceIntegerIndex .slice .integer }] ∧
-    internalEventsExpr 0 pointerIntegerShapeExpr = [] := by
-  decide
-
-private theorem direct_slice_range_is_restricted :
-    checkRestrictedExpr false 0 (.builtin 5100 .SliceRange [.leaf 5101]) =
-      some { stage := .restricted, code := .e501, unit := some 0,
-             loc := some 5100, reason := .restrictedBuiltin .SliceRange } := by
-  decide
-
-private def defaultMethodProgram : Program :=
-  mkProgram [declDefaultMethod]
-    [(3, .callableBody 6000 34 true
-      (.builtin 6001 .Alloc [.leaf 6002]))]
-
-private theorem trait_default_body_uses_trait_unit :
-    checkProgram demoGraph defaultMethodProgram = .accepted := by
-  decide
-
-private def explicitImplProgram : Program :=
-  mkProgram [declImplMethod]
-    [(0, .callableBody 6010 35 true
-      (.builtin 6011 .Alloc [.leaf 6012]))]
-
-private theorem explicit_impl_body_uses_impl_unit :
-    checkProgram demoGraph explicitImplProgram =
-      mkRejected .restricted .e501 (some 0) (some 6011)
-        (.restrictedBuiltin .Alloc) := by
-  decide
-
-private theorem instantiation_keeps_definition_unit :
-    resolvedBodyUnit mixedProgram 40 0 = some 3 ∧
-    resolvedBodyUnit mixedProgram 40 3 = some 3 := by
-  decide
-
-private theorem permissions_ignore_dependency_change_demo :
-    permissionsOfUnit (demoGraph.setPackageDependencies 1 [3]) 0 =
-      permissionsOfUnit demoGraph 0 ∧
-    permissionsOfUnit (demoGraph.setPackageDependencies 2 []) 3 =
-      permissionsOfUnit demoGraph 3 := by
-  decide
-
-
-private def declTraitMethodBad : Decl :=
-  mkDecl 50 1050 3 .traitMethod .pkg
-
-private def declExternPkgBad : Decl :=
-  mkDecl 51 1051 3 .externFn .pkg true true false
-
-private theorem trait_method_visibility_modifier_denied :
-    checkProgram demoGraph (mkProgram [declTraitMethodBad] []) =
-      mkRejected .resolve .e399 (some 3) (some 1050) .invalidDeclaration := by
-  decide
-
-private theorem extern_package_modifier_denied :
-    checkProgram demoGraph (mkProgram [declExternPkgBad] []) =
-      mkRejected .resolve .e399 (some 3) (some 1051) .invalidDeclaration := by
-  decide
-
-private theorem second_unit_restricted_location :
-    checkProgram demoGraph
-      (mkProgram []
-        [(3, .builtin 7000 .SliceGetLen [.leaf 7001]),
-         (0, .builtin 7002 .Alloc [.leaf 7003])]) =
-      mkRejected .restricted .e501 (some 0) (some 7002)
-        (.restrictedBuiltin .Alloc) := by
-  decide
-
-private theorem prelude_std_source_allowed :
-    checkProgram demoGraph
-      (mkProgram [declStdOption] []
-        [importSite 6801 1 8 60 5 .prelude false]) =
-      .accepted := by
-  decide
-
-private theorem prelude_entry_spoof_denied :
-    checkProgram demoGraph
-      (mkProgram [declMainU] []
-        [importSite 6802 1 0 21 1 .prelude false]) =
-      mkRejected .resolve .e399 (some 1) (some 6802) .preludeSource := by
-  decide
-
-private theorem prelude_not_injected_into_std_unit :
-    checkProgram demoGraph
-      (mkProgram [declStdOption] []
-        [importSite 6805 8 8 60 5 .prelude false]) =
-      mkRejected .resolve .e399 (some 8) (some 6805) .preludeSource := by
-  decide
-
-private theorem explicit_entry_import_still_denied :
-    checkProgram demoGraph
-      (mkProgram [declMainU] []
-        [importSite 6803 1 0 21 1 .explicit false]) =
-      mkRejected .resolve .e307 (some 1) (some 6803) .entryModule := by
-  decide
-
-private theorem alias_import_does_not_bypass_visibility :
-    checkProgram demoGraph packageImportDeniedProgram =
-      mkRejected .resolve .e305 (some 0) (some 2201) .notPublic :=
-  cross_package_import_denied
-
-private theorem external_impl_field_denied :
-    checkProgram demoGraph
-      (mkProgram [declFieldPkg, declImplMethod]
-        [(0, .callableBody 6700 35 true
-          (.access 6701 14 .fieldRead .direct []))]) =
-      mkRejected .typecheck .e399 (some 0) (some 6701) .notPublic := by
-  decide
-
-private theorem extern_function_value_denied :
-    checkProgram demoGraph
-      (mkProgram [declFfiBody, declExternAbs]
-        [(3, .callableBody 6600 23 true
-          (.access 6601 10 .functionValue .functionValuePath []))]) =
-      mkRejected .typecheck .e399 (some 3) (some 6601) .invalidUse := by
-  decide
-
-private theorem recipe_package_name_same_package_allowed :
-    checkProgram demoGraph
-      (mkProgram [declSpare] [] []
-        [{ loc := 6900, targetUnit := 4, traitUnit := 3,
-           result := .expanded (.access 6901 5 .constantUse .recipeFree []) }]) =
-      .accepted := by
-  decide
-
-private theorem recipe_package_name_external_denied :
-    checkProgram demoGraph
-      (mkProgram [declSpare] [] []
-        [{ loc := 6910, targetUnit := 0, traitUnit := 3,
-           result := .expanded (.access 6911 5 .constantUse .recipeFree []) }]) =
-      mkRejected .resolve .e305 (some 0) (some 6911) .notPublic := by
-  decide
-
-private theorem same_package_visibility_symmetric :
-    visibleFrom demoGraph .pkg 3 4 = true ∧
-    visibleFrom demoGraph .pkg 4 3 = true := by
-  decide
-
-private theorem field_method_and_constant_use_same_visibility_condition :
-    VisibleCondition demoGraph .pkg 3 4 ∧
-    VisibleCondition demoGraph .pkg 4 3 := by
-  constructor <;> exact visible_from_condition (by decide)
-
-
-
-private theorem method_visibility_applies_to_static_and_instance_uses :
-    checkProgram demoGraph
-      (mkProgram [declSpare, declStringPush]
-        [(4, .callableBody 7200 7 true
-          (.access 7201 5 .methodStatic .direct []))]) = .accepted ∧
-    checkProgram demoGraph
-      (mkProgram [declSpare, declStringPush]
-        [(4, .callableBody 7202 7 true
-          (.access 7203 5 .methodInstance .direct []))]) = .accepted := by
-  constructor <;> decide
-
-private theorem trait_method_public_cross_package_allowed :
-    checkProgram demoGraph
-      (mkProgram [declTraitMethod, declMainU]
-        [(0, .callableBody 7100 21 true
-          (.access 7101 16 .methodInstance .direct []))]) =
-      .accepted := by
-  decide
-
-private theorem field_write_and_construct_follow_type_visibility :
-    checkProgram demoGraph
-      (mkProgram [declFieldPkg, declMainU]
-        [(0, .callableBody 7300 21 true
-          (.access 7301 14 .fieldWrite .direct []))]) =
-      mkRejected .typecheck .e399 (some 0) (some 7301) .notPublic ∧
-    checkProgram demoGraph
-      (mkProgram [declFieldPkg, declMainU]
-        [(0, .callableBody 7310 21 true
-          (.access 7311 14 .fieldConstruct .direct []))]) =
-      mkRejected .typecheck .e399 (some 0) (some 7311) .notPublic := by
-  constructor <;> decide
-
-private def spoofGraph : Graph where
-  package := fun id =>
-    match id with
-    | 1 => some { name := 10, allowsRestricted := false, allowsFfi := false,
-                  dependencies := [2], entry := none }
-    | 2 => some { name := 20, allowsRestricted := false, allowsFfi := false,
-                  dependencies := [], entry := none }
-    | 3 => some { name := 30, allowsRestricted := false, allowsFfi := false,
-                  dependencies := [], entry := none }
-    | _ => none
-  locationOwner := fun loc =>
-    match loc with
-    | 801 => some 1
-    | 802 => some 2
-    | 803 => some 3
-    | _ => none
-  unitLocation := fun u =>
-    match u with
-    | 0 => some 801
-    | 1 => some 802
-    | 2 => some 803
-    | _ => none
-
-private def spoofDeclC : Decl := mkDecl 900 9000 2 .function .pub
-
-private theorem import_target_package_must_match_owner :
-    checkProgram spoofGraph
-      (mkProgram [spoofDeclC] [] [importSite 9100 0 2 900 2 .explicit false]) =
-      mkRejected .resolve .e399 (some 0) (some 9100) .importPackageMismatch := by
-  decide
-
-private theorem actual_target_package_checks_dependency :
-    checkProgram spoofGraph
-      (mkProgram [spoofDeclC] [] [importSite 9101 0 2 900 3 .explicit false]) =
-      mkRejected .resolve .e309 (some 0) (some 9101) .dependency := by
-  decide
 
 private def mixedCallRef : RawReference :=
   { unit := 0, loc := 4111, target := 40, use := .call, route := .direct,
@@ -4019,61 +3325,29 @@ private theorem mixed_generic_definition_unit_is_trusted :
     3 = declSPublic.unit ∧ (permissionsOfUnit demoGraph 3).restricted = true := by
   decide
 
-private def declGenericPrivate : Decl :=
-  mkDecl 70 1070 3 .function .priv (generic := true)
-
-private def declGenericU : Decl :=
-  mkDecl 71 1071 0 .function .pub (generic := true)
-
-private def missingGenericBodyProgram : Program :=
-  mkProgram [declSPublic, declUMain]
-    [(0, .callableBody 4300 41 true
-      (.access 4301 40 .call .direct []))]
-
-private theorem generic_call_without_definition_body_denied :
-    checkProgram demoGraph missingGenericBodyProgram =
-      mkRejected .typecheck .e399 (some 0) (some 4301) .missingBody := by
+private theorem mixed_program_internal_event_nonempty :
+    ∃ ev, ev ∈ programInternalEvents mixedProgram := by
+  refine ⟨{ unit := 0, loc := 4120, op := .sliceRange,
+            origin := .sliceRangeSyntax .slice .u64Range }, ?_⟩
   decide
 
-private def invisibleGenericCallProgram : Program :=
-  mkProgram [declGenericPrivate, declMainU]
-    [(3, .callableBody 4400 70 true (.leaf 4401)),
-     (0, .callableBody 4410 21 true
-       (.access 4411 70 .call .direct []))]
+private theorem mixed_program_internal_events_valid :
+    ∀ ev, ev ∈ programInternalEvents mixedProgram → InternalEventValid ev := by
+  intro ev hmem
+  exact internal_origin hmem
 
-private theorem generic_call_requires_visible_site :
-    checkProgram demoGraph invisibleGenericCallProgram =
-      mkRejected .typecheck .e399 (some 0) (some 4411) .notPublic := by
-  decide
-
-private def untrustedGenericDefinitionProgram : Program :=
-  mkProgram [declGenericU, declOrdS]
-    [(0, .callableBody 4500 71 true (.builtin 4501 .Alloc [.leaf 4502])),
-     (3, .callableBody 4510 22 true
-       (.access 4511 71 .call .direct []))]
-
-private theorem generic_body_checked_at_definition_unit :
-    checkProgram demoGraph untrustedGenericDefinitionProgram =
-      mkRejected .restricted .e501 (some 0) (some 4501)
-        (.restrictedBuiltin .Alloc) := by
-  decide
-
-private def slicePatternShapeExpr : Expr :=
-  .sequencePattern 5040 .slice (.leaf 5041)
-
-private theorem slice_pattern_internal_events :
-    internalEventsExpr 0 slicePatternShapeExpr =
-      [{ unit := 0, loc := 5040, op := .sliceGetLen,
-         origin := .slicePattern .slice },
-       { unit := 0, loc := 5040, op := .sliceGetPtr,
-         origin := .slicePattern .slice }] ∧
-    internalEventsExpr 0 (.sequencePattern 5040 .pointer (.leaf 5041)) = [] := by
-  decide
-
-private theorem slice_pattern_internal_events_valid :
-    ∀ ev, ev ∈ internalEventsExpr 0 slicePatternShapeExpr →
-      InternalEventValid ev := by
-  intro ev hev
-  exact internalEventsExpr_valid hev
+/-- One nonempty accepted program supplies an ordinary call, a restricted
+occurrence inside a trusted generic body and a successful whole-program check. -/
+private theorem accepted_nonempty_witness :
+    mixedProgram.trees ≠ [] ∧ mixedProgram.declIds ≠ [] ∧
+      mixedProgram.derives ≠ [] ∧
+      mixedCallRef ∈ programReferences mixedProgram ∧
+      ProgramRestrictedOccurs mixedProgram mixedRestrictedOccurrence ∧
+      checkProgram demoGraph mixedProgram = .accepted := by
+  refine ⟨?_, ?_, ?_, mixed_call_ref_mem, mixed_program_restricted_occurs,
+    mixed_program_accepted⟩
+  · decide
+  · decide
+  · decide
 
 end YianSafety

@@ -294,20 +294,6 @@ private theorem overlapping_old_target_cannot_use_extend_spec
   intro h
   exact hoverlap h.sourceDisjointOld
 
-private theorem extend_from_slice_result_inv
-    {target source reserved : VecState} {count : Nat} {vals : Nat → Value}
-    (h : ExtendSetup target source reserved count vals) :
-    VecInv (appendFrom reserved source target.len count) :=
-  (appendFrom_spec reserved source target.len count vals h.reservedInv h.reservedLen
-    h.reservedCap h.sourceValues h.sourceWidth h.sourceSourced).inv
-
-private theorem extend_from_slice_result_len
-    {target source reserved : VecState} {count : Nat} {vals : Nat → Value}
-    (h : ExtendSetup target source reserved count vals) :
-    (appendFrom reserved source target.len count).len = target.len + count :=
-  (appendFrom_spec reserved source target.len count vals h.reservedInv h.reservedLen
-    h.reservedCap h.sourceValues h.sourceWidth h.sourceSourced).len
-
 private theorem extend_from_slice_contract
     {target source reserved : VecState} {count : Nat} {vals : Nat → Value}
     (h : ExtendSetup target source reserved count vals) :

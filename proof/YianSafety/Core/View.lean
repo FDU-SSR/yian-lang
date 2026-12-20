@@ -1029,45 +1029,6 @@ theorem view_monotone {parent child : View} (h : ViewStep parent child) :
     refine ⟨rfl, rfl, ?_⟩
     exact within_trans (field_range_within_base layout baseOffset) (access_within_view hbase)
 
-/-- Four-byte element stride used by the E2 local execution example. -/
-def stride4 : Stride := ⟨4, by decide, by decide⟩
-
-/-- E2 movement and access boundaries for four four-byte elements with endpoint 16. -/
-theorem e2_local_instance (base : Nat) (haddr : addressFits64 (base + 20)) :
-    stepOK base 0 stride4 4 16 ∧
-    stepOK base 16 stride4 (-1) 12 ∧
-    inBounds base 12 16 4 ∧
-    ¬ inBounds base 16 16 4 ∧
-    stepOK base 16 stride4 1 20 ∧
-    ¬ inBounds base 20 16 4 ∧
-    stepOK base 20 stride4 (-2) 12 := by
-  have h16 : addressFits64 (base + 16) :=
-    Nat.lt_of_le_of_lt (Nat.add_le_add_left (by decide : 16 ≤ 20) base) haddr
-  have h12 : addressFits64 (base + 12) :=
-    Nat.lt_of_le_of_lt (Nat.add_le_add_left (by decide : 12 ≤ 20) base) haddr
-  have hf16 : fitsOffset32 16 := by
-    unfold fitsOffset32
-    decide
-  have hf12 : fitsOffset32 12 := by
-    unfold fitsOffset32
-    decide
-  have hf20 : fitsOffset32 20 := by
-    unfold fitsOffset32
-    decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · exact stepOK_to_extent_succeeds (by decide) (by decide) hf16 h16
-  · exact stepOK_of_conditions (by decide) (by decide) hf12 h12
-  · refine ⟨by decide, by decide, h12, ?_⟩
-    rw [Nat.add_assoc]
-    exact h16
-  · exact inBounds_at_extent_nonempty_fails (base := base) (extent := 16)
-      (byteCount := 4) (by decide)
-  · exact stepOK_of_conditions (by decide) (by decide) hf20 haddr
-  · intro h
-    have hle := inBounds_offset_le_extent h
-    omega
-  · exact stepOK_of_conditions (by decide) (by decide) hf12 h12
-
 /-- An offset past the extent rejects every access width. -/
 private theorem inBounds_fails_of_offset_gt_extent {base offset extent byteCount : Nat}
     (hgt : extent < offset) : ¬ inBounds base offset extent byteCount := by
@@ -1131,40 +1092,5 @@ theorem view_steps_monotone {ancestor descendant : View}
   | head hstep hrest ih =>
       have hm := view_monotone hstep
       exact ⟨ih.1.trans hm.1, ih.2.1.trans hm.2.1, within_trans ih.2.2 hm.2.2⟩
-
-/-- E2 endpoint cannot convert a full pointer into a single-element reference. -/
-theorem e2_end_reference_fails {origin : Origin} {token : Token}
-    {authorized : Within { start := 0, extent := 16 } origin.userRange}
-    {fields : fullPointerFieldsFit32 16 16}
-    {stride : Stride} (hstride : stride.bytes = 4) :
-    ∀ result, fullPointerToReference (.pointer origin token 16 16 fields authorized) stride ≠
-      some result := by
-  intro result h
-  have hbounds := fullPointerToReference_bounds h
-  have hfail : ¬ inBounds origin.base 16 16 stride.bytes := by
-    rw [hstride]
-    exact inBounds_at_extent_nonempty_fails (base := origin.base) (extent := 16)
-      (byteCount := 4) (by decide)
-  exact hfail hbounds
-
-/-- E2 endpoint forms an empty slice, but that slice cannot become a reference. -/
-theorem e2_end_empty_slice {origin : Origin} {token : Token}
-    {authorized : Within { start := 0, extent := 16 } origin.userRange}
-    {fields : fullPointerFieldsFit32 16 16}
-    (haddr : addressFits64 (origin.base + 16)) :
-    ∃ result,
-      fullPointerToSlice (.pointer origin token 16 16 fields authorized) stride4 = some result ∧
-      result.sliceLength? = some 0 ∧
-      ∀ locks, sliceToReference locks result = none := by
-  have hbounds : inBounds origin.base 16 16 0 := by
-    unfold inBounds addressSpanFits64
-    exact ⟨by decide, by decide, haddr, by simpa using haddr⟩
-  unfold fullPointerToSlice
-  dsimp only
-  rw [dite_eq_left hbounds]
-  refine ⟨_, rfl, rfl, ?_⟩
-  intro locks
-  exact sliceToReference_empty_fails (locks := locks) (origin := origin) (token := token)
-    (stride := stride4) (start := 16) (length := 0) (authorized := _) rfl
 
 end YianSafety

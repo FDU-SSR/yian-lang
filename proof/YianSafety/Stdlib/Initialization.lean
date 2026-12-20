@@ -45,12 +45,6 @@ private def SlotMemory.readable (m : SlotMemory) (i : Nat) : Prop :=
 private def SlotMemory.appendReady (m : SlotMemory) (n : Nat) : Prop :=
   n ≤ m.cap ∧ ∀ i, i < n → m.readable i
 
-private def SlotMemory.freshReady (m : SlotMemory) (n : Nat) : Prop :=
-  m.appendReady n ∧ ∀ i, i < n → m.written i
-
-private def SlotMemory.fresh (m : SlotMemory) (i : Nat) : Prop :=
-  m.written i
-
 private def emptyTwoSlot : SlotMemory :=
   { state := initialState, owner := bufOwner, base := 0, stride := 1,
     stridePos := by decide, cap := 2,
@@ -171,29 +165,6 @@ private theorem writeSlot_readable_other (m : SlotMemory) (i j : Nat) (v : Value
     rw [valueSourced_update_storage]
     exact hs
 
-private theorem writeSlot_not_readable_other (m : SlotMemory) (i j : Nat) (v : Value)
-    (hij : j ≠ i) (hnot : ¬ m.readable j) :
-    ¬ (writeSlot m i v).readable j := by
-  intro h
-  apply hnot
-  unfold SlotMemory.readable at h ⊢
-  rcases h with ⟨hcap, hinit, cell, hcell, hvalid⟩
-  have hjinit : m.initialized j := by
-    rcases hinit with hji | hold
-    · exact absurd hji hij
-    · exact hold
-  have haddrNe := slotAddr_ne m hij
-  have hcell' : (setStorageAt m.state.storage (m.slotAddr i)
-      { owner := m.owner, content := v }) (m.slotAddr j) = some cell := by
-    simpa using hcell
-  unfold setStorageAt at hcell'
-  rw [ite_eq_right haddrNe] at hcell'
-  refine ⟨by simpa using hcap, hjinit, cell, hcell', ?_⟩
-  rcases hvalid with ⟨ho, hw, hs⟩
-  refine ⟨ho, hw, ?_⟩
-  rw [valueSourced_update_storage] at hs
-  exact hs
-
 private theorem valueSourced_writeSlot (m : SlotMemory) (i : Nat) (v : Value)
     (x : Value) : ValueSourced (writeSlot m i v).state x ↔ ValueSourced m.state x := by
   cases x <;> rfl
@@ -235,125 +206,6 @@ private theorem declareWritable_no_write (m : SlotMemory) (i : Nat) :
     (declareWritable m i).state.storage = m.state.storage ∧
       (declareWritable m i).initialized = m.initialized := by
   exact ⟨rfl, rfl⟩
-
-private theorem assume_init_alone_not_readable :
-    ¬ (markAssumeInit emptyTwoSlot 0).readable 0 := by
-  simp [markAssumeInit, SlotMemory.readable, emptyTwoSlot, SlotMemory.slotAddr]
-
-private theorem emptyTwoSlot_not_readable (i : Nat) :
-    ¬ emptyTwoSlot.readable i := by
-  simp [SlotMemory.readable, emptyTwoSlot]
-
-private theorem only_first_slot_readable :
-    let m1 := writeSlot emptyTwoSlot 0 byteValue
-    m1.readable 0 ∧ ¬ m1.readable 1 ∧ m1.fresh 0 ∧ ¬ m1.fresh 1 := by
-  dsimp only
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · exact writeSlot_readable_self emptyTwoSlot 0 byteValue (by decide) rfl trivial
-  · exact writeSlot_not_readable_other emptyTwoSlot 0 1 byteValue (by decide)
-      (emptyTwoSlot_not_readable 1)
-  · simp [SlotMemory.fresh, writeSlot]
-  · simp [SlotMemory.fresh, writeSlot, emptyTwoSlot]
-
-private theorem both_slots_need_both_writes :
-    let m1 := writeSlot emptyTwoSlot 0 byteValue
-    let m2 := writeSlot m1 1 byteValue
-    m2.readable 0 ∧ m2.readable 1 ∧ m2.freshReady 2 := by
-  dsimp only
-  have hm1r0 : (writeSlot emptyTwoSlot 0 byteValue).readable 0 :=
-    writeSlot_readable_self emptyTwoSlot 0 byteValue (by decide) rfl trivial
-  have hm2r0 : (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue).readable 0 :=
-    writeSlot_readable_other _ 1 0 byteValue (by decide) hm1r0
-  have hm2r1 : (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue).readable 1 :=
-    writeSlot_readable_self _ 1 byteValue (by decide) rfl trivial
-  refine ⟨hm2r0, hm2r1, ?_⟩
-  unfold SlotMemory.freshReady SlotMemory.appendReady
-  refine ⟨⟨?_, ?_⟩, ?_⟩
-  · simp [writeSlot, emptyTwoSlot]
-  · intro i hi
-    have hi2 : i < 2 := by simpa [writeSlot, emptyTwoSlot] using hi
-    have hcases : i = 0 ∨ i = 1 := by omega
-    rcases hcases with rfl | rfl
-    · exact hm2r0
-    · exact hm2r1
-  · intro i hi
-    have hi2 : i < 2 := by simpa [writeSlot, emptyTwoSlot] using hi
-    have hcases : i = 0 ∨ i = 1 := by omega
-    rcases hcases with rfl | rfl <;> simp [writeSlot]
-
-private theorem second_slot_not_implied (m : SlotMemory) (i j : Nat) (v : Value)
-    (hij : j ≠ i) (hnot : ¬ m.readable j) :
-    ¬ (writeSlot m i v).readable j :=
-  writeSlot_not_readable_other m i j v hij hnot
-
-private theorem old_initialized_not_written_new_round :
-    let m2 := writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue
-    let m3 := newRound m2
-    m3.readable 0 ∧ m3.readable 1 ∧ ¬ m3.written 0 ∧ ¬ m3.written 1 ∧
-      ¬ m3.freshReady 1 := by
-  dsimp only
-  have hm1r0 : (writeSlot emptyTwoSlot 0 byteValue).readable 0 :=
-    writeSlot_readable_self emptyTwoSlot 0 byteValue (by decide) rfl trivial
-  have hm2r0 : (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue).readable 0 :=
-    writeSlot_readable_other _ 1 0 byteValue (by decide) hm1r0
-  have hm2r1 : (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue).readable 1 :=
-    writeSlot_readable_self _ 1 byteValue (by decide) rfl trivial
-  have hnr := newRound_readable_iff
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · exact hnr _ 0 |>.mpr hm2r0
-  · exact hnr _ 1 |>.mpr hm2r1
-  · simp [newRound]
-  · simp [newRound]
-  · intro h
-    have hw : (newRound (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue)).written 0 :=
-      h.2 0 (by decide)
-    simp [newRound] at hw
-
-private theorem new_write_does_not_make_stale_slot_fresh :
-    let m2 := writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue
-    let m3 := writeSlot (newRound m2) 0 byteValue
-    m3.freshReady 1 ∧ ¬ m3.freshReady 2 ∧ m3.appendReady 2 := by
-  dsimp only
-  have hm1r0 : (writeSlot emptyTwoSlot 0 byteValue).readable 0 :=
-    writeSlot_readable_self emptyTwoSlot 0 byteValue (by decide) rfl trivial
-  have hm2r0 : (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue).readable 0 :=
-    writeSlot_readable_other _ 1 0 byteValue (by decide) hm1r0
-  have hm2r1 : (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue).readable 1 :=
-    writeSlot_readable_self _ 1 byteValue (by decide) rfl trivial
-  have hbase0 : (newRound (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue)).readable 0 :=
-    (newRound_readable_iff _ 0).mpr hm2r0
-  have hbase1 : (newRound (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue)).readable 1 :=
-    (newRound_readable_iff _ 1).mpr hm2r1
-  have hnew0 := writeSlot_readable_self
-    (newRound (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue)) 0 byteValue
-    (by decide) rfl trivial
-  have hnew1 := writeSlot_readable_other
-    (newRound (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue)) 0 1 byteValue
-    (by decide) hbase1
-  refine ⟨?_, ?_, ?_⟩
-  · unfold SlotMemory.freshReady SlotMemory.appendReady
-    refine ⟨⟨?_, ?_⟩, ?_⟩
-    · simp [writeSlot, newRound, emptyTwoSlot]
-    · intro i hi
-      have hi0 : i = 0 := by omega
-      subst hi0
-      exact hnew0
-    · intro i hi
-      have hi0 : i = 0 := by omega
-      subst hi0
-      simp [writeSlot, newRound]
-  · intro h
-    have hw : (writeSlot (newRound (writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue)) 0 byteValue).written 1 :=
-      h.2 1 (by decide)
-    simp [writeSlot, newRound] at hw
-  · unfold SlotMemory.appendReady
-    refine ⟨?_, ?_⟩
-    · simp [writeSlot, newRound, emptyTwoSlot]
-    · intro i hi
-      have hcases : i = 0 ∨ i = 1 := by omega
-      rcases hcases with rfl | rfl
-      · exact hnew0
-      · exact hnew1
 
 private structure BufferLayout (m : SlotMemory) : Prop where
   strideFits : m.stride ≤ FAT_MAX_EXTENT_BYTES

@@ -10,17 +10,21 @@ namespace YianSafety
 
 /-! ## Allocation, resizing and release (T008) -/
 
-private def resizeCheck (v : VecState) (newCap : Nat) : Except String Nat :=
+private inductive ResizeFailure where
+  | exceedsBounds
+  deriving DecidableEq
+
+private def resizeCheck (v : VecState) (newCap : Nat) : Except ResizeFailure Nat :=
   if newCap ≤ (U64_LIMIT - 1) / v.stride.bytes ∧
       newCap * v.stride.bytes ≤ FAT_HEAP_MAX_BYTES then
     .ok (newCap * v.stride.bytes)
   else
-    .error "R001"
+    .error .exceedsBounds
 
 private theorem resize_overflow_rejected {v : VecState} {newCap : Nat}
     (h : ¬ (newCap ≤ (U64_LIMIT - 1) / v.stride.bytes ∧
       newCap * v.stride.bytes ≤ FAT_HEAP_MAX_BYTES)) :
-    resizeCheck v newCap = .error "R001" := by
+    resizeCheck v newCap = .error .exceedsBounds := by
   unfold resizeCheck
   rw [ite_eq_right h]
 
@@ -287,20 +291,16 @@ private theorem reserve_step_prefix {before after : VecState} {additional : Nat}
   | grown _ hgrow _ =>
       exact grow_result_prefix hgrow i hi
 
-private theorem reserve_no_growth_unchanged {before after : VecState} {additional : Nat}
-    (h : ReserveStep before after additional)
-    (hfit : additional ≤ before.mem.cap - before.len) : after = before := by
-  cases h with
-  | noGrowth _ => rfl
-  | grown hneed _ _ => omega
-
 private theorem no_growth_reserve_is_identity {before after : VecState} {additional : Nat}
     (h : ReserveStep before after additional)
     (hfit : additional ≤ before.mem.cap - before.len) :
     after = before ∧ after.mem.state.storage = before.mem.state.storage ∧
       after.token = before.token ∧
       (∀ i, after.mem.readable i ↔ before.mem.readable i) := by
-  have heq := reserve_no_growth_unchanged h hfit
+  have heq : after = before := by
+    cases h with
+    | noGrowth _ => rfl
+    | grown hneed _ _ => omega
   refine ⟨heq, by rw [heq], by rw [heq], ?_⟩
   intro i
   rw [heq]
@@ -315,12 +315,6 @@ private structure ReleaseResult (old after : VecState) : Prop where
     old.token = .heap token ∧
       release old.mem.state.locks.heap token = some heap' ∧
       after.mem.state.locks = { old.mem.state.locks with heap := heap' }
-
-private theorem release_clears_old_cells {old after : VecState}
-    (h : ReleaseResult old after) :
-    after.len = 0 ∧ ∀ i, i < old.mem.cap →
-      after.mem.state.storage (old.mem.base + i * old.mem.stride) = none :=
-  ⟨h.lenZero, h.cleared⟩
 
 private theorem release_old_token_retired {old after : VecState}
     (h : ReleaseResult old after) :
@@ -354,17 +348,8 @@ private theorem release_old_alias_fails {old after : VecState}
     simpa [SlotMemory.slotAddr] using h.cleared i hlt
   · exact release_old_token_retired h
 
-private theorem capacity_change_preserves_prefix {old new : VecState} {newCap : Nat}
-    (h : GrowResult old new newCap) :
-    VecInv new ∧ new.len = old.len ∧
-      ∀ i, i < old.len → ∃ cellO cellN,
-        old.mem.state.storage (old.mem.slotAddr i) = some cellO ∧
-        new.mem.state.storage (new.mem.slotAddr i) = some cellN ∧
-        cellN.content = cellO.content ∧ new.mem.readable i :=
-  ⟨grow_result_inv h, grow_result_len h, grow_result_prefix h⟩
-
 private theorem resize_failure_unpublished {v : VecState} {newCap : Nat}
-    (h : resizeCheck v newCap = .error "R001") :
+    (h : resizeCheck v newCap = .error .exceedsBounds) :
     ¬ (∃ new : VecState, GrowResult v new newCap) := by
   rintro ⟨new, hr⟩
   have hfail : ¬ (newCap ≤ (U64_LIMIT - 1) / v.stride.bytes ∧

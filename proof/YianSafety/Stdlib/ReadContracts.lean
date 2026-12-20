@@ -3,7 +3,7 @@ module
 import YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 
-/-! Read callback events, finite-round reuse and two-slot examples -/
+/-! Read callback events, finite-round reuse and callback boundary witnesses -/
 
 namespace YianSafety
 
@@ -382,17 +382,21 @@ private theorem callback_valid_bufferLayout {r : CallbackRun} (h : CallbackValid
 private def CallbackRun.thisCallFresh (r : CallbackRun) (n : Nat) : Prop :=
   r.after.appendReady n ∧ ∀ i, i < n → r.wrote i
 
+private inductive ReadFailure where
+  | capacity
+  deriving DecidableEq
+
 private inductive LoopAction where
   | append (n : Nat)
   | finish
   | propagate
-  | failed (code : String)
+  | failed
 
-private def sliceCheck (cap n : Nat) : Except String Unit :=
-  if n ≤ cap then .ok () else .error "S001"
+private def sliceCheck (cap n : Nat) : Except ReadFailure Unit :=
+  if n ≤ cap then .ok () else .error .capacity
 
 private def readToBytesAction (cap : Nat) (result : ReadResult) :
-    Except String LoopAction :=
+    Except ReadFailure LoopAction :=
   match result with
   | .ok 0 => .ok .finish
   | .ok n =>
@@ -401,16 +405,19 @@ private def readToBytesAction (cap : Nat) (result : ReadResult) :
       | .ok () => .ok (.append n)
   | .err => .ok .propagate
 
-private def readToBytesCap : Nat := 4096
-
 private theorem ok_zero_finishes (cap : Nat) :
     readToBytesAction cap (.ok 0) = .ok .finish := rfl
 
 private theorem err_propagates (cap : Nat) :
     readToBytesAction cap .err = .ok .propagate := rfl
 
-private theorem over_capacity_fails_s001 :
-    readToBytesAction 2 (.ok 3) = .error "S001" := rfl
+private theorem over_capacity_action_fails (cap n : Nat) (h : cap < n) :
+    readToBytesAction cap (.ok n) = .error .capacity := by
+  cases n with
+  | zero => omega
+  | succ k =>
+      simp only [readToBytesAction, sliceCheck]
+      rw [ite_eq_right (Nat.not_le.mpr h)]
 
 private theorem within_capacity_appends (cap n : Nat) (hpos : 0 < n)
     (hle : n ≤ cap) :
@@ -439,7 +446,7 @@ private def executeReadStep (r : CallbackRun) (out : OutputQueue) :
   | .ok n =>
       match sliceCheck r.before.cap n with
       | .ok () => (.append n, r.after, out.appendBytes n)
-      | .error code => (.failed code, r.after, out)
+      | .error _ => (.failed, r.after, out)
   | .err => (.propagate, r.after, out.drop)
 
 /-- One iteration of the `read_to_bytes` loop: a callback run plus the number
@@ -590,99 +597,56 @@ private theorem callback_fresh_from_writes {r : CallbackRun} {n : Nat}
   · intro i hi
     exact callback_valid_wrote_readable hvalid (hwrote i hi)
 
-private theorem callback_4096_fresh {r : CallbackRun} {n : Nat}
-    (hvalid : CallbackValid r) (hcap : r.before.cap = readToBytesCap)
-    (hbound : n ≤ 4096) (hwrote : ∀ i, i < n → r.wrote i) :
-    r.thisCallFresh n := by
-  apply callback_fresh_from_writes hvalid _ hwrote
-  rw [hcap]
-  exact hbound
-
-private def twoWrittenSlot : SlotMemory :=
-  writeSlot (writeSlot emptyTwoSlot 0 byteValue) 1 byteValue
-
-private theorem twoWrittenSlot_readable0 : twoWrittenSlot.readable 0 := by
-  have h := both_slots_need_both_writes
-  simpa [twoWrittenSlot] using h.1
-
-private theorem twoWrittenSlot_readable1 : twoWrittenSlot.readable 1 := by
-  have h := both_slots_need_both_writes
-  simpa [twoWrittenSlot] using h.2.1
-
-
-private theorem read_before_write_rejected (m : SlotMemory) (v : Value)
-    (hnot : ¬ m.readable 0) (after : SlotMemory) :
-    ¬ TraceRuns m [.read 0, .write 0 v] after := by
+private theorem read_before_write_rejected (m : SlotMemory) (i : Nat) (v : Value)
+    (hnot : ¬ m.readable i) (after : SlotMemory) :
+    ¬ TraceRuns m [.read i, .write i v] after := by
   intro h
   cases h with
   | read hr _ => exact hnot hr
 
-private theorem write_then_read_executes :
-    TraceRuns emptyTwoSlot [.write 0 byteValue, .read 0]
-      (writeSlot emptyTwoSlot 0 byteValue) := by
-  refine TraceRuns.write (m := emptyTwoSlot) (i := 0) (v := byteValue)
-    (rest := [.read 0]) (m' := writeSlot emptyTwoSlot 0 byteValue)
-    (by decide) rfl trivial ?_
-  refine TraceRuns.read (i := 0) ?_ (TraceRuns.nil _)
-  exact writeSlot_readable_self emptyTwoSlot 0 byteValue (by decide) rfl trivial
+private theorem write_then_read_executes (m : SlotMemory) (i : Nat) (v : Value)
+    (hcap : i < m.cap) (hwidth : v.width = m.stride)
+    (hsrc : ValueSourced m.state v) :
+    TraceRuns m [.write i v, .read i] (writeSlot m i v) := by
+  refine TraceRuns.write (m := m) (i := i) (v := v)
+    (rest := [.read i]) (m' := writeSlot m i v)
+    hcap hwidth hsrc ?_
+  refine TraceRuns.read (m := writeSlot m i v) (i := i) ?_ (TraceRuns.nil _)
+  exact writeSlot_readable_self m i v hcap hwidth hsrc
 
-private theorem read_then_write_same_sets :
-    wroteIn [.read 0, .write 0 byteValue] 0 ∧ readIn [.read 0, .write 0 byteValue] 0 ∧
-      wroteIn [.write 0 byteValue, .read 0] 0 ∧ readIn [.write 0 byteValue, .read 0] 0 := by
+private theorem read_then_write_same_sets (i : Nat) (v : Value) :
+    wroteIn [.read i, .write i v] i ∧ readIn [.read i, .write i v] i ∧
+      wroteIn [.write i v, .read i] i ∧ readIn [.write i v, .read i] i := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · exact Or.inl rfl
   · exact Or.inl rfl
   · exact Or.inl rfl
   · exact Or.inl rfl
 
-private theorem first_write_one_callback :
-    ∃ r : CallbackRun, r.result = .ok 1 ∧ CallbackValid r ∧
-      r.after.appendReady 1 ∧ r.thisCallFresh 1 := by
-  let before := emptyTwoSlot
-  let after := writeSlot before 0 byteValue
-  have hafter0 : after.readable 0 :=
-    writeSlot_readable_self emptyTwoSlot 0 byteValue (by decide) rfl trivial
-  let r : CallbackRun :=
-    { before := before, after := after, result := .ok 1,
-      trace := [.write 0 byteValue] }
-  have htrace : TraceRuns before [.write 0 byteValue] after := by
-    refine TraceRuns.write (m := before) (i := 0) (v := byteValue) (rest := [])
-      (m' := after) (by decide) rfl trivial (TraceRuns.nil after)
-  have hvalid : CallbackValid r := ⟨htrace⟩
-  refine ⟨r, rfl, hvalid, ?_, ?_⟩
-  · exact callback_append_from_readability (r := r) (n := 1)
-      (callback_valid_cap hvalid) (by decide)
-      (fun i hi => by
-        have hi0 : i = 0 := by omega
-        subst hi0
-        exact hafter0)
-  · exact callback_fresh_from_writes hvalid (by decide)
-      (fun i hi => by
-        have hi0 : i = 0 := by omega
-        subst hi0
-        exact Or.inl rfl)
-
-private theorem count_alone_not_readable :
-    ∃ r : CallbackRun, r.result = .ok 1 ∧ r.before.cap = 2 ∧
-      CallbackValid r ∧ ¬ r.after.appendReady 1 := by
-  let r := sameMemoryRun emptyTwoSlot (.ok 1)
-  have hvalid : CallbackValid r := sameMemoryRun_valid emptyTwoSlot (.ok 1)
+private theorem count_alone_not_readable {m : SlotMemory} {i : Nat}
+    (hnot : ¬ m.readable i) :
+    ∃ r : CallbackRun, r.result = .ok (i + 1) ∧ r.before = m ∧
+      CallbackValid r ∧ ¬ r.after.appendReady (i + 1) := by
+  let r := sameMemoryRun m (.ok (i + 1))
+  have hvalid : CallbackValid r := sameMemoryRun_valid m (.ok (i + 1))
   refine ⟨r, rfl, rfl, hvalid, ?_⟩
   intro h
-  have hr0 := h.2 0 (by decide)
-  exact emptyTwoSlot_not_readable 0 hr0
+  have hri := h.2 i (Nat.lt_succ_self i)
+  exact hnot (by simpa [r, sameMemoryRun] using hri)
 
-private theorem count_alone_not_fresh :
-    ∃ r : CallbackRun, r.result = .ok 1 ∧ r.before.cap = 2 ∧
+private theorem count_alone_not_fresh {m : SlotMemory} (hcap : 0 < m.cap)
+    (hread : m.readable 0) :
+    ∃ r : CallbackRun, r.result = .ok 1 ∧ r.before = m ∧
       CallbackValid r ∧ r.after.appendReady 1 ∧ ¬ r.thisCallFresh 1 := by
-  let r := sameMemoryRun twoWrittenSlot (.ok 1)
-  have hvalid : CallbackValid r := sameMemoryRun_valid twoWrittenSlot (.ok 1)
+  let r := sameMemoryRun m (.ok 1)
+  have hvalid : CallbackValid r := sameMemoryRun_valid m (.ok 1)
   have hready : r.after.appendReady 1 := by
-    refine ⟨by decide, ?_⟩
+    refine ⟨by dsimp [r, sameMemoryRun]; omega, ?_⟩
     intro i hi
     have hi0 : i = 0 := by omega
     subst hi0
-    exact twoWrittenSlot_readable0
+    dsimp [r, sameMemoryRun]
+    exact hread
   refine ⟨r, rfl, rfl, hvalid, hready, ?_⟩
   intro hfresh
   have hw : r.wrote 0 := hfresh.2 0 (by decide)
@@ -702,20 +666,16 @@ private theorem callback_effect_survives_error {r : CallbackRun}
   rw [hres]
 
 private theorem over_capacity_step_keeps_callback_effects {r : CallbackRun}
-    (hres : r.result = .ok 3) (hcap : r.before.cap = 2) (out : OutputQueue) :
-    executeReadStep r out = (.failed "S001", r.after, out) := by
-  unfold executeReadStep
-  rw [hres]
-  unfold sliceCheck
-  rw [hcap]
-  rfl
-
-private theorem zero_result_has_no_append_needed (cap : Nat) :
-    readToBytesAction cap (.ok 0) = .ok .finish ∧
-      (∀ i, i < 0 → False) := by
-  exact ⟨rfl, by omega⟩
-
-private theorem over_capacity_rejected_by_slice_check :
-    readToBytesAction 2 (.ok 3) = .error "S001" := rfl
+    {n cap : Nat} (hres : r.result = .ok n) (hcap : r.before.cap = cap)
+    (hover : cap < n) (out : OutputQueue) :
+    executeReadStep r out = (.failed, r.after, out) := by
+  cases n with
+  | zero => omega
+  | succ k =>
+      unfold executeReadStep
+      rw [hres]
+      simp only [sliceCheck]
+      rw [hcap]
+      rw [ite_eq_right (Nat.not_le.mpr hover)]
 
 end YianSafety

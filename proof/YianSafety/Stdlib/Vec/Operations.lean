@@ -143,11 +143,6 @@ private theorem pop_old_last_still_readable {v : VecState} (hinv : VecInv v)
   subst hv'
   exact hinv.prefix (v.len - 1) (by omega)
 
-private theorem pop_after_last_empty_none {v' : VecState}
-    (hzero : v'.len = 0) :
-    popVec v' = none :=
-  pop_empty_none v' hzero
-
 private def advanceLen (v : VecState) (count : Nat) : VecState :=
   { v with len := v.len + count }
 
@@ -241,37 +236,5 @@ private theorem push_then_pop_lengths {v : VecState} {value : Value} {v1 : VecSt
   rw [hv2]
   change v1.len - 1 = v.len
   omega
-
-private theorem pop_two_reaches_empty {v : VecState} (hinv : VecInv v) (hlen : v.len = 2) :
-    ∃ x1 v1 x2 v2,
-      popVec v = some (x1, v1) ∧ popVec v1 = some (x2, v2) ∧
-      v2.len = 0 ∧ popVec v2 = none := by
-  have hpos1 : 0 < v.len := by omega
-  obtain ⟨x1, v1, hp1, hv1, hinv1⟩ := pop_nonempty_result hinv hpos1
-  have hvlen : v1.len = 1 := by rw [hv1, hlen]
-  have hpos2 : 0 < v1.len := by omega
-  obtain ⟨x2, v2, hp2, hv2, hinv2⟩ := pop_nonempty_result hinv1 hpos2
-  have hlen0 : v2.len = 0 := by rw [hv2, hvlen]
-  exact ⟨x1, v1, x2, v2, hp1, hp2, hlen0, pop_empty_none v2 hlen0⟩
-
-private theorem push_two_then_pop_three {v0 v1 v2 : VecState} {a b : Value}
-    (h1 : PushStep v0 a v1) (h2 : PushStep v1 b v2) (h0 : v0.len = 0) :
-    v1.len = 1 ∧ v2.len = 2 ∧ VecInv v2 ∧
-      ∃ x1 v3 x2 v4,
-        popVec v2 = some (x1, v3) ∧ popVec v3 = some (x2, v4) ∧
-        v4.len = 0 ∧ popVec v4 = none ∧ VecInv v3 ∧ VecInv v4 := by
-  have hl1 : v1.len = v0.len + 1 := push_step_len h1
-  have hl2 : v2.len = v1.len + 1 := push_step_len h2
-  have hinv2 : VecInv v2 := push_step_preserves_inv h2
-  have hlen2 : v2.len = 2 := by omega
-  obtain ⟨x1, v3, hp1, hv3, hinv3⟩ := pop_nonempty_result hinv2 (by omega)
-  have hlen3 : v3.len = 1 := by rw [hv3, hlen2]
-  obtain ⟨x2, v4, hp2, hv4, hinv4⟩ := pop_nonempty_result hinv3 (by omega)
-  have hlen4 : v4.len = 0 := by rw [hv4, hlen3]
-  exact ⟨by omega, hlen2, hinv2, x1, v3, x2, v4, hp1, hp2, hlen4,
-    pop_empty_none v4 hlen4, hinv3, hinv4⟩
-
-private theorem pop_empty_is_none : popVec emptyVec = none :=
-  pop_empty_none emptyVec rfl
 
 end YianSafety

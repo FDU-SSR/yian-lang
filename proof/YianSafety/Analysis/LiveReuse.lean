@@ -39,9 +39,6 @@ private def FactState.retain (state : FactState) (word : LiveWord)
     (location : CheckLoc) : FactState :=
   fun w => if w = word then some location else state w
 
-private def FactState.remove (state : FactState) (word : LiveWord) : FactState :=
-  fun w => if w = word then none else state w
-
 private def intersectFacts (left right : FactState) : FactState :=
   fun word =>
     match left word, right word with
@@ -147,17 +144,14 @@ private def witnessDominates (blockDominates : Nat → Nat → Bool)
     blockDominates witness.block use.block
 
 /-- Local result of a read/write access with an optional omitted live check. -/
+private inductive AccessFailure where
+  | notLive
+  | spatial
+  deriving DecidableEq
+
 private inductive AccessResult where
   | ok (state : State) (value : Value)
-  | fail (code : String)
-
-private def liveFailCode : View → String
-  | .reference .. => "S003"
-  | _ => "S002"
-
-private def spaceFailCode : View → String
-  | .reference .. => "S003"
-  | _ => "S002"
+  | fail (failure : AccessFailure)
 
 /-- Local interpretation of one read access.  Spatial, storage and
 value-width checks stay in place; only the liveness guard is removed by the
@@ -171,17 +165,17 @@ private def readBody (state : State) (view : View) (offset byteCount : Nat) :
         if _hwidth : cell.content.width = byteCount ∧ 0 < byteCount then
           .ok { state with values := cell.content :: state.values } cell.content
         else
-          .fail (spaceFailCode view)
-    | none => .fail (spaceFailCode view)
+          .fail (AccessFailure.spatial)
+    | none => .fail (AccessFailure.spatial)
   else
-    .fail (spaceFailCode view)
+    .fail (AccessFailure.spatial)
 
 private def readRetained (state : State) (view : View) (offset byteCount : Nat) :
     AccessResult :=
   if _hlive : live state.locks view.token then
     readBody state view offset byteCount
   else
-    .fail (liveFailCode view)
+    .fail (AccessFailure.notLive)
 
 private def readSkipped (state : State) (view : View) (offset byteCount : Nat) :
     AccessResult :=
@@ -198,7 +192,7 @@ private theorem read_skip_equiv_of_live {state : State} {view : View}
 private theorem read_retained_fails_without_live {state : State} {view : View}
     {offset byteCount : Nat}
     (hnot : ¬ live state.locks view.token) :
-    readRetained state view offset byteCount = .fail (liveFailCode view) := by
+    readRetained state view offset byteCount = .fail (AccessFailure.notLive) := by
   unfold readRetained
   rw [dite_eq_right hnot]
 
@@ -253,7 +247,7 @@ private theorem read_spatial_failure_survives {state : State} {view : View}
     {offset byteCount : Nat}
     (_hlive : live state.locks view.token)
     (hfail : ¬ view.accessOK offset byteCount) :
-    readSkipped state view offset byteCount = .fail (spaceFailCode view) := by
+    readSkipped state view offset byteCount = .fail (AccessFailure.spatial) := by
   unfold readSkipped readBody
   rw [dite_eq_right hfail]
 
@@ -261,7 +255,7 @@ private theorem read_storage_missing_survives {state : State} {view : View}
     {offset byteCount : Nat}
     (hspace : view.accessOK offset byteCount)
     (hmissing : state.storage (view.origin.base + offset) = none) :
-    readSkipped state view offset byteCount = .fail (spaceFailCode view) := by
+    readSkipped state view offset byteCount = .fail (AccessFailure.spatial) := by
   unfold readSkipped readBody
   rw [dite_eq_left hspace]
   simp only [hmissing]
@@ -533,7 +527,7 @@ private theorem decide_kept_without_witness {blockDominates : Nat → Nat → Bo
 
 private theorem first_check_failure_is_retained {state : State} {view : View}
     {offset byteCount : Nat} (hnot : ¬ live state.locks view.token) :
-    readRetained state view offset byteCount = .fail (liveFailCode view) ∧
+    readRetained state view offset byteCount = .fail (AccessFailure.notLive) ∧
       readSkipped state view offset byteCount =
         readBody state view offset byteCount := by
   exact ⟨read_retained_fails_without_live hnot, rfl⟩
@@ -541,8 +535,8 @@ private theorem first_check_failure_is_retained {state : State} {view : View}
 private theorem skipped_read_still_checks_space {state : State} {view : View}
     {offset byteCount : Nat} (hspace : ¬ view.accessOK offset byteCount)
     (hlive : live state.locks view.token) :
-    readRetained state view offset byteCount = .fail (spaceFailCode view) ∧
-      readSkipped state view offset byteCount = .fail (spaceFailCode view) := by
+    readRetained state view offset byteCount = .fail (AccessFailure.spatial) ∧
+      readSkipped state view offset byteCount = .fail (AccessFailure.spatial) := by
   constructor
   · have hliveEq : readRetained state view offset byteCount =
         readSkipped state view offset byteCount :=
@@ -551,30 +545,15 @@ private theorem skipped_read_still_checks_space {state : State} {view : View}
     exact read_spatial_failure_survives hlive hspace
   · exact read_spatial_failure_survives hlive hspace
 
-private theorem diamond_both_branches_same_witness {left right : FactState}
-    {word : LiveWord} {witness : CheckLoc}
-    (hl : left word = some witness) (hr : right word = some witness) :
-    joinTwo left right word = some witness :=
-  joinTwo_has_same_witness hl hr
-
-private theorem diamond_single_branch_drops_fact {left right : FactState}
-    {word : LiveWord} {witness : CheckLoc}
-    (hl : left word = some witness) (hr : right word = none) :
-    joinTwo left right word = none :=
-  joinTwo_drops_single_witness hl hr
-
-private theorem invalidation_transitions (state : FactState) (scope : Nat)
-    (stateAtMul : FactState) :
+private theorem invalidation_transitions (state : FactState) (scope : Nat) :
     applyFactEffect .delete state = emptyFacts ∧
       applyFactEffect .realloc state = emptyFacts ∧
       applyFactEffect .unknownCall state = emptyFacts ∧
       applyFactEffect .dynamicCall state = emptyFacts ∧
-      applyFactEffect .delete stateAtMul = emptyFacts ∧
-      applyFactEffect .realloc stateAtMul = emptyFacts ∧
       applyFactEffect (.scopeExit scope) state (.frame scope) = none ∧
       applyFactEffect (.scopeExit scope) state (.frame (scope + 1)) =
         state (.frame (scope + 1)) := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
   · simp [applyFactEffect]
   · apply apply_scope_exit_removes_frame
     simp
