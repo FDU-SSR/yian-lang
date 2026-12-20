@@ -1,4 +1,4 @@
-import YianSafety.Semantics
+import YianSafety.Core.Semantics
 
 /-!
 # Semantic invariants

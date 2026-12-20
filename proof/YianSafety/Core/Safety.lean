@@ -1,4 +1,4 @@
-import YianSafety.Invariant
+import YianSafety.Core.Invariant
 
 /-!
 # Memory safety for finite execution traces

@@ -1,4 +1,4 @@
-import YianSafety.Lifetime
+import YianSafety.Core.Lifetime
 
 /-!
 # Pointer byte ranges

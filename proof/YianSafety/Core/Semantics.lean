@@ -1,5 +1,5 @@
-import YianSafety.Lifetime
-import YianSafety.View
+import YianSafety.Core.Lifetime
+import YianSafety.Core.View
 
 /-!
 # Core memory-safety operations
