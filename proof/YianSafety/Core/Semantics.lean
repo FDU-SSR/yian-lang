@@ -1,5 +1,9 @@
-import YianSafety.Core.Lifetime
-import YianSafety.Core.View
+module
+
+public import YianSafety.Core.Lifetime
+public import YianSafety.Core.View
+
+@[expose] public section
 
 /-!
 # Core memory-safety operations

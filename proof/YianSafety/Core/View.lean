@@ -1,4 +1,8 @@
-import YianSafety.Core.Lifetime
+module
+
+public import YianSafety.Core.Lifetime
+
+@[expose] public section
 
 /-!
 # Pointer byte ranges

@@ -1,4 +1,8 @@
-import YianSafety.Core.Semantics
+module
+
+public import YianSafety.Core.Semantics
+
+@[expose] public section
 
 /-!
 # Semantic invariants
