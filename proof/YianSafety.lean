@@ -9,5 +9,6 @@ import YianSafety.Analysis.LiveReuse
 import YianSafety.Analysis.Metadata
 import YianSafety.Authority.Permission
 import YianSafety.Provenance.Closure
+import YianSafety.Representation.Integrity
 
 /-! # YIAN memory safety -/

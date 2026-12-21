@@ -823,8 +823,8 @@ private theorem derived_slice_read_needs_live {locks : Locks}
     (hsub : subSlice (.slice origin token stride start length authorized) lo hi =
       some result)
     (hnot : ¬ live locks token) {state : State} (hlocks : state.locks = locks) :
-    (∀ offset byteCount, ¬ ∃ state' effect,
-      Step state (.read result offset byteCount) (.ok state' effect)) ∧
+    (∀ offset byteCount expected, ¬ ∃ state' effect,
+      Step state (.read result offset byteCount expected) (.ok state' effect)) ∧
     (∀ offset byteCount value, ¬ ∃ state' effect,
       Step state (.write result offset byteCount value) (.ok state' effect)) := by
   have htok : result.token = token := by
@@ -832,10 +832,10 @@ private theorem derived_slice_read_needs_live {locks : Locks}
     rw [hres]
     rfl
   constructor
-  · intro offset byteCount h
+  · intro offset byteCount expected h
     rcases h with ⟨state', effect, hstep⟩
     cases hstep with
-    | read_ok _ haccess _ _ _ =>
+    | read_ok _ haccess _ _ _ _ =>
         have hlive : live state.locks result.token := haccess.1
         rw [hlocks, htok] at hlive
         exact hnot hlive
@@ -846,6 +846,35 @@ private theorem derived_slice_read_needs_live {locks : Locks}
         have hlive : live state.locks result.token := haccess.1
         rw [hlocks, htok] at hlive
         exact hnot hlive
+
+private theorem derived_slice_read_kind_mismatch_rejected {locks : Locks}
+    {origin : Origin} {token : Token} {stride : Stride}
+    {start length lo hi : Nat}
+    {authorized : Within { start := start, extent := length * stride.bytes }
+      origin.userRange} {result : View}
+    (_hsub : subSlice (.slice origin token stride start length authorized) lo hi =
+      some result)
+    {state : State} (_hlocks : state.locks = locks)
+    {offset byteCount : Nat} {expected : ReadKind} {cell : Cell}
+    (hcell : state.storage (result.origin.base + offset) = some cell)
+    (hkind : cell.content.readKind ≠ expected) :
+    (∀ post effect,
+      ¬ Step state (.read result offset byteCount expected) (.ok post effect)) ∧
+      ∃ code,
+        Step state (.read result offset byteCount expected) (.terminated code) := by
+  have hnot : ¬ ReadCheck state result offset byteCount expected := by
+    intro hcheck
+    rcases hcheck with ⟨_, _, _, found, hfound, _, hfoundKind⟩
+    rw [hcell] at hfound
+    have hEq : cell = found := Option.some.inj hfound
+    subst found
+    exact hkind hfoundKind
+  constructor
+  · intro post effect hstep
+    cases hstep with
+    | read_ok havail haccess hcell' hwidth hkind' hpositive =>
+        exact hnot ⟨havail, haccess, hpositive, _, hcell', hwidth, hkind'⟩
+  · exact ⟨"read", Step.read_fail hnot⟩
 
 /-! ## Redundancy of the child ByteExtent check (D002/T004) -/
 

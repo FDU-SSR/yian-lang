@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 
 /-!
 # Pointer provenance closure
@@ -350,9 +350,9 @@ private inductive ResolvedOp (state : State) : Op → List Nat → Prop
   | derive {view : View} {how : Derivation} {pos : Nat}
       (hpos : state.values[pos]? = some (.pointer view)) :
       ResolvedOp state (.derive view how) [pos]
-  | read {view : View} {offset byteCount : Nat} {pos : Nat}
+  | read {view : View} {offset byteCount : Nat} {expected : ReadKind} {pos : Nat}
       (hpos : state.values[pos]? = some (.pointer view)) :
-      ResolvedOp state (.read view offset byteCount) [pos]
+      ResolvedOp state (.read view offset byteCount expected) [pos]
   | writePointer {view stored : View} {offset byteCount : Nat}
       {posView posValue : Nat}
       (hview : state.values[posView]? = some (.pointer view))
@@ -376,7 +376,7 @@ private def OpOperandsAvailable (state : State) : Op → Prop
   | .copy view => pointerAvailable state view
   | .move view _ _ _ => pointerAvailable state view
   | .derive view _ => pointerAvailable state view
-  | .read view _ _ => pointerAvailable state view
+  | .read view _ _ _ => pointerAvailable state view
   | .write view _ _ value =>
       pointerAvailable state view ∧ valueAvailable state value
 
@@ -516,16 +516,24 @@ private theorem grantValues_contains {grants : List StaticGrant}
   rcases hgrant with ⟨grant, hmem, hview⟩
   exact grantValues_contains_aux hvalues hmem hview
 
-/-- Whether a step leaves the cell at `address` unchanged.  A write at the
-address and a clear covering it never qualify, even when the new content
-equals the old content. -/
-private def HistoryStep.PreservesCellAt (step : HistoryStep) (address : Nat) : Prop :=
+/-- Whether a step leaves a cell of the given width at `address` unchanged.
+A positive-width write intersects the cell range at its own address; allocation
+clears every cell whose start lies inside the range or whose interval crosses
+it.  A write at the same address never preserves the old cell, even when the
+new value is equal. -/
+private def HistoryStep.PreservesCellAt (step : HistoryStep) (address width : Nat) : Prop :=
   match step.op with
-  | .write view offset _ _ => view.origin.base + offset ≠ address
+  | .write view offset _ value =>
+      value.width = 0 ∨
+        (view.origin.base + offset ≠ address ∧
+          ByteRange.disjoint ⟨address, width⟩
+            ⟨view.origin.base + offset, value.width⟩)
   | .allocHeap _ origin =>
-      ¬ (origin.base ≤ address ∧ address < origin.base + origin.requested)
+      ¬ (origin.base ≤ address ∧ address < origin.base + origin.requested) ∧
+        ByteRange.disjoint ⟨address, width⟩ ⟨origin.base, origin.requested⟩
   | .allocStack origin =>
-      ¬ (origin.base ≤ address ∧ address < origin.base + origin.requested)
+      ¬ (origin.base ≤ address ∧ address < origin.base + origin.requested) ∧
+        ByteRange.disjoint ⟨address, width⟩ ⟨origin.base, origin.requested⟩
   | _ => True
 
 mutual
@@ -601,9 +609,9 @@ mutual
         TempOrigin start grants next (step :: older) 0 child
     | read {prev next : State} {step : HistoryStep}
         {older : List HistoryStep} {view result : View}
-        {offset byteCount address : Nat} {cell : Cell}
+        {offset byteCount address : Nat} {expected : ReadKind} {cell : Cell}
         (hvalid : step.Valid) (hpre : step.pre = prev) (hpost : step.post = next)
-        (hop : step.op = .read view offset byteCount)
+        (hop : step.op = .read view offset byteCount expected)
         (haddress : address = view.origin.base + offset)
         (hcell : prev.storage address = some cell)
         (hcontent : cell.content = .pointer result)
@@ -644,7 +652,7 @@ mutual
         {older : List HistoryStep} {address : Nat} {cell : Cell}
         (hprev : CellOrigin start grants prev older address cell)
         (hvalid : step.Valid) (hpre : step.pre = prev) (hpost : step.post = next)
-        (hpreserve : step.PreservesCellAt address)
+        (hpreserve : step.PreservesCellAt address cell.content.width)
         (hstorage : next.storage address = prev.storage address) :
         CellOrigin start grants next (step :: older) address cell
 end
@@ -682,21 +690,33 @@ private def temp_origin_value {start : State} {grants : List StaticGrant}
       rw [hvalues]
       simp [hcontent]
 
+private theorem write_step_content_width_ne_zero {pre post : State} {view : View}
+    {offset byteCount : Nat} {value : Value} {effect : Effect}
+    (hstep : Step pre (.write view offset byteCount value) (.ok post effect)) :
+    value.width ≠ 0 := by
+  cases hstep with
+  | write_ok havail hvalue hwidth hpositive haccess => omega
+
 set_option linter.defProp false in
 private def cell_origin_storage {start : State} {grants : List StaticGrant}
     {state : State} {events : List HistoryStep} {address : Nat} {cell : Cell}
     (h : CellOrigin start grants state events address cell) :
     state.storage address = some cell :=
   match h with
-  | @CellOrigin.writePointer _ _ _ _ _ _ _ _ _ _ _ _ _
-      _ _ _ _ _ haddress hstorage _ => by
+  | @CellOrigin.writePointer _ _ _ _ step _ _ view stored offset byteCount _ _
+      hvalid _ _ hop _ _ hstorage _ => by
+      have hstep : Step step.pre (.write view offset byteCount (.pointer stored))
+          (.ok step.post step.effect) := by
+        simpa [hop] using hvalid.2
       rw [hstorage]
-      unfold setStorageAt
-      simp [haddress]
-  | @CellOrigin.writeScalar _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ haddress hstorage => by
+      exact setStorageAt_self (write_step_content_width_ne_zero hstep)
+  | @CellOrigin.writeScalar _ _ _ _ step _ _ view offset byteCount width bits
+      hvalid _ _ hop _ hstorage => by
+      have hstep : Step step.pre (.write view offset byteCount (.scalar width bits))
+          (.ok step.post step.effect) := by
+        simpa [hop] using hvalid.2
       rw [hstorage]
-      unfold setStorageAt
-      simp [haddress]
+      exact setStorageAt_self (write_step_content_width_ne_zero hstep)
   | @CellOrigin.carry _ _ _ _ _ _ _ _ ih _ _ _ _ hstorage => by
       rw [hstorage]
       exact cell_origin_storage (start := start) (grants := grants)
@@ -914,14 +934,15 @@ private theorem provenance_preserves_step {start : State}
             exact TempOrigin.shift (hinv.temp i view (by
               simpa using hvalue)) ⟨hresKeep, hstepKeep⟩ rfl rfl rfl
       · intro address cell hcell
-        by_cases hrange : origin.base ≤ address ∧
-            address < origin.base + origin.requested
-        · simp [clearStorageRange, hrange] at hcell
-        · simp [clearStorageRange, hrange] at hcell
-          exact CellOrigin.carry (hinv.storage address cell hcell)
-            hvalidHist rfl rfl
-            (by simpa [HistoryStep.PreservesCellAt, mkHistory] using hrange)
-            (by simp [clearStorageRange, hrange])
+        rcases clearStorageRange_eq_some_cases hcell with
+          ⟨hout, old, hOld, hdisj, hEq⟩
+        subst cell
+        exact CellOrigin.carry (hinv.storage address old hOld)
+          hvalidHist rfl rfl
+          (by
+            simp only [HistoryStep.PreservesCellAt, mkHistory]
+            exact ⟨hout, hdisj⟩)
+          (hcell.trans hOld.symm)
   | allocStack_ok hfit hfresh hframes hlock =>
       rename_i origin frame rest frameToken stack
       refine { inv := hinvPost, temp := ?_, storage := ?_ }
@@ -937,14 +958,15 @@ private theorem provenance_preserves_step {start : State}
             exact TempOrigin.shift (hinv.temp i view (by
               simpa using hvalue)) ⟨hresKeep, hstepKeep⟩ rfl rfl rfl
       · intro address cell hcell
-        by_cases hrange : origin.base ≤ address ∧
-            address < origin.base + origin.requested
-        · simp [clearStorageRange, hrange] at hcell
-        · simp [clearStorageRange, hrange] at hcell
-          exact CellOrigin.carry (hinv.storage address cell hcell)
-            hvalidHist rfl rfl
-            (by simpa [HistoryStep.PreservesCellAt, mkHistory] using hrange)
-            (by simp [clearStorageRange, hrange])
+        rcases clearStorageRange_eq_some_cases hcell with
+          ⟨hout, old, hOld, hdisj, hEq⟩
+        subst cell
+        exact CellOrigin.carry (hinv.storage address old hOld)
+          hvalidHist rfl rfl
+          (by
+            simp only [HistoryStep.PreservesCellAt, mkHistory]
+            exact ⟨hout, hdisj⟩)
+          (hcell.trans hOld.symm)
   | release_ok havail htoken hdelete hrelease =>
       rename_i view token heap'
       refine { inv := hinvPost, temp := ?_, storage := ?_ }
@@ -1040,8 +1062,8 @@ private theorem provenance_preserves_step {start : State}
           · intro address cell hcell
             exact CellOrigin.carry (hinv.storage address cell hcell)
               hvalidHist rfl rfl trivial rfl
-  | read_ok havail haccess hcell hwidth hpositive =>
-      rename_i view offset byteCount cell
+  | read_ok havail haccess hcell hwidth hkind hpositive =>
+      rename_i view offset byteCount expected cell
       have hreadRes := hresKeep
       cases hreadRes with
       | read hpos =>
@@ -1064,6 +1086,7 @@ private theorem provenance_preserves_step {start : State}
       have hwriteRes := hresKeep
       cases value with
       | scalar width bits =>
+          have hwne : (Value.scalar width bits).width ≠ 0 := by omega
           cases hwriteRes with
           | writeScalar hpos =>
               refine { inv := hinvPost, temp := ?_, storage := ?_ }
@@ -1071,19 +1094,21 @@ private theorem provenance_preserves_step {start : State}
                 exact TempOrigin.carry (hinv.temp index view' hvalue)
                   hvalidHist rfl rfl rfl
               · intro address cell hcell
-                by_cases haddress : address = view.origin.base + offset
-                · subst haddress
-                  simp [setStorageAt] at hcell
-                  cases hcell
+                rcases setStorageAt_eq_some_cases hcell with
+                  ⟨_, hself, hEq⟩ | ⟨hne, old, hOld, hdisj, hEq⟩ | ⟨hzero, _⟩
+                · subst address
+                  subst cell
                   exact CellOrigin.writeScalar hvalidHist rfl rfl rfl rfl rfl
-                · simp [setStorageAt, haddress] at hcell
-                  exact CellOrigin.carry (hinv.storage address cell hcell)
+                · subst cell
+                  exact CellOrigin.carry (hinv.storage address old hOld)
                     hvalidHist rfl rfl
                     (by
                       simp only [HistoryStep.PreservesCellAt, mkHistory]
-                      exact fun h => haddress h.symm)
-                    (by simp [setStorageAt, haddress])
+                      exact Or.inr ⟨hne.symm, hdisj⟩)
+                    (hcell.trans hOld.symm)
+                · exact (hwne (by simpa using hzero)).elim
       | pointer stored =>
+          have hwne : (Value.pointer stored).width ≠ 0 := by omega
           cases hwriteRes with
           | writePointer hviewPos hvaluePos =>
               refine { inv := hinvPost, temp := ?_, storage := ?_ }
@@ -1091,19 +1116,20 @@ private theorem provenance_preserves_step {start : State}
                 exact TempOrigin.carry (hinv.temp index view' hvalue)
                   hvalidHist rfl rfl rfl
               · intro address cell hcell
-                by_cases haddress : address = view.origin.base + offset
-                · subst haddress
-                  simp [setStorageAt] at hcell
-                  cases hcell
+                rcases setStorageAt_eq_some_cases hcell with
+                  ⟨_, hself, hEq⟩ | ⟨hne, old, hOld, hdisj, hEq⟩ | ⟨hzero, _⟩
+                · subst address
+                  subst cell
                   exact CellOrigin.writePointer hvalidHist rfl rfl rfl
                     rfl rfl rfl (hinv.temp _ _ hvaluePos)
-                · simp [setStorageAt, haddress] at hcell
-                  exact CellOrigin.carry (hinv.storage address cell hcell)
+                · subst cell
+                  exact CellOrigin.carry (hinv.storage address old hOld)
                     hvalidHist rfl rfl
                     (by
                       simp only [HistoryStep.PreservesCellAt, mkHistory]
-                      exact fun h => haddress h.symm)
-                    (by simp [setStorageAt, haddress])
+                      exact Or.inr ⟨hne.symm, hdisj⟩)
+                    (hcell.trans hOld.symm)
+                · exact (hwne (by simpa using hzero)).elim
 
 private theorem temp_origin_sourced {start : State} {grants : List StaticGrant}
     {state : State} {events : List HistoryStep} {index : Nat} {view : View}
@@ -1312,15 +1338,15 @@ private theorem moveResult_roundtrip_live {parent child back : View}
 
 private theorem moveResult_roundtrip_readCheck {parent child back : View}
     {stride : Stride} {elements : Int} {next finalOffset : Nat}
-    {state : State} {offset byteCount : Nat}
+    {state : State} {offset byteCount : Nat} {expected : ReadKind}
     (hforward : moveResult parent stride elements next child)
     (hback : moveResult child stride (-elements) finalOffset back) :
-    ReadCheck state back offset byteCount ↔
+    ReadCheck state back offset byteCount expected ↔
       pointerAvailable state back ∧
         accessOK state parent offset byteCount ∧
         0 < byteCount ∧
         ∃ cell, state.storage (parent.origin.base + offset) = some cell ∧
-          cell.content.width = byteCount := by
+          cell.content.width = byteCount ∧ cell.content.readKind = expected := by
   unfold ReadCheck accessOK
   have ha := moveResult_roundtrip_accessOK hforward hback
   have hrest := moveResult_roundtrip hforward hback
@@ -1425,7 +1451,7 @@ private theorem write_then_read_succeeds {state post : State} {view : View}
     (hwrite : Step state (.write view offset byteCount value) (.ok post effect))
     (haccess : accessOK post view offset byteCount) :
     ∃ state'' effect',
-      Step post (.read view offset byteCount) (.ok state'' effect') ∧
+      Step post (.read view offset byteCount value.readKind) (.ok state'' effect') ∧
         effect' = Effect.read view offset byteCount value := by
   have hviewMem : Value.pointer view ∈ state.values := by
     have hpos : ∃ pos : Nat, state.values[pos]? = some (Value.pointer view) := by
@@ -2018,16 +2044,16 @@ private theorem exited_frame_never_live {state post final : State}
 
 private theorem dead_token_rejects_success_ops {state : State} {token : Token}
     (hdead : ¬ live state.locks token) :
-    (∀ view offset byteCount, view.token = token →
-      ¬ StepSucceeds state (.read view offset byteCount)) ∧
+    (∀ view offset byteCount expected, view.token = token →
+      ¬ StepSucceeds state (.read view offset byteCount expected)) ∧
     (∀ view offset byteCount value, view.token = token →
       ¬ StepSucceeds state (.write view offset byteCount value)) ∧
     (∀ view, view.token = token → ¬ StepSucceeds state (.release view)) := by
   constructor
-  · intro view offset byteCount htok hsucceeds
+  · intro view offset byteCount expected htok hsucceeds
     rcases hsucceeds with ⟨post, effect, hstep⟩
     cases hstep with
-    | read_ok havail haccess hcell hwidth hpositive =>
+    | read_ok havail haccess hcell hwidth hkind hpositive =>
         exact hdead (by rw [← htok]; exact haccess.1)
   constructor
   · intro view offset byteCount value htok hsucceeds
@@ -2052,11 +2078,12 @@ private theorem not_succeeds_terminates {state : State} {op : Op}
 /-- Reads, writes and releases on a dead token terminate without publishing a
 value, effect or successor state. -/
 private theorem dead_token_operations_terminate {state : State} {token : Token}
-    {view : View} {offset byteCount : Nat} {value : Value}
+    {view : View} {offset byteCount : Nat} {expected : ReadKind} {value : Value}
     (hdead : ¬ live state.locks token) (htok : view.token = token) :
-    (∃ code : String, Step state (.read view offset byteCount) (.terminated code) ∧
-        (Outcome.terminated code).effect? = none ∧
-        (Outcome.terminated code).nextState? = none) ∧
+    (∃ code : String,
+        Step state (.read view offset byteCount expected) (.terminated code) ∧
+          (Outcome.terminated code).effect? = none ∧
+          (Outcome.terminated code).nextState? = none) ∧
     (∃ code : String,
         Step state (.write view offset byteCount value) (.terminated code) ∧
           (Outcome.terminated code).effect? = none ∧
@@ -2065,7 +2092,7 @@ private theorem dead_token_operations_terminate {state : State} {token : Token}
         (Outcome.terminated code).effect? = none ∧
         (Outcome.terminated code).nextState? = none) := by
   rcases dead_token_rejects_success_ops hdead with ⟨hread, hwrite, hrelease⟩
-  exact ⟨not_succeeds_terminates (hread view offset byteCount htok),
+  exact ⟨not_succeeds_terminates (hread view offset byteCount expected htok),
     not_succeeds_terminates (hwrite view offset byteCount value htok),
     not_succeeds_terminates (hrelease view htok)⟩
 
@@ -2122,11 +2149,11 @@ write before the read. -/
 private theorem read_step_origin {start : State} {grants : List StaticGrant}
     {pre post : State}
     {older : List HistoryStep} {inputs : List Nat} {view result : View}
-    {offset byteCount : Nat} {effect : Effect}
+    {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
     (hcat : CatalogInitial start grants)
     (hprefix : RevTrace start pre older)
-    (hres : ResolvedOp pre (.read view offset byteCount) inputs)
-    (hstep : Step pre (.read view offset byteCount) (.ok post effect))
+    (hres : ResolvedOp pre (.read view offset byteCount expected) inputs)
+    (hstep : Step pre (.read view offset byteCount expected) (.ok post effect))
     (hresult : post.values[0]? = some (.pointer result)) :
     ∃ (cell : Cell) (address : Nat),
       address = view.origin.base + offset ∧
@@ -2134,12 +2161,12 @@ private theorem read_step_origin {start : State} {grants : List StaticGrant}
         cell.content = .pointer result ∧
         CellOrigin start grants pre older address cell ∧
         TempOrigin start grants post
-          (mkHistory pre (.read view offset byteCount) inputs post effect :: older)
+          (mkHistory pre (.read view offset byteCount expected) inputs post effect :: older)
           0 result := by
-  have hvalidHist : (mkHistory pre (.read view offset byteCount) inputs post effect).Valid :=
+  have hvalidHist : (mkHistory pre (.read view offset byteCount expected) inputs post effect).Valid :=
     ⟨hres, hstep⟩
   cases hstep with
-  | read_ok havail haccess hcell hwidth hpositive =>
+  | read_ok havail haccess hcell hwidth hkind hpositive =>
       rename_i cell
       refine ⟨_, view.origin.base + offset, rfl, hcell, ?_, ?_, ?_⟩
       · simpa using hresult
@@ -2254,9 +2281,9 @@ private inductive SourceStep (start : State) (grants : List StaticGrant) :
         (tempOccurrence next (step :: older) 0 child)
   | read {prev next : State} {step : HistoryStep}
       {older : List HistoryStep} {view result : View}
-      {offset byteCount address : Nat} {cell : Cell}
+      {offset byteCount address : Nat} {expected : ReadKind} {cell : Cell}
       (hvalid : step.Valid) (hpre : step.pre = prev) (hpost : step.post = next)
-      (hop : step.op = .read view offset byteCount)
+      (hop : step.op = .read view offset byteCount expected)
       (haddress : address = view.origin.base + offset)
       (hcell : prev.storage address = some cell)
       (hcontent : cell.content = .pointer result)
@@ -2280,7 +2307,7 @@ private inductive SourceStep (start : State) (grants : List StaticGrant) :
       (hparent : CellOrigin start grants prev older address cell)
       (hcontent : cell.content = .pointer view)
       (hvalid : step.Valid) (hpre : step.pre = prev) (hpost : step.post = next)
-      (hpreserve : step.PreservesCellAt address)
+      (hpreserve : step.PreservesCellAt address cell.content.width)
       (hstorage : next.storage address = prev.storage address) :
       SourceStep start grants (cellOccurrence prev older address view)
         (cellOccurrence next (step :: older) address view)
@@ -2458,7 +2485,7 @@ private theorem initial_write_read_derivation :
       pre.values[0]? = some (.pointer view) ∧
       ResolvedOp pre (.write view 0 24 value) [0, 0] ∧
       Step pre (.write view 0 24 value) (.ok post writeEffect) ∧
-      Step post (.read view 0 24) (.ok final readEffect) ∧
+      Step post (.read view 0 24 value.readKind) (.ok final readEffect) ∧
       readEffect = .read view 0 24 value := by
   let slot : Slot := ⟨0, by decide⟩
   let origin : Origin :=
@@ -2523,7 +2550,7 @@ private theorem initial_write_read_derivation :
     ResolvedOp.writePointer (posView := 0) (posValue := 0) hval0 hval0
   have hvalPost : post.values[0]? = some (.pointer view) := by
     simpa [post] using hval0
-  have hresRead : ResolvedOp post (.read view 0 24) [0] :=
+  have hresRead : ResolvedOp post (.read view 0 24 value.readKind) [0] :=
     ResolvedOp.read hvalPost
   have haccessPost : accessOK post view 0 24 := by
     simpa [post, accessOK] using haccess
@@ -2545,7 +2572,7 @@ private theorem initial_write_read_derivation :
       [writeStep, allocStep] :=
     RevTrace.cons htraceAlloc hvalidWrite rfl rfl
   let readStep : HistoryStep :=
-    { pre := post, op := .read view 0 24, inputs := [0],
+    { pre := post, op := .read view 0 24 value.readKind, inputs := [0],
       post := final, effect := readEffect }
   have hvalidRead : readStep.Valid := ⟨hresRead, hread⟩
   have htraceFull : RevTrace initialState final
@@ -2564,7 +2591,7 @@ private theorem write_read_conditions_have_instance :
       ResolvedOp state (.write view 0 24 value) [0, 0] ∧
       ∃ (post state2 : State) (effect effect2 : Effect),
         Step state (.write view 0 24 value) (.ok post effect) ∧
-        Step post (.read view 0 24) (.ok state2 effect2) ∧
+        Step post (.read view 0 24 value.readKind) (.ok state2 effect2) ∧
         effect2 = .read view 0 24 value := by
   rcases initial_write_read_derivation with
     ⟨pre, post, final, view, value, writeEffect, readEffect, events,

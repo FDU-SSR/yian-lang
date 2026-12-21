@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 import all YianSafety.Stdlib.Vec.Basic
 import all YianSafety.Stdlib.Vec.Allocation
@@ -31,7 +31,12 @@ private structure WriteRangeShape (v : VecState) (start count : Nat)
   live : w.live = v.live
   slotAddr : ∀ i, w.mem.slotAddr i = v.mem.slotAddr i
   written : ∀ j, j < count → w.mem.written (start + j)
-  outside : ∀ addr, (∀ j, j < count → addr ≠ v.mem.slotAddr (start + j)) →
+  outside : ∀ addr,
+    (∀ j, j < count →
+      addr ≠ v.mem.slotAddr (start + j) ∧
+        ∀ old, v.mem.state.storage addr = some old →
+          ByteRange.disjoint ⟨addr, old.content.width⟩
+            ⟨v.mem.slotAddr (start + j), (bytes j).width⟩) →
     w.mem.state.storage addr = v.mem.state.storage addr
   stored : ∀ j, j < count → w.mem.state.storage (w.mem.slotAddr (start + j)) =
     some { owner := v.mem.owner, content := bytes j }
@@ -43,10 +48,10 @@ private structure WriteRangeFacts (v : VecState) (start count : Nat)
   readable : ∀ j, j < count → w.mem.readable (start + j)
 
 private theorem writeRange_all {v : VecState} {start count : Nat}
-    {bytes : Nat → Value} :
+    {bytes : Nat → Value}
+    (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     WriteRangeShape v start count bytes (writeRange v start count bytes) ∧
       (VecInv v → start + count ≤ v.mem.cap →
-        (∀ j, j < count → (bytes j).width = v.stride.bytes) →
         (∀ j, j < count → ValueSourced v.mem.state (bytes j)) →
         VecInv (writeRange v start count bytes) ∧
           (∀ j, j < count →
@@ -68,105 +73,146 @@ private theorem writeRange_all {v : VecState} {start count : Nat}
             written := by intro j hj; omega
             outside := by intro _ _; rfl
             stored := by intro j hj; omega }
-      · intro hinv hcap hwidth hsource
+      · intro hinv hcap hsource
         exact ⟨hinv, by intro j hj; omega⟩
   | succ k ih =>
-      have hprev := ih.1
+      have hwidthPrev : ∀ j, j < k → (bytes j).width = v.mem.stride :=
+        fun j hj => hwidth j (by omega)
+      have hprev := ih hwidthPrev
+      have hprevShape := hprev.1
+      have hwidthK : (bytes k).width = v.mem.stride := hwidth k (by omega)
       unfold writeRange
       constructor
       · refine
-          { len := hprev.len
-            cap := by simpa [writeVecSlot, writeSlot] using hprev.cap
-            memStride := by simpa [writeVecSlot, writeSlot] using hprev.memStride
-            owner := by simpa [writeVecSlot, writeSlot] using hprev.owner
-            base := by simpa [writeVecSlot, writeSlot] using hprev.base
-            objects := by simpa [writeVecSlot, writeSlot] using hprev.objects
-            token := by simpa [writeVecSlot] using hprev.token
-            stride := by simpa [writeVecSlot] using hprev.stride
-            live := by simpa [writeVecSlot] using hprev.live
+          { len := hprevShape.len
+            cap := by simpa [writeVecSlot, writeSlot] using hprevShape.cap
+            memStride := by simpa [writeVecSlot, writeSlot] using hprevShape.memStride
+            owner := by simpa [writeVecSlot, writeSlot] using hprevShape.owner
+            base := by simpa [writeVecSlot, writeSlot] using hprevShape.base
+            objects := by simpa [writeVecSlot, writeSlot] using hprevShape.objects
+            token := by simpa [writeVecSlot] using hprevShape.token
+            stride := by simpa [writeVecSlot] using hprevShape.stride
+            live := by simpa [writeVecSlot] using hprevShape.live
             slotAddr := by
               intro i
-              simpa [writeVecSlot, writeSlot, SlotMemory.slotAddr] using hprev.slotAddr i
+              simpa [writeVecSlot, writeSlot, SlotMemory.slotAddr] using hprevShape.slotAddr i
             written := by
               intro j hj
               by_cases hjk : j < k
-              · have h := hprev.written j hjk
+              · have h := hprevShape.written j hjk
                 simp [writeVecSlot, writeSlot, h]
               · have hjeq : j = k := by omega
                 subst j
                 simp [writeVecSlot, writeSlot]
             outside := by
-              intro addr hnot
-              have hprevOut := hprev.outside addr (fun j hj => hnot j (by omega))
+              intro addr hkeep
+              have hprevOut := hprevShape.outside addr (fun j hj => hkeep j (by omega))
               have hne : (writeRange v start k bytes).mem.slotAddr (start + k) ≠ addr := by
-                rw [hprev.slotAddr]
-                exact (hnot k (by omega)).symm
-              exact (writeVecSlot_storage_other hne).trans hprevOut
+                rw [hprevShape.slotAddr]
+                exact (hkeep k (by omega)).1.symm
+              have hdisj : ∀ old,
+                  (writeRange v start k bytes).mem.state.storage addr = some old →
+                    ByteRange.disjoint ⟨addr, old.content.width⟩
+                      ⟨(writeRange v start k bytes).mem.slotAddr (start + k),
+                        (bytes k).width⟩ := by
+                intro old hOld
+                have hOldV : v.mem.state.storage addr = some old := by
+                  rw [← hprevOut]
+                  exact hOld
+                have hcond := (hkeep k (by omega)).2 old hOldV
+                simpa [hprevShape.slotAddr] using hcond
+              have hwrite := writeVecSlot_storage_other
+                (v := writeRange v start k bytes) (i := start + k)
+                (value := bytes k) (addr := addr) hne hdisj
+              exact hwrite.trans hprevOut
             stored := by
               intro j hj
               by_cases hjk : j < k
-              · have hne : (writeRange v start k bytes).mem.slotAddr (start + k) ≠
-                    (writeRange v start k bytes).mem.slotAddr (start + j) :=
-                  slotAddr_ne _ (by omega)
-                have hstore := writeVecSlot_storage_other
-                  (v := writeRange v start k bytes) (i := start + k) (value := bytes k) hne
+              · have hwidthV : (bytes k).width =
+                    (writeRange v start k bytes).mem.stride := by
+                  rw [hwidthK, ← hprevShape.memStride]
+                have hwidthOld : ∀ cell,
+                    (writeRange v start k bytes).mem.state.storage
+                        ((writeRange v start k bytes).mem.slotAddr (start + j)) =
+                      some cell → cell.content.width =
+                        (writeRange v start k bytes).mem.stride := by
+                  intro cell hCell
+                  have hOld := hprevShape.stored j hjk
+                  rw [hOld] at hCell
+                  have hEq : cell = { owner := v.mem.owner, content := bytes j } :=
+                    (Option.some.inj hCell).symm
+                  rw [hEq]
+                  rw [hwidth j (by omega), ← hprevShape.memStride]
+                have hstore := writeVecSlot_storage_other_slot
+                  (v := writeRange v start k bytes) (i := start + k)
+                  (j := start + j) (value := bytes k) (by omega)
+                  hwidthV hwidthOld
                 simpa [writeVecSlot, writeSlot, SlotMemory.slotAddr] using
-                  hstore.trans (hprev.stored j hjk)
+                  hstore.trans (hprevShape.stored j hjk)
               · have hjeq : j = k := by omega
                 subst j
-                simpa [writeVecSlot, SlotMemory.slotAddr, hprev.owner] using
+                have hpos : 0 < (bytes k).width := by
+                  rw [hwidthK]
+                  exact v.mem.stridePos
+                simpa [writeVecSlot, SlotMemory.slotAddr, hprevShape.owner] using
                   (writeVecSlot_storage_self (v := writeRange v start k bytes)
-                    (i := start + k) (value := bytes k)) }
-      · intro hinv hcap hwidth hsource
-        have hprevCond := ih.2 hinv (by omega)
-          (fun j hj => hwidth j (by omega)) (fun j hj => hsource j (by omega))
+                    (i := start + k) (value := bytes k) hpos) }
+      · intro hinv hcap hsource
+        have hprevCond := hprev.2 hinv (by omega)
+          (fun j hj => hsource j (by omega))
         have hindex : start + k < (writeRange v start k bytes).mem.cap := by
-          rw [hprev.cap]; omega
+          rw [hprevShape.cap]; omega
         have hwidthk : (bytes k).width = (writeRange v start k bytes).stride.bytes := by
-          rw [hprev.stride]; exact hwidth k (by omega)
+          rw [hprevShape.stride]
+          exact hwidthK.trans hinv.strideEq
         have hwidthMem : (bytes k).width = (writeRange v start k bytes).mem.stride :=
           hwidthk.trans hprevCond.1.strideEq.symm
         have hsrcK : ValueSourced (writeRange v start k bytes).mem.state (bytes k) :=
-          (valueSourced_objects_eq hprev.objects (bytes k)).mpr (hsource k (by omega))
+          (valueSourced_objects_eq hprevShape.objects (bytes k)).mpr (hsource k (by omega))
         refine ⟨writeVecSlot_preserves_inv hprevCond.1 hindex hwidthk hsrcK, ?_⟩
         intro j hj
         by_cases hjk : j < k
         · exact writeVecSlot_readable_other (v := writeRange v start k bytes)
             (i := start + k) (j := start + j) (value := bytes k) (by omega)
-            (hprevCond.2 j hjk)
+            hwidthMem (hprevCond.2 j hjk)
         · have hjeq : j = k := by omega
           subst j
           exact writeVecSlot_readable_self hindex hwidthMem hsrcK
 
 private theorem writeRange_shape {v : VecState} {start count : Nat}
-    {bytes : Nat → Value} :
+    {bytes : Nat → Value}
+    (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     WriteRangeShape v start count bytes (writeRange v start count bytes) :=
-  (writeRange_all (v := v) (start := start) (count := count) (bytes := bytes)).1
+  (writeRange_all (v := v) (start := start) (count := count) (bytes := bytes) hwidth).1
 
 private theorem writeRange_spec {v : VecState} {start count : Nat}
     {bytes : Nat → Value} (hinv : VecInv v) (hcap : start + count ≤ v.mem.cap)
     (hwidth : ∀ j, j < count → (bytes j).width = v.stride.bytes)
     (hsource : ∀ j, j < count → ValueSourced v.mem.state (bytes j)) :
     WriteRangeFacts v start count bytes (writeRange v start count bytes) := by
-  have hall := writeRange_all (v := v) (start := start) (count := count) (bytes := bytes)
-  obtain ⟨hinvOut, hreadOut⟩ := hall.2 hinv hcap hwidth hsource
+  have hwidthMem : ∀ j, j < count → (bytes j).width = v.mem.stride := by
+    intro j hj
+    rw [hwidth j hj, ← hinv.strideEq]
+  have hall := writeRange_all (v := v) (start := start) (count := count)
+    (bytes := bytes) hwidthMem
+  obtain ⟨hinvOut, hreadOut⟩ := hall.2 hinv hcap hsource
   exact ⟨hall.1, hinvOut, hreadOut⟩
 
 private theorem writeRange_objects (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     (writeRange v start count bytes).mem.state.objects = v.mem.state.objects :=
-  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)).objects
+  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth).objects
 
 private theorem writeRange_cap (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     (writeRange v start count bytes).mem.cap = v.mem.cap :=
-  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)).cap
+  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth).cap
 
 private theorem writeRange_stride_owner (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     (writeRange v start count bytes).mem.stride = v.mem.stride ∧
       (writeRange v start count bytes).mem.owner = v.mem.owner :=
-  let h := writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)
+  let h := writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth
   ⟨h.memStride, h.owner⟩
 
 private theorem writeRange_preserves_inv {v : VecState} {start count : Nat}
@@ -177,9 +223,9 @@ private theorem writeRange_preserves_inv {v : VecState} {start count : Nat}
   (writeRange_spec hinv hcap hwidth hsource).inv
 
 private theorem writeRange_written {v : VecState} {start count : Nat}
-    {bytes : Nat → Value} :
+    {bytes : Nat → Value} (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     ∀ j, j < count → (writeRange v start count bytes).mem.written (start + j) :=
-  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)).written
+  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth).written
 
 private theorem writeRange_readable {v : VecState} {start count : Nat}
     {bytes : Nat → Value} (hinv : VecInv v) (hcap : start + count ≤ v.mem.cap)
@@ -189,25 +235,28 @@ private theorem writeRange_readable {v : VecState} {start count : Nat}
   (writeRange_spec hinv hcap hwidth hsource).readable
 
 private theorem writeRange_len (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     (writeRange v start count bytes).len = v.len :=
-  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)).len
+  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth).len
 
 private theorem writeRange_base (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride) :
     (writeRange v start count bytes).mem.base = v.mem.base :=
-  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)).base
+  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth).base
 
 private theorem writeRange_slotAddr (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) (i : Nat) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride)
+    (i : Nat) :
     (writeRange v start count bytes).mem.slotAddr i = v.mem.slotAddr i :=
-  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)).slotAddr i
+  (writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes) hwidth).slotAddr i
 
 private theorem writeRange_storage_at (v : VecState) (start count : Nat)
-    (bytes : Nat → Value) {j : Nat} (hj : j < count) :
+    (bytes : Nat → Value) (hwidth : ∀ j, j < count → (bytes j).width = v.mem.stride)
+    {j : Nat} (hj : j < count) :
     (writeRange v start count bytes).mem.state.storage (v.mem.slotAddr (start + j)) =
       some { owner := v.mem.owner, content := bytes j } := by
-  have h := writeRange_shape (v := v) (start := start) (count := count) (bytes := bytes)
+  have h := writeRange_shape (v := v) (start := start) (count := count)
+    (bytes := bytes) hwidth
   rw [← h.slotAddr (start + j)]
   exact h.stored j hj
 
@@ -246,7 +295,11 @@ private theorem string_push_spec {v : VecState} {n : Nat} {bytes : Nat → Value
   · intro j hj
     simpa [advanceLen] using hw.readable j hj
   · intro j hj
-    exact hw.shape.written j hj
+    have hwidthMem : ∀ j, j < n → (bytes j).width = v.mem.stride := by
+      intro j hj
+      rw [hwidth j hj, ← hinv.strideEq]
+    exact writeRange_written (v := v) (start := v.len) (count := n)
+      (bytes := bytes) hwidthMem j hj
 
 private theorem string_push_n_branch (n : Nat) (hn1 : 1 ≤ n) (hn4 : n ≤ 4) :
     n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 := by

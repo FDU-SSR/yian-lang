@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 
 /-! Read callback events, finite-round reuse and callback boundary witnesses -/
@@ -77,7 +77,7 @@ private theorem traceRuns_preserves_readable : ∀ {m m' : SlotMemory}
               · subst k
                 exact ih hrest (writeSlot_readable_self m i v hcap hwidth hsrc)
               · have hne : k ≠ i := hik
-                exact ih hrest ((writeSlot_readable_other_iff m i k v hne).mpr hr)
+                exact ih hrest ((writeSlot_readable_other_iff m i k v hne hwidth).mpr hr)
 
 private theorem traceRuns_wrote_readable : ∀ {m m' : SlotMemory}
     {trace : List CallbackEvent}, TraceRuns m trace m' → ∀ {k : Nat},
@@ -170,7 +170,7 @@ private theorem traceRuns_read_requires_prior : ∀ {m m' : SlotMemory}
                   exact Or.inr (Or.inl rfl)
                 · have hne : k ≠ i := hik
                   refine Or.inl ?_
-                  exact (writeSlot_readable_other_iff m i k v hne).mp hm
+                  exact (writeSlot_readable_other_iff m i k v hne hwidth).mp hm
               · exact Or.inr (Or.inr hw)
 
 private def lastWriteValue : List CallbackEvent → Nat → Option Value
@@ -221,12 +221,73 @@ private theorem lastWriteValue_some_of_wroteIn {trace : List CallbackEvent} {i :
             obtain ⟨v, hv⟩ := ih hrest
             exact ⟨v, by simp [lastWriteValue, hv]⟩
 
+private def traceWritesDisjoint (m : SlotMemory) :
+    List CallbackEvent → Nat → Nat → Prop
+  | [], _, _ => True
+  | .read _ :: rest, addr, width => traceWritesDisjoint m rest addr width
+  | .write j v :: rest, addr, width =>
+      ByteRange.disjoint ⟨addr, width⟩ ⟨m.slotAddr j, v.width⟩ ∧
+        traceWritesDisjoint m rest addr width
+
+private theorem traceWritesDisjoint_writeSlot (m : SlotMemory) (j : Nat)
+    (v : Value) (trace : List CallbackEvent) (addr width : Nat) :
+    traceWritesDisjoint (writeSlot m j v) trace addr width ↔
+      traceWritesDisjoint m trace addr width := by
+  induction trace with
+  | nil => rfl
+  | cons event rest ih =>
+      cases event with
+      | read k => exact ih
+      | write k w =>
+          unfold traceWritesDisjoint
+          have haddrEq : (writeSlot m j v).slotAddr k = m.slotAddr k := rfl
+          simp [haddrEq, ih]
+
+private theorem traceRuns_writesDisjoint_of_legal {m m' : SlotMemory}
+    {trace : List CallbackEvent} (h : TraceRuns m trace m') {i width : Nat}
+    (hwidth : width = m.stride) (hnone : lastWriteValue trace i = none) :
+    traceWritesDisjoint m trace (m.slotAddr i) width := by
+  induction trace generalizing m m' with
+  | nil =>
+      cases h
+      trivial
+  | cons event tail ih =>
+      cases event with
+      | read j =>
+          cases h with
+          | read _ hrest => exact ih hrest hwidth hnone
+      | write j v =>
+          cases h with
+          | write hcap hwidthV hsrc hrest =>
+              cases hlast : lastWriteValue tail i with
+              | some w =>
+                  unfold lastWriteValue at hnone
+                  rw [hlast] at hnone
+                  simp at hnone
+              | none =>
+                  have hji : j ≠ i := by
+                    intro hji
+                    unfold lastWriteValue at hnone
+                    rw [hlast] at hnone
+                    simp [hji] at hnone
+                  unfold traceWritesDisjoint
+                  constructor
+                  · have hdisj := slotAddr_intervals_disjoint m hji
+                    rw [hwidth, hwidthV]
+                    exact (byteRange_disjoint_comm _ _).mpr hdisj
+                  · have htail := ih (m := writeSlot m j v) (m' := m') hrest
+                      (by simpa [writeSlot] using hwidth) hlast
+                    exact (traceWritesDisjoint_writeSlot m j v tail
+                      (m.slotAddr i) width).mp (by simpa using htail)
+
 private theorem traceRuns_storage_lastWrite : ∀ {m m' : SlotMemory}
     {trace : List CallbackEvent}, TraceRuns m trace m' → ∀ i,
       (∀ v, lastWriteValue trace i = some v →
         ∃ cell, m'.state.storage (m.slotAddr i) = some cell ∧
           cell.owner = m.owner ∧ cell.content = v) ∧
       (lastWriteValue trace i = none →
+        (∀ old, m.state.storage (m.slotAddr i) = some old →
+          traceWritesDisjoint m trace (m.slotAddr i) old.content.width) →
         m'.state.storage (m.slotAddr i) = m.state.storage (m.slotAddr i)) := by
   intro m m' trace h
   induction trace generalizing m m' with
@@ -236,7 +297,7 @@ private theorem traceRuns_storage_lastWrite : ∀ {m m' : SlotMemory}
       constructor
       · intro v hv
         simp [lastWriteValue] at hv
-      · intro _; rfl
+      · intro _ _; rfl
   | cons event tail ih =>
       cases event with
       | read i =>
@@ -273,12 +334,29 @@ private theorem traceRuns_storage_lastWrite : ∀ {m m' : SlotMemory}
                     have hfinal : m'.state.storage (m.slotAddr i) =
                         (writeSlot m j v).state.storage (m.slotAddr i) := by
                       have h2 := hrec.2 hlast
-                      simpa using h2
+                      exact h2 (by
+                        intro old hOld
+                        have hpos : 0 < v.width := by
+                          rw [hwidth]; exact m.stridePos
+                        have hself' : (writeSlot m j v).state.storage (m.slotAddr i) =
+                            some { owner := m.owner, content := v } := by
+                          rw [show j = i from hji]
+                          exact writeSlot_storage_self m i v hpos
+                        have hsomeEq : some ({ owner := m.owner, content := v } : Cell) =
+                            some old := hself'.symm.trans hOld
+                        have hcellEq : old = { owner := m.owner, content := v } :=
+                          (Option.some.inj hsomeEq).symm
+                        have hwidthOld : old.content.width = (writeSlot m j v).stride := by
+                          rw [hcellEq]
+                          simpa [writeSlot] using hwidth
+                        exact traceRuns_writesDisjoint_of_legal hrest hwidthOld hlast)
                     refine ⟨{ owner := m.owner, content := v }, ?_, rfl, hwv⟩
                     rw [hfinal]
                     rw [show j = i from hji]
-                    exact writeSlot_storage_self m i v
-              · intro hnone
+                    have hpos : 0 < v.width := by
+                      rw [hwidth]; exact m.stridePos
+                    exact writeSlot_storage_self m i v hpos
+              · intro hnone hdisjTrace
                 cases hlast : lastWriteValue tail i with
                 | some w' =>
                     unfold lastWriteValue at hnone
@@ -290,13 +368,56 @@ private theorem traceRuns_storage_lastWrite : ∀ {m m' : SlotMemory}
                       unfold lastWriteValue at hnone
                       rw [hlast] at hnone
                       simp [hji] at hnone
-                    have hrecNone := hrec.2 hlast
+                    have haddrNe : m.slotAddr i ≠ m.slotAddr j := by
+                      intro h
+                      exact (slotAddr_ne m (i := i) (j := j) hji) h.symm
+                    have hrecNone := hrec.2 hlast (by
+                      intro old hOld
+                      have hOld' : setStorageAt m.state.storage (m.slotAddr j)
+                          { owner := m.owner, content := v } (m.slotAddr i) = some old := by
+                        simpa [writeSlot, SlotMemory.slotAddr] using hOld
+                      rcases setStorageAt_eq_some_cases hOld' with
+                        ⟨_, hself, _⟩ | ⟨_, oldPre, hOldPre, _, hEq⟩ | ⟨hzero, _⟩
+                      · exact (haddrNe hself).elim
+                      · have hEq' : old = oldPre := hEq
+                        subst old
+                        have hTail := (hdisjTrace oldPre hOldPre).2
+                        exact (traceWritesDisjoint_writeSlot m j v tail
+                          (m.slotAddr i) oldPre.content.width).mpr hTail
+                      · have hvzero : v.width = 0 := by simpa using hzero
+                        rw [hwidth] at hvzero
+                        exfalso
+                        have hpos := m.stridePos
+                        rw [hvzero] at hpos
+                        exact Nat.lt_irrefl 0 hpos)
                     have hm1 : (writeSlot m j v).state.storage (m.slotAddr i) =
                         m.state.storage (m.slotAddr i) := by
-                      apply writeSlot_storage_other
-                      exact slotAddr_ne m (i := i) (j := j) hji
+                      change setStorageAt m.state.storage (m.slotAddr j)
+                        { owner := m.owner, content := v } (m.slotAddr i) = _
+                      cases hStore : m.state.storage (m.slotAddr i) with
+                      | none =>
+                          rw [setStorageAt_other_none haddrNe hStore]
+                      | some old =>
+                          have hdisjOld := (hdisjTrace old hStore).1
+                          exact setStorageAt_other_some_disjoint
+                            (cell := { owner := m.owner, content := v })
+                            haddrNe hStore hdisjOld
                     rw [show (writeSlot m j v).slotAddr i = m.slotAddr i from rfl] at hrecNone
                     rw [hrecNone, hm1]
+
+private theorem traceRuns_storage_lastWrite_legal {m m' : SlotMemory}
+    {trace : List CallbackEvent} (h : TraceRuns m trace m') {i : Nat} {old : Cell}
+    (hwidthOld : old.content.width = m.stride)
+    (hstore : m.state.storage (m.slotAddr i) = some old)
+    (hnone : lastWriteValue trace i = none) :
+    m'.state.storage (m.slotAddr i) = m.state.storage (m.slotAddr i) :=
+  (traceRuns_storage_lastWrite h i).2 hnone (fun old' hOld' => by
+    have hOldEq : old' = old := by
+      rw [hstore] at hOld'
+      exact (Option.some.inj hOld').symm
+    rw [hOldEq]
+    exact traceRuns_writesDisjoint_of_legal (width := old.content.width)
+      h hwidthOld hnone)
 
 private structure CallbackRun where
   before : SlotMemory

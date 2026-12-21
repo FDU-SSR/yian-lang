@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 import all YianSafety.Stdlib.Vec.Basic
 import all YianSafety.Stdlib.Vec.Allocation
@@ -37,7 +37,7 @@ private theorem appendFrom_zero (reserved source : VecState) (targetLen : Nat) :
     appendFrom reserved source targetLen 0 = reserved := rfl
 
 private structure AppendShape (reserved : VecState) (targetLen count : Nat)
-    (r : VecState) : Prop where
+    (vals : Nat → Value) (r : VecState) : Prop where
   cap : r.mem.cap = reserved.mem.cap
   memStride : r.mem.stride = reserved.mem.stride
   owner : r.mem.owner = reserved.mem.owner
@@ -49,13 +49,20 @@ private structure AppendShape (reserved : VecState) (targetLen count : Nat)
   slotAddr : ∀ i, r.mem.slotAddr i = reserved.mem.slotAddr i
   oldReadable : ∀ i, i < targetLen → reserved.mem.readable i → r.mem.readable i
   len : reserved.len = targetLen → r.len = targetLen + count
-  outside : ∀ addr, (∀ j, j < count → addr ≠ reserved.mem.slotAddr (targetLen + j)) →
+  outside : ∀ addr,
+    (∀ j, j < count →
+      addr ≠ reserved.mem.slotAddr (targetLen + j) ∧
+        ∀ old, reserved.mem.state.storage addr = some old →
+          ByteRange.disjoint ⟨addr, old.content.width⟩
+            ⟨reserved.mem.slotAddr (targetLen + j), (vals j).width⟩) →
     r.mem.state.storage addr = reserved.mem.state.storage addr
 
 private theorem appendFrom_shape (reserved source : VecState)
     (targetLen count : Nat) (vals : Nat → Value)
-    (hvals : ∀ j, j < count → readSlotValue source j = some (vals j)) :
-    AppendShape reserved targetLen count (appendFrom reserved source targetLen count) := by
+    (hvals : ∀ j, j < count → readSlotValue source j = some (vals j))
+    (hwidth : ∀ j, j < count → (vals j).width = reserved.mem.stride) :
+    AppendShape reserved targetLen count vals
+      (appendFrom reserved source targetLen count) := by
   induction count with
   | zero =>
       refine
@@ -72,8 +79,9 @@ private theorem appendFrom_shape (reserved source : VecState)
           len := by intro _; change reserved.len = targetLen + 0; omega
           outside := by intro _ _; rfl }
   | succ k ih =>
-      have hprev := ih (fun j hj => hvals j (by omega))
-      change AppendShape reserved targetLen (Nat.succ k)
+      have hprev := ih (fun j hj => hvals j (by omega)) (fun j hj => hwidth j (by omega))
+      have hwidthk : (vals k).width = reserved.mem.stride := hwidth k (by omega)
+      change AppendShape reserved targetLen (Nat.succ k) vals
         (appendFrom reserved source targetLen (Nat.succ k))
       rw [appendFrom_step_some reserved source targetLen k (vals k) (hvals k (by omega))]
       refine
@@ -90,24 +98,45 @@ private theorem appendFrom_shape (reserved source : VecState)
             simpa [writeVecSlot, writeSlot, SlotMemory.slotAddr] using hprev.slotAddr i
           oldReadable := by
             intro i hi hread
+            have hwidthMem : (vals k).width =
+                (appendFrom reserved source targetLen k).mem.stride := by
+              rw [hwidthk, hprev.memStride]
             exact writeVecSlot_readable_other (v := appendFrom reserved source targetLen k)
               (i := targetLen + k) (j := i) (value := vals k) (by omega)
-              (hprev.oldReadable i hi hread)
+              hwidthMem (hprev.oldReadable i hi hread)
           len := by intro _; rfl
           outside := by
-            intro addr hnot
-            have hprevOut := hprev.outside addr (fun j hj => hnot j (by omega))
+            intro addr hkeep
+            have hprevOut := hprev.outside addr (fun j hj => hkeep j (by omega))
             have hne : (appendFrom reserved source targetLen k).mem.slotAddr (targetLen + k) ≠
                 addr := by
               rw [hprev.slotAddr]
-              exact (hnot k (by omega)).symm
-            exact (writeVecSlot_storage_other hne).trans hprevOut }
+              exact (hkeep k (by omega)).1.symm
+            have hdisj : ∀ old, (appendFrom reserved source targetLen k).mem.state.storage addr =
+                some old →
+                ByteRange.disjoint ⟨addr, old.content.width⟩
+                  ⟨(appendFrom reserved source targetLen k).mem.slotAddr (targetLen + k),
+                    (vals k).width⟩ := by
+              intro old hOld
+              have hOldRes : reserved.mem.state.storage addr = some old := by
+                rw [← hprevOut]
+                exact hOld
+              have hcond := (hkeep k (by omega)).2 old hOldRes
+              simpa [hprev.slotAddr] using hcond
+            have hwrite := writeVecSlot_storage_other
+              (v := appendFrom reserved source targetLen k)
+              (i := targetLen + k) (value := vals k) (addr := addr) hne hdisj
+            change (writeVecSlot (appendFrom reserved source targetLen k)
+              (targetLen + k) (vals k)).mem.state.storage addr =
+                reserved.mem.state.storage addr
+            exact hwrite.trans hprevOut }
 
 private structure AppendFacts (reserved source : VecState) (targetLen count : Nat)
     (vals : Nat → Value) : Prop where
   inv : VecInv (appendFrom reserved source targetLen count)
   len : (appendFrom reserved source targetLen count).len = targetLen + count
-  shape : AppendShape reserved targetLen count (appendFrom reserved source targetLen count)
+  shape : AppendShape reserved targetLen count vals
+      (appendFrom reserved source targetLen count)
   oldPrefix : ∀ i, i < targetLen →
     ∃ cellO cellN,
       reserved.mem.state.storage (reserved.mem.slotAddr i) = some cellO ∧
@@ -130,7 +159,8 @@ private structure AppendFacts (reserved source : VecState) (targetLen count : Na
 private theorem appendFrom_old_prefix (reserved source : VecState)
     (targetLen count : Nat) (vals : Nat → Value)
     (hres : VecInv reserved) (hlen : reserved.len = targetLen)
-    (hvals : ∀ j, j < count → readSlotValue source j = some (vals j)) :
+    (hvals : ∀ j, j < count → readSlotValue source j = some (vals j))
+    (hwidth : ∀ j, j < count → (vals j).width = reserved.stride.bytes) :
     ∀ i, i < targetLen →
       ∃ cellO cellN,
         reserved.mem.state.storage (reserved.mem.slotAddr i) = some cellO ∧
@@ -140,15 +170,33 @@ private theorem appendFrom_old_prefix (reserved source : VecState)
         cellN.owner = (appendFrom reserved source targetLen count).mem.owner ∧
         (appendFrom reserved source targetLen count).mem.readable i := by
   intro i hi
-  have hshape := appendFrom_shape reserved source targetLen count vals hvals
+  have hwidthMem : ∀ j, j < count → (vals j).width = reserved.mem.stride := by
+    intro j hj
+    rw [hwidth j hj, ← hres.strideEq]
+  have hshape := appendFrom_shape reserved source targetLen count vals hvals hwidthMem
   have hread := hres.prefix i (by omega)
   unfold SlotMemory.readable at hread
   rcases hread with ⟨hcap, hinit, cell, hcell, hvalid⟩
-  have hnot : ∀ j, j < count →
-      reserved.mem.slotAddr i ≠ reserved.mem.slotAddr (targetLen + j) := by
-    intro j _
-    exact slotAddr_ne reserved.mem (i := targetLen + j) (j := i) (by omega)
-  have hstore := hshape.outside (reserved.mem.slotAddr i) hnot
+  have hiLen : i < reserved.len := by omega
+  have hkeep : ∀ j, j < count →
+      reserved.mem.slotAddr i ≠ reserved.mem.slotAddr (targetLen + j) ∧
+        ∀ old, reserved.mem.state.storage (reserved.mem.slotAddr i) = some old →
+          ByteRange.disjoint ⟨reserved.mem.slotAddr i, old.content.width⟩
+            ⟨reserved.mem.slotAddr (targetLen + j), (vals j).width⟩ := by
+    intro j hj
+    constructor
+    · exact slotAddr_ne reserved.mem (i := targetLen + j) (j := i) (by omega)
+    · intro old hOld
+      have hEq : old = cell := by
+        rw [hcell] at hOld
+        exact (Option.some.inj hOld).symm
+      have hOldW : old.content.width = reserved.mem.stride := by
+        rw [hEq]
+        exact hvalid.2.1
+      have hValsW : (vals j).width = reserved.mem.stride := hwidthMem j hj
+      rw [hOldW, hValsW]
+      exact slotAddr_intervals_disjoint reserved.mem (i := targetLen + j) (j := i) (by omega)
+  have hstore := hshape.outside (reserved.mem.slotAddr i) hkeep
   refine ⟨cell, cell, hcell, ?_, rfl, ?_, ?_⟩
   · rw [hstore]
     exact hcell
@@ -167,17 +215,22 @@ private theorem appendFrom_spec (reserved source : VecState)
     AppendFacts reserved source targetLen count vals := by
   induction count with
   | zero =>
-      have hshape := appendFrom_shape reserved source targetLen 0 vals hvals
-      have hold := appendFrom_old_prefix reserved source targetLen 0 vals hinv hlen hvals
+      have hwidthReserved : ∀ j, j < 0 → (vals j).width = reserved.mem.stride := by
+        intro j hj; omega
+      have hshape := appendFrom_shape reserved source targetLen 0 vals hvals hwidthReserved
+      have hold := appendFrom_old_prefix reserved source targetLen 0 vals hinv hlen hvals hwidth
       refine ⟨?_, hshape.len hlen, hshape, hold, ?_⟩
       · rw [appendFrom_zero]
         exact hinv
       · intro j hj
         omega
   | succ k ih =>
-      have hshape := appendFrom_shape reserved source targetLen (Nat.succ k) vals hvals
+      have hwidthReserved : ∀ j, j < Nat.succ k → (vals j).width = reserved.mem.stride := by
+        intro j hj
+        rw [hwidth j (by omega), ← hinv.strideEq]
+      have hshape := appendFrom_shape reserved source targetLen (Nat.succ k) vals hvals hwidthReserved
       have hold := appendFrom_old_prefix reserved source targetLen (Nat.succ k) vals
-        hinv hlen hvals
+        hinv hlen hvals hwidth
       have hprev := ih (by omega) (fun j hj => hvals j (by omega))
         (fun j hj => hwidth j (by omega)) (fun j hj => hsource j (by omega))
       have hshapePrev := hprev.shape
@@ -220,24 +273,43 @@ private theorem appendFrom_spec (reserved source : VecState)
         by_cases hjk : j < k
         · obtain ⟨cellS, cellN, hS, hcS, hN, hcN, hown, hread⟩ := hprev.newValues j hjk
           refine ⟨cellS, cellN, hS, hcS, ?_, hcN, by simpa [writeVecSlot] using hown, ?_⟩
-          · have hne : (appendFrom reserved source targetLen k).mem.slotAddr (targetLen + k) ≠
-                (appendFrom reserved source targetLen k).mem.slotAddr (targetLen + j) :=
-              slotAddr_ne _ (by omega)
-            have hstore := writeVecSlot_storage_other
+          · have hwidthV : (vals k).width =
+                (appendFrom reserved source targetLen k).mem.stride := by
+              rw [hwidthReserved k (by omega), ← hshapePrev.memStride]
+            have hwidthOld : ∀ cell,
+                (appendFrom reserved source targetLen k).mem.state.storage
+                    ((appendFrom reserved source targetLen k).mem.slotAddr (targetLen + j)) =
+                  some cell → cell.content.width =
+                    (appendFrom reserved source targetLen k).mem.stride := by
+              intro cell hCell
+              have hEq : cell = cellN := by
+                rw [hN] at hCell
+                exact (Option.some.inj hCell).symm
+              rw [hEq, hcN]
+              rw [hwidth j (by omega), ← hinv.strideEq, ← hshapePrev.memStride]
+            have hstore := writeVecSlot_storage_other_slot
               (v := appendFrom reserved source targetLen k)
-              (i := targetLen + k) (value := vals k) hne
+              (i := targetLen + k) (j := targetLen + j) (value := vals k)
+              (by omega) hwidthV hwidthOld
             simpa [writeVecSlot, writeSlot, SlotMemory.slotAddr] using hstore.trans hN
-          · exact writeVecSlot_readable_other (v := appendFrom reserved source targetLen k)
-              (i := targetLen + k) (j := targetLen + j) (value := vals k) (by omega) hread
+          · have hwidthV : (vals k).width =
+                (appendFrom reserved source targetLen k).mem.stride := by
+              rw [hwidthReserved k (by omega), ← hshapePrev.memStride]
+            exact writeVecSlot_readable_other (v := appendFrom reserved source targetLen k)
+              (i := targetLen + k) (j := targetLen + j) (value := vals k) (by omega)
+              hwidthV hread
         · have hjeq : j = k := by omega
           subst j
           obtain ⟨cellS, hS, hcS⟩ := readSlotValue_some_storage (hvals k (by omega))
           let cellN : Cell :=
             { owner := (appendFrom reserved source targetLen k).mem.owner, content := vals k }
           refine ⟨cellS, cellN, hS, hcS, ?_, rfl, ?_, ?_⟩
-          · simpa [writeVecSlot, SlotMemory.slotAddr] using
+          · have hpos : 0 < (vals k).width := by
+              rw [hwidthReserved k (by omega), ← hshapePrev.memStride]
+              exact (appendFrom reserved source targetLen k).mem.stridePos
+            simpa [writeVecSlot, SlotMemory.slotAddr] using
               (writeVecSlot_storage_self (v := appendFrom reserved source targetLen k)
-                (i := targetLen + k) (value := vals k))
+                (i := targetLen + k) (value := vals k) hpos)
           · rfl
           · simpa [writeVecSlot] using hreadSelf
 
@@ -315,7 +387,12 @@ private theorem extend_from_slice_contract
                 some cellN ∧
           cellN.content = cellS.content ∧
           (appendFrom reserved source target.len count).mem.readable (target.len + j)) ∧
-      (∀ addr, (∀ j, j < count → addr ≠ reserved.mem.slotAddr (target.len + j)) →
+      (∀ addr,
+        (∀ j, j < count →
+          addr ≠ reserved.mem.slotAddr (target.len + j) ∧
+            ∀ old, reserved.mem.state.storage addr = some old →
+              ByteRange.disjoint ⟨addr, old.content.width⟩
+                ⟨reserved.mem.slotAddr (target.len + j), (vals j).width⟩) →
         (appendFrom reserved source target.len count).mem.state.storage addr =
           reserved.mem.state.storage addr) := by
   have hspec := appendFrom_spec reserved source target.len count vals h.reservedInv
@@ -337,8 +414,8 @@ private theorem extend_from_slice_contract
   · intro j hj
     obtain ⟨cellS, cellN, hS, hcS, hN, hcN, _hownerN, hreadN⟩ := hspec.newValues j hj
     exact ⟨cellS, cellN, hS, hN, hcN.trans hcS.symm, hreadN⟩
-  · intro addr hnot
-    exact hspec.shape.outside addr hnot
+  · intro addr hkeep
+    exact hspec.shape.outside addr hkeep
 
 private theorem extend_spec_zero_count_keeps_length
     {target source reserved : VecState} {vals : Nat → Value}

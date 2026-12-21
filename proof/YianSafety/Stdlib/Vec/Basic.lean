@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 
 /-! Vec state, invariant, initialized prefix and single-slot write -/
@@ -69,18 +69,31 @@ private theorem emptyVec_inv : VecInv emptyVec := by
 private def writeVecSlot (v : VecState) (i : Nat) (value : Value) : VecState :=
   { v with mem := writeSlot v.mem i value }
 
-private theorem writeVecSlot_storage_self {v : VecState} {i : Nat} {value : Value} :
+private theorem writeVecSlot_storage_self {v : VecState} {i : Nat} {value : Value}
+    (hwidth : 0 < value.width) :
     (writeVecSlot v i value).mem.state.storage
         ((writeVecSlot v i value).mem.slotAddr i) =
       some { owner := v.mem.owner, content := value } := by
   unfold writeVecSlot
-  simpa [SlotMemory.slotAddr] using writeSlot_storage_self v.mem i value
+  simpa [SlotMemory.slotAddr] using writeSlot_storage_self v.mem i value hwidth
 
 private theorem writeVecSlot_storage_other {v : VecState} {i : Nat} {value : Value}
-    {addr : Nat} (haddr : v.mem.slotAddr i ≠ addr) :
+    {addr : Nat} (haddr : v.mem.slotAddr i ≠ addr)
+    (hdisjoint : ∀ old, v.mem.state.storage addr = some old →
+      ByteRange.disjoint ⟨addr, old.content.width⟩
+        ⟨v.mem.slotAddr i, value.width⟩) :
     (writeVecSlot v i value).mem.state.storage addr = v.mem.state.storage addr := by
   unfold writeVecSlot
-  exact writeSlot_storage_other v.mem i value haddr
+  exact writeSlot_storage_other v.mem i value (fun h => haddr h.symm) hdisjoint
+
+private theorem writeVecSlot_storage_other_slot {v : VecState} {i j : Nat}
+    {value : Value} (hij : j ≠ i) (hwidthV : value.width = v.mem.stride)
+    (hwidthOld : ∀ cell, v.mem.state.storage (v.mem.slotAddr j) = some cell →
+      cell.content.width = v.mem.stride) :
+    (writeVecSlot v i value).mem.state.storage (v.mem.slotAddr j) =
+      v.mem.state.storage (v.mem.slotAddr j) := by
+  unfold writeVecSlot
+  exact writeSlot_storage_other_slot v.mem i j value hij hwidthV hwidthOld
 
 private theorem writeVecSlot_readable_self {v : VecState} {i : Nat} {value : Value}
     (hcap : i < v.mem.cap) (hwidth : value.width = v.mem.stride)
@@ -91,11 +104,11 @@ private theorem writeVecSlot_readable_self {v : VecState} {i : Nat} {value : Val
   exact writeSlot_readable_self v.mem i value hcap hwidth hsource
 
 private theorem writeVecSlot_readable_other {v : VecState} {i j : Nat} {value : Value}
-    (hij : j ≠ i) (h : v.mem.readable j) :
+    (hij : j ≠ i) (hwidth : value.width = v.mem.stride) (h : v.mem.readable j) :
     (writeVecSlot v i value).readable j := by
   unfold VecState.readable
   unfold writeVecSlot
-  exact writeSlot_readable_other v.mem i j value hij h
+  exact writeSlot_readable_other v.mem i j value hij hwidth h
 
 private theorem writeVecSlot_preserves_inv {v : VecState} {i : Nat} {value : Value}
     (hinv : VecInv v) (hcap : i < v.mem.cap)
@@ -110,7 +123,7 @@ private theorem writeVecSlot_preserves_inv {v : VecState} {i : Nat} {value : Val
   have hother : ∀ j, j ≠ i → v.mem.readable j →
       (writeVecSlot v i value).readable j := by
     intro j hj hr
-    exact writeVecSlot_readable_other hj hr
+    exact writeVecSlot_readable_other hj hwidthMem hr
   have hinit : ∀ j, (writeVecSlot v i value).mem.initialized j →
       (writeVecSlot v i value).mem.readable j := by
     intro j hj

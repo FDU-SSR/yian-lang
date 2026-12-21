@@ -53,6 +53,206 @@ theorem within_contains {inner outer : ByteRange} (h : Within inner outer)
   rcases hpos with ⟨hposStart, hposStop⟩
   exact ⟨Nat.le_trans hstart hposStart, Nat.lt_of_lt_of_le hposStop hstop⟩
 
+/-- Two half-open intervals do not share a byte; zero-extent intervals are
+disjoint from every interval. -/
+abbrev ByteRange.disjoint (a b : ByteRange) : Prop :=
+  a.extent = 0 ∨ b.extent = 0 ∨ a.stop ≤ b.start ∨ b.stop ≤ a.start
+
+private theorem byteRange_disjoint_comm (a b : ByteRange) :
+    a.disjoint b ↔ b.disjoint a := by
+  unfold ByteRange.disjoint
+  constructor <;> intro h <;> omega
+
+private theorem byteRange_not_disjoint_exists {a b : ByteRange} (h : ¬ a.disjoint b) :
+    ∃ position, a.contains position ∧ b.contains position := by
+  unfold ByteRange.disjoint at h
+  simp only [not_or] at h
+  rcases h with ⟨hae, hbe, h1, h2⟩
+  have hapos : a.start < a.stop := by unfold ByteRange.stop; omega
+  have hbpos : b.start < b.stop := by unfold ByteRange.stop; omega
+  have h1' : b.start < a.stop := by omega
+  have h2' : a.start < b.stop := by omega
+  refine ⟨max a.start b.start, ?_, ?_⟩
+  · unfold ByteRange.contains
+    constructor
+    · exact Nat.le_max_left _ _
+    · rcases Nat.le_total a.start b.start with hle | hle
+      · rw [Nat.max_eq_right hle]
+        exact h1'
+      · rw [Nat.max_eq_left hle]
+        exact hapos
+  · unfold ByteRange.contains
+    constructor
+    · exact Nat.le_max_right _ _
+    · rcases Nat.le_total a.start b.start with hle | hle
+      · rw [Nat.max_eq_right hle]
+        exact hbpos
+      · rw [Nat.max_eq_left hle]
+        exact h2'
+
+private theorem byteRange_disjoint_iff_contains (a b : ByteRange) :
+    a.disjoint b ↔ ∀ position, ¬ (a.contains position ∧ b.contains position) := by
+  constructor
+  · intro hd position hp
+    rcases hp with ⟨ha, hb⟩
+    unfold ByteRange.contains at ha hb
+    unfold ByteRange.disjoint at hd
+    rcases ha with ⟨haStart, haStop⟩
+    rcases hb with ⟨hbStart, hbStop⟩
+    unfold ByteRange.stop at haStop hbStop hd
+    rcases hd with hzero | hzero | hle | hle <;> omega
+  · intro hno
+    by_cases hd : a.disjoint b
+    · exact hd
+    · exfalso
+      rcases byteRange_not_disjoint_exists hd with ⟨position, ha, hb⟩
+      exact hno position ⟨ha, hb⟩
+
+private theorem byteRange_disjoint_of_extent_zero_left {a b : ByteRange}
+    (h : a.extent = 0) : a.disjoint b :=
+  Or.inl h
+
+private theorem byteRange_disjoint_of_extent_zero_right {a b : ByteRange}
+    (h : b.extent = 0) : a.disjoint b :=
+  Or.inr (Or.inl h)
+
+private theorem byteRange_disjoint_of_stop_le_left {a b : ByteRange}
+    (h : a.stop ≤ b.start) : a.disjoint b :=
+  Or.inr (Or.inr (Or.inl h))
+
+private theorem byteRange_disjoint_of_stop_le_right {a b : ByteRange}
+    (h : b.stop ≤ a.start) : a.disjoint b :=
+  Or.inr (Or.inr (Or.inr h))
+
+private theorem strideRange_disjoint (base stride : Nat)
+    {i j : Nat} (hij : i ≠ j) :
+    ByteRange.disjoint { start := base + i * stride, extent := stride }
+      { start := base + j * stride, extent := stride } := by
+  have hdiff : i < j ∨ j < i := Nat.lt_or_gt_of_ne hij
+  rcases hdiff with hlt | hgt
+  · refine byteRange_disjoint_of_stop_le_left ?_
+    unfold ByteRange.stop
+    dsimp only
+    have hle : (i + 1) * stride ≤ j * stride :=
+      Nat.mul_le_mul_right stride (Nat.succ_le_of_lt hlt)
+    have hstep : base + i * stride + stride = base + (i + 1) * stride := by
+      rw [Nat.succ_mul]
+      omega
+    rw [hstep]
+    omega
+  · refine byteRange_disjoint_of_stop_le_right ?_
+    unfold ByteRange.stop
+    dsimp only
+    have hle : (j + 1) * stride ≤ i * stride :=
+      Nat.mul_le_mul_right stride (Nat.succ_le_of_lt hgt)
+    have hstep : base + j * stride + stride = base + (j + 1) * stride := by
+      rw [Nat.succ_mul]
+      omega
+    rw [hstep]
+    omega
+
+private theorem byteRange_disjoint_iff_stop_le_of_positive {a b : ByteRange}
+    (ha : 0 < a.extent) (hb : 0 < b.extent) :
+    a.disjoint b ↔ a.stop ≤ b.start ∨ b.stop ≤ a.start := by
+  unfold ByteRange.disjoint
+  constructor
+  · intro h
+    rcases h with hzero | hzero | hle | hle
+    · omega
+    · omega
+    · exact Or.inl hle
+    · exact Or.inr hle
+  · intro h
+    exact Or.inr (Or.inr h)
+
+/-- Overlap classification for nonempty half-open intervals, including shared
+endpoints and containment in both directions. -/
+private inductive ByteRange.OverlapClass (a b : ByteRange) : Prop where
+  | equal (hae : a.extent ≠ 0) (hs : a.start = b.start) (he : a.stop = b.stop)
+  | insideLeft (hae : a.extent ≠ 0) (hs : b.start ≤ a.start)
+      (he : a.stop ≤ b.stop) (hproper : a.start ≠ b.start ∨ a.stop ≠ b.stop)
+  | insideRight (hbe : b.extent ≠ 0) (hs : a.start ≤ b.start)
+      (he : b.stop ≤ a.stop) (hproper : a.start ≠ b.start ∨ a.stop ≠ b.stop)
+  | crossLeft (h1 : a.start < b.start) (h2 : b.start < a.stop)
+      (h3 : a.stop < b.stop)
+  | crossRight (h1 : b.start < a.start) (h2 : a.start < b.stop)
+      (h3 : b.stop < a.stop)
+
+private theorem byteRange_overlap_classification {a b : ByteRange} (h : ¬ a.disjoint b) :
+    a.OverlapClass b := by
+  unfold ByteRange.disjoint at h
+  simp only [not_or] at h
+  rcases h with ⟨hae, hbe, h1, h2⟩
+  have h1' : b.start < a.stop := by omega
+  have h2' : a.start < b.stop := by omega
+  rcases Nat.lt_trichotomy a.start b.start with hstartLt | hstartEq | hstartGt
+  · rcases Nat.lt_trichotomy a.stop b.stop with hstopLt | hstopEq | hstopGt
+    · exact ByteRange.OverlapClass.crossLeft hstartLt h1' hstopLt
+    · exact ByteRange.OverlapClass.insideRight hbe (Nat.le_of_lt hstartLt)
+        (Nat.le_of_eq hstopEq.symm) (Or.inl (by omega))
+    · exact ByteRange.OverlapClass.insideRight hbe (Nat.le_of_lt hstartLt)
+        (Nat.le_of_lt hstopGt) (Or.inl (by omega))
+  · rcases Nat.lt_trichotomy a.stop b.stop with hstopLt | hstopEq | hstopGt
+    · exact ByteRange.OverlapClass.insideLeft hae (Nat.le_of_eq hstartEq.symm)
+        (Nat.le_of_lt hstopLt) (Or.inr (by omega))
+    · exact ByteRange.OverlapClass.equal hae hstartEq hstopEq
+    · exact ByteRange.OverlapClass.insideRight hbe (Nat.le_of_eq hstartEq)
+        (Nat.le_of_lt hstopGt) (Or.inr (by omega))
+  · rcases Nat.lt_trichotomy a.stop b.stop with hstopLt | hstopEq | hstopGt
+    · exact ByteRange.OverlapClass.insideLeft hae (Nat.le_of_lt hstartGt)
+        (Nat.le_of_lt hstopLt) (Or.inl (by omega))
+    · exact ByteRange.OverlapClass.insideLeft hae (Nat.le_of_lt hstartGt)
+        (Nat.le_of_eq hstopEq) (Or.inl (by omega))
+    · exact ByteRange.OverlapClass.crossRight hstartGt h2' hstopGt
+
+private theorem byteRange_overlapClass_not_disjoint {a b : ByteRange}
+    (h : a.OverlapClass b) : ¬ a.disjoint b := by
+  intro hd
+  have hno := (byteRange_disjoint_iff_contains a b).mp hd
+  cases h with
+  | equal hae hs he =>
+      have hapos : a.start < a.stop := by
+        unfold ByteRange.stop
+        have : 0 < a.extent := Nat.pos_of_ne_zero hae
+        omega
+      refine hno a.start ⟨?_, ?_⟩
+      · exact ⟨Nat.le_refl _, hapos⟩
+      · exact ⟨by rw [← hs]; exact Nat.le_refl _, by rw [← he]; exact hapos⟩
+  | insideLeft hae hs he hproper =>
+      have hapos : a.start < a.stop := by
+        unfold ByteRange.stop
+        have : 0 < a.extent := Nat.pos_of_ne_zero hae
+        omega
+      refine hno a.start ⟨?_, ?_⟩
+      · exact ⟨Nat.le_refl _, hapos⟩
+      · unfold ByteRange.contains
+        simp only [ByteRange.stop] at hapos he
+        unfold ByteRange.stop
+        exact ⟨hs, by omega⟩
+  | insideRight hbe hs he hproper =>
+      have hbpos : b.start < b.stop := by
+        unfold ByteRange.stop
+        have : 0 < b.extent := Nat.pos_of_ne_zero hbe
+        omega
+      refine hno b.start ⟨?_, ?_⟩
+      · unfold ByteRange.contains
+        simp only [ByteRange.stop] at hbpos he
+        unfold ByteRange.stop
+        exact ⟨hs, by omega⟩
+      · exact ⟨Nat.le_refl _, hbpos⟩
+  | crossLeft h1 h2 h3 =>
+      refine hno b.start ⟨⟨Nat.le_of_lt h1, h2⟩, ⟨Nat.le_refl _, ?_⟩⟩
+      simp only [ByteRange.stop] at h1 h2 h3 ⊢
+      omega
+  | crossRight h1 h2 h3 =>
+      refine hno a.start ⟨⟨Nat.le_refl _, ?_⟩, ⟨Nat.le_of_lt h1, h2⟩⟩
+      simp only [ByteRange.stop] at h1 h2 h3 ⊢
+      omega
+
+private theorem byteRange_overlapClass_iff {a b : ByteRange} :
+    a.OverlapClass b ↔ ¬ a.disjoint b :=
+  ⟨byteRange_overlapClass_not_disjoint, byteRange_overlap_classification⟩
+
 /-- Element stride of a positive-size element type. -/
 structure Stride where
   bytes : Nat

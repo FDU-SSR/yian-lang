@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 import all YianSafety.Stdlib.Vec.Basic
 
@@ -9,6 +9,10 @@ import all YianSafety.Stdlib.Vec.Basic
 namespace YianSafety
 
 /-! ## Allocation, resizing and release (T008) -/
+private def storageCellDisjointFrom (state : State) (base len addr : Nat) : Prop :=
+  ∀ cell, state.storage addr = some cell →
+    ByteRange.disjoint ⟨addr, cell.content.width⟩ ⟨base, len⟩
+
 
 private inductive ResizeFailure where
   | exceedsBounds
@@ -60,6 +64,10 @@ private structure ResizeResult (old new : VecState) (newCap : Nat) : Prop where
   preservesOutside : ∀ addr,
       (∀ i, i < old.mem.cap → addr ≠ old.mem.slotAddr i) →
       (∀ i, i < new.mem.cap → addr ≠ new.mem.slotAddr i) →
+      storageCellDisjointFrom old.mem.state old.mem.base
+        (old.mem.cap * old.mem.stride) addr →
+      storageCellDisjointFrom old.mem.state new.mem.base
+        (new.mem.cap * new.mem.stride) addr →
       new.mem.state.storage addr = old.mem.state.storage addr
   allocationSequence : ∃ (hOld hNew : HeapToken) (midHeap finalHeap : HeapLocks)
       (slot : Slot),
@@ -166,6 +174,10 @@ private structure AllocateResult (old new : VecState) (newCap : Nat) : Prop wher
   preservesOutside : ∀ addr,
       (∀ i, i < old.mem.cap → addr ≠ old.mem.slotAddr i) →
       (∀ i, i < new.mem.cap → addr ≠ new.mem.slotAddr i) →
+      storageCellDisjointFrom old.mem.state old.mem.base
+        (old.mem.cap * old.mem.stride) addr →
+      storageCellDisjointFrom old.mem.state new.mem.base
+        (new.mem.cap * new.mem.stride) addr →
       new.mem.state.storage addr = old.mem.state.storage addr
   allocationSequence : ∃ (hNew : HeapToken) (midHeap : HeapLocks) (slot : Slot),
     new.token = .heap hNew ∧
@@ -206,11 +218,15 @@ private theorem grow_result_inv {old new : VecState} {newCap : Nat}
 private theorem grow_result_preserves_outside {old new : VecState} {newCap : Nat}
     (h : GrowResult old new newCap) {addr : Nat}
     (hOld : ∀ i, i < old.mem.cap → addr ≠ old.mem.slotAddr i)
-    (hNew : ∀ i, i < new.mem.cap → addr ≠ new.mem.slotAddr i) :
+    (hNew : ∀ i, i < new.mem.cap → addr ≠ new.mem.slotAddr i)
+    (hdOld : storageCellDisjointFrom old.mem.state old.mem.base
+      (old.mem.cap * old.mem.stride) addr)
+    (hdNew : storageCellDisjointFrom old.mem.state new.mem.base
+      (new.mem.cap * new.mem.stride) addr) :
     new.mem.state.storage addr = old.mem.state.storage addr := by
   cases h with
-  | allocate ha => exact ha.preservesOutside addr hOld hNew
-  | realloc hr => exact hr.preservesOutside addr hOld hNew
+  | allocate ha => exact ha.preservesOutside addr hOld hNew hdOld hdNew
+  | realloc hr => exact hr.preservesOutside addr hOld hNew hdOld hdNew
 
 private theorem grow_result_len {old new : VecState} {newCap : Nat}
     (h : GrowResult old new newCap) : new.len = old.len := by
@@ -268,11 +284,15 @@ private theorem reserve_step_capacity {before after : VecState} {additional : Na
 private theorem reserve_step_storage_outside {before after : VecState} {additional : Nat}
     (h : ReserveStep before after additional) {addr : Nat}
     (hOld : ∀ i, i < before.mem.cap → addr ≠ before.mem.slotAddr i)
-    (hNew : ∀ i, i < after.mem.cap → addr ≠ after.mem.slotAddr i) :
+    (hNew : ∀ i, i < after.mem.cap → addr ≠ after.mem.slotAddr i)
+    (hdOld : storageCellDisjointFrom before.mem.state before.mem.base
+      (before.mem.cap * before.mem.stride) addr)
+    (hdNew : storageCellDisjointFrom before.mem.state after.mem.base
+      (after.mem.cap * after.mem.stride) addr) :
     after.mem.state.storage addr = before.mem.state.storage addr := by
   cases h with
   | noGrowth _ => rfl
-  | grown _ hgrow _ => exact grow_result_preserves_outside hgrow hOld hNew
+  | grown _ hgrow _ => exact grow_result_preserves_outside hgrow hOld hNew hdOld hdNew
 
 private theorem reserve_step_prefix {before after : VecState} {additional : Nat}
     (hinv : VecInv before) (h : ReserveStep before after additional) :
@@ -366,7 +386,6 @@ private theorem resize_failure_unpublished {v : VecState} {newCap : Nat}
 
 private def byteRangesDisjoint (base1 len1 base2 len2 : Nat) : Prop :=
   base1 + len1 ≤ base2 ∨ base2 + len2 ≤ base1
-
 private theorem slotAddr_lt_range (m : SlotMemory) {i : Nat} (hi : i < m.cap) :
     m.base ≤ m.slotAddr i ∧
       m.slotAddr i < m.base + m.cap * m.stride := by
@@ -375,6 +394,60 @@ private theorem slotAddr_lt_range (m : SlotMemory) {i : Nat} (hi : i < m.cap) :
     Nat.mul_lt_mul_of_pos_right hi hpos
   unfold SlotMemory.slotAddr
   constructor <;> omega
+
+private theorem slotAddr_end_le_range (m : SlotMemory) {i : Nat} (hi : i < m.cap) :
+    m.slotAddr i + m.stride ≤ m.base + m.cap * m.stride := by
+  have hpos := m.stridePos
+  have hle : (i + 1) * m.stride ≤ m.cap * m.stride :=
+    Nat.mul_le_mul_right m.stride (Nat.succ_le_of_lt hi)
+  have hstep : m.base + i * m.stride + m.stride = m.base + (i + 1) * m.stride := by
+    rw [Nat.succ_mul]
+    omega
+  unfold SlotMemory.slotAddr
+  rw [hstep]
+  omega
+
+private theorem slot_intervals_disjoint_of_byteRangesDisjoint
+    {m1 m2 : SlotMemory}
+    (h : byteRangesDisjoint m1.base (m1.cap * m1.stride)
+      m2.base (m2.cap * m2.stride))
+    {i j : Nat} (hi : i < m1.cap) (hj : j < m2.cap) :
+    ByteRange.disjoint ⟨m1.slotAddr i, m1.stride⟩
+      ⟨m2.slotAddr j, m2.stride⟩ := by
+  have h1 := slotAddr_lt_range m1 hi
+  have h2 := slotAddr_lt_range m2 hj
+  have h1e := slotAddr_end_le_range m1 hi
+  have h2e := slotAddr_end_le_range m2 hj
+  unfold byteRangesDisjoint at h
+  rcases h with hbefore | hafter
+  · apply byteRange_disjoint_of_stop_le_left
+    unfold ByteRange.stop
+    dsimp only
+    omega
+  · apply byteRange_disjoint_of_stop_le_right
+    unfold ByteRange.stop
+    dsimp only
+    omega
+
+private theorem slot_interval_disjoint_range_of_byteRangesDisjoint
+    {m1 m2 : SlotMemory}
+    (h : byteRangesDisjoint m1.base (m1.cap * m1.stride)
+      m2.base (m2.cap * m2.stride))
+    {i : Nat} (hi : i < m1.cap) :
+    ByteRange.disjoint ⟨m1.slotAddr i, m1.stride⟩
+      ⟨m2.base, m2.cap * m2.stride⟩ := by
+  have h1 := slotAddr_lt_range m1 hi
+  have h1e := slotAddr_end_le_range m1 hi
+  unfold byteRangesDisjoint at h
+  rcases h with hbefore | hafter
+  · apply byteRange_disjoint_of_stop_le_left
+    unfold ByteRange.stop
+    dsimp only
+    omega
+  · apply byteRange_disjoint_of_stop_le_right
+    unfold ByteRange.stop
+    dsimp only
+    omega
 
 private theorem slotAddr_ne_of_disjoint
     {source target : SlotMemory} {j i : Nat}
@@ -399,16 +472,37 @@ private theorem reserve_step_preserves_independent_source
     (hnew : byteRangesDisjoint source.mem.base
       (source.mem.cap * source.mem.stride)
       after.mem.base (after.mem.cap * after.mem.stride))
-    {j : Nat} (hj : j < source.mem.cap) :
+    {j : Nat} (hread : source.mem.readable j) :
     after.mem.state.storage (source.mem.slotAddr j) =
       source.mem.state.storage (source.mem.slotAddr j) := by
+  unfold SlotMemory.readable at hread
+  rcases hread with ⟨hj, _, cellS, hcellS, hvalidS⟩
   have hOld : ∀ i, i < before.mem.cap →
       source.mem.slotAddr j ≠ before.mem.slotAddr i :=
     fun i hi => slotAddr_ne_of_disjoint hold hj hi
   have hNew : ∀ i, i < after.mem.cap →
       source.mem.slotAddr j ≠ after.mem.slotAddr i :=
     fun i hi => slotAddr_ne_of_disjoint hnew hj hi
-  rw [reserve_step_storage_outside hres hOld hNew]
+  have hCellWidth : cellS.content.width = source.mem.stride := hvalidS.2.1
+  have hdOld : storageCellDisjointFrom before.mem.state before.mem.base
+      (before.mem.cap * before.mem.stride) (source.mem.slotAddr j) := by
+    intro cell hCell
+    have hCellEq : cell = cellS := by
+      have hs := congrFun hshared (source.mem.slotAddr j)
+      rw [hs, hcellS] at hCell
+      exact (Option.some.inj hCell).symm
+    rw [hCellEq, hCellWidth]
+    exact slot_interval_disjoint_range_of_byteRangesDisjoint hold hj
+  have hdNew : storageCellDisjointFrom before.mem.state after.mem.base
+      (after.mem.cap * after.mem.stride) (source.mem.slotAddr j) := by
+    intro cell hCell
+    have hCellEq : cell = cellS := by
+      have hs := congrFun hshared (source.mem.slotAddr j)
+      rw [hs, hcellS] at hCell
+      exact (Option.some.inj hCell).symm
+    rw [hCellEq, hCellWidth]
+    exact slot_interval_disjoint_range_of_byteRangesDisjoint hnew hj
+  rw [reserve_step_storage_outside hres hOld hNew hdOld hdNew]
   exact congrFun hshared (source.mem.slotAddr j)
 
 private theorem reserve_step_preserves_independent_source_cell
@@ -424,10 +518,11 @@ private theorem reserve_step_preserves_independent_source_cell
     {j : Nat} (hread : source.mem.readable j) :
     ∃ cell, source.mem.state.storage (source.mem.slotAddr j) = some cell ∧
       after.mem.state.storage (source.mem.slotAddr j) = some cell := by
+  have hreadKeep := hread
   unfold SlotMemory.readable at hread
-  rcases hread with ⟨hj, _, cell, hcell, _⟩
+  rcases hread with ⟨_, _, cell, hcell, _⟩
   refine ⟨cell, hcell, ?_⟩
-  rw [reserve_step_preserves_independent_source hres hshared hold hnew hj]
+  rw [reserve_step_preserves_independent_source hres hshared hold hnew hreadKeep]
   exact hcell
 
 private theorem resize_result_preserves_independent_source
@@ -440,16 +535,37 @@ private theorem resize_result_preserves_independent_source
     (hnew : byteRangesDisjoint source.mem.base
       (source.mem.cap * source.mem.stride)
       new.mem.base (new.mem.cap * new.mem.stride))
-    {j : Nat} (hj : j < source.mem.cap) :
+    {j : Nat} (hread : source.mem.readable j) :
     new.mem.state.storage (source.mem.slotAddr j) =
       source.mem.state.storage (source.mem.slotAddr j) := by
+  unfold SlotMemory.readable at hread
+  rcases hread with ⟨hj, _, cellS, hcellS, hvalidS⟩
   have hOld : ∀ i, i < old.mem.cap →
       source.mem.slotAddr j ≠ old.mem.slotAddr i :=
     fun i hi => slotAddr_ne_of_disjoint hold hj hi
   have hNew : ∀ i, i < new.mem.cap →
       source.mem.slotAddr j ≠ new.mem.slotAddr i :=
     fun i hi => slotAddr_ne_of_disjoint hnew hj hi
-  rw [h.preservesOutside (source.mem.slotAddr j) hOld hNew]
+  have hCellWidth : cellS.content.width = source.mem.stride := hvalidS.2.1
+  have hdOld : storageCellDisjointFrom old.mem.state old.mem.base
+      (old.mem.cap * old.mem.stride) (source.mem.slotAddr j) := by
+    intro cell hCell
+    have hCellEq : cell = cellS := by
+      have hs := congrFun hshared (source.mem.slotAddr j)
+      rw [hs, hcellS] at hCell
+      exact (Option.some.inj hCell).symm
+    rw [hCellEq, hCellWidth]
+    exact slot_interval_disjoint_range_of_byteRangesDisjoint hold hj
+  have hdNew : storageCellDisjointFrom old.mem.state new.mem.base
+      (new.mem.cap * new.mem.stride) (source.mem.slotAddr j) := by
+    intro cell hCell
+    have hCellEq : cell = cellS := by
+      have hs := congrFun hshared (source.mem.slotAddr j)
+      rw [hs, hcellS] at hCell
+      exact (Option.some.inj hCell).symm
+    rw [hCellEq, hCellWidth]
+    exact slot_interval_disjoint_range_of_byteRangesDisjoint hnew hj
+  rw [h.preservesOutside (source.mem.slotAddr j) hOld hNew hdOld hdNew]
   exact congrFun hshared (source.mem.slotAddr j)
 
 private theorem resize_result_preserves_independent_source_cell
@@ -465,10 +581,11 @@ private theorem resize_result_preserves_independent_source_cell
     {j : Nat} (hread : source.mem.readable j) :
     ∃ cell, source.mem.state.storage (source.mem.slotAddr j) = some cell ∧
       new.mem.state.storage (source.mem.slotAddr j) = some cell := by
+  have hreadKeep := hread
   unfold SlotMemory.readable at hread
-  rcases hread with ⟨hj, _, cell, hcell, _⟩
+  rcases hread with ⟨_, _, cell, hcell, _⟩
   refine ⟨cell, hcell, ?_⟩
-  rw [resize_result_preserves_independent_source h hshared hold hnew hj]
+  rw [resize_result_preserves_independent_source h hshared hold hnew hreadKeep]
   exact hcell
 
 end YianSafety

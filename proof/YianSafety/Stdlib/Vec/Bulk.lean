@@ -1,6 +1,6 @@
 module
 
-import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 import all YianSafety.Stdlib.Initialization
 import all YianSafety.Stdlib.Vec.Basic
 import all YianSafety.Stdlib.Vec.Allocation
@@ -11,9 +11,29 @@ import all YianSafety.Stdlib.Vec.Operations
 namespace YianSafety
 
 /-! ## Non-overlapping copies and overlapping moves (T011/T012) -/
+private theorem cell_width_of_vecInv {v : VecState} (hinv : VecInv v) {i : Nat}
+    (hi : i < v.len) {cell : Cell}
+    (hcell : v.mem.state.storage (v.mem.slotAddr i) = some cell) :
+    cell.content.width = v.mem.stride := by
+  have hr := hinv.prefix i hi
+  unfold SlotMemory.readable at hr
+  rcases hr with ⟨_, _, stored, hStore, hvalid⟩
+  rw [hcell] at hStore
+  have hEq : cell = stored := Option.some.inj hStore
+  rw [hEq]
+  exact hvalid.2.1
+
 
 private def slotRangesDisjoint (dest src count : Nat) : Prop :=
   dest + count ≤ src ∨ src + count ≤ dest
+
+private def slotMoveUntouchedCond (before : VecState) (dest src count addr : Nat) : Prop :=
+  ∀ j, j < count →
+    addr ≠ before.mem.slotAddr (dest + j) ∧
+      ∀ old, before.mem.state.storage addr = some old →
+        ∀ cellS, before.mem.state.storage (before.mem.slotAddr (src + j)) = some cellS →
+          ByteRange.disjoint ⟨addr, old.content.width⟩
+            ⟨before.mem.slotAddr (dest + j), cellS.content.width⟩
 
 private structure SlotMoveSpec (before after : VecState) (dest src count : Nat) : Prop where
   within : dest + count ≤ before.mem.cap ∧ src + count ≤ before.mem.cap
@@ -25,7 +45,7 @@ private structure SlotMoveSpec (before after : VecState) (dest src count : Nat) 
       after.mem.state.storage (after.mem.slotAddr (dest + j)) =
         some { cellS with owner := after.mem.owner } ∧
       after.mem.initialized (dest + j)
-  untouched : ∀ addr, (∀ j, j < count → addr ≠ before.mem.slotAddr (dest + j)) →
+  untouched : ∀ addr, slotMoveUntouchedCond before dest src count addr →
     after.mem.state.storage addr = before.mem.state.storage addr
   initFrame : ∀ i, after.mem.initialized i →
     before.mem.initialized i ∨ ∃ j, j < count ∧ i = dest + j
@@ -61,9 +81,9 @@ private theorem move_dest_snapshot {before after : VecState} {dest src count j :
 
 private theorem move_frame_outside_dest {before after : VecState} {dest src count : Nat}
     (h : SlotMoveSpec before after dest src count) {addr : Nat}
-    (hnot : ∀ j, j < count → addr ≠ before.mem.slotAddr (dest + j)) :
+    (hkeep : slotMoveUntouchedCond before dest src count addr) :
     after.mem.state.storage addr = before.mem.state.storage addr :=
-  h.untouched addr hnot
+  h.untouched addr hkeep
 
 /-- `swap_remove` copies one full slot from `last` to `index` only when they
 differ; the two point ranges are disjoint for every distinct slot index. -/
@@ -85,6 +105,8 @@ private def insertWritten (shifted : VecState) (index : Nat) (value : Value) : V
 
 private structure InsertStep (before shifted after : VecState) (index : Nat)
     (value : Value) : Prop where
+  beforeInv : VecInv before
+  shiftedInv : VecInv shifted
   indexLe : index ≤ before.len
   tailMove : SlotMoveSpec before shifted (index + 1) index (before.len - index)
   shiftedLen : shifted.len = before.len
@@ -121,9 +143,12 @@ private theorem insert_step_value {before shifted after : VecState} {index : Nat
     ∃ cell, after.mem.state.storage (after.mem.slotAddr index) = some cell ∧
       cell.content = value ∧ cell.owner = after.mem.owner := by
   rw [h.afterEq]
+  have hpos : 0 < value.width := by
+    rw [h.width]
+    exact shifted.stride.positive
   refine ⟨{ owner := shifted.mem.owner, content := value }, ?_, rfl, ?_⟩
   · simpa [insertWritten, SlotMemory.slotAddr] using
-      (writeVecSlot_storage_self (v := shifted) (i := index) (value := value))
+      (writeVecSlot_storage_self (v := shifted) (i := index) (value := value) hpos)
   · rfl
 
 private theorem insert_step_prefix {before shifted after : VecState} {index : Nat}
@@ -135,8 +160,29 @@ private theorem insert_step_prefix {before shifted after : VecState} {index : Na
   have hmove := h.tailMove
   have hbase := hmove.base
   have hstride := hmove.stride
-  have hneSlot : shifted.mem.slotAddr i ≠ shifted.mem.slotAddr index :=
-    slotAddr_ne shifted.mem (by omega)
+  have hIndexLe := h.indexLe
+  have hiLen : i < before.len := by omega
+  have hbeforeAddr : shifted.mem.slotAddr i = before.mem.slotAddr i := by
+    unfold SlotMemory.slotAddr
+    rw [hbase, hstride]
+  have hcondMove : slotMoveUntouchedCond before (index + 1) index
+      (before.len - index) (before.mem.slotAddr i) := by
+    intro j hj
+    constructor
+    · exact slotAddr_ne before.mem (i := index + 1 + j) (j := i) (by omega)
+    · intro old hOld cellS hCellS
+      have hOldW := cell_width_of_vecInv h.beforeInv hiLen hOld
+      have hjLen : index + j < before.len := by
+        have := hj
+        omega
+      have hCellW := cell_width_of_vecInv h.beforeInv hjLen hCellS
+      rw [hOldW, hCellW]
+      exact slotAddr_intervals_disjoint before.mem (i := index + 1 + j) (j := i) (by omega)
+  have hshiftedUntouched := hmove.untouched (before.mem.slotAddr i) hcondMove
+  have hshiftedEq : shifted.mem.state.storage (shifted.mem.slotAddr i) =
+      before.mem.state.storage (before.mem.slotAddr i) := by
+    rw [hbeforeAddr]
+    exact hshiftedUntouched
   have hst : (writeVecSlot shifted index value).mem.state.storage
       ((writeVecSlot shifted index value).mem.slotAddr i) =
         shifted.mem.state.storage (shifted.mem.slotAddr i) := by
@@ -145,31 +191,24 @@ private theorem insert_step_prefix {before shifted after : VecState} {index : Na
       unfold SlotMemory.slotAddr
       simp [writeVecSlot, writeSlot]
     rw [haddr]
-    exact writeVecSlot_storage_other hneSlot.symm
-  have hnotDest : ∀ j, j < before.len - index →
-      shifted.mem.slotAddr i ≠ before.mem.slotAddr (index + 1 + j) := by
-    intro j hj
-    intro heq
-    have hbeforeAddr : shifted.mem.slotAddr i = before.mem.slotAddr i := by
-      unfold SlotMemory.slotAddr
-      rw [hbase, hstride]
-    have hdistinct : before.mem.slotAddr i ≠ before.mem.slotAddr (index + 1 + j) :=
-      slotAddr_ne before.mem (by omega)
-    exact hdistinct (hbeforeAddr.symm.trans heq)
-  have hshiftedUntouched : shifted.mem.state.storage (shifted.mem.slotAddr i) =
-      before.mem.state.storage (before.mem.slotAddr i) := by
-    have hbeforeAddr : shifted.mem.slotAddr i = before.mem.slotAddr i := by
-      unfold SlotMemory.slotAddr
-      rw [hbase, hstride]
-    have hun := hmove.untouched (before.mem.slotAddr i) (by
-      intro j hj heq
-      exact hnotDest j hj (hbeforeAddr.trans heq))
-    rw [hbeforeAddr]
-    exact hun
+    apply writeVecSlot_storage_other
+    · exact slotAddr_ne shifted.mem (i := i) (j := index) (by omega)
+    · intro old hOld
+      have hOldBefore : before.mem.state.storage (before.mem.slotAddr i) = some old :=
+        hshiftedEq.symm.trans hOld
+      have hOldW := cell_width_of_vecInv h.beforeInv hiLen hOldBefore
+      have hValW : value.width = shifted.mem.stride := by
+        rw [h.width]
+        exact h.shiftedInv.strideEq.symm
+      have hOldWShifted : old.content.width = shifted.mem.stride := by
+        rw [hOldW]
+        exact hmove.stride.symm
+      rw [hOldWShifted, hValW]
+      exact slotAddr_intervals_disjoint shifted.mem (i := index) (j := i) (by omega)
   have hfinal : (writeVecSlot shifted index value).mem.state.storage
       ((writeVecSlot shifted index value).mem.slotAddr i) =
         before.mem.state.storage (before.mem.slotAddr i) :=
-    hst.trans hshiftedUntouched
+    hst.trans hshiftedEq
   simpa [insertWritten] using hfinal
 
 private theorem insert_step_tail {before shifted after : VecState} {index : Nat}
@@ -198,15 +237,37 @@ private theorem insert_step_tail {before shifted after : VecState} {index : Nat}
     unfold SlotMemory.slotAddr
     simp [writeVecSlot, writeSlot]
     rw [hbase, hstride]
-  rw [hafterAddr]
-  have hne : shifted.mem.slotAddr index ≠ before.mem.slotAddr (index + 1 + j) := by
-    rw [← hbeforeAddr]
-    exact slotAddr_ne shifted.mem (i := index + 1 + j) (j := index) (by omega)
-  rw [writeVecSlot_storage_other hne]
+  rw [hafterAddr, ← hbeforeAddr]
+  have hdisjOld : ∀ old, shifted.mem.state.storage
+      (shifted.mem.slotAddr (index + 1 + j)) = some old →
+      ByteRange.disjoint ⟨shifted.mem.slotAddr (index + 1 + j), old.content.width⟩
+        ⟨shifted.mem.slotAddr index, value.width⟩ := by
+    intro old hOld
+    rw [hcopied] at hOld
+    have hEq : old = { cellS with owner := shifted.mem.owner } :=
+      (Option.some.inj hOld).symm
+    have hjLen : index + j < before.len := by
+      have hIndexLe := h.indexLe
+      have := hj
+      omega
+    have hCellWBefore := cell_width_of_vecInv h.beforeInv hjLen hcell
+    have hCellW : cellS.content.width = shifted.mem.stride := by
+      rw [hCellWBefore]
+      exact hmove.stride.symm
+    have hOldW : old.content.width = shifted.mem.stride := by
+      rw [hEq]
+      exact hCellW
+    have hValW : value.width = shifted.mem.stride := by
+      rw [h.width]
+      exact h.shiftedInv.strideEq.symm
+    rw [hOldW, hValW]
+    exact slotAddr_intervals_disjoint shifted.mem (i := index) (j := index + 1 + j) (by omega)
+  rw [writeVecSlot_storage_other (v := shifted) (i := index) (value := value)
+    (addr := shifted.mem.slotAddr (index + 1 + j))
+    (slotAddr_ne shifted.mem (i := index + 1 + j) (j := index) (by omega)) hdisjOld]
   have hown' : shifted.mem.owner = (insertWritten shifted index value).mem.owner := by
     simp [insertWritten, writeVecSlot, writeSlot]
   rw [hown'] at hcopied
-  rw [← hbeforeAddr]
   exact hcopied
 
 private theorem insert_tail_zero_move {before shifted after : VecState} {index : Nat}
@@ -274,10 +335,11 @@ private def swapRemoveAfter (before : VecState) (index : Nat) (lastValue : Value
 
 private inductive SwapRemoveStep (before : VecState) (index : Nat) (returned : Value) :
     VecState → Prop
-  | last (hpos : 0 < before.len) (hidx : index = before.len - 1)
+  | last (beforeInv : VecInv before) (hpos : 0 < before.len)
+      (hidx : index = before.len - 1)
       (hret : readSlotValue before index = some returned) :
       SwapRemoveStep before index returned { before with len := before.len - 1 }
-  | copy (hlt : index < before.len - 1)
+  | copy (beforeInv : VecInv before) (hlt : index < before.len - 1)
       (hret : readSlotValue before index = some returned)
       (lastCell : Cell)
       (hlast : before.mem.state.storage (before.mem.slotAddr (before.len - 1)) =
@@ -289,8 +351,8 @@ private theorem swap_remove_step_len {before : VecState} {index : Nat} {returned
     {after : VecState} (h : SwapRemoveStep before index returned after) :
     after.len = before.len - 1 := by
   cases h with
-  | last _ _ _ => rfl
-  | copy _ _ _ => rfl
+  | last _ _ _ _ => rfl
+  | copy _ _ _ _ _ => rfl
 
 private theorem swap_remove_step_last_branch {before : VecState} {index : Nat}
     {returned : Value} {after : VecState} (h : SwapRemoveStep before index returned after)
@@ -298,8 +360,8 @@ private theorem swap_remove_step_last_branch {before : VecState} {index : Nat}
     after = { before with len := before.len - 1 } ∧
       after.mem.state.storage = before.mem.state.storage := by
   cases h with
-  | last _ _ _ => exact ⟨rfl, rfl⟩
-  | copy hlt _ _ _ => omega
+  | last _ _ _ _ => exact ⟨rfl, rfl⟩
+  | copy _ hlt _ _ _ => omega
 
 private theorem swap_remove_step_copy_dest {before : VecState} {index : Nat}
     {returned : Value} {after : VecState} (h : SwapRemoveStep before index returned after)
@@ -308,27 +370,36 @@ private theorem swap_remove_step_copy_dest {before : VecState} {index : Nat}
       after.mem.state.storage (after.mem.slotAddr index) =
         some { cellS with owner := after.mem.owner } := by
   cases h with
-  | last hpos hidx hret => omega
-  | copy _ hret lastCell hlast =>
+  | last _ hpos hidx hret => omega
+  | copy hbeforeInv hlt _ lastCell hlast =>
+      have hlastLen : before.len - 1 < before.len := by omega
+      have hCellW := cell_width_of_vecInv hbeforeInv hlastLen hlast
+      have hpos : 0 < lastCell.content.width := by
+        rw [hCellW]
+        exact before.mem.stridePos
       refine ⟨lastCell, hlast, ?_⟩
       simpa [swapRemoveAfter, writeVecSlot, writeSlot, SlotMemory.slotAddr] using
         (writeVecSlot_storage_self (v := before) (i := index)
-          (value := lastCell.content))
+          (value := lastCell.content) hpos)
 
 private theorem swap_remove_step_outside_untouched {before : VecState} {index : Nat}
     {returned : Value} {after : VecState} (h : SwapRemoveStep before index returned after)
-    {addr : Nat} (hnot : addr ≠ before.mem.slotAddr index) :
+    {addr : Nat} (hnot : addr ≠ before.mem.slotAddr index)
+    (hdisj : ∀ cellLast,
+      before.mem.state.storage (before.mem.slotAddr (before.len - 1)) = some cellLast →
+      ∀ old, before.mem.state.storage addr = some old →
+        ByteRange.disjoint ⟨addr, old.content.width⟩
+          ⟨before.mem.slotAddr index, cellLast.content.width⟩) :
     after.mem.state.storage addr = before.mem.state.storage addr := by
   cases h with
-  | last _ _ _ => rfl
-  | copy _ _ lastCell _ =>
+  | last _ _ _ _ => rfl
+  | copy _ _ _ lastCell hlast =>
       change (writeVecSlot before index lastCell.content).mem.state.storage addr =
         before.mem.state.storage addr
-      have haddr : (writeVecSlot before index lastCell.content).mem.slotAddr index =
-          before.mem.slotAddr index := by
-        unfold SlotMemory.slotAddr
-        simp [writeVecSlot, writeSlot]
-      exact writeVecSlot_storage_other (v := before) (i := index)
-        (value := lastCell.content) (addr := addr) hnot.symm
+      apply writeVecSlot_storage_other (v := before) (i := index)
+        (value := lastCell.content) (addr := addr)
+      · exact fun hEq => hnot hEq.symm
+      · intro old hOld
+        exact hdisj lastCell hlast old hOld
 
 end YianSafety

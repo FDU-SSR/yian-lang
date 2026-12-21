@@ -153,16 +153,21 @@ private inductive AccessResult where
   | ok (state : State) (value : Value)
   | fail (failure : AccessFailure)
 
+private noncomputable instance readKindDecidableEq : DecidableEq ReadKind := by
+  classical
+  infer_instance
+
 /-- Local interpretation of one read access.  Spatial, storage and
 value-width checks stay in place; only the liveness guard is removed by the
 omitted variant.  `pointerAvailable` is an independent read precondition and
 is not part of this local decision. -/
-private def readBody (state : State) (view : View) (offset byteCount : Nat) :
-    AccessResult :=
+private noncomputable def readBody (state : State) (view : View) (offset byteCount : Nat)
+    (expected : ReadKind) : AccessResult :=
   if _hspace : view.accessOK offset byteCount then
     match state.storage (view.origin.base + offset) with
     | some cell =>
-        if _hwidth : cell.content.width = byteCount ∧ 0 < byteCount then
+        if _hwidth : cell.content.width = byteCount ∧ 0 < byteCount ∧
+            cell.content.readKind = expected then
           .ok { state with values := cell.content :: state.values } cell.content
         else
           .fail (AccessFailure.spatial)
@@ -170,35 +175,36 @@ private def readBody (state : State) (view : View) (offset byteCount : Nat) :
   else
     .fail (AccessFailure.spatial)
 
-private def readRetained (state : State) (view : View) (offset byteCount : Nat) :
-    AccessResult :=
+private noncomputable def readRetained (state : State) (view : View) (offset byteCount : Nat)
+    (expected : ReadKind) : AccessResult :=
   if _hlive : live state.locks view.token then
-    readBody state view offset byteCount
+    readBody state view offset byteCount expected
   else
     .fail (AccessFailure.notLive)
 
-private def readSkipped (state : State) (view : View) (offset byteCount : Nat) :
-    AccessResult :=
-  readBody state view offset byteCount
+private noncomputable def readSkipped (state : State) (view : View) (offset byteCount : Nat)
+    (expected : ReadKind) : AccessResult :=
+  readBody state view offset byteCount expected
 
 private theorem read_skip_equiv_of_live {state : State} {view : View}
-    {offset byteCount : Nat}
+    {offset byteCount : Nat} {expected : ReadKind}
     (hlive : live state.locks view.token) :
-    readRetained state view offset byteCount =
-      readSkipped state view offset byteCount := by
+    readRetained state view offset byteCount expected =
+      readSkipped state view offset byteCount expected := by
   unfold readRetained readSkipped
   rw [dite_eq_left hlive]
 
 private theorem read_retained_fails_without_live {state : State} {view : View}
-    {offset byteCount : Nat}
+    {offset byteCount : Nat} {expected : ReadKind}
     (hnot : ¬ live state.locks view.token) :
-    readRetained state view offset byteCount = .fail (AccessFailure.notLive) := by
+    readRetained state view offset byteCount expected =
+      .fail (AccessFailure.notLive) := by
   unfold readRetained
   rw [dite_eq_right hnot]
 
 private theorem read_success_preserves_locks {state state' : State}
-    {view : View} {offset byteCount : Nat} {value : Value}
-    (h : readRetained state view offset byteCount = .ok state' value) :
+    {view : View} {offset byteCount : Nat} {expected : ReadKind} {value : Value}
+    (h : readRetained state view offset byteCount expected = .ok state' value) :
     state'.locks = state.locks := by
   unfold readRetained at h
   by_cases hlive : live state.locks view.token
@@ -212,7 +218,8 @@ private theorem read_success_preserves_locks {state state' : State}
           cases h
       | some cell =>
           simp only [hstore] at h
-          by_cases hwidth : cell.content.width = byteCount ∧ 0 < byteCount
+          by_cases hwidth : cell.content.width = byteCount ∧ 0 < byteCount ∧
+              cell.content.readKind = expected
           · rw [dite_eq_left hwidth] at h
             cases h
             rfl
@@ -224,8 +231,8 @@ private theorem read_success_preserves_locks {state state' : State}
     cases h
 
 private theorem read_success_live {state state' : State} {view : View}
-    {offset byteCount : Nat} {value : Value}
-    (h : readRetained state view offset byteCount = .ok state' value) :
+    {offset byteCount : Nat} {expected : ReadKind} {value : Value}
+    (h : readRetained state view offset byteCount expected = .ok state' value) :
     live state.locks view.token := by
   by_cases hlive : live state.locks view.token
   · exact hlive
@@ -234,31 +241,89 @@ private theorem read_success_live {state state' : State} {view : View}
     cases h
 
 private theorem read_second_same_credential_ok {state state' : State}
-    {view : View} {offset byteCount : Nat} {value : Value}
-    (hfirst : readRetained state view offset byteCount = .ok state' value) :
-    readSkipped state' view offset byteCount =
-      readRetained state' view offset byteCount := by
+    {view : View} {offset byteCount : Nat} {expected : ReadKind} {value : Value}
+    (hfirst : readRetained state view offset byteCount expected = .ok state' value) :
+    readSkipped state' view offset byteCount expected =
+      readRetained state' view offset byteCount expected := by
   symm
   apply read_skip_equiv_of_live
   rw [read_success_preserves_locks hfirst]
   exact read_success_live hfirst
 
 private theorem read_spatial_failure_survives {state : State} {view : View}
-    {offset byteCount : Nat}
+    {offset byteCount : Nat} {expected : ReadKind}
     (_hlive : live state.locks view.token)
     (hfail : ¬ view.accessOK offset byteCount) :
-    readSkipped state view offset byteCount = .fail (AccessFailure.spatial) := by
+    readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
   unfold readSkipped readBody
   rw [dite_eq_right hfail]
 
 private theorem read_storage_missing_survives {state : State} {view : View}
-    {offset byteCount : Nat}
+    {offset byteCount : Nat} {expected : ReadKind}
     (hspace : view.accessOK offset byteCount)
     (hmissing : state.storage (view.origin.base + offset) = none) :
-    readSkipped state view offset byteCount = .fail (AccessFailure.spatial) := by
+    readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
   unfold readSkipped readBody
   rw [dite_eq_left hspace]
   simp only [hmissing]
+
+private theorem read_kind_mismatch_survives {state : State} {view : View}
+    {offset byteCount : Nat} {expected : ReadKind} {cell : Cell}
+    (hspace : view.accessOK offset byteCount)
+    (hcell : state.storage (view.origin.base + offset) = some cell)
+    (hkind : cell.content.readKind ≠ expected) :
+    readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
+  unfold readSkipped readBody
+  rw [dite_eq_left hspace]
+  simp only [hcell]
+  have hfail : ¬ (cell.content.width = byteCount ∧ 0 < byteCount ∧
+      cell.content.readKind = expected) := by
+    intro h
+    exact hkind h.2.2
+  rw [dite_eq_right hfail]
+
+private theorem read_kind_mismatch_both_paths {state : State} {view : View}
+    {offset byteCount : Nat} {expected : ReadKind} {cell : Cell}
+    (hlive : live state.locks view.token)
+    (hspace : view.accessOK offset byteCount)
+    (hcell : state.storage (view.origin.base + offset) = some cell)
+    (hkind : cell.content.readKind ≠ expected) :
+    readRetained state view offset byteCount expected = .fail (AccessFailure.spatial) ∧
+      readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
+  constructor
+  · unfold readRetained
+    rw [dite_eq_left hlive]
+    exact read_kind_mismatch_survives hspace hcell hkind
+  · exact read_kind_mismatch_survives hspace hcell hkind
+
+private theorem read_width_mismatch_survives {state : State} {view : View}
+    {offset byteCount : Nat} {expected : ReadKind} {cell : Cell}
+    (hspace : view.accessOK offset byteCount)
+    (hcell : state.storage (view.origin.base + offset) = some cell)
+    (hwidth : cell.content.width ≠ byteCount) :
+    readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
+  unfold readSkipped readBody
+  rw [dite_eq_left hspace]
+  simp only [hcell]
+  have hfail : ¬ (cell.content.width = byteCount ∧ 0 < byteCount ∧
+      cell.content.readKind = expected) := by
+    intro h
+    exact hwidth h.1
+  rw [dite_eq_right hfail]
+
+private theorem read_width_mismatch_both_paths {state : State} {view : View}
+    {offset byteCount : Nat} {expected : ReadKind} {cell : Cell}
+    (hlive : live state.locks view.token)
+    (hspace : view.accessOK offset byteCount)
+    (hcell : state.storage (view.origin.base + offset) = some cell)
+    (hwidth : cell.content.width ≠ byteCount) :
+    readRetained state view offset byteCount expected = .fail (AccessFailure.spatial) ∧
+      readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
+  constructor
+  · unfold readRetained
+    rw [dite_eq_left hlive]
+    exact read_width_mismatch_survives hspace hcell hwidth
+  · exact read_width_mismatch_survives hspace hcell hwidth
 
 /-! ## Credential equality is distinct from address equality -/
 
@@ -304,8 +369,8 @@ private theorem same_address_reload_differs :
 private inductive RWSeq : State → State → Prop
   | nil (state : State) : RWSeq state state
   | read {state mid final : State} {view : View}
-      {offset byteCount : Nat} {effect : Effect}
-      (hstep : Step state (.read view offset byteCount) (.ok mid effect))
+      {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
+      (hstep : Step state (.read view offset byteCount expected) (.ok mid effect))
       (hrest : RWSeq mid final) : RWSeq state final
   | write {state mid final : State} {view : View}
       {offset byteCount : Nat} {value : Value} {effect : Effect}
@@ -526,24 +591,45 @@ private theorem decide_kept_without_witness {blockDominates : Nat → Nat → Bo
 /-! ## Acceptance cases for the local model -/
 
 private theorem first_check_failure_is_retained {state : State} {view : View}
-    {offset byteCount : Nat} (hnot : ¬ live state.locks view.token) :
-    readRetained state view offset byteCount = .fail (AccessFailure.notLive) ∧
-      readSkipped state view offset byteCount =
-        readBody state view offset byteCount := by
+    {offset byteCount : Nat} {expected : ReadKind}
+    (hnot : ¬ live state.locks view.token) :
+    readRetained state view offset byteCount expected = .fail (AccessFailure.notLive) ∧
+      readSkipped state view offset byteCount expected =
+        readBody state view offset byteCount expected := by
   exact ⟨read_retained_fails_without_live hnot, rfl⟩
 
 private theorem skipped_read_still_checks_space {state : State} {view : View}
-    {offset byteCount : Nat} (hspace : ¬ view.accessOK offset byteCount)
+    {offset byteCount : Nat} {expected : ReadKind}
+    (hspace : ¬ view.accessOK offset byteCount)
     (hlive : live state.locks view.token) :
-    readRetained state view offset byteCount = .fail (AccessFailure.spatial) ∧
-      readSkipped state view offset byteCount = .fail (AccessFailure.spatial) := by
+    readRetained state view offset byteCount expected = .fail (AccessFailure.spatial) ∧
+      readSkipped state view offset byteCount expected = .fail (AccessFailure.spatial) := by
   constructor
-  · have hliveEq : readRetained state view offset byteCount =
-        readSkipped state view offset byteCount :=
-      read_skip_equiv_of_live (offset := offset) (byteCount := byteCount) hlive
+  · have hliveEq : readRetained state view offset byteCount expected =
+        readSkipped state view offset byteCount expected :=
+      read_skip_equiv_of_live (offset := offset) (byteCount := byteCount)
+        (expected := expected) hlive
     rw [hliveEq]
     exact read_spatial_failure_survives hlive hspace
   · exact read_spatial_failure_survives hlive hspace
+
+private theorem skipped_read_still_checks_kind {state : State} {view : View}
+    {offset byteCount : Nat} {expected : ReadKind} {cell : Cell}
+    (hspace : view.accessOK offset byteCount)
+    (hcell : state.storage (view.origin.base + offset) = some cell)
+    (hkind : cell.content.readKind ≠ expected)
+    (hlive : live state.locks view.token) :
+    readRetained state view offset byteCount expected = .fail (AccessFailure.spatial) ∧
+      readSkipped state view offset byteCount expected =
+        .fail (AccessFailure.spatial) := by
+  constructor
+  · have hliveEq : readRetained state view offset byteCount expected =
+        readSkipped state view offset byteCount expected :=
+      read_skip_equiv_of_live (offset := offset) (byteCount := byteCount)
+        (expected := expected) hlive
+    rw [hliveEq]
+    exact read_kind_mismatch_survives hspace hcell hkind
+  · exact read_kind_mismatch_survives hspace hcell hkind
 
 private theorem invalidation_transitions (state : FactState) (scope : Nat) :
     applyFactEffect .delete state = emptyFacts ∧

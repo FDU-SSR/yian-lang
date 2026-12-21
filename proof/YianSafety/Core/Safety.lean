@@ -1,6 +1,7 @@
 module
 
 public import YianSafety.Core.Invariant
+import all YianSafety.Core.Invariant
 
 @[expose] public section
 
@@ -56,7 +57,7 @@ def SafeEffect : State → Effect → Prop
             child.origin = parent.origin ∧ child.token = parent.token ∧
             Within child.bytes parent.bytes
   | state, .read view offset byteCount value =>
-      ReadCheck state view offset byteCount ∧ ActiveId state view.identity ∧
+      ReadCheck state view offset byteCount value.readKind ∧ ActiveId state view.identity ∧
         Within { start := offset, extent := byteCount } view.origin.userRange ∧
         ∃ cell : Cell, state.storage (view.origin.base + offset) = some cell ∧
           cell.content = value ∧ CellValid state (view.origin.base + offset) cell
@@ -151,12 +152,12 @@ theorem safe_effect_of_step {state state' : State} {op : Op} {effect : Effect}
   | derive_ok havail hderive =>
     have hrange := applyDerivation_monotone hderive
     exact ⟨havail, _, hderive, hrange.1, hrange.2.1, hrange.2.2⟩
-  | read_ok havail haccess hcell hwidth hpositive =>
-    rename_i view offset byteCount cell
+  | read_ok havail haccess hcell hwidth hkind hpositive =>
+    rename_i view offset byteCount expected cell
     have hactive := step_view_active hreach havail haccess.1
     have hwithin := accessOK_within_origin haccess
     have hvalid := hinv.storage (view.origin.base + offset) cell hcell
-    exact ⟨⟨havail, haccess, hpositive, cell, hcell, hwidth⟩, hactive, hwithin,
+    exact ⟨⟨havail, haccess, hpositive, cell, hcell, hwidth, rfl⟩, hactive, hwithin,
       cell, hcell, rfl, hvalid⟩
   | write_ok havail hvalue hwidth hpositive haccess =>
     rename_i view offset byteCount value
@@ -277,10 +278,10 @@ theorem step_total (state : State) (op : Op) :
     · rcases h with ⟨havail, child, hderive⟩
       exact Or.inl ⟨_, _, Step.derive_ok havail hderive⟩
     · exact Or.inr ⟨"derive", Step.derive_fail h⟩
-  | read view offset byteCount =>
-    by_cases h : ReadCheck state view offset byteCount
-    · rcases h with ⟨havail, haccess, hpositive, cell, hcell, hwidth⟩
-      exact Or.inl ⟨_, _, Step.read_ok havail haccess hcell hwidth hpositive⟩
+  | read view offset byteCount expected =>
+    by_cases h : ReadCheck state view offset byteCount expected
+    · rcases h with ⟨havail, haccess, hpositive, cell, hcell, hwidth, hkind⟩
+      exact Or.inl ⟨_, _, Step.read_ok havail haccess hcell hwidth hkind hpositive⟩
     · exact Or.inr ⟨"read", Step.read_fail h⟩
   | write view offset byteCount value =>
     by_cases h : WriteCheck state view offset byteCount value

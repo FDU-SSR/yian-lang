@@ -2,6 +2,8 @@ module
 
 public import YianSafety.Core.Lifetime
 public import YianSafety.Core.View
+import all YianSafety.Core.Lifetime
+import all YianSafety.Core.View
 
 @[expose] public section
 
@@ -55,6 +57,13 @@ def View.storageWidth : View → Nat
   | .slice _ _ _ _ _ _ => SLICE_BYTES
   | .reference _ _ _ _ _ => REFERENCE_BYTES
 
+/-- Expected stored representation for a typed read. -/
+inductive ReadKind where
+  | scalar
+  | pointer
+  | slice (stride : Stride)
+  | reference (stride : Stride)
+
 /-- A typed value stored in memory or carried in the temporary value list. -/
 inductive Value where
   | scalar (width bits : Nat)
@@ -63,6 +72,12 @@ inductive Value where
 def Value.width : Value → Nat
   | .scalar width _ => width
   | .pointer view => view.storageWidth
+
+def Value.readKind : Value → ReadKind
+  | .scalar _ _ => .scalar
+  | .pointer (.pointer ..) => .pointer
+  | .pointer (.slice _ _ stride ..) => .slice stride
+  | .pointer (.reference _ _ stride ..) => .reference stride
 
 theorem pointer_value_width (view : View) : (Value.pointer view).width = view.storageWidth :=
   rfl
@@ -180,11 +195,158 @@ def addFrameObject (frames : List Frame) (object : Object) : List Frame :=
   | frame :: rest => { frame with objects := object :: frame.objects } :: rest
 
 def setStorageAt (storage : Storage) (address : Nat) (cell : Cell) : Storage :=
-  fun index => if index = address then some cell else storage index
+  fun index =>
+    if cell.content.width = 0 then storage index
+    else if index = address then some cell
+    else match storage index with
+      | none => none
+      | some old =>
+        if ByteRange.disjoint ⟨index, old.content.width⟩ ⟨address, cell.content.width⟩
+        then some old else none
 
 def clearStorageRange (storage : Storage) (base length : Nat) : Storage :=
   fun address =>
-    if base ≤ address ∧ address < base + length then none else storage address
+    if base ≤ address ∧ address < base + length then none
+    else match storage address with
+      | none => none
+      | some old =>
+        if ByteRange.disjoint ⟨address, old.content.width⟩ ⟨base, length⟩
+        then some old else none
+
+private theorem setStorageAt_of_width_zero {storage : Storage} {address : Nat}
+    {cell : Cell} (hwidth : cell.content.width = 0) :
+    setStorageAt storage address cell = storage := by
+  funext index
+  simp [setStorageAt, hwidth]
+
+private theorem setStorageAt_self {storage : Storage} {address : Nat} {cell : Cell}
+    (hwidth : cell.content.width ≠ 0) :
+    setStorageAt storage address cell address = some cell := by
+  unfold setStorageAt
+  simp [hwidth]
+
+private theorem setStorageAt_other_none {storage : Storage} {address index : Nat}
+    {cell : Cell} (hne : index ≠ address) (hnone : storage index = none) :
+    setStorageAt storage address cell index = none := by
+  unfold setStorageAt
+  by_cases hzero : cell.content.width = 0 <;> simp [hzero, hne, hnone]
+
+private theorem setStorageAt_other_some_disjoint {storage : Storage} {address index : Nat}
+    {cell old : Cell} (hne : index ≠ address) (hsome : storage index = some old)
+    (hdisjoint : ByteRange.disjoint ⟨index, old.content.width⟩
+      ⟨address, cell.content.width⟩) :
+    setStorageAt storage address cell index = some old := by
+  unfold setStorageAt
+  by_cases hzero : cell.content.width = 0 <;> simp [hzero, hne, hsome, hdisjoint]
+
+private theorem setStorageAt_other_some_overlap {storage : Storage} {address index : Nat}
+    {cell old : Cell} (hwidth : cell.content.width ≠ 0)
+    (hne : index ≠ address) (hsome : storage index = some old)
+    (hoverlap : ¬ ByteRange.disjoint ⟨index, old.content.width⟩
+      ⟨address, cell.content.width⟩) :
+    setStorageAt storage address cell index = none := by
+  unfold setStorageAt
+  simp [hwidth, hne, hsome, hoverlap]
+
+private theorem clearStorageRange_zero_length (storage : Storage) (base : Nat) :
+    clearStorageRange storage base 0 = storage := by
+  funext index
+  unfold clearStorageRange
+  have hnot : ¬ (base ≤ index ∧ index < base + 0) := by omega
+  rw [ite_eq_right hnot]
+  cases h : storage index with
+  | none => rfl
+  | some old =>
+      simp [ByteRange.disjoint]
+
+private theorem clearStorageRange_inside {storage : Storage} {base length index : Nat}
+    (hinside : base ≤ index ∧ index < base + length) :
+    clearStorageRange storage base length index = none := by
+  unfold clearStorageRange
+  simp [hinside]
+
+private theorem clearStorageRange_outside_none {storage : Storage} {base length index : Nat}
+    (hout : ¬ (base ≤ index ∧ index < base + length))
+    (hnone : storage index = none) :
+    clearStorageRange storage base length index = none := by
+  unfold clearStorageRange
+  simp [hout, hnone]
+
+private theorem clearStorageRange_outside_some_disjoint {storage : Storage}
+    {base length index : Nat} {old : Cell}
+    (hout : ¬ (base ≤ index ∧ index < base + length))
+    (hsome : storage index = some old)
+    (hdisjoint : ByteRange.disjoint ⟨index, old.content.width⟩ ⟨base, length⟩) :
+    clearStorageRange storage base length index = some old := by
+  unfold clearStorageRange
+  simp [hout, hsome, hdisjoint]
+
+private theorem clearStorageRange_outside_some_overlap {storage : Storage}
+    {base length index : Nat} {old : Cell}
+    (hout : ¬ (base ≤ index ∧ index < base + length))
+    (hsome : storage index = some old)
+    (hoverlap : ¬ ByteRange.disjoint ⟨index, old.content.width⟩ ⟨base, length⟩) :
+    clearStorageRange storage base length index = none := by
+  unfold clearStorageRange
+  simp [hout, hsome, hoverlap]
+
+private theorem setStorageAt_eq_some_cases {storage : Storage} {address index : Nat}
+    {cell newCell : Cell}
+    (h : setStorageAt storage address cell index = some newCell) :
+    (cell.content.width ≠ 0 ∧ index = address ∧ newCell = cell) ∨
+    (index ≠ address ∧ ∃ old, storage index = some old ∧
+      ByteRange.disjoint ⟨index, old.content.width⟩
+        ⟨address, cell.content.width⟩ ∧ newCell = old) ∨
+    (cell.content.width = 0 ∧ storage index = some newCell) := by
+  by_cases hzero : cell.content.width = 0
+  · rw [setStorageAt_of_width_zero hzero] at h
+    exact Or.inr (Or.inr ⟨hzero, h⟩)
+  · by_cases heq : index = address
+    · subst index
+      rw [setStorageAt_self hzero] at h
+      have hEq := Option.some.inj h
+      exact Or.inl ⟨hzero, rfl, hEq.symm⟩
+    · by_cases hnone : storage index = none
+      · rw [setStorageAt_other_none heq hnone] at h
+        cases h
+      · have hsomeEx : ∃ old, storage index = some old := by
+          cases hst : storage index with
+          | none => exact (hnone hst).elim
+          | some old => exact ⟨old, rfl⟩
+        rcases hsomeEx with ⟨old, hstore⟩
+        by_cases hdisj : ByteRange.disjoint ⟨index, old.content.width⟩
+            ⟨address, cell.content.width⟩
+        · rw [setStorageAt_other_some_disjoint heq hstore hdisj] at h
+          have hEq := Option.some.inj h
+          exact Or.inr (Or.inl ⟨heq, old, hstore, hdisj, hEq.symm⟩)
+        · rw [setStorageAt_other_some_overlap hzero heq hstore hdisj] at h
+          cases h
+
+private theorem clearStorageRange_eq_some_cases {storage : Storage}
+    {base length index : Nat} {cell : Cell}
+    (h : clearStorageRange storage base length index = some cell) :
+    ¬ (base ≤ index ∧ index < base + length) ∧
+      ∃ old, storage index = some old ∧
+        ByteRange.disjoint ⟨index, old.content.width⟩ ⟨base, length⟩ ∧
+          cell = old := by
+  by_cases hinside : base ≤ index ∧ index < base + length
+  · rw [clearStorageRange_inside hinside] at h
+    cases h
+  · by_cases hnone : storage index = none
+    · rw [clearStorageRange_outside_none hinside hnone] at h
+      cases h
+    · have hsomeEx : ∃ old, storage index = some old := by
+        cases hst : storage index with
+        | none => exact (hnone hst).elim
+        | some old => exact ⟨old, rfl⟩
+      rcases hsomeEx with ⟨old, hstore⟩
+      by_cases hdisj : ByteRange.disjoint ⟨index, old.content.width⟩
+          ⟨base, length⟩
+      · rw [clearStorageRange_outside_some_disjoint hinside hstore hdisj] at h
+        have hEq := Option.some.inj h
+        exact ⟨hinside, old, hstore, hdisj, hEq.symm⟩
+      · rw [clearStorageRange_outside_some_overlap hinside hstore hdisj] at h
+        cases h
 
 /-- Byte offset from the object base at which a view starts. -/
 def View.rootOffset : View → Nat
@@ -357,7 +519,7 @@ inductive Op where
   | copy (view : View)
   | move (view : View) (stride : Stride) (elements : Int) (next : Nat)
   | derive (view : View) (how : Derivation)
-  | read (view : View) (offset byteCount : Nat)
+  | read (view : View) (offset byteCount : Nat) (expected : ReadKind)
   | write (view : View) (offset byteCount : Nat) (value : Value)
 
 /-- User-visible effects produced by a successful operation. -/
@@ -430,11 +592,12 @@ abbrev DeriveCheck (state : State) (view : View) (how : Derivation) : Prop :=
   pointerAvailable state view ∧
     ∃ child, applyDerivation state.locks view how = some child
 
-abbrev ReadCheck (state : State) (view : View) (offset byteCount : Nat) : Prop :=
+abbrev ReadCheck (state : State) (view : View) (offset byteCount : Nat)
+    (expected : ReadKind) : Prop :=
   pointerAvailable state view ∧ accessOK state view offset byteCount ∧
     0 < byteCount ∧
     ∃ cell, state.storage (view.origin.base + offset) = some cell ∧
-      cell.content.width = byteCount
+      cell.content.width = byteCount ∧ cell.content.readKind = expected
 
 abbrev WriteCheck (state : State) (view : View) (offset byteCount : Nat)
     (value : Value) : Prop :=
@@ -550,18 +713,21 @@ inductive Step : State → Op → Outcome → Prop
   | derive_fail {state : State} {view : View} {how : Derivation}
       (hfails : ¬ DeriveCheck state view how) :
       Step state (.derive view how) (.terminated "derive")
-  | read_ok {state : State} {view : View} {offset byteCount : Nat} {cell : Cell}
+  | read_ok {state : State} {view : View} {offset byteCount : Nat}
+      {expected : ReadKind} {cell : Cell}
       (havailable : pointerAvailable state view)
       (haccess : accessOK state view offset byteCount)
       (hcell : state.storage (view.origin.base + offset) = some cell)
       (hwidth : cell.content.width = byteCount)
+      (hkind : cell.content.readKind = expected)
       (hpositive : 0 < byteCount) :
-      Step state (.read view offset byteCount)
+      Step state (.read view offset byteCount expected)
         (.ok ({ state with values := cell.content :: state.values })
           (.read view offset byteCount cell.content))
   | read_fail {state : State} {view : View} {offset byteCount : Nat}
-      (hfails : ¬ ReadCheck state view offset byteCount) :
-      Step state (.read view offset byteCount) (.terminated "read")
+      {expected : ReadKind}
+      (hfails : ¬ ReadCheck state view offset byteCount expected) :
+      Step state (.read view offset byteCount expected) (.terminated "read")
   | write_ok {state : State} {view : View} {offset byteCount : Nat} {value : Value}
       (havailable : pointerAvailable state view)
       (hvalue : valueAvailable state value)
@@ -636,16 +802,16 @@ theorem release_succeeds_ignores_objects (state : State) (view : View)
       exact ⟨_, _, Step.release_ok havail htoken hdelete hrelease⟩
 
 theorem read_succeeds_ignores_objects (state : State) (view : View)
-    (offset byteCount : Nat) (objects : List Object) :
-    StepSucceeds state (.read view offset byteCount) ↔
-      StepSucceeds { state with objects := objects } (.read view offset byteCount) := by
+    (offset byteCount : Nat) (expected : ReadKind) (objects : List Object) :
+    StepSucceeds state (.read view offset byteCount expected) ↔
+      StepSucceeds { state with objects := objects } (.read view offset byteCount expected) := by
   constructor <;> rintro ⟨state', effect, h⟩
   · cases h with
-    | read_ok havail haccess hcell hwidth hpositive =>
-      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth hpositive⟩
+    | read_ok havail haccess hcell hwidth hkind hpositive =>
+      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth hkind hpositive⟩
   · cases h with
-    | read_ok havail haccess hcell hwidth hpositive =>
-      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth hpositive⟩
+    | read_ok havail haccess hcell hwidth hkind hpositive =>
+      exact ⟨_, _, Step.read_ok havail haccess hcell hwidth hkind hpositive⟩
 
 theorem write_succeeds_ignores_objects (state : State) (view : View)
     (offset byteCount : Nat) (value : Value) (objects : List Object) :
@@ -681,8 +847,9 @@ theorem zero_width_write_fails (state : State) (view : View) (offset : Nat)
   rcases h with ⟨_, _, hpositive, _, _⟩
   exact Nat.lt_irrefl 0 hpositive
 
-theorem zero_width_read_fails (state : State) (view : View) (offset : Nat) :
-    Step state (.read view offset 0) (.terminated "read") := by
+theorem zero_width_read_fails (state : State) (view : View) (offset : Nat)
+    (expected : ReadKind) :
+    Step state (.read view offset 0 expected) (.terminated "read") := by
   apply Step.read_fail
   intro h
   rcases h with ⟨_, _, hpositive, _⟩
@@ -756,19 +923,19 @@ theorem slice_write_width {state state' : State} {view : View} {offset byteCount
   view_write_width hstep
 
 theorem read_ok_value_width {state state' : State} {view : View} {offset byteCount : Nat}
-    {effect : Effect}
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    {expected : ReadKind} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect)) :
     ∃ value, effect = Effect.read view offset byteCount value ∧ value.width = byteCount := by
   cases hstep with
-  | read_ok havail haccess hcell hwidth hpositive =>
+  | read_ok havail haccess hcell hwidth hkind hpositive =>
     exact ⟨_, rfl, hwidth⟩
 
 theorem read_ok_positive_width {state state' : State} {view : View}
-    {offset byteCount : Nat} {effect : Effect}
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect)) :
     0 < byteCount := by
   cases hstep with
-  | read_ok havail haccess hcell hwidth hpositive => exact hpositive
+  | read_ok havail haccess hcell hwidth hkind hpositive => exact hpositive
 
 theorem scalar_one_byte_write_width (bits : Nat) :
     (Value.scalar 1 bits).width = 1 :=

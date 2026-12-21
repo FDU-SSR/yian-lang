@@ -264,7 +264,7 @@ private theorem firstAppendAllocate :
     change False at hi
     exact False.elim hi
   · decide
-  · intro addr _ _
+  · intro addr _ _ _ _
     rfl
   · refine ⟨vecIssuedToken, vecIssuedHeap, vecSlot0, rfl, ?_, ?_⟩
     · change issue initialHeapLocks vecSlot0 = some (vecIssuedHeap, vecIssuedToken)
@@ -386,7 +386,12 @@ private theorem extend_from_callback_round
             r.after.state.storage (r.after.slotAddr j) ∧
           result.mem.state.storage (r.after.slotAddr j) =
             r.after.state.storage (r.after.slotAddr j)) ∧
-      (∀ addr, (∀ j, j < n → addr ≠ reserved.mem.slotAddr (target.len + j)) →
+      (∀ addr,
+        (∀ j, j < n →
+          addr ≠ reserved.mem.slotAddr (target.len + j) ∧
+            ∀ old, reserved.mem.state.storage addr = some old →
+              ByteRange.disjoint ⟨addr, old.content.width⟩
+                ⟨reserved.mem.slotAddr (target.len + j), (callbackValues r j).width⟩) →
         result.mem.state.storage addr = reserved.mem.state.storage addr) := by
   intro source result
   have hsourceInv : VecInv source := callbackSource_inv hvalid hfresh hlayout
@@ -426,7 +431,7 @@ private theorem extend_from_callback_round
       sourceSourced := hsourceSourced }
   have hcontract := extend_from_slice_contract hsetup
   rcases hcontract with ⟨hinv, hlen, hprefix, hnew, houtside⟩
-  refine ⟨hsourceInv, hreservedInv, hinv, hlen, hprefix, ?_, ?_, houtside⟩
+  refine ⟨hsourceInv, hreservedInv, hinv, hlen, hprefix, ?_, ?_, ?_⟩
   · intro j hj
     obtain ⟨cellS, cellN, hS, hN, hcN, hreadN⟩ := hnew j hj
     have hS' : r.after.state.storage (r.after.slotAddr j) = some cellS := by
@@ -450,20 +455,46 @@ private theorem extend_from_callback_round
     have hjCapAfter : j < r.after.cap := by
       have hle : n ≤ r.after.cap := hfresh.1.1
       omega
-    have hjCap : j < source.mem.cap := by
-      simpa [source, callbackSource] using hjCapAfter
+    have hreadSource : source.mem.readable j := by
+      simpa [source, callbackSource] using hfresh.1.2 j hj
     have hpres := reserve_step_preserves_independent_source hreserve
-      (source := source) hsharedStorage hdisjointOld hdisjointReserved hjCap
+      (source := source) hsharedStorage hdisjointOld hdisjointReserved hreadSource
     constructor
     · simpa [source, callbackSource] using hpres
     · have hresCap : target.len + n ≤ reserved.mem.cap :=
         reserve_step_capacity htargetInv hreserve
-      have hnotDest : ∀ i, i < n →
-          source.mem.slotAddr j ≠ reserved.mem.slotAddr (target.len + i) := by
+      have hout := houtside (source.mem.slotAddr j) (by
         intro i hi
-        exact slotAddr_ne_of_disjoint (source := r.after) (target := reserved.mem)
-          hdisjointReserved hjCapAfter (by omega)
-      have hout := houtside (source.mem.slotAddr j) hnotDest
+        constructor
+        · have hne := slotAddr_ne_of_disjoint (source := r.after) (target := reserved.mem)
+            (i := target.len + i) hdisjointReserved hjCapAfter (by omega)
+          simpa [source, callbackSource] using hne
+        · intro old hOld
+          have hOldAfter : r.after.state.storage (r.after.slotAddr j) = some old := by
+            rw [hpres] at hOld
+            simpa [source, callbackSource] using hOld
+          have hreadJ := hfresh.1.2 j hj
+          unfold SlotMemory.readable at hreadJ
+          rcases hreadJ with ⟨_, _, cellJ, hcellJ, hvalidJ⟩
+          have hOldIsCell : old = cellJ := by
+            rw [hcellJ] at hOldAfter
+            exact (Option.some.inj hOldAfter).symm
+          have hOldWidth : old.content.width = r.after.stride := by
+            rw [hOldIsCell]
+            exact hvalidJ.2.1
+          have hValWidth : (callbackValues r i).width = r.after.stride := by
+            have hw := hsourceWidth i hi
+            rw [hstride] at hw
+            exact hw
+          rw [hOldWidth, hValWidth]
+          have hdisj := slot_intervals_disjoint_of_byteRangesDisjoint
+            (m1 := r.after) (m2 := reserved.mem) (i := j) (j := target.len + i)
+            hdisjointReserved hjCapAfter (by have := hresCap; omega)
+          have hResStride : reserved.mem.stride = r.after.stride :=
+            hreservedInv.strideEq.trans hstride
+          simpa [source, callbackSource, hResStride] using hdisj)
       simpa [source, callbackSource, result] using hout.trans hpres
+  · intro addr hkeep
+    exact houtside addr hkeep
 
 end YianSafety

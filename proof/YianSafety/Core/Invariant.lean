@@ -1,6 +1,7 @@
 module
 
 public import YianSafety.Core.Semantics
+import all YianSafety.Core.Semantics
 
 @[expose] public section
 
@@ -26,6 +27,19 @@ def ValuesSourced (state : State) : Prop :=
 pointer payload (if any) retains a source allocation record. -/
 def StorageTyped (state : State) : Prop :=
   ∀ address cell, state.storage address = some cell → CellValid state address cell
+
+/-- Every stored cell has positive width. -/
+private def StoragePositive (state : State) : Prop :=
+  ∀ address cell, state.storage address = some cell → 0 < cell.content.width
+
+/-- Distinct stored cells occupy disjoint byte intervals. -/
+private def StorageCellsDisjoint (state : State) : Prop :=
+  ∀ a b ca cb, state.storage a = some ca → state.storage b = some cb →
+    a ≠ b → ByteRange.disjoint ⟨a, ca.content.width⟩ ⟨b, cb.content.width⟩
+
+/-- Reachable storage contains only positive-width, pairwise disjoint cells. -/
+private def StorageWellFormed (state : State) : Prop :=
+  StoragePositive state ∧ StorageCellsDisjoint state
 
 /-- Active object records are part of allocation history and have no duplicates. -/
 def ActiveRecorded (state : State) : Prop :=
@@ -255,10 +269,94 @@ theorem storageTyped_clearRange {state state' : State} {base length : Nat}
     StorageTyped state' := by
   intro address cell hcell
   rw [hstorage] at hcell
-  by_cases hinside : base ≤ address ∧ address < base + length
-  · simp [clearStorageRange, hinside] at hcell
-  · simp only [clearStorageRange, hinside, ite_false] at hcell
-    exact cellValid_mono_objects hobjects (h address cell hcell)
+  rcases clearStorageRange_eq_some_cases hcell with
+    ⟨_, old, hstore, _, hcellEq⟩
+  have hcellEq' : cell = old := hcellEq
+  subst cell
+  exact cellValid_mono_objects hobjects (h address old hstore)
+
+private theorem storageWellFormed_of_storage_eq_empty {state : State}
+    (hstorage : state.storage = emptyStorage) : StorageWellFormed state := by
+  constructor
+  · intro address cell hcell
+    rw [hstorage] at hcell
+    simp [emptyStorage] at hcell
+  · intro a b ca cb ha hb hne
+    rw [hstorage] at ha
+    simp [emptyStorage] at ha
+
+private theorem initial_storageWellFormed : StorageWellFormed initialState :=
+  storageWellFormed_of_storage_eq_empty rfl
+
+private theorem storagePositive_clearRange {state state' : State} {base length : Nat}
+    (h : StoragePositive state)
+    (hstorage : state'.storage = clearStorageRange state.storage base length) :
+    StoragePositive state' := by
+  intro address cell hcell
+  rw [hstorage] at hcell
+  rcases clearStorageRange_eq_some_cases hcell with ⟨_, old, hOld, _, hEq⟩
+  rw [hEq]
+  exact h address old hOld
+
+private theorem storageCellsDisjoint_clearRange {state state' : State} {base length : Nat}
+    (h : StorageCellsDisjoint state)
+    (hstorage : state'.storage = clearStorageRange state.storage base length) :
+    StorageCellsDisjoint state' := by
+  intro a b ca cb ha hb hne
+  rw [hstorage] at ha hb
+  rcases clearStorageRange_eq_some_cases ha with ⟨_, oldA, hOldA, _, hEqA⟩
+  rcases clearStorageRange_eq_some_cases hb with ⟨_, oldB, hOldB, _, hEqB⟩
+  rw [hEqA, hEqB]
+  exact h a b oldA oldB hOldA hOldB hne
+
+private theorem storagePositive_setStorageAt {state state' : State} {address : Nat}
+    {cell : Cell} (h : StoragePositive state) (hnew : 0 < cell.content.width)
+    (hstorage : state'.storage = setStorageAt state.storage address cell) :
+    StoragePositive state' := by
+  intro index newCell hcell
+  rw [hstorage] at hcell
+  rcases setStorageAt_eq_some_cases hcell with
+    ⟨_, _, hEq⟩ | ⟨_, old, hOld, _, hEq⟩ | ⟨hzero, _⟩
+  · rw [hEq]
+    exact hnew
+  · rw [hEq]
+    exact h index old hOld
+  · omega
+
+private theorem storageCellsDisjoint_setStorageAt {state state' : State}
+    {address : Nat} {cell : Cell} (h : StorageCellsDisjoint state)
+    (hnew : 0 < cell.content.width)
+    (hstorage : state'.storage = setStorageAt state.storage address cell) :
+    StorageCellsDisjoint state' := by
+  intro a b ca cb ha hb hne
+  rw [hstorage] at ha hb
+  rcases setStorageAt_eq_some_cases ha with
+    ⟨_, hselfA, hEqA⟩ | ⟨_, oldA, hOldA, hdisjA, hEqA⟩ | ⟨hzeroA, _⟩
+  · rcases setStorageAt_eq_some_cases hb with
+      ⟨_, hselfB, hEqB⟩ | ⟨_, oldB, hOldB, hdisjB, hEqB⟩ | ⟨hzeroB, _⟩
+    · exact (hne (hselfA.trans hselfB.symm)).elim
+    · rw [hEqA, hEqB, hselfA]
+      exact (byteRange_disjoint_comm _ _).mpr hdisjB
+    · omega
+  · rcases setStorageAt_eq_some_cases hb with
+      ⟨_, hselfB, hEqB⟩ | ⟨_, oldB, hOldB, _, hEqB⟩ | ⟨hzeroB, _⟩
+    · rw [hEqA, hEqB, hselfB]
+      exact hdisjA
+    · rw [hEqA, hEqB]
+      exact h a b oldA oldB hOldA hOldB hne
+    · omega
+  · omega
+
+private theorem storageWellFormed_of_storage_eq {state state' : State}
+    (h : StorageWellFormed state) (hstorage : state'.storage = state.storage) :
+    StorageWellFormed state' := by
+  constructor
+  · intro address cell hcell
+    rw [hstorage] at hcell
+    exact h.1 address cell hcell
+  · intro a b ca cb ha hb hne
+    rw [hstorage] at ha hb
+    exact h.2 a b ca cb ha hb hne
 
 theorem activeRecorded_cons_new {state : State} {object : Object}
     (h : ActiveRecorded state)
@@ -1644,12 +1742,12 @@ theorem cellValueSourced {state : State} {address : Nat} {cell : Cell}
   exact hcity.2
 
 theorem read_preserves_inv {state state' : State} {view : View} {offset byteCount : Nat}
-    {effect : Effect}
+    {expected : ReadKind} {effect : Effect}
     (hinv : Inv state)
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect)) :
     Inv state' := by
   cases hstep with
-  | read_ok havail haccess hcell hwidth hpositive =>
+  | read_ok havail haccess hcell hwidth hkind hpositive =>
     rename_i cell
     have hvalid := hinv.storage (view.origin.base + offset) cell hcell
     exact values_prepend_preserves_inv hinv hvalid.2
@@ -1659,16 +1757,19 @@ theorem storageAt_preserves_inv {state : State} {address : Nat} {cell : Cell}
     Inv { state with storage := setStorageAt state.storage address cell } := by
   refine { hinv with storage := ?_ }
   intro other otherCell hcell
-  unfold setStorageAt at hcell
-  dsimp only at hcell
-  by_cases heq : other = address
-  · subst other
-    rw [ite_eq_left rfl] at hcell
-    cases hcell
+  rcases setStorageAt_eq_some_cases hcell with
+    ⟨_, hself, hcellEq⟩ | ⟨_, old, hstore, _, hcellEq⟩ | ⟨_, hcellOld⟩
+  · have hother : other = address := hself
+    subst other
+    have hcellIs : otherCell = cell := hcellEq
+    subst otherCell
     exact cellValid_mono_objects (by intro object hmem; exact hmem) hvalid
-  · rw [ite_eq_right heq] at hcell
+  · have hcellIs : otherCell = old := hcellEq
+    subst otherCell
     exact cellValid_mono_objects (by intro object hmem; exact hmem)
-      (hinv.storage other otherCell hcell)
+      (hinv.storage other old hstore)
+  · exact cellValid_mono_objects (by intro object hmem; exact hmem)
+      (hinv.storage other otherCell hcellOld)
 
 theorem write_preserves_inv {state state' : State} {view : View}
     {offset byteCount : Nat} {value : Value} {effect : Effect}
@@ -1701,22 +1802,22 @@ theorem write_preserves_inv {state state' : State} {view : View}
     exact storageAt_preserves_inv hinv hcellValid
 
 theorem read_preserves_locks {state state' : State} {view : View}
-    {offset byteCount : Nat} {effect : Effect}
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect)) :
     state'.locks = state.locks := by
   cases hstep
   rfl
 
 theorem read_preserves_storage {state state' : State} {view : View}
-    {offset byteCount : Nat} {effect : Effect}
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect)) :
     state'.storage = state.storage := by
   cases hstep
   rfl
 
 theorem read_preserves_objects {state state' : State} {view : View}
-    {offset byteCount : Nat} {effect : Effect}
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect)) :
+    {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect)) :
     state'.objects = state.objects ∧ state'.activeObjects = state.activeObjects ∧
       state'.frames = state.frames ∧ state'.storage = state.storage := by
   cases hstep
@@ -1730,8 +1831,8 @@ theorem write_preserves_locks {state state' : State} {view : View}
   rfl
 
 theorem read_live_iff {state state' : State} {view : View}
-    {offset byteCount : Nat} {effect : Effect}
-    (hstep : Step state (.read view offset byteCount) (.ok state' effect))
+    {offset byteCount : Nat} {expected : ReadKind} {effect : Effect}
+    (hstep : Step state (.read view offset byteCount expected) (.ok state' effect))
     (token : Token) :
     live state'.locks token ↔ live state.locks token := by
   rw [read_preserves_locks hstep]
@@ -1757,20 +1858,36 @@ theorem write_stores_cell {state state' : State} {view : View}
       some { owner := view.identity, content := value } := by
   cases hstep with
   | write_ok havail hvalue hwidth hpositive haccess =>
-    unfold setStorageAt
+    have hwidthNe : value.width ≠ 0 := by omega
     dsimp only
-    rw [ite_eq_left rfl]
+    exact setStorageAt_self hwidthNe
 
 theorem write_storage_other {state state' : State} {view : View}
     {offset byteCount : Nat} {value : Value} {effect : Effect}
     (hstep : Step state (.write view offset byteCount value) (.ok state' effect))
-    {address : Nat} (hne : address ≠ view.origin.base + offset) :
+    {address : Nat} (hne : address ≠ view.origin.base + offset)
+    (hdisjoint : ∀ old, state.storage address = some old →
+      ByteRange.disjoint ⟨address, old.content.width⟩
+        ⟨view.origin.base + offset, byteCount⟩) :
     state'.storage address = state.storage address := by
   cases hstep with
   | write_ok havail hvalue hwidth hpositive haccess =>
-    unfold setStorageAt
-    dsimp only
-    rw [ite_eq_right hne]
+    by_cases hnone : state.storage address = none
+    · dsimp only
+      rw [setStorageAt_other_none hne hnone]
+      exact hnone.symm
+    · have hsomeEx : ∃ old, state.storage address = some old := by
+        cases hst : state.storage address with
+        | none => exact (hnone hst).elim
+        | some old => exact ⟨old, rfl⟩
+      rcases hsomeEx with ⟨old, hstore⟩
+      have hdisjOld := hdisjoint old hstore
+      have hdisjValue : ByteRange.disjoint ⟨address, old.content.width⟩
+          ⟨view.origin.base + offset, value.width⟩ := by
+        simpa [hwidth] using hdisjOld
+      dsimp only
+      rw [setStorageAt_other_some_disjoint hne hstore hdisjValue]
+      exact hstore.symm
 
 theorem write_preserves_objects {state state' : State} {view : View}
     {offset byteCount : Nat} {value : Value} {effect : Effect}
@@ -1827,15 +1944,16 @@ theorem read_after_write_succeeds {state state' : State} {view : View}
     (havailable : pointerAvailable state' view)
     (haccess : accessOK state' view offset byteCount) :
     ∃ state'' effect',
-      Step state' (.read view offset byteCount) (.ok state'' effect') ∧
+      Step state' (.read view offset byteCount value.readKind) (.ok state'' effect') ∧
         effect' = Effect.read view offset byteCount value := by
   have hwidth := write_ok_width hwrite
   have hpositive := write_ok_positive_width hwrite
   let cell : Cell := { owner := view.identity, content := value }
   have hstored : state'.storage (view.origin.base + offset) = some cell :=
     write_stores_cell hwrite
-  refine ⟨_, _, Step.read_ok (cell := cell) havailable haccess hstored ?_ hpositive, ?_⟩
+  refine ⟨_, _, Step.read_ok (cell := cell) havailable haccess hstored ?_ ?_ hpositive, ?_⟩
   · exact hwidth
+  · rfl
   · rfl
 
 theorem pointer_write_read_source {state state' : State} {view : View}
@@ -1846,7 +1964,8 @@ theorem pointer_write_read_source {state state' : State} {view : View}
     (haccess : accessOK state' view offset byteCount) :
     ViewSourced state stored ∧
       ∃ state'' effect',
-        Step state' (.read view offset byteCount) (.ok state'' effect') ∧
+        Step state' (.read view offset byteCount (Value.pointer stored).readKind)
+            (.ok state'' effect') ∧
           effect' = Effect.read view offset byteCount (.pointer stored) := by
   constructor
   · cases hwrite with
@@ -1858,13 +1977,13 @@ theorem pointer_write_read_source {state state' : State} {view : View}
 
 theorem stale_view_ops_fail {state : State} {view : View}
     (_havailable : pointerAvailable state view) (hnotlive : ¬ live state.locks view.token) :
-    (∀ offset byteCount : Nat,
-        Step state (.read view offset byteCount) (.terminated "read")) ∧
+    (∀ offset byteCount : Nat, ∀ expected : ReadKind,
+        Step state (.read view offset byteCount expected) (.terminated "read")) ∧
       (∀ offset byteCount : Nat, ∀ value : Value,
         Step state (.write view offset byteCount value) (.terminated "write")) ∧
       Step state (.release view) (.terminated "release") := by
   constructor
-  · intro offset byteCount
+  · intro offset byteCount expected
     apply Step.read_fail
     intro h
     rcases h with ⟨_, haccess, _, _⟩
@@ -1881,9 +2000,10 @@ theorem stale_view_ops_fail {state : State} {view : View}
     exact hnotlive (deleteOK_live hdelete)
 
 theorem release_then_read_keeps_old_invalid {state state1 state2 : State}
-    {oldView readView : View} {offset byteCount : Nat} {effect1 effect2 : Effect}
+    {oldView readView : View} {offset byteCount : Nat} {expected : ReadKind}
+    {effect1 effect2 : Effect}
     (hrelease : Step state (.release oldView) (.ok state1 effect1))
-    (hread : Step state1 (.read readView offset byteCount) (.ok state2 effect2)) :
+    (hread : Step state1 (.read readView offset byteCount expected) (.ok state2 effect2)) :
     ¬ live state2.locks oldView.token := by
   have hlocks := read_preserves_locks hread
   rw [hlocks]
@@ -1920,17 +2040,54 @@ theorem preserve {state state' : State} {op : Op} {effect : Effect}
     exact move_preserves_inv hinv (Step.move_ok havail0 hmove)
   | derive_ok havail0 hderive =>
     exact derive_preserves_inv hinv (Step.derive_ok havail0 hderive)
-  | read_ok havail0 haccess hcell hwidth hpositive =>
+  | read_ok havail0 haccess hcell hwidth hkind hpositive =>
     exact read_preserves_inv hinv
-      (Step.read_ok havail0 haccess hcell hwidth hpositive)
+      (Step.read_ok havail0 haccess hcell hwidth hkind hpositive)
   | write_ok havail0 hvalue0 hwidth0 hpositive0 haccess0 =>
     exact write_preserves_inv hinv
       (Step.write_ok havail0 hvalue0 hwidth0 hpositive0 haccess0)
+
+private theorem storageWellFormed_preserves_step {state state' : State} {op : Op} {effect : Effect}
+    (h : StorageWellFormed state) (hstep : Step state op (.ok state' effect)) :
+    StorageWellFormed state' := by
+  cases hstep with
+  | allocHeap_ok hfit hfresh hissue =>
+      exact ⟨storagePositive_clearRange h.1 rfl, storageCellsDisjoint_clearRange h.2 rfl⟩
+  | allocStack_ok hfit hfresh hframes hlock =>
+      exact ⟨storagePositive_clearRange h.1 rfl, storageCellsDisjoint_clearRange h.2 rfl⟩
+  | release_ok havail htoken hdelete hrelease =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | enterFrame_ok =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | acquireFrame_ok hframes hacquire =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | exitFrame_ok hframes hexit =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | copy_ok havail =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | move_ok havail hmove =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | derive_ok havail hderive =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | read_ok havail haccess hcell hwidth hkind hpositive =>
+      exact storageWellFormed_of_storage_eq h rfl
+  | write_ok havail hvalue hwidth hpositive haccess =>
+      rename_i view offset byteCount value
+      have hnew : 0 < value.width := by omega
+      let cell : Cell := { owner := view.identity, content := value }
+      exact ⟨storagePositive_setStorageAt (cell := cell) h.1 hnew rfl,
+        storageCellsDisjoint_setStorageAt (cell := cell) h.2 hnew rfl⟩
 
 theorem reachable_inv {state : State} (hreach : Reachable state) : Inv state := by
   induction hreach with
   | initial => exact initial_inv
   | ok hreach hstep ih => exact preserve ih hstep
+
+private theorem reachable_storageWellFormed {state : State} (hreach : Reachable state) :
+    StorageWellFormed state := by
+  induction hreach with
+  | initial => exact initial_storageWellFormed
+  | ok hreach hstep ih => exact storageWellFormed_preserves_step ih hstep
 
 theorem issue_not_live_of_strict {heap heap' : HeapLocks} {slot : Slot}
     {issued token : HeapToken}
