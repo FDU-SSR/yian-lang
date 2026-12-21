@@ -8,5 +8,6 @@ import YianSafety.Stdlib.VecContracts
 import YianSafety.Analysis.LiveReuse
 import YianSafety.Analysis.Metadata
 import YianSafety.Authority.Permission
+import YianSafety.Provenance.Closure
 
 /-! # YIAN memory safety -/

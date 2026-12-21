@@ -9,8 +9,9 @@
 | [Stdlib](YianSafety/Stdlib/) | 证明切片、Vec、String 和 Read 的局部契约 | [SliceContracts](YianSafety/Stdlib/SliceContracts.lean)、Vec 拆分模块 [Initialization](YianSafety/Stdlib/Initialization.lean) → [ReadContracts](YianSafety/Stdlib/ReadContracts.lean)，[Vec.Basic](YianSafety/Stdlib/Vec/Basic.lean) → [Vec.Allocation](YianSafety/Stdlib/Vec/Allocation.lean) → [Vec.Operations](YianSafety/Stdlib/Vec/Operations.lean) → [Vec.Bulk](YianSafety/Stdlib/Vec/Bulk.lean) → [Vec.Append](YianSafety/Stdlib/Vec/Append.lean)，[StringContracts](YianSafety/Stdlib/StringContracts.lean)，入口 [VecContracts](YianSafety/Stdlib/VecContracts.lean) |
 | [Analysis](YianSafety/Analysis/) | 分析 Live 检查的复用条件和指针元数据的必要性 | [LiveReuse](YianSafety/Analysis/LiveReuse.lean)、[Metadata](YianSafety/Analysis/Metadata.lean) |
 | [Authority](YianSafety/Authority/) | 前端包归属、受限预检、声明可见性、FFI 与派生/内部生成权限边界 | [Permission](YianSafety/Authority/Permission.lean)（全部声明为 `private`，在声明文件作用域核查） |
+| [Provenance](YianSafety/Provenance/) | 普通指针的产生、传播、来源回溯、范围边界与撤销后缀 | [Closure](YianSafety/Provenance/Closure.lean)（全部声明为 `private`，在声明文件作用域核查） |
 
-阅读核心证明时可按箭头顺序从 `Lifetime` 开始。`Stdlib` 和 `Analysis` 下的声明均为 `private`，在各自声明文件内用 `#check` 核查；`VecContracts` 保留原入口文件并转发 `Core.Safety` 的公开接口。
+阅读核心证明时可按箭头顺序从 `Lifetime` 开始。`Stdlib`、`Analysis`、`Authority` 和 `Provenance` 下的声明均为 `private`，在各自声明文件内用 `#check` 核查；`VecContracts` 保留原入口文件并转发 `Core.Safety` 的公开接口。
 
 Lean 版本由 `proof/lean-toolchain` 固定为 `leanprover/lean4:v4.37.0`。
 
@@ -46,7 +47,7 @@ import YianSafety
 EOF
 ```
 
-`Stdlib`、`Analysis` 与 `Authority` 下的声明均为私有，在各自声明文件内核查。所有定理只使用
+`Stdlib`、`Analysis`、`Authority` 与 `Provenance` 下的声明均为私有，在各自声明文件内核查。所有定理只使用
 无公理或 Lean 标准逻辑公理 `propext`、`Classical.choice`、`Quot.sound` 的子集，不使用
 `sorry`、`admit`、`native_decide` 或自定义公理；`memory_safety` 依赖
 `[propext, Classical.choice, Quot.sound]`。
@@ -109,6 +110,7 @@ open YianSafety
 | `YianSafety.Core.Semantics` | `ObjectId`、`Object`、`Cell`、`State`、`Initial`、`Op`、`Effect`、`Outcome`、`Step`、`Reachable`、`StepSucceeds`；`Cell.content : Value` 与共享宽度 `View.storageWidth`/`Value.width`；共享操作检查 `AllocHeapCheck`、`ReadCheck`、`WriteCheck` 等；`pointerAvailable`、`valueAvailable`、`accessOK`、`deleteOK`、`ActiveId`；`initialState`、`initialState_reachable` |
 | `YianSafety.Core.Invariant` | 具名结构 `Inv`（17 个字段）、`initial_inv`、`preserve`、`reachable_inv`、`live_iff_active`、`unique_delete_root`、各操作 `*_preserves_inv`、`write_ok_strict_region`、`read_after_write_succeeds`、`pointer_write_read_source`、`stale_view_ops_fail`、`release_after_release_fails`、`e3_alias_release_fails` |
 | `YianSafety.Core.Safety` | `SafeEffect`、`SafeOutcome`、`TraceSafe`、`Run`；`safe_effect_of_step`、`step_safe`、`run_traceSafe`、`memory_safety`、`step_total`、`step_terminated_of_not_succeeds`、`memory_safety_nonempty` |
+| `YianSafety.Provenance.Closure` | `StaticGrant`/`GrantShape`、`CatalogInitial`、`ResolvedOp`、`HistoryStep`/`RevTrace`、`TempOrigin`/`CellOrigin`/`RootOrigin`、`Occurrence`/`SourceStep`/`SourceChain`、`ProvenanceInv`；`trace_provenance`、`temp_origin_chain`、`sourceChain_monotone`、`trace_pointer_root`、`trace_storage_origin`、`read_step_origin`、`write_then_read_succeeds`、`initial_write_read_derivation`、`initial_allocation_derivation_nonempty`、`copy_list_executes`、`component_copy_executes`、`trusted_fragment_outputs`、`moveResult_roundtrip`、`released_token_never_live`、`exited_frame_never_live`、`dead_token_operations_terminate` |
 
 其中 `Inv` 包含对象身份唯一、临时值与存储中指针的来源、类型化存储单元归属与载荷来源、
 锁帧/键约束、活动记录与凭据对应、活动区间隔离、历史堆/帧键上界以及非活动堆键严格落后
@@ -149,6 +151,7 @@ open YianSafety
     `byteCount`，并显式要求 `0 < byteCount`；
   - `write` 要求 `pointerAvailable`、`valueAvailable`、`value.width = byteCount`、
     `0 < byteCount` 与 `accessOK`。
+- `ProvenanceInv` 另以 `CatalogInitial` 固定初始静态授权目录：初始锁为 `initialLocks`、帧为空、存储为 `emptyStorage`、对象全为静态登记且底层注册态满足 `Inv`，`values` 必须由目录中的 `GrantShape` 生成并经 `grantValues_preserves_inv` 建立 `Inv`；`GrantShape.toView?` 对完整指针独立检查 `offset`/`extent` 位宽、授权区间、`base + offset` 与 `base + extent` 的 64 位可表示性。空目录与 `initialState` 兼容，非空目录只由 `catalog_initial_exists_of_base` 构造，不把静态目录声称为 `Core.Reachable`；从 `initialState` 出发的成功迹通过 `revTrace_reachable` 投影到 `Core.Reachable`。历史记录 `ResolvedOp` 要求每个指针操作数由前态 `values` 的某个位置选出，标量字面量不引入来源；`TempOrigin`/`CellOrigin` 的复制、移动、派生与指针写入把父位置绑定到该步记录的 `HistoryStep.inputs`。
 - `memory_safety` 不要求调用者预先知道 `Inv`、活动表、历史对象表或来源关系；这些由
   `reachable_inv`、`live_iff_active`、`initial_inv` 与 `preserve` 从初态和步进推出。
 - 操作数、存储单元与效果在步前状态解释；`SafeEffect` 不读取后态，也不添加额外的运行时
@@ -183,6 +186,7 @@ open YianSafety
 - 零大小元素的存取、任意字节重解释、并发、raw 模式、FFI、受限原语、批量复制、检查消除、
   完整源码类型检查与前端类型健全性。
 - 运行时初始化状态跟踪（`Vec` 的 `advance_len` 等上层逻辑）、对象比较/求差等未建模操作。
+- `Provenance.Closure` 未证明原生编译器把源码投射为精简 `State`/`Op`/`Step` 的忠实性：初始授权目录的真实性、`borrow_arguments` 的分量扁平化、宏/派生生成、ABI 布局、FFI/raw 以及指针比较的跨对象行为由 §10 的源码对应与外部假设承担；`FragmentContract` 对无法展开的外部调用不提供通过构造器。
 
 ## 4. 覆盖矩阵
 
@@ -236,6 +240,20 @@ V1 时间安全、V2 空间安全、V3 释放安全与 V4 前提闭合的定理�
 所有从合法初态出发的有限执行轨迹；E1–E3 的局部证据在同一模型中展示（完整轨迹实例见
 4.3 说明）；操作规则完备且 `memory_safety_nonempty` 给出非空安全轨迹；全库公理审计通过。
 冲刺级语言与类型化指令扩展不在本库范围内。
+
+
+### 4.5 指针来源封闭性覆盖
+
+`Provenance.Closure` 在同一 `State`/`Step`/`Outcome`/`Effect` 上增加成功事件历史
+`HistoryStep` 与单一的成功迹 `RevTrace`（最新步在前），前缀/片段共享同一组合机制，不另设状态或检查规则：
+
+| 需求 | 来源模型与结论 | 主要定理 |
+| --- | --- | --- |
+| R001 | `CatalogInitial` 固定初始授权，`GrantShape.toView?` 检查表示位宽、授权区间及 `base + offset`/`base + extent` 地址；`ResolvedOp` 只从前态值位置选择指针操作数，标量不引入来源；所有成功操作投影为同一前后状态的 `Core.Step`，解析失败不生成有效事件；从 `initialState` 的迹投影到 `Core.Reachable` | `selected_pointer_available`、`resolved_operands_available`、`grant_pointer_address_fits`、`trace_event_core_step`、`provenance_initial`、`revTrace_reachable` |
+| R002 | 临时位置和存储单元分别沿 `TempOrigin`/`CellOrigin` 回溯源到目录授权或规范分配结果；复制、移动、派生和指针写入的父位置绑定到实际事件 `step.inputs`，写入载荷追到该次写入选中的输入，读取追到读前最近仍生效的存储单元；任意分量平面选择按原快照执行复制，缺少分量不能完成；合法分配后的写读见证与标准初态非空推导存在 | `provenance_preserves_step`、`trace_provenance`、`trace_pointer_origin`、`trace_storage_origin`、`cell_origin_pointer_payload_traced`、`read_step_origin`、`write_read_conditions_have_instance`、`initial_allocation_derivation_nonempty`、`copy_list_executes`、`component_missing_cannot_execute`、`component_copy_executes` |
+| R003 | 实际传播事件构成 `SourceStep`/`SourceChain`；任意祖先到后代的来源子链保持 origin/token 与 `Within`；允许可表示越界移动、恰在末尾形成空切片并拒绝转换，越末尾拒绝全部构造，往返恢复范围和访问条件 | `sourceStep_monotone`、`sourceChain_monotone`、`temp_origin_chain`、`cell_origin_value_chain`、`move_edge_chain`、`derive_edge_chain`、`sameChain_trans`、`moveResult_exists_of_conditions`、`moveResult_roundtrip`、`fullPointerToSlice_at_extent_empty`、`fullPointer_past_extent_fails`、`slice_empty_reference_fails` |
+| R004 | 堆释放和栈帧退出后，沿任意后续后缀旧凭据永不 live；旧凭据的读、写、释放均终止且无效果/后继，而已复制的旧视图仍可移动或复制 | `released_token_never_live`、`exited_frame_never_live`、`frameSuffix_retired`、`dead_token_rejects_success_ops`、`dead_token_operations_terminate`、`released_old_view_moves_with_dead_token`、`released_old_copy_succeeds` |
+| R005 | 复用 Core 的 `State`/`Step`/`Inv`/`pointerAvailable`，新增模块全为私有，入口仅导入；可信片段必须给出实际输入位置、展开迹、每步合法操作数约束和显式输出定位 | `FragmentContract`、`OperandsAllowedList`、`StepOperandsAllowed`、`fragment_step_operand_allowed`、`trusted_fragment_outputs`、`fragment_attaches`、`revTrace_append`、`revTrace_drop`、`trace_provenance`；公开入口检查见 §1 |
 
 ## 5. 已确认差异、修正证据与未决风险
 
@@ -442,11 +460,153 @@ file=YianSafety/Authority/Permission.lean
 
 - 词法/解析、未知拼写拒绝、宏/传播展开到实际 AST、完整类型推断、重载与 trait 选择、ABI 类型分类、布局/常量求值、源码到精简程序的投影忠实性；模型只假设引用已指向真实声明、C 类型种类已判定，类型/解析错误不属于本模型证明。
 - 清单、包图与已编译产物的真实性；`PackageMap` 同名冲突的 AX007 与编译器内部断言是不同检查层，模型以 `WellFormed` 引理和 `same_package_visibility_requires_owner` 区分；`ffi`/`allow_restricted` 的最终来源仍由构建/清单信任方提供。`preludeEntries` 以命名后的 `LocKey × symbol` 抽象对应 13 项 std 条目，源码模块位置/符号编码的最终对应由外部前提保证。
-- 运行时指针范围、fat 步进、地址回绕、切片范围和执行时错误 S001/S002/S004，由后续 B/D/E/F 工作项负责；本模块不修改 `Core`、`Stdlib`、`Analysis`、原生编译器、清单、测试夹具或构建配置，也不减弱既有证明范围。
+- 运行时指针范围、fat 步进、地址回绕、切片范围和执行时错误 S001/S002/S004 的模型结论由 §10 的 B 模块给出，剩余 C/D/E/F 工作项继续负责字节覆盖、受限实现、库包装和整程序对应；§9 本身不修改 `Core`、`Stdlib`、`Analysis`、原生编译器、清单、测试夹具或构建配置，也不减弱既有证明范围。
 - 包装函数内部是否按预期初始化、`Read`/回调是否写满缓冲、`@assume_init`/`unsafe` 责任和 FFI 外部 C 内存有效性，属于 D/E/F 的契约与后续验证；本模块只证明 A 侧的源码权限归属与授予边界。
 
-交接：`B`/`D` 使用 §9.4 的切片路径与合成事件清单核对指针范围检查；`D` 使用 30 项内建和 FFI 判定表；`E` 使用公开包装、包内调用与回调的归属/可见性结论；`F` 使用 `Authorized`/`accepted_authorized` 的投影假设边界。任何新的合成受限路径、公开接口或清单权限语义变化都需重新审查本模型；后续工作项需要各自的授权与验证范围。
+交接：`B` 已在 §10 对 §9.4 的切片路径与合成事件清单核对指针范围与来源；`D` 使用 30 项内建和 FFI 判定表；`E` 使用公开包装、包内调用与回调的归属/可见性结论；`F` 使用 `Authorized`/`accepted_authorized` 的投影假设边界。任何新的合成受限路径、公开接口或清单权限语义变化都需重新审查本模型；后续工作项需要各自的授权与验证范围。
 
 ### 9.6 入口与导入
 
-`proof/YianSafety.lean` 仅追加一行 `import YianSafety.Authority.Permission`；从入口或直接导入 `YianSafety.Authority.Permission` 后，`YianSafety.accepted_authorized` 等私有名称均不可见（仅报 `unknownIdentifier`），旧入口 `memory_safety` 仍可检查且公理为 `[propext, Classical.choice, Quot.sound]`。
+`proof/YianSafety.lean` 追加 `import YianSafety.Authority.Permission` 与 `import YianSafety.Provenance.Closure`；从入口或直接导入各自模块后，`YianSafety.accepted_authorized`、`YianSafety.trace_provenance` 等私有名称均不可见（仅报 `unknownIdentifier`），公开入口的 `YianSafety.memory_safety` 仍可检查且公理为 `[propext, Classical.choice, Quot.sound]`。
+
+## 10. 指针来源封闭性（Provenance.Closure）
+
+[Closure.lean](YianSafety/Provenance/Closure.lean) 是普通数据指针、切片和引用的来源封闭性
+私有模型。它复用 `Core.Semantics` 的 `State`、`View`、`Op`、`Effect`、`Outcome`、`Step` 与
+`Core.Invariant`/`Core.Safety` 的不变量和安全性，不改变公开接口；入口只追加一条模块导入。
+本节记录主张、量化前提、实际定理、剩余假设与实现依据，分开标明模型证明、静态源码对应与
+未覆盖范围。
+
+### 10.1 主张 → 量化前提 → 定理 → 剩余假设 → 实现依据
+
+| 主张 | 量化前提 | 定理/定义 | 剩余假设 | 实现依据 |
+| --- | --- | --- | --- | --- |
+| 每个成功前缀的指针操作数来自前态值位置 | `CatalogInitial start grants`；`RevTrace start state events`；`state.values[index]? = some (.pointer view)` | `ResolvedOp`、`selected_pointer_available`、`resolved_operands_available`、`trace_pointer_origin` | 词法/类型检查保证操作数是值而非字面量；`Step` 仅建模已解析操作 | 成功事件的 `ResolvedOp` 选择位置进入 `HistoryStep.inputs`；解析不到位置则 `history_step_no_resolution` 排除 |
+| 静态完整指针授权受表示与地址边界约束 | `GrantShape.pointer offset extent`；`toView? origin token shape = some view` | `GrantShape.toView?`、`grant_pointer_address_fits`、`grantValues_contains` | `base + offset` 与 `base + extent` 的 64 位可表示性独立检查；授权区间必须包含视图 | `toView?` 同时检查 `fullPointerFieldsFit32`、`Within`、`addressFits64 (origin.base + offset)` 与 `addressSpanFits64 origin.base 0 extent`；`grantValues_contains` 把目录授权定位到初始值池 |
+| 任意前缀的临时值可追到目录或分配根 | `CatalogInitial`、`RevTrace`、`TempOrigin` | `trace_provenance`、`provenance_preserves_step`、`temp_origin_root_chain`、`temp_origin_chain`、`trace_pointer_root` | 初始目录的静态对象登记真实；`StaticGrant` 的表示与授权检查覆盖静态视图 | `TempOrigin.initial`/`allocHeap`/`allocStack` 为根，复制、移动、派生、读取沿父位置或写入单元回溯；复制、移动、派生和指针写入的父位置由 `HistoryStep.inputs` 绑定；根结论由实际 `SourceChain` 单调性推出 |
+| 存储中的指针载荷能追到有效写入，读出追到该单元 | `CellOrigin` 与 `RevTrace`；`state.storage address = some cell` | `trace_storage_origin`、`trace_storage_pointer_root`、`cell_origin_pointer_payload_traced`、`read_step_origin` | 模型只覆盖按起始地址索引的完整单元；字节级重叠和初始化由 C1/运行时负责 | `CellOrigin` 的 `writePointer`/`writeScalar` 绑定写入事件与当时选中输入位置；`carry` 通过 `PreservesCellAt` 排除目标地址写入与清除，连续同内容写入仍取最后一次事件 |
+| 写后可读到写入值，读值沿写入输入继承来源，且条件有合法初态见证 | `ResolvedOp` 写操作、成功 `Step.write`、后态 `accessOK` | `write_then_read_succeeds`、`read_after_write_succeeds`（Core）、`initial_write_read_derivation`、`write_read_conditions_have_instance`、`initial_allocation_derivation_nonempty` | 读还需后态 `pointerAvailable`（由选中写视图留在 values 提供）与同址完整单元；见证从 `initialState` 的实际 `allocHeap` 出发并继续写读传播 | `initial_write_read_derivation` 构造 `RevTrace initialState` 的三步轨迹并给出 `Reachable pre` 与写读条件；`revTrace_initial_reachable` 给出终态可达；结合 `catalog_initial_initialState` 与 `trace_provenance` 在该迹上得到 `TempOrigin`/`CellOrigin`，排除脱离对象历史的任意值池构造 |
+| 任意分量平面选择保持原快照对应、允许重排/重复且缺分量失败 | 有限 `items : List (Nat × View)` 或 `Component` 列表；每项源位置在快照中为指针 | `copy_list_executes`、`copy_list_executes_aux`、`pointerItems?_sound`、`pointerItems?_complete`、`component_missing_cannot_execute`、`component_copy_executes` | 源码调用/返回/聚合的扁平化由源码 lowering 产生；模型只证明给定位置列表的复制序列 | 每步选 `copied.length + sourceIndex`，旧快照值在头插后仍可定位；新插入值不会误作原输入；标量分量不在 `items` 中不引入来源；列表位置复用标准库 `List.mem_of_getElem?`、`List.getElem?_append_right` 与 `List.getElem?_drop` |
+| 任意实际来源子链保持 origin/token 与区间包含 | 任意 `SameChain`、实际事件关系 `SourceStep`/`SourceChain`、`moveResult`、`applyDerivation`、`ViewSteps` | `sameChain_refl`、`sameChain_trans`、`sourceStep_monotone`、`sourceChain_monotone`、`sourceChain_trans`、`move_edge_chain`、`derive_edge_chain`、`steps_edge_chain`、`moveResult_monotone`、`applyDerivation_monotone` | 纯 `moveResult` 仅对完整指针；切片/引用移动不在模型接受边内 | `Occurrence` 以状态/事件/位置区分重复相等值，`SourceStep` 记录实际事件边（含复制、移动、派生、读写、单元格保持），`SourceChain` 为其传递闭包；任意祖先到后代不依赖根节点替代 |
+| 可表示越界移动、末尾空切片、越末尾拒绝与往返恢复 | 任意正 `Stride`、有符号元素数、可表示偏移/地址及分 `inBounds` 条件 | `stepOK_of_signedByteDelta`、`stepOK_of_conditions`、`moveResult_exists_of_conditions`、`moveResult_exists_of_signedDelta`、`moveResult_roundtrip`、`moveResult_roundtrip_accessOK`/`_live`/`_readCheck`/`_writeCheck`、`fullPointerToSlice_at_extent_empty`、`fullPointer_past_extent_fails`、`slice_empty_reference_fails` | `offset ≤ extent` 不是存储不变量；访问、引用、字段和转换点按 `inBounds`/`accessOK` 检查；往返仅在两次移动均成功时成立 | 复用 `View`/`Semantics` 公共引理，不复制 Core 私有证明；越界保存只允许位置，不允许形成引用/字段/空切片；读写在恢复后仍要求单元/载荷条件 |
+| 撤销后任意后缀旧凭据不复活，失败不发布 | `Step.release` 或 `Step.exitFrame` 成功；任意 `RevTrace` 后缀 | `revTrace_heapSteps`、`revTrace_frameSuffix`、`released_token_never_live`、`exited_frame_never_live`、`frameSuffix_retired`、`dead_token_rejects_success_ops`、`dead_token_operations_terminate`、`not_succeeds_terminates`、`released_old_view_moves_with_dead_token`、`released_old_copy_succeeds`、`exitFrame_none_step_preserves_outer` | 堆槽复用、其他堆/帧操作与后缀形如 `HeapSteps`/`FrameSuffix`；`exitFrame none` 不撤销外层凭据；旧复制仍可移动/复制但不能访问 | 堆凭据由 `retired_never_live` 覆盖；帧凭据由 `frameSuffix_retired` 与 `exitFrame_retired_never_live` 这类公开引理组合；失败步统一由 `failed_step_no_effect` 排除效果和后继 |
+| 可信片段必须给出输入、逐步操作数约束、展开，并限制输出来源 | `FragmentContract grants pre post steps`（含 `inputs`/`input_valid`、`operands_allowed`）、已有前缀 `RevTrace start pre older` | `FragmentContract`、`OperandsAllowedList`、`StepOperandsAllowed`、`fragment_step_operand_allowed`、`OutputSpec`、`fragment_attaches`、`revTrace_append`、`revTrace_drop`、`trusted_fragment_outputs` | 外部调用的实际输入位置与效果必须由调用点/源码给出展开；不能展开的路径不设通过构造器 | 单一 `RevTrace` 组合片段与已有前缀；每步选中的指针操作数必须为片段已产生头位置、平移后的声明输入位置或静态目录授权；`transferred` 只能指向声明输入位置并核对前态视图，`granted` 只能取固定目录授权，`produced` 必须位于片段实际产生的头位置；任意前态值池位置不能直接冒充操作数或转移输出 |
+| 原生实现与工作区限制 | 仅静态源码对照；无原生测试或外部验证 | §10.4–§10.6 | 词法/解析、类型推断、宏/derive 展开、ABI、分配器、运行时字节覆盖和 FFI 由其他工作项负责 | `proof/` 私有 Lean 证明与 README 对应表；入口导入仅增加私有模块 |
+
+### 10.2 语义组织与关键不变量
+
+- **目录与初态**：`GrantShape` 以 `pointer`/`slice`/`reference` 三种形状经 `toView?` 生成
+  `View`，完整指针分支同时检查 32 位偏移/范围、授权区间、`addressFits64 (origin.base + offset)`
+  与 `addressSpanFits64 origin.base 0 extent`（`grant_pointer_address_fits` 直接取出该地址前提）；
+  `StaticGrant` 经 `GrantValid` 核对静态对象登记、kind、origin 与 token。`CatalogInitial` 要求
+  初始 locks/frames/storage、静态对象约束、底层 `Inv` 与由 `grantValues` 生成的全部值；
+  `catalog_initial_initialState` 证明空目录恰为 `initialState`，`catalog_initial_exists_of_base`
+  给出非空静态目录构造，`grantValues_preserves_inv` 逐项复用 `values_prepend_preserves_inv`，
+  `grantValues_contains` 把目录授权视图定位到初始值池。静态目录本身不声称为 `Core.Reachable`；
+  从 `initialState` 出发的成功迹由 `revTrace_reachable` 投影到 `Core.Reachable`。
+- **解析独立于安全结论**：`ResolvedOp` 为 11 类 `Op` 指定指针操作数位置（写操作区分指针值
+  位置与标量字面量）；`OpOperandsAvailable` 从选择推出 `pointerAvailable`/`valueAvailable`，
+  `resolved_operands_available` 对所有分支给出投影。`HistoryStep` 记录 pre/op/inputs/post/effect，
+  `HistoryStep.Valid` 等于 `ResolvedOp ∧ Core.Step`，因此每个有效事件都以同一前后状态投影成
+  `Core.Step`，而终止事件不会成为历史步。`RevTrace` 是唯一执行迹表示，前缀与可信片段都在同一
+  关系上组合；`totalPrepends`、`revTrace_drop`、`revTrace_append` 给出头插位置计数、值池保持与
+  片段拼接。
+- **P1 双向溯源**：`TempOrigin` 与 `CellOrigin` 是互归纳关系。`TempOrigin.initial` 以目录
+  授权为根，`allocHeap`/`allocStack` 以分配产生的规范视图为根；`copy`/`move`/`derive` 除父
+  来源证明外要求 `step.inputs = [pos]`，`CellOrigin.writePointer` 要求
+  `step.inputs = [posView, pos]`，因此父位置就是该成功事件实际选中的操作数而非同值他处；
+  `read` 指向读前存储单元的 `CellOrigin`；`carry`/`shift` 处理值列表头插时的位置平移。
+  `CellOrigin.writePointer`/`writeScalar` 记录写入事件、目标地址、覆盖后的单元与选中输入；
+  `carry` 要求 `PreservesCellAt` 且地址存储不变，因此目标写/清除不能沿用旧来源。
+  `ProvenanceInv` 同时维护所有当前临时值、所有存储单元及 `Inv`，`provenance_preserves_step`
+  按 11 个成功 `Step` 分支维持它，`trace_provenance` 从初始目录归纳到任意前后缀。
+- **P2/P3 同链结论**：`SameChain` 把共同 origin/token 与 `Within` 绑定在一处；`Occurrence`
+  记录状态、事件列表、位置、临时/存储种类与视图，`SourceStep` 以实际成功事件、实际输入
+  位置和已证父来源生成复制、移动、派生、读写与存储保持边，`SourceChain` 是其传递闭包。
+  `sourceStep_monotone` 对每类边给出 `SameChain`，`sourceChain_monotone` 对任意祖先到后代
+  的实际子链归纳；`temp_origin_root_chain`/`cell_origin_root_chain` 给出根到当前节点的
+  `SourceChain`，`temp_origin_chain`/`cell_origin_value_chain` 再得到根结论与 `SameChain`。
+  移动构造按 `signedByteDelta`/`stepOK` 的条件给出，恰好末尾零长度切片与越末尾失败分开处理；
+  往返恢复偏移、origin、token、字节区间并保持/传递访问条件（读写的 `pointerAvailable`、单元
+  存在等前提仍明确保留）。`frameSuffix` 允许堆更新改变整个 `Locks` 时跳过 `FrameSteps.refl`
+  的缺口，专门证明帧字段不变与 `FrameStep` 并存时 `frameLive` 的保持。
+- **失败与片段闭合**：所有终止结果通过 `failed_step_no_effect` 排除 effect 和 next state。
+  `FragmentContract` 必须声明 `inputs : List Nat` 与逐项 `input_valid`，并给出同一 `RevTrace`
+  的成功展开、`OperandsAllowedList grants inputs steps` 与 `OutputRef`；`OperandsAllowedList`
+  对每个片段步要求 `step.inputs` 中的位置属于此前片段产生的头位置（`totalPrepends older`）、
+  平移后的声明输入位置，或该位置视图为静态目录授权 `GrantValue`，`fragment_step_operand_allowed`
+  直接展开单步结论。`transferred inputIndex` 必须解析到 `inputs` 中的位置且前态该位置恰为该
+  视图，`granted` 必须满足 `GrantValue grants view`，`produced position` 必须满足
+  `position < totalPrepends steps` 且为片段后态实际值。`fragment_attaches` 把片段迹接到已有
+  前缀，`trusted_fragment_outputs` 对三种输出来源分别给出位置与 `TempOrigin`；不存在“调用
+  受信”、任意前态值池位置、未声明输入或未获许可的片段内复制放行。
+- **合法初态见证**：`initial_write_read_derivation` 从 `initialState` 的实际成功 `allocHeap`
+  出发，在该可达状态写入分配视图并读回同一值，得到 `RevTrace initialState final events`、
+  `events ≠ []`、可达前态/后态以及写/读条件；结合 `catalog_initial_initialState` 与
+  `trace_provenance` 可在这条迹上得到 `TempOrigin`/`CellOrigin` 链。
+  `write_read_conditions_have_instance` 与 `initial_allocation_derivation_nonempty` 分别暴露
+  读写条件实例与标准初态非空推导，替代脱离对象历史的任意值池构造。
+
+### 10.3 局部核查方式
+
+`Closure` 的声明均为 `private`；在 `proof/` 下直接检查源码文件并在同一文件作用域追加查询：
+
+```bash
+file=YianSafety/Provenance/Closure.lean
+{ cat "$file"; printf '\nnamespace YianSafety\n#check grant_pointer_address_fits\n#check temp_origin_root_chain\n#check sourceChain_monotone\n#check trace_provenance\n#check trace_pointer_root\n#check trace_storage_pointer_root\n#check read_step_origin\n#check write_then_read_succeeds\n#check write_read_conditions_have_instance\n#check initial_allocation_derivation_nonempty\n#check component_copy_executes\n#check trusted_fragment_outputs\n#check fragment_step_operand_allowed\n#check moveResult_roundtrip\n#check released_token_never_live\n#check exited_frame_never_live\n#check dead_token_operations_terminate\n#print axioms trace_provenance\n#print axioms sourceChain_monotone\n#print axioms trusted_fragment_outputs\n#print axioms moveResult_roundtrip\n#print axioms released_token_never_live\nend YianSafety\n'; } | lake env lean --stdin
+```
+
+本地检查须退出 0、无新增警告，公理仅为无公理或 `propext`、`Classical.choice`、`Quot.sound`
+的子集；`Closure` 声明全部为 `private`，只在声明文件作用域可见。
+
+### 10.4 正向源码映射（产生端 → 下游）
+
+路径从仓库根算起；下表按“先产生端向下游追”列出静态对应。未列出的解析/类型规则是外部前提，
+不把文本名称当作证明。
+
+| 产生端/路径 | 符号与成功/失败条件 | 本模型对应/证据 | 保证方与未覆盖 |
+| --- | --- | --- | --- |
+| `yianc/src/analysis/lowering/literals.an` | `integer_literal`/`literal`/`identifier` 生成字面量与变量，`Var`/`Parameter` 保留引用；失败在范围/未知标识符检查返回 `AnalysisError` | 标量字面量在 `ResolvedOp` 只允许 `writeScalar`，不进入 `TempOrigin`；指针变量位置由 `ResolvedOp` 的 `values[pos]?` 选中 | `lowering` 保证字面量不冒充指针；范围/标识符诊断不进入成功事件 |
+| `yianc/src/analysis/lowering/expression.an` | `expression`/`expression_expected`/`expression_argument` 处理 `Var`、`Return`、`Defer`、`DynValue`、`Delete`、`FieldAccess`、块/条件/loop；`Return` 携带返回 `HirId` | 返回值按所选分量复制/移动；`Delete` 对应 `Op.release`，`DynValue`/`DynBuffer` 对应分配/内部置零路径；条件选支与字段读进入操作数提取 | lowering 负责 HIR 类型/强制转换；模型不证明解析失败或 HIR 生成正确 |
+| `yianc/src/analysis/lowering/pointers.an` | `pointer_binary`/`index`：普通指针整数加减生成 `Binary`，范围索引生成 `BuiltinKind.SliceRange`，`ArrayAccess`/`SliceAccess`/`TupleAccess` 与 `AddrOf`；指针赋值要求 place，C 指针算术要 `ffi` 函数和完整 C ABI 元素 | `moveResult`/`stepOK` 覆盖完整指针偏移（允许 `next > extent` 的可表示移动）；`SliceRange` 直接作为受限内建节点；`TupleAccess`/`FieldAccess` 按字段布局选择；C 指针与 FFI 不在模型结论内 | `lowering` 生成 HIR 节点；指针比较/跨对象规则由 D/F/FFI 工作项负责；受限预检由 `Permission` 负责 |
+| `yianc/src/analysis/lowering/operations.an` | `unary`/`binary` 保留普通运算，赋值为左值写回；指针操作委托 `pointer_binary`，比较/返回路径不改变指针来源 | `copy` 对应分量浅复制；`write`/`move`/`derive` 分别由 Core 成功分支处理；比较不产生 `TempOrigin` 边 | `lowering` 区分 `place`/值；模型不把比较结果当作指针 |
+| `yianc/src/analysis/lowering/sequences.an` | `dynamic_buffer` 在无 `@alloc` 权限时降级（“未初始化堆分配…否则逐元素初始化”），成功生成 `DynBuffer`；`tuple`/`array`/`repeated_array` 生成聚合值 | `allocHeap`/`allocStack` 为 `RootOrigin`；`DynBuffer`/聚合分量按 `copy_list_executes` 与 `ResolvedOp` 传播；初始化写/清存储由 `clearStorageRange` 与 `write` 事件建模 | `lowering` 保证数组/元组初始化顺序；运行时分配器/未初始化初始化状态由后续契约负责 |
+| `yianc/src/analysis/lowering/conversion.an` | `convert` 做字面量/数值转换、聚合强制与 `AddrOf`/`BitCast`；`convert_function_address` 生成函数地址 | 相同完整视图转换可保持 `SameChain`；重设基址/位转换（`BitCast`）不硬套同源结论，仅作为受限/FFI 外部路径 | `convert` 的语义转换由源码类型规则保证；重解释与函数地址不在普通指针结论 |
+| `yianc/src/analysis/lowering/arguments.an`、`calls.an`、`methods.an` | `borrow_arguments` 把调用实参借出为 `SourceArgument`；`call`/`invoke`/`call_with_receiver`/`call_values` 生成 `Call`/`Invoke`/`MethodCall`；`method`/`method_arguments`/`method_receiver` 显式构造接收者 `AddrOf` 并适配 `apply_deref_path` | 形式参数/返回/接收者按 `Component` 列表扁平化为同一输入快照位置，`component_copy_executes` 覆盖重排/重复；缺分量由 `pointerItems?_sound`/`pointerItems?_complete` 与 `component_missing_cannot_execute` 排除在完整执行之外 | `lowering/calls` 与绑定规则保证调用约定；递归/未知外部调用不得仅凭“调用受信”直接通过，需 `FragmentContract` 展开 |
+| `yianc/src/analysis/lowering/aggregate.an`、`patterns.an`、`closure.an`、`trait_object.an`、`control_flow.an` | `construct`/`variant`/`field` 生成构造与 `FieldAccess`；`pattern_binding`/`test_pattern` 生成模式绑定/条件；`closure` 生成 `HirKind.Closure` 捕获；`make_trait_object`/`dynamic_method` 生成 trait object 调用；`branch` 合并分支 | 字段选择由 `fieldReference`/`ResolvedOp` 承接；捕获、模式绑定和分支合流按 `Component` 的选定分量复制；动态方法调用的接收者与实参按位置传播；分支不改变已选输入集合 | 模式测试/条件分支的运行时选择由源码语义保证；闭包环境布局与 trait object 分派实现由后续工作项核对 |
+| `yianc/src/analysis/lowering/builtins.an` | `builtin` 处理 `SizeOf`/`Implements`/`Append`/`Write`/`Print`/`Panic` 与 FFI/受限内建、`SliceRange`/`SliceFromParts` 等；返回 `HirKind.Builtin` | 普通内建不产生指针来源；受限 `Alloc`/`Realloc`/`SliceRange`/`SliceFromParts`/`SliceGet*` 的 AST 节点由 `Permission` 判权限；内部生成的 `SliceRange` 由 lowering 形状产生，不能伪造 `internal` 标签 | `Permission` 的 E501/FFI 边界；原生内建实现/内存效果由 D/E/F |
+| `lib/src/core/pointer.an`、`slice.an`、`str.an` | `pointer.index(Range)` 用 `@slice_from_parts(start,len)`；`Slice.as_struct` 取 `@slice_get_ptr`/`@slice_get_len`，`index`/`get`/`first`/`last` 及 `str.as_slice`/`from_slice_unchecked` 走受限内建或公开包装 | `SliceContracts`/`VecContracts`/`StringContracts` 契约；`Provenance` 对普通 `slice` 视图、空尾、越界与返回/回调来源给出模型链；受限内建建视图必须由调用边界建立有效跨度 | 标准库包装的实现对应由 E；`@slice_from_parts`/`@str_from_parts` 的入口合法性由权限边界与库不变量共同承担 |
+| `yianc/src/analysis/lowering/control_flow.an`、`yianc/src/codegen/cfg/model.an` | CFG `Operation`：`Load`/`Store`/`Call`/`Invoke`/`Address`/`Extract`/`FieldAddress`/`EnumPayloadAddress`/`PointerOffset`/`PointerDifference`/`IndexAddress`、`Return`、`Drop`、`Alloc`/`Release` 等；`GuardSite`（`AfterAllocation`/`BeforeRelease`/`AfterArgumentLoad`/`SliceRange` 等） | `HistoryStep` 的 `allocHeap`/`allocStack`/`release`/`move`/`derive`/`read`/`write` 对应 CFG 语义操作；`Address`/`FieldAddress`/`IndexAddress` 按 `Initial`/`fieldReference`/`copy` 的模型边界；指针算术/比较不产生新授权链 | CFG 生成与类型化操作保持由编译器前端；CFG 优化（inline/eliminate/cleanup）未在模型内证明 |
+| `yianc/src/codegen/llvm/pointer/allocation.an`、`memory.an`、`lifetimes.an` | `allocate_fat` 检查 `FAT_HEAP_MAX_BYTES` 并写 8 字节头/返回 fat 地址；`checked_heap_base` 只允许根偏移 0 释放；`release_fat`/`reallocate_fat` 释放旧槽并发新凭据；`pointer_offset` 计算 `stepOK` 并检查 `S004`；`lifetimes.build`/`escaped`/markers 跟踪局部和返回生命周期 | `allocHeap`/`release`/`moveResult`/`FrameSuffix`/`exitFrame`/`released_token_never_live` 对应成功与失败边界；释放后根偏移非 0 由 `checked_heap_base`/`release` 拒绝；`realloc` 旧视图失败由 `FrameSuffix`/堆步进覆盖；`lifetimes` 的事件边界对应栈帧撤销 | LLVM lowering 的内存/ABI 正确性与运行时 C 锁表由 D/F/运行时负责；模型不证明 LLVM 位级实现 |
+| `yianc/src/codegen/llvm/pointer/representation.an`、`safety.an`、`checks.an` | `make_full_pointer`/`make_view`/`make_place_pointer` 构造 24/16/16 B 视图；`pointer_cast` 区分引用/切片/指针与 `BitCast`；`check_pointer_span`/`live`/`check_access`/`check_in_bounds`/`check_view`/`enter_frame`/`frame_lock`/`end_frame` 执行 offset≤extent、extent、64 位地址与 live 检查；`safety_check` 插入访问/边界/复制检查 | `Core.Semantics` 的 `Step` 成功条件、`View` 的 `authorized`/`accessOK`、`Provenance` 的 `moveResult_roundtrip_*`、`read_step_origin`、`released_token_never_live` 对应其模型；末尾/越末尾拒绝与 `S001`/`S002`/`S003`/`S004`/`S006`/`S007` 语义分离见 §7.1 | LLVM IR 生成与运行时检查实现保持为外部保证；C1 负责字节级覆盖、未初始化与 `memcpy` 两端范围 |
+| `yianc/src/analysis/resolution/...`、`yianc/src/analysis/passes/restricted.an`、`Authority/Permission.lean` | `inject_prelude`/`derive`/`restricted` 生成与重检；`accepted_authorized`/`scan_authorized`/`generated_rechecked`/`walkSelected`/`internal_origin` 给出前端权限归属 | `Permission` 的 `Grant`/`Authorized`/`InternalOrigin` 模型与 §9 表；普通生成节点不伪造 `internal` 来源；FFI/受限节点须经 A 的包权限与目标单元权限 | A 只保证权限归属；B 的普通来源链不替代 A 的 E501/FFI 判定，D/E/F 继续核对运行语义 |
+
+### 10.5 反向源码映射（LLVM 构造、装载与返回点反查）
+
+| 反向观察点 | 应能反查到 | 对应模型结论/未覆盖 |
+| --- | --- | --- |
+| `make_full_pointer`/`make_view`/`make_place_pointer` 构造结果 | 构造前完整视图的来源、同一 origin/token、子区间包含或新分配根 | `TempOrigin`/`CellOrigin` 的构造与 `sameChain_trans`；新增完整根只能由 `allocHeap`/`allocStack` 的规范结果或初始授权产生；`pointer_cast` 重设表示时若不属于可投影复制则列为外部路径 |
+| `index_address`/`IndexAddress`/`PointerOffset` 装载并生成地址 | `stepOK` 的 `base+next` 地址条件、`stepOK_fitsOffset32`、`stepOK_offset_eq`；越界保存不生成访问 | `moveResult_exists_of_conditions`、`moveResult_roundtrip`；`fullPointer_past_extent_fails`；访问点再由 `accessOK`/`inBounds` 检查 |
+| `FieldAddress`/`FieldAccess`/`EnumPayloadAddress`/`FieldAt` | `FieldLayout`、基元素对齐/步长、`fieldReference` 授权包含 | `Core.View.fieldReference_preserves`/`fieldReference_slice_element`、`ResolvedOp` 字段操作；字段布局的 ABI 对齐由源码映射假设 |
+| `Load` 从 `storage` 读取类型化单元 | 最近仍生效的 `write` 事件及其选中输入值 | `CellOrigin` 的 `writePointer`/`writeScalar` 与 `Carry.PreservesCellAt`；`trace_storage_origin`、`read_step_origin`；宽度不匹配/未写入在 `ReadCheck` 失败；字节级重叠留给 C1 |
+| `Store`/`memcpy`/`@memcpy` 写入与复制 | 被写入的 `value` 是否从前态值位置选中；源的独立来源保持 | `write_then_read_succeeds`、`moveResult`/`TempOrigin` 仅对指针值传播；`SlotCopySpec`/`Vec`/`String` 契约处理库层复制；重叠/部分字节覆盖不由本模型推出 |
+| `Return`/调用返回/回调返回值 | 调用的形式输出是否来自声明的输入位置、调用前值或本次分配；闭包捕获与回调状态 | `Component`/`component_copy_executes`、`FragmentContract`/`OperandsAllowedList`/`trusted_fragment_outputs`；每步操作数限于片段产生头位置、平移后的声明输入或静态目录授权；`transferred` 输出必须经 `inputs` 定位到实际输入，静态授权输出须为 `GrantValue`，新产生输出只来自 `totalPrepends` 头位置；未展开的外部调用明确未覆盖 |
+| `release_fat`/`end_frame` 后的旧值装载 | 旧凭据不再 live，旧视图的读/写/释放终止；成功 move 不检查 live 但不能因此复活访问 | `released_token_never_live`、`exited_frame_never_live`、`dead_token_operations_terminate`、`released_old_view_moves_with_dead_token`、`released_old_copy_succeeds`；`end_frame` 未取得凭据时 `exitFrame_none_preserves_outer_live` |
+| `safety_check`/`check_access`/`check_in_bounds`/`check_view` 插入的运行时检查 | `View.accessOK`、`inBounds`、`live`、`CellValid` 的前提 | `Core.Semantics`/`Core.Invariant` 检查与 §7.1 语义错误映射；运行时 `S001`/`S002`/`S003`/`S004` 不进入来源事实，只拒绝访问；B 不代替 LLVM/C 实现验证 |
+
+### 10.6 剩余假设、未覆盖项与保证方
+
+- **模型内已证**：在 `CatalogInitial` 与合法成功 `RevTrace` 下，任意前缀临时值与存储单元有
+  目录/分配根；实际 `SourceChain` 的任意子链保持 origin/token 与区间包含；来源边父位置与
+  `HistoryStep.inputs` 绑定；静态完整指针授权检查 `base + offset` 与 `base + extent` 地址；
+  可表示移动/往返/末尾/越末尾边界；撤销后任意后缀旧凭据不 live，失败步无效果/后继；复制
+  分量、可信片段的逐步操作数限制与拒绝、输入/目录/产生位置输出定位；`initialState` 的迹
+  投影到 `Core.Reachable` 并有实际分配后写读的非空推导。
+- **源码对应依赖**：词法/解析、类型检查、宏/derive 展开、声明解析和 lowering 的 HIR 构造由
+  前端保证；`convert` 中的 `BitCast`/地址重设、C 指针、FFI 地址及 raw 模式不在普通指针模型内；
+  分配器真实地址/对齐/隔离、LLVM 位级布局、运行时 S001/S002/S003/S004 检查及 C 回调外部内存
+  由编译器和运行时工作项承担。原生测试、全量回归、基准与工具链刷新不在本次执行授权内。
+- **边界**：本模型只把普通源码/生成路径投影到 `State`/`Step`；受限内建、FFI 和公开包装的
+  权限准入由 §9 的 A 负责，字节覆盖、字节级初始化/重叠、受限实现、库包装和整程序对应分别
+  交给 C/D/E/F；`FragmentContract` 不接受无展开的外部调用，也不把历史对象相同或输出满足
+  局部安全性当作通过条件。
