@@ -5,6 +5,8 @@ import all YianSafety.Restricted.Views
 import all YianSafety.Restricted.Copy
 import all YianSafety.Restricted.Allocation
 import all YianSafety.Restricted.Boundary
+import all YianSafety.Restricted.Witness.Copy
+import all YianSafety.Restricted.Witness.Allocation
 
 /-!
 # Restricted builtin contract index

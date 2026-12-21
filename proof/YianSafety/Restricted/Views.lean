@@ -259,14 +259,12 @@ private theorem sliceRange_preserves_token_range {origin : Origin} {token : Toke
       lo hi = .ok shape) :
     ∃ auth,
       shape = { origin := origin, token := token, stride := stride, start := start + lo * stride.bytes, length := hi - lo } ∧
-      (View.slice origin token stride (start + lo * stride.bytes) (hi - lo) auth) =
-        .slice origin token stride (start + lo * stride.bytes) (hi - lo) auth ∧
       (View.slice origin token stride (start + lo * stride.bytes) (hi - lo) auth).token =
         token ∧
       (View.slice origin token stride (start + lo * stride.bytes) (hi - lo) auth).bytes =
         { start := start + lo * stride.bytes, extent := (hi - lo) * stride.bytes } := by
   obtain ⟨auth, hshape, htok⟩ := builtinSliceRange_view h
-  refine ⟨auth, hshape, rfl, htok, rfl⟩
+  exact ⟨auth, hshape, htok, rfl⟩
 
 private theorem sliceGetLen_returns_length {origin : Origin} {token : Token}
     {stride : Stride} {start length : Nat}

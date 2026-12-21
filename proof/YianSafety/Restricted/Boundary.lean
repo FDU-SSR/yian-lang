@@ -1,6 +1,7 @@
 module
 
 import all YianSafety.Core.Safety
+import all YianSafety.Restricted.Address
 import all YianSafety.Stdlib.SliceContracts
 import all YianSafety.Restricted.Views
 
@@ -138,23 +139,20 @@ private inductive FfiResult where
   | exported (value : FfiExport)
   | rejected (stage : FfiStage)
 
-private def ffiAddressOf (view : View) : Nat :=
-  view.origin.base + view.rootOffset
-
 private def ffiAddrRun (state : State) (view : View) (elementBytes : Nat) :
     FfiResult :=
   match view with
   | .pointer _ _ _ _ _ _ _ =>
       if _hlive : live state.locks view.token then
         if _hspan : view.accessOK view.rootOffset elementBytes then
-          .exported (.address (ffiAddressOf view))
+          .exported (.address (View.absAddress view))
         else
           .rejected .span
       else
         .rejected .live
   | .reference _ _ _ _ _ =>
       if _hlive : live state.locks view.token then
-        .exported (.address (ffiAddressOf view))
+        .exported (.address (View.absAddress view))
       else
         .rejected .live
   | _ => .rejected .type
@@ -247,7 +245,7 @@ private theorem ffiAddr_reference_exports_address {state : State} {origin : Orig
     (hlive : live state.locks token) :
     ffiAddrRun state (.reference origin token stride offset authorized) stride.bytes =
       .exported (.address (origin.base + offset)) := by
-  simp [ffiAddrRun, View.token, View.origin, View.rootOffset, ffiAddressOf, hlive]
+  simp [ffiAddrRun, View.token, View.origin, View.rootOffset, View.absAddress, hlive]
 
 private theorem ffiAddr_pointer_export {state : State} {origin : Origin}
     {token : Token} {dataAt offset extent : Nat}
@@ -260,7 +258,7 @@ private theorem ffiAddr_pointer_export {state : State} {origin : Origin}
     ffiAddrRun state
       (.pointer origin token dataAt offset extent fields authorized) elementBytes =
         .exported (.address (origin.base + (dataAt + offset))) := by
-  simp [ffiAddrRun, View.token, View.origin, View.rootOffset, ffiAddressOf, hlive, hspan]
+  simp [ffiAddrRun, View.token, View.origin, View.rootOffset, View.absAddress, hlive, hspan]
 
 private theorem ffiAddr_rejected_no_export {state : State} {view : View}
     {elementBytes : Nat} {stage : FfiStage}
