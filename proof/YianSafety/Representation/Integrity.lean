@@ -668,18 +668,18 @@ private theorem scalar_write_read_roundtrip {state post : State} {view : View}
 
 private theorem pointer_write_read_roundtrip {state post : State} {dst : View}
     {offset byteCount : Nat} {origin : Origin} {token : Token}
-    {pOffset extent : Nat} {fields : fullPointerFieldsFit32 pOffset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt pOffset extent : Nat} {fields : fullPointerFieldsFit32 pOffset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {effect : Effect}
     (hwrite : Step state (.write dst offset byteCount
-      (.pointer (.pointer origin token pOffset extent fields authorized)))
+      (.pointer (.pointer origin token dataAt pOffset extent fields authorized)))
       (.ok post effect))
     (havail : pointerAvailable post dst)
     (haccess : accessOK post dst offset byteCount) :
     ∃ post' effect',
       Step post (.read dst offset byteCount .pointer) (.ok post' effect') ∧
         effect' = Effect.read dst offset byteCount
-          (.pointer (.pointer origin token pOffset extent fields authorized)) := by
+          (.pointer (.pointer origin token dataAt pOffset extent fields authorized)) := by
   simpa [Value.readKind] using read_after_write_succeeds hwrite havail haccess
 
 private theorem slice_write_read_roundtrip {state post : State} {dst : View}
@@ -796,7 +796,7 @@ private def witnessView : View :=
   initialHeapView witnessOrigin witnessToken witness_fit
 
 private theorem witness_view_shape :
-    witnessView = View.pointer witnessOrigin (.heap witnessToken) 0 24
+    witnessView = View.pointer witnessOrigin (.heap witnessToken) 0 0 24
       witnessFields witnessAuthorized := by
   unfold witnessView initialHeapView initialView witnessOrigin
   rfl
@@ -915,7 +915,7 @@ private theorem short_write_rejects_old_read_then_full_write_restores :
     · simpa [fullValue, view, witnessView, initialHeapView, initialView, Value.readKind] using hstep
     · simpa [fullValue] using heffect
   let stride1 : Stride := witnessStride
-  have hbounds0 : inBounds witnessOrigin.base 0 witnessOrigin.requested 0 := by
+  have hbounds0 : inBounds (witnessOrigin.base + 0) 0 witnessOrigin.requested 0 := by
     unfold inBounds witnessOrigin
     refine ⟨by decide, by decide, ?_⟩
     unfold addressSpanFits64 addressFits64 U64_LIMIT
@@ -926,7 +926,7 @@ private theorem short_write_rejects_old_read_then_full_write_restores :
     rw [dite_eq_left hbounds0]
     exact ⟨_, rfl⟩
   rcases hconvExists with ⟨sliceView, hsliceConv⟩
-  have hptr : witnessView = View.pointer witnessOrigin (.heap witnessToken) 0 24
+  have hptr : witnessView = View.pointer witnessOrigin (.heap witnessToken) 0 0 24
       witnessFields witnessAuthorized := witness_view_shape
   rw [hptr] at hsliceConv
   rcases fullPointerToSlice_result hsliceConv with ⟨sAuth, hsliceEq⟩
@@ -1110,8 +1110,8 @@ private theorem cell_owner_payload_token_independent :
   have hauth : Within { start := 0, extent := 0 } origin.userRange := by
     unfold Within ByteRange.stop Origin.userRange
     constructor <;> decide
-  let payload : View := View.pointer origin (.static .env firstKey) 0 0 hfields hauth
-  let container : View := View.pointer origin (.static .literal firstKey) 0 0 hfields hauth
+  let payload : View := View.pointer origin (.static .env firstKey) 0 0 0 hfields hauth
+  let container : View := View.pointer origin (.static .literal firstKey) 0 0 0 hfields hauth
   let cell : Cell := { owner := container.identity, content := .pointer payload }
   refine ⟨0, cell, payload, ?_, rfl⟩
   intro hEq
@@ -2079,11 +2079,11 @@ private theorem overlapping_copy_has_no_plan {c d : CopyComponent}
   intro hdisj
   exact hoverlap (hdisj c (by simp) d (by simp) hne)
 
-private theorem view_authorized_fields {origin : Origin}
+private theorem view_authorized_fields {origin : Origin} {dataAt : Nat}
     {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange} :
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange} :
     fullPointerFieldsFit32 offset extent ∧
-      Within { start := 0, extent := extent } origin.userRange :=
+      Within { start := dataAt, extent := extent } origin.userRange :=
   ⟨fields, authorized⟩
 
 private theorem representation_widths :
@@ -2097,17 +2097,18 @@ private theorem fullPointer_fields_within_word_bounds {offset extent : Nat}
   ⟨h.1, h.2⟩
 
 private theorem full_pointer_view_representation {origin : Origin} {token : Token}
-    {pOffset extent : Nat} {fields : fullPointerFieldsFit32 pOffset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange} :
-    (Value.pointer (View.pointer origin token pOffset extent fields authorized)).width =
+    {dataAt pOffset extent : Nat} {fields : fullPointerFieldsFit32 pOffset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange} :
+    (Value.pointer (View.pointer origin token dataAt pOffset extent fields authorized)).width =
         POINTER_BYTES ∧
-      (View.pointer origin token pOffset extent fields authorized).bytes =
-        (⟨0, extent⟩ : ByteRange) ∧
-      (View.pointer origin token pOffset extent fields authorized).rootOffset = pOffset ∧
-      (Value.pointer (View.pointer origin token pOffset extent fields authorized)).readKind =
+      (View.pointer origin token dataAt pOffset extent fields authorized).bytes =
+        (⟨dataAt, extent⟩ : ByteRange) ∧
+      (View.pointer origin token dataAt pOffset extent fields authorized).rootOffset =
+        dataAt + pOffset ∧
+      (Value.pointer (View.pointer origin token dataAt pOffset extent fields authorized)).readKind =
         ReadKind.pointer ∧
       fullPointerFieldsFit32 pOffset extent ∧
-      Within { start := 0, extent := extent } origin.userRange :=
+      Within { start := dataAt, extent := extent } origin.userRange :=
   ⟨rfl, rfl, rfl, rfl, fields, authorized⟩
 
 private theorem slice_view_representation {origin : Origin} {token : Token}
@@ -2162,14 +2163,14 @@ private theorem pointer_offset_past_extent_roundtrip_exists :
   have hfit : fitsOffset32 32 := by
     unfold fitsOffset32 FAT_MAX_EXTENT_BYTES
     decide
-  have haddr : addressFits64 (witnessOrigin.base + 32) := by
+  have haddr : addressFits64 (witnessOrigin.base + 0 + 32) := by
     unfold addressFits64 U64_LIMIT
     simp [witnessOrigin]
   have hmoveExists :
       ∃ child : View,
-        moveResult (View.pointer witnessOrigin (.heap witnessToken) 0 24
+        moveResult (View.pointer witnessOrigin (.heap witnessToken) 0 0 24
           witnessFields witnessAuthorized) witnessStride 32 32 child ∧
-          SameChain (View.pointer witnessOrigin (.heap witnessToken) 0 24
+          SameChain (View.pointer witnessOrigin (.heap witnessToken) 0 0 24
             witnessFields witnessAuthorized) child :=
     moveResult_exists_of_conditions (origin := witnessOrigin)
       (token := .heap witnessToken) (offset := 0) (extent := 24)
@@ -2180,9 +2181,9 @@ private theorem pointer_offset_past_extent_roundtrip_exists :
   unfold moveResult at hmoveChild
   rcases hmoveChild with ⟨hmoveStepOK, hmoveEq⟩
   let moved : View := movedChild
-  have hmovedEq : moved = View.pointer witnessOrigin (.heap witnessToken) 32 24
+  have hmovedEq : moved = View.pointer witnessOrigin (.heap witnessToken) 0 32 24
       ⟨stepOK_fitsOffset32 hmoveStepOK, witnessFields.2⟩ witnessAuthorized := hmoveEq
-  have hcontainerEq : container = View.pointer witnessOrigin (.heap witnessToken) 0 24
+  have hcontainerEq : container = View.pointer witnessOrigin (.heap witnessToken) 0 0 24
       witnessFields witnessAuthorized := by
     simpa [container] using witness_view_shape
   have hmove : moveResult container witnessStride 32 32 moved := by
@@ -2232,7 +2233,7 @@ private theorem pointer_offset_past_extent_roundtrip_exists :
 private theorem view_pointer_offset_past_extent_exists :
     ∃ (origin : Origin) (token : Token) (fields : fullPointerFieldsFit32 2 1)
       (authorized : Within { start := 0, extent := 1 } origin.userRange),
-      (View.pointer origin token 2 1 fields authorized).rootOffset = 2 := by
+      (View.pointer origin token 0 2 1 fields authorized).rootOffset = 2 := by
   let origin : Origin :=
     { base := 0, requested := 2, capacity := 2, requested_le_capacity := by decide }
   let token : Token := .static .literal firstKey

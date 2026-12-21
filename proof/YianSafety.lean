@@ -11,4 +11,6 @@ import YianSafety.Authority.Permission
 import YianSafety.Provenance.Closure
 import YianSafety.Representation.Integrity
 
+import YianSafety.Restricted.Contracts
+
 /-! # YIAN memory safety -/

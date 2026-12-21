@@ -21,7 +21,7 @@ namespace YianSafety
 
 /-- Shapes a static object can grant initially. -/
 private inductive GrantShape where
-  | pointer (offset extent : Nat)
+  | pointer (dataAt offset extent : Nat)
   | slice (stride : Stride) (start length : Nat)
   | reference (stride : Stride) (offset : Nat)
 
@@ -30,14 +30,14 @@ hold; otherwise the grant is invalid. -/
 private noncomputable def GrantShape.toView? (origin : Origin) (token : Token)
     (shape : GrantShape) : Option View :=
   match shape with
-  | .pointer offset extent =>
+  | .pointer dataAt offset extent =>
       by
         classical
         exact if h : fullPointerFieldsFit32 offset extent ∧
-            Within { start := 0, extent := extent } origin.userRange ∧
-            addressFits64 (origin.base + offset) ∧
-            addressSpanFits64 origin.base 0 extent then
-          some (.pointer origin token offset extent h.1 h.2.1)
+            Within { start := dataAt, extent := extent } origin.userRange ∧
+            addressFits64 (origin.base + dataAt + offset) ∧
+            addressSpanFits64 origin.base dataAt extent then
+          some (.pointer origin token dataAt offset extent h.1 h.2.1)
         else
           none
   | .slice stride start length =>
@@ -62,9 +62,9 @@ private noncomputable def GrantShape.toView? (origin : Origin) (token : Token)
           none
 
 private theorem grant_pointer_address_fits {origin : Origin} {token : Token}
-    {offset extent : Nat} {view : View}
-    (h : (GrantShape.pointer offset extent).toView? origin token = some view) :
-    addressFits64 (origin.base + offset) := by
+    {dataAt offset extent : Nat} {view : View}
+    (h : (GrantShape.pointer dataAt offset extent).toView? origin token = some view) :
+    addressFits64 (origin.base + dataAt + offset) := by
   unfold GrantShape.toView? at h
   dsimp only at h
   split at h
@@ -1253,34 +1253,34 @@ private theorem stepOK_of_signedByteDelta {base offset : Nat} {stride : Stride}
 /-- General successful forward move at a 32-bit offset, allowing `next` past
 the original extent as long as the requested conditions hold. -/
 private theorem moveResult_exists_of_conditions {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {elements : Int} {next : Nat}
     (hlim : elements.natAbs * stride.bytes ≤ FAT_MAX_EXTENT_BYTES)
     (heq : (offset : Int) + elements * (stride.bytes : Int) = (next : Int))
-    (hfit : fitsOffset32 next) (haddr : addressFits64 (origin.base + next)) :
+    (hfit : fitsOffset32 next) (haddr : addressFits64 (origin.base + dataAt + next)) :
     ∃ child : View,
-      moveResult (.pointer origin token offset extent fields authorized)
+      moveResult (.pointer origin token dataAt offset extent fields authorized)
         stride elements next child ∧
-      SameChain (.pointer origin token offset extent fields authorized) child := by
-  have hstep := stepOK_of_conditions (base := origin.base) (offset := offset)
+      SameChain (.pointer origin token dataAt offset extent fields authorized) child := by
+  have hstep := stepOK_of_conditions (base := origin.base + dataAt) (offset := offset)
     (stride := stride) (elements := elements) (next := next) hlim heq hfit haddr
-  refine ⟨.pointer origin token next extent
+  refine ⟨.pointer origin token dataAt next extent
     ⟨stepOK_fitsOffset32 hstep, fields.2⟩ authorized, ?_, ?_⟩
   · exact ⟨hstep, rfl⟩
   · exact ⟨rfl, rfl, within_refl _⟩
 
 private theorem moveResult_exists_of_signedDelta {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {elements : Int} {delta : Int} {next : Nat}
     (hdelta : signedByteDelta stride elements = some delta)
     (heq : (offset : Int) + delta = (next : Int))
-    (hfit : fitsOffset32 next) (haddr : addressFits64 (origin.base + next)) :
+    (hfit : fitsOffset32 next) (haddr : addressFits64 (origin.base + dataAt + next)) :
     ∃ child : View,
-      moveResult (.pointer origin token offset extent fields authorized)
+      moveResult (.pointer origin token dataAt offset extent fields authorized)
         stride elements next child ∧
-      SameChain (.pointer origin token offset extent fields authorized) child :=
+      SameChain (.pointer origin token dataAt offset extent fields authorized) child :=
   moveResult_exists_of_conditions
     (signedByteDelta_spec hdelta).2
     (by rw [signedByteDelta_spec hdelta |>.1] at heq; exact heq)
@@ -1296,7 +1296,7 @@ private theorem moveResult_roundtrip {parent child back : View} {stride : Stride
       back.origin = parent.origin ∧ back.token = parent.token ∧
       back.bytes = parent.bytes ∧ SameChain parent back := by
   cases parent with
-  | pointer origin token offset extent fields authorized =>
+  | pointer origin token dataAt offset extent fields authorized =>
       unfold moveResult at hforward hback
       rcases hforward with ⟨hforwardStep, rfl⟩
       rcases hback with ⟨hbackStep, rfl⟩
@@ -1304,8 +1304,9 @@ private theorem moveResult_roundtrip {parent child back : View} {stride : Stride
       have hbackEq := stepOK_offset_eq hbackStep
       rw [Int.neg_mul] at hbackEq
       have hfinal : finalOffset = offset := by omega
-      subst hfinal
-      exact ⟨rfl, rfl, rfl, rfl, sameChain_refl _⟩
+      refine ⟨?_, rfl, rfl, rfl, sameChain_refl _⟩
+      change dataAt + finalOffset = dataAt + offset
+      omega
   | slice origin token stride start length authorized => simp [moveResult] at hforward
   | reference origin token stride offset authorized => simp [moveResult] at hforward
 
@@ -1317,11 +1318,12 @@ private theorem moveResult_roundtrip_accessOK {parent child back : View}
       back.accessOK offset byteCount ↔ parent.accessOK offset byteCount := by
   have hrest := moveResult_roundtrip hforward hback
   cases parent with
-  | pointer origin token offset extent fields authorized =>
+  | pointer origin token dataAt offset extent fields authorized =>
       unfold moveResult at hforward hback
       rcases hforward with ⟨_, rfl⟩
       rcases hback with ⟨_, rfl⟩
-      have hfinal : finalOffset = offset := hrest.1
+      have hroot : dataAt + finalOffset = dataAt + offset := hrest.1
+      have hfinal : finalOffset = offset := by omega
       subst hfinal
       intro accessOffset byteCount
       exact Iff.rfl
@@ -1369,22 +1371,22 @@ private theorem moveResult_roundtrip_writeCheck {parent child back : View}
 /-- At exactly the extent an address-representable full pointer forms an
 empty slice whose length is zero, and cannot form a reference. -/
 private theorem fullPointerToSlice_at_extent_empty
-    {origin : Origin} {token : Token} {extent : Nat}
+    {origin : Origin} {token : Token} {dataAt extent : Nat}
     {fields : fullPointerFieldsFit32 extent extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
-    (stride : Stride) (haddr : addressFits64 (origin.base + extent)) :
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    (stride : Stride) (haddr : addressFits64 (origin.base + dataAt + extent)) :
     (∃ result : View,
-      fullPointerToSlice (.pointer origin token extent extent fields authorized)
+      fullPointerToSlice (.pointer origin token dataAt extent extent fields authorized)
         stride = some result ∧
       result.sliceLength? = some 0 ∧
-      result.bytes = { start := extent, extent := 0 }) ∧
+      result.bytes = { start := dataAt + extent, extent := 0 }) ∧
     (∀ result : View,
-      fullPointerToReference (.pointer origin token extent extent fields authorized)
+      fullPointerToReference (.pointer origin token dataAt extent extent fields authorized)
         stride ≠ some result) := by
-  have hbounds : inBounds origin.base extent extent 0 :=
+  have hbounds : inBounds (origin.base + dataAt) extent extent 0 :=
     inBounds_at_extent_empty haddr
   constructor
-  · refine ⟨.slice origin token stride extent
+  · refine ⟨.slice origin token stride (dataAt + extent)
         ((extent - extent) / stride.bytes)
         (fullPointer_slice_within stride (inBounds_offset_le_extent hbounds) authorized),
       ?_, ?_, ?_⟩
@@ -1395,23 +1397,23 @@ private theorem fullPointerToSlice_at_extent_empty
     · simp [View.bytes, Nat.sub_self, Nat.zero_div]
   · intro result h
     have hb := fullPointerToReference_bounds h
-    exact inBounds_at_extent_nonempty_fails (base := origin.base)
+    exact inBounds_at_extent_nonempty_fails (base := origin.base + dataAt)
       (extent := extent) (byteCount := stride.bytes) stride.positive hb
 
 /-- Any offset past the extent cannot form a reference, a field reference or
 even an empty slice. -/
 private theorem fullPointer_past_extent_fails
-    {origin : Origin} {token : Token} {offset extent : Nat}
+    {origin : Origin} {token : Token} {dataAt offset extent : Nat}
     {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     (hgt : extent < offset) (stride : Stride) (layout : FieldLayout)
     (baseOffset : Nat) :
     (∀ result, fullPointerToReference
-      (.pointer origin token offset extent fields authorized) stride ≠ some result) ∧
+      (.pointer origin token dataAt offset extent fields authorized) stride ≠ some result) ∧
     (∀ result, fullPointerToSlice
-      (.pointer origin token offset extent fields authorized) stride ≠ some result) ∧
+      (.pointer origin token dataAt offset extent fields authorized) stride ≠ some result) ∧
     (∀ result, fieldReference
-      (.pointer origin token offset extent fields authorized) layout baseOffset ≠
+      (.pointer origin token dataAt offset extent fields authorized) layout baseOffset ≠
         some result) := by
   constructor
   · intro result h

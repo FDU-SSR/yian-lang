@@ -474,9 +474,9 @@ theorem inBounds_at_extent_nonempty_fails {base extent byteCount : Nat}
 
 /-- Full pointer, slice or element reference sharing an origin and lifetime credential. -/
 inductive View where
-  | pointer (origin : Origin) (token : Token) (offset extent : Nat)
+  | pointer (origin : Origin) (token : Token) (dataAt offset extent : Nat)
       (fields : fullPointerFieldsFit32 offset extent)
-      (authorized : Within { start := 0, extent := extent } origin.userRange)
+      (authorized : Within { start := dataAt, extent := extent } origin.userRange)
   | slice (origin : Origin) (token : Token) (stride : Stride)
       (start length : Nat)
       (authorized : Within { start := start, extent := length * stride.bytes } origin.userRange)
@@ -484,23 +484,23 @@ inductive View where
       (authorized : Within { start := offset, extent := stride.bytes } origin.userRange)
 
 def View.origin : View → Origin
-  | .pointer origin _ _ _ _ _ => origin
+  | .pointer origin _ _ _ _ _ _ => origin
   | .slice origin _ _ _ _ _ => origin
   | .reference origin _ _ _ _ => origin
 
 def View.token : View → Token
-  | .pointer _ token _ _ _ _ => token
+  | .pointer _ token _ _ _ _ _ => token
   | .slice _ token _ _ _ _ => token
   | .reference _ token _ _ _ => token
 
 def View.bytes : View → ByteRange
-  | .pointer _ _ _ extent _ _ => { start := 0, extent := extent }
+  | .pointer _ _ dataAt _ extent _ _ => { start := dataAt, extent := extent }
   | .slice _ _ stride start length _ => { start := start, extent := length * stride.bytes }
   | .reference _ _ stride offset _ => { start := offset, extent := stride.bytes }
 
 theorem View.authorized (view : View) : Within view.bytes view.origin.userRange := by
   cases view with
-  | pointer origin token offset extent fields authorized => exact authorized
+  | pointer origin token dataAt offset extent fields authorized => exact authorized
   | slice origin token stride start length authorized => exact authorized
   | reference origin token stride offset authorized => exact authorized
 
@@ -521,12 +521,14 @@ theorem fullPointer_slice_within_range {offset extent : Nat}
   unfold Within ByteRange.stop
   exact ⟨Nat.zero_le offset, by simpa using hstop⟩
 
-theorem fullPointer_slice_within {origin : Origin} {offset extent : Nat}
+theorem fullPointer_slice_within {origin : Origin} {dataAt offset extent : Nat}
     (stride : Stride) (hoff : offset ≤ extent)
-    (authorized : Within { start := 0, extent := extent } origin.userRange) :
-    Within { start := offset, extent := (extent - offset) / stride.bytes * stride.bytes }
-      origin.userRange :=
-  within_trans (fullPointer_slice_within_range stride hoff) authorized
+    (authorized : Within { start := dataAt, extent := extent } origin.userRange) :
+    Within { start := dataAt + offset, extent := (extent - offset) / stride.bytes * stride.bytes }
+      origin.userRange := by
+  have hlocal := fullPointer_slice_within_range (offset := offset) (extent := extent) stride hoff
+  simp only [Within, ByteRange.stop, Origin.userRange] at hlocal authorized ⊢
+  constructor <;> omega
 
 theorem subSlice_within_parent {stride : Stride} {start length lo hi : Nat}
     (hlo : lo ≤ hi) (hhi : hi ≤ length) :
@@ -559,12 +561,14 @@ theorem pointer_reference_within_parent {base offset extent : Nat} {stride : Str
   unfold Within ByteRange.stop
   exact ⟨Nat.zero_le offset, by simpa using hbounds.2.1⟩
 
-theorem pointer_reference_within {origin : Origin} {base offset extent : Nat}
+theorem pointer_reference_within {origin : Origin} {base dataAt offset extent : Nat}
     {stride : Stride}
-    (authorized : Within { start := 0, extent := extent } origin.userRange)
+    (authorized : Within { start := dataAt, extent := extent } origin.userRange)
     (hbounds : inBounds base offset extent stride.bytes) :
-    Within { start := offset, extent := stride.bytes } origin.userRange :=
-  within_trans (pointer_reference_within_parent hbounds) authorized
+    Within { start := dataAt + offset, extent := stride.bytes } origin.userRange := by
+  simp only [Within, ByteRange.stop, Origin.userRange] at authorized ⊢
+  have hle := inBounds_span_le_extent hbounds
+  constructor <;> omega
 
 theorem slice_reference_within_parent {stride : Stride} {start length : Nat}
     (hnonempty : 0 < length) :
@@ -588,9 +592,9 @@ theorem slice_reference_within {origin : Origin} {stride : Stride} {start length
 /-- Convert a full pointer into a slice covering the remaining complete elements. -/
 def fullPointerToSlice (view : View) (stride : Stride) : Option View :=
   match view with
-  | .pointer origin token offset extent _fields authorized =>
-      if hbounds : inBounds origin.base offset extent 0 then
-        some (.slice origin token stride offset
+  | .pointer origin token dataAt offset extent _fields authorized =>
+      if hbounds : inBounds (origin.base + dataAt) offset extent 0 then
+        some (.slice origin token stride (dataAt + offset)
           ((extent - offset) / stride.bytes)
           (fullPointer_slice_within stride (inBounds_offset_le_extent hbounds) authorized))
       else
@@ -614,9 +618,9 @@ def subSlice (view : View) (lo hi : Nat) : Option View :=
 /-- Form a reference from a full pointer after checking the complete element span. -/
 def fullPointerToReference (view : View) (stride : Stride) : Option View :=
   match view with
-  | .pointer origin token offset extent _fields authorized =>
-      if hbounds : inBounds origin.base offset extent stride.bytes then
-        some (.reference origin token stride offset
+  | .pointer origin token dataAt offset extent _fields authorized =>
+      if hbounds : inBounds (origin.base + dataAt) offset extent stride.bytes then
+        some (.reference origin token stride (dataAt + offset)
           (pointer_reference_within authorized hbounds))
       else
         none
@@ -707,16 +711,16 @@ def sliceToReference (locks : Locks) (view : View) : Option View :=
   | _ => none
 
 theorem fullPointerToSlice_result {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToSlice (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToSlice (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
-    ∃ auth, result = .slice origin token stride offset
+    ∃ auth, result = .slice origin token stride (dataAt + offset)
       ((extent - offset) / stride.bytes) auth := by
   unfold fullPointerToSlice at h
   dsimp only at h
-  by_cases hbounds : inBounds origin.base offset extent 0
+  by_cases hbounds : inBounds (origin.base + dataAt) offset extent 0
   · rw [dite_eq_left hbounds] at h
     cases h
     exact ⟨_, rfl⟩
@@ -724,44 +728,44 @@ theorem fullPointerToSlice_result {origin : Origin} {token : Token}
     simp at h
 
 theorem fullPointerToSlice_bounds {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToSlice (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToSlice (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
-    inBounds origin.base offset extent 0 := by
+    inBounds (origin.base + dataAt) offset extent 0 := by
   unfold fullPointerToSlice at h
   dsimp only at h
-  by_cases hbounds : inBounds origin.base offset extent 0
+  by_cases hbounds : inBounds (origin.base + dataAt) offset extent 0
   · exact hbounds
   · rw [dite_eq_right hbounds] at h
     simp at h
 
 theorem fullPointerToSlice_length {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToSlice (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToSlice (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
     result.sliceLength? = some ((extent - offset) / stride.bytes) := by
   obtain ⟨auth, rfl⟩ := fullPointerToSlice_result h
   rfl
 
 theorem fullPointerToSlice_bytes {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToSlice (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToSlice (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
-    result.bytes = { start := offset, extent := ((extent - offset) / stride.bytes) * stride.bytes } := by
+    result.bytes = { start := dataAt + offset, extent := ((extent - offset) / stride.bytes) * stride.bytes } := by
   obtain ⟨auth, rfl⟩ := fullPointerToSlice_result h
   rfl
 
 theorem fullPointerToSlice_preserves {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToSlice (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToSlice (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
     result.origin = origin ∧ result.token = token := by
   obtain ⟨auth, rfl⟩ := fullPointerToSlice_result h
@@ -790,7 +794,7 @@ theorem subSlice_result {origin : Origin} {token : Token} {stride : Stride}
 theorem subSlice_token {view result : View} {lo hi : Nat}
     (h : subSlice view lo hi = some result) : result.token = view.token := by
   cases view with
-  | pointer origin token offset extent fields authorized => simp [subSlice] at h
+  | pointer origin token dataAt offset extent fields authorized => simp [subSlice] at h
   | reference origin token stride offset authorized => simp [subSlice] at h
   | slice origin token stride start length authorized =>
     obtain ⟨_, _, auth, rfl⟩ := subSlice_result h
@@ -844,15 +848,15 @@ theorem subSlice_invalid_keeps_invalid {locks : Locks} {origin : Origin}
   exact hnot
 
 theorem fullPointerToReference_result {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToReference (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToReference (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
-    ∃ auth, result = .reference origin token stride offset auth := by
+    ∃ auth, result = .reference origin token stride (dataAt + offset) auth := by
   unfold fullPointerToReference at h
   dsimp only at h
-  by_cases hbounds : inBounds origin.base offset extent stride.bytes
+  by_cases hbounds : inBounds (origin.base + dataAt) offset extent stride.bytes
   · rw [dite_eq_left hbounds] at h
     cases h
     exact ⟨_, rfl⟩
@@ -860,24 +864,24 @@ theorem fullPointerToReference_result {origin : Origin} {token : Token}
     simp at h
 
 theorem fullPointerToReference_bounds {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToReference (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToReference (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
-    inBounds origin.base offset extent stride.bytes := by
+    inBounds (origin.base + dataAt) offset extent stride.bytes := by
   unfold fullPointerToReference at h
   dsimp only at h
-  by_cases hbounds : inBounds origin.base offset extent stride.bytes
+  by_cases hbounds : inBounds (origin.base + dataAt) offset extent stride.bytes
   · exact hbounds
   · rw [dite_eq_right hbounds] at h
     simp at h
 
 theorem fullPointerToReference_preserves {origin : Origin} {token : Token}
-    {offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {dataAt offset extent : Nat} {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {stride : Stride} {result : View}
-    (h : fullPointerToReference (.pointer origin token offset extent fields authorized) stride =
+    (h : fullPointerToReference (.pointer origin token dataAt offset extent fields authorized) stride =
       some result) :
     result.origin = origin ∧ result.token = token := by
   obtain ⟨auth, rfl⟩ := fullPointerToReference_result h
@@ -914,7 +918,7 @@ theorem sliceToReference_check {locks : Locks} {origin : Origin} {token : Token}
 theorem sliceToReference_live {locks : Locks} {view result : View}
     (h : sliceToReference locks view = some result) : live locks view.token := by
   cases view with
-  | pointer origin token offset extent fields authorized => simp [sliceToReference] at h
+  | pointer origin token dataAt offset extent fields authorized => simp [sliceToReference] at h
   | reference origin token stride offset authorized => simp [sliceToReference] at h
   | slice origin token stride start length authorized =>
     exact sliceViewCheck_live (sliceToReference_check h)
@@ -1010,8 +1014,8 @@ structure FieldLayout where
 /-- Spatial access rule for a view's own form. -/
 def View.accessOK (view : View) (accessOffset byteCount : Nat) : Prop :=
   match view with
-  | .pointer origin _ offset extent _ _ =>
-      accessOffset = offset ∧ inBounds origin.base offset extent byteCount
+  | .pointer origin _ dataAt offset extent _ _ =>
+      accessOffset = dataAt + offset ∧ inBounds (origin.base + dataAt) offset extent byteCount
   | .slice _ _ stride start length _ =>
       start ≤ accessOffset ∧ accessOffset + byteCount ≤ start + length * stride.bytes
   | .reference _ _ stride offset _ =>
@@ -1042,13 +1046,15 @@ theorem access_within_view {view : View} {accessOffset byteCount : Nat}
     (h : view.accessOK accessOffset byteCount) :
     Within { start := accessOffset, extent := byteCount } view.bytes := by
   cases view with
-  | pointer origin token offset extent fields authorized =>
+  | pointer origin token dataAt offset extent fields authorized =>
     rcases h with ⟨haccessOffset, hbounds⟩
     rw [haccessOffset]
-    change Within { start := offset, extent := byteCount }
-      { start := 0, extent := extent }
+    change Within { start := dataAt + offset, extent := byteCount }
+      { start := dataAt, extent := extent }
     unfold Within ByteRange.stop
-    exact ⟨Nat.zero_le offset, by simpa using hbounds.2.1⟩
+    dsimp only
+    have hspan := hbounds.2.1
+    constructor <;> omega
   | slice origin token stride start length authorized =>
     rcases h with ⟨hstart, hstop⟩
     change Within { start := accessOffset, extent := byteCount }
@@ -1193,32 +1199,40 @@ theorem view_monotone {parent child : View} (h : ViewStep parent child) :
       Within child.bytes parent.bytes := by
   cases h with
   | pointerSlice hconv =>
+    rename_i stride
     cases parent with
-    | pointer origin token offset extent fields authorized =>
+    | pointer origin token dataAt offset extent fields authorized =>
       have hbounds := fullPointerToSlice_bounds hconv
       obtain ⟨auth, rfl⟩ := fullPointerToSlice_result hconv
       refine ⟨rfl, rfl, ?_⟩
-      exact fullPointer_slice_within_range _ (inBounds_offset_le_extent hbounds)
+      have hlocal := fullPointer_slice_within_range (offset := offset) (extent := extent)
+        stride (inBounds_offset_le_extent hbounds)
+      simp only [Within, ByteRange.stop, View.bytes] at hlocal ⊢
+      have hspan := hbounds.2.1
+      constructor <;> omega
     | slice origin token stride start length authorized => simp [fullPointerToSlice] at hconv
     | reference origin token stride offset authorized => simp [fullPointerToSlice] at hconv
   | subSlice hconv =>
     cases parent with
-    | pointer origin token offset extent fields authorized => simp [subSlice] at hconv
+    | pointer origin token dataAt offset extent fields authorized => simp [subSlice] at hconv
     | slice origin token stride start length authorized =>
       obtain ⟨hlo, hhi, auth, rfl⟩ := subSlice_result hconv
       exact ⟨rfl, rfl, subSlice_within_parent (stride := stride) hlo hhi⟩
     | reference origin token stride offset authorized => simp [subSlice] at hconv
   | pointerReference hconv =>
     cases parent with
-    | pointer origin token offset extent fields authorized =>
+    | pointer origin token dataAt offset extent fields authorized =>
       obtain ⟨auth, rfl⟩ := fullPointerToReference_result hconv
       have hbounds := fullPointerToReference_bounds hconv
-      exact ⟨rfl, rfl, pointer_reference_within_parent hbounds⟩
+      refine ⟨rfl, rfl, ?_⟩
+      simp only [Within, ByteRange.stop, View.bytes]
+      have hspan := hbounds.2.1
+      constructor <;> omega
     | slice origin token stride start length authorized => simp [fullPointerToReference] at hconv
     | reference origin token stride offset authorized => simp [fullPointerToReference] at hconv
   | sliceReference hconv =>
     cases parent with
-    | pointer origin token offset extent fields authorized => simp [sliceToReference] at hconv
+    | pointer origin token dataAt offset extent fields authorized => simp [sliceToReference] at hconv
     | slice origin token stride start length authorized =>
       obtain ⟨hnonempty, hcheck, auth, rfl⟩ := sliceToReference_result hconv
       exact ⟨rfl, rfl, slice_reference_within_parent (stride := stride) hnonempty⟩
@@ -1238,12 +1252,12 @@ private theorem inBounds_fails_of_offset_gt_extent {base offset extent byteCount
 
 /-- An offset past the extent cannot form a reference. -/
 private theorem fullPointer_reference_fails_of_offset_gt_extent
-    {origin : Origin} {token : Token} {offset extent : Nat}
+    {origin : Origin} {token : Token} {dataAt offset extent : Nat}
     {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     (hgt : extent < offset) (stride : Stride) :
     ∀ result, fullPointerToReference
-      (.pointer origin token offset extent fields authorized) stride ≠ some result := by
+      (.pointer origin token dataAt offset extent fields authorized) stride ≠ some result := by
   intro result h
   have hbounds := fullPointerToReference_bounds h
   have hle := inBounds_offset_le_extent hbounds
@@ -1251,12 +1265,12 @@ private theorem fullPointer_reference_fails_of_offset_gt_extent
 
 /-- An offset past the extent cannot form a field reference. -/
 private theorem fullPointer_field_fails_of_offset_gt_extent
-    {origin : Origin} {token : Token} {offset extent : Nat}
+    {origin : Origin} {token : Token} {dataAt offset extent : Nat}
     {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     (hgt : extent < offset) (layout : FieldLayout) (baseOffset : Nat) :
     ∀ result, fieldReference
-      (.pointer origin token offset extent fields authorized) layout baseOffset ≠ some result := by
+      (.pointer origin token dataAt offset extent fields authorized) layout baseOffset ≠ some result := by
   intro result h
   have hbase := fieldReference_bounds h
   unfold View.accessOK at hbase
@@ -1266,12 +1280,12 @@ private theorem fullPointer_field_fails_of_offset_gt_extent
 
 /-- An offset past the extent cannot form even an empty slice. -/
 private theorem fullPointer_empty_slice_fails_of_offset_gt_extent
-    {origin : Origin} {token : Token} {offset extent : Nat}
+    {origin : Origin} {token : Token} {dataAt offset extent : Nat}
     {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     (hgt : extent < offset) (stride : Stride) :
     ∀ result, fullPointerToSlice
-      (.pointer origin token offset extent fields authorized) stride ≠ some result := by
+      (.pointer origin token dataAt offset extent fields authorized) stride ≠ some result := by
   intro result h
   have hbounds := fullPointerToSlice_bounds h
   have hle := inBounds_offset_le_extent hbounds

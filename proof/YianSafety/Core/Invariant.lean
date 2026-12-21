@@ -1657,7 +1657,7 @@ theorem moveResult_identity {view : View} {stride : Stride} {elements : Int}
     (h : moveResult view stride elements next child) :
     child.identity = view.identity := by
   cases view with
-  | pointer origin token offset extent fields authorized =>
+  | pointer origin token dataAt offset extent fields authorized =>
     unfold moveResult at h
     rcases h with ⟨hstep, rfl⟩
     rfl

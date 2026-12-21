@@ -53,7 +53,7 @@ def REFERENCE_BYTES : Nat := 16
 
 /-- Stored value width of each view form. -/
 def View.storageWidth : View → Nat
-  | .pointer _ _ _ _ _ _ => POINTER_BYTES
+  | .pointer _ _ _ _ _ _ _ => POINTER_BYTES
   | .slice _ _ _ _ _ _ => SLICE_BYTES
   | .reference _ _ _ _ _ => REFERENCE_BYTES
 
@@ -82,10 +82,11 @@ def Value.readKind : Value → ReadKind
 theorem pointer_value_width (view : View) : (Value.pointer view).width = view.storageWidth :=
   rfl
 
-theorem full_pointer_value_width {origin : Origin} {token : Token} {offset extent : Nat}
+theorem full_pointer_value_width {origin : Origin} {token : Token}
+    {dataAt offset extent : Nat}
     {fields : fullPointerFieldsFit32 offset extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange} :
-    (Value.pointer (.pointer origin token offset extent fields authorized)).width = 24 :=
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange} :
+    (Value.pointer (.pointer origin token dataAt offset extent fields authorized)).width = 24 :=
   rfl
 
 theorem slice_value_width {origin : Origin} {token : Token} {stride : Stride}
@@ -350,7 +351,7 @@ private theorem clearStorageRange_eq_some_cases {storage : Storage}
 
 /-- Byte offset from the object base at which a view starts. -/
 def View.rootOffset : View → Nat
-  | .pointer _ _ offset _ _ _ => offset
+  | .pointer _ _ dataAt offset _ _ _ => dataAt + offset
   | .slice _ _ _ start _ _ => start
   | .reference _ _ _ offset _ => offset
 
@@ -414,9 +415,9 @@ def CellValid (state : State) (address : Nat) (cell : Cell) : Prop :=
 def moveResult (view : View) (stride : Stride) (elements : Int) (next : Nat)
     (child : View) : Prop :=
   match view with
-  | .pointer origin token offset extent fields authorized =>
-      ∃ h : stepOK origin.base offset stride elements next,
-        child = .pointer origin token next extent
+  | .pointer origin token dataAt offset extent fields authorized =>
+      ∃ h : stepOK (origin.base + dataAt) offset stride elements next,
+        child = .pointer origin token dataAt next extent
           ⟨stepOK_fitsOffset32 h, fields.2⟩
           authorized
   | _ => False
@@ -430,7 +431,7 @@ private theorem moveResult_roundtrip {view child back : View} {stride : Stride}
       back.origin = view.origin ∧ back.token = view.token ∧
       back.bytes = view.bytes := by
   cases view with
-  | pointer origin token offset extent fields authorized =>
+  | pointer origin token dataAt offset extent fields authorized =>
     unfold moveResult at hforward
     rcases hforward with ⟨hforwardStep, rfl⟩
     unfold moveResult at hback
@@ -439,7 +440,9 @@ private theorem moveResult_roundtrip {view child back : View} {stride : Stride}
     have hbackEq := stepOK_offset_eq hbackStep
     rw [Int.neg_mul] at hbackEq
     have hfinal : finalOffset = offset := by omega
-    exact ⟨hfinal, rfl, rfl, rfl⟩
+    refine ⟨?_, rfl, rfl, rfl⟩
+    change dataAt + finalOffset = dataAt + offset
+    omega
   | slice origin token stride start length authorized => simp [moveResult] at hforward
   | reference origin token stride offset authorized => simp [moveResult] at hforward
 
@@ -463,7 +466,7 @@ private theorem moveResult_access_requires_live {state : State} {view child : Vi
     live state.locks view.token := by
   have htoken : child.token = view.token := by
     cases view with
-    | pointer origin token offsetValue extent fields authorized =>
+    | pointer origin token dataAt offsetValue extent fields authorized =>
       unfold moveResult at hmove
       rcases hmove with ⟨_, rfl⟩
       rfl
@@ -475,7 +478,7 @@ private theorem moveResult_access_requires_live {state : State} {view child : Vi
 /-- Initial full pointer for a freshly allocated object. -/
 def initialView (origin : Origin) (token : Token)
     (hfit : fitsExtent32 origin.requested) : View :=
-  .pointer origin token 0 origin.requested
+  .pointer origin token 0 0 origin.requested
     ⟨Nat.zero_le _, hfit⟩
     (within_refl { start := 0, extent := origin.requested })
 
@@ -871,13 +874,14 @@ theorem view_write_width {state state' : State} {view valueView : View}
   exact hw.symm
 
 theorem pointer_write_width {state state' : State} {view : View}
-    {offset byteCount : Nat} {origin : Origin} {token : Token} {offsetValue extent : Nat}
+    {offset byteCount : Nat} {origin : Origin} {token : Token}
+    {dataAt offsetValue extent : Nat}
     {fields : fullPointerFieldsFit32 offsetValue extent}
-    {authorized : Within { start := 0, extent := extent } origin.userRange}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
     {effect : Effect}
     (hstep : Step state
       (.write view offset byteCount
-        (.pointer (.pointer origin token offsetValue extent fields authorized)))
+        (.pointer (.pointer origin token dataAt offsetValue extent fields authorized)))
       (.ok state' effect)) :
     byteCount = POINTER_BYTES := by
   have hw := view_write_width hstep

@@ -169,10 +169,10 @@ private theorem interiorFields : fullPointerFieldsFit32 4 8 := by
   decide
 
 private def rootBits : View :=
-  .pointer reachableOrigin liveHeap 0 8 rootFields rootAuth
+  .pointer reachableOrigin liveHeap 0 0 8 rootFields rootAuth
 
 private def interiorBits : View :=
-  .pointer reachableOrigin liveHeap 4 8 interiorFields rootAuth
+  .pointer reachableOrigin liveHeap 0 4 8 interiorFields rootAuth
 
 private theorem rootBits_eq_initial :
     rootBits = initialHeapView reachableOrigin issuedToken reachableOrigin_fit := by
@@ -268,8 +268,13 @@ private theorem moved_interior_not_releases :
 
 /-- Encode the observable pointer fields from an actual view. -/
 private def ptrBitsOfView (view : View) : PtrBits :=
-  { data := view.origin.base, word := view.token,
-    offset := view.rootOffset, extent := view.bytes.extent }
+  match view with
+  | .pointer origin token dataAt offset extent _ _ =>
+      { data := origin.base + dataAt, word := token,
+        offset := offset, extent := extent }
+  | _ =>
+      { data := view.origin.base, word := view.token,
+        offset := view.rootOffset, extent := view.bytes.extent }
 
 private def rootPtrBits : PtrBits := ptrBitsOfView rootBits
 
@@ -278,25 +283,23 @@ private def interiorPtrBits : PtrBits := ptrBitsOfView interiorBits
 private theorem rootPtrBits_fields :
     rootPtrBits =
       { data := reachableOrigin.base, word := liveHeap, offset := 0, extent := 8 } := by
-  simp [rootPtrBits, ptrBitsOfView, rootBits, reachableOrigin, liveHeap,
-    View.origin, View.token, View.rootOffset, View.bytes]
+  simp [rootPtrBits, ptrBitsOfView, rootBits, reachableOrigin, liveHeap]
 
 private theorem interiorPtrBits_fields :
     interiorPtrBits =
       { data := reachableOrigin.base, word := liveHeap, offset := 4, extent := 8 } := by
-  simp [interiorPtrBits, ptrBitsOfView, interiorBits, reachableOrigin, liveHeap,
-    View.origin, View.token, View.rootOffset, View.bytes]
+  simp [interiorPtrBits, ptrBitsOfView, interiorBits, reachableOrigin, liveHeap]
 
 private theorem root_interior_hidden_offset :
     hideField .offset rootPtrBits = hideField .offset interiorPtrBits := by
   simp [hideField, ptrBitsOfView, rootPtrBits, interiorPtrBits, rootBits, interiorBits,
-    reachableOrigin, liveHeap, View.origin, View.token, View.bytes]
+    reachableOrigin, liveHeap]
 
 private theorem moved_lockQuery_equal :
     lockTableQuery movedState.locks rootPtrBits =
       lockTableQuery movedState.locks interiorPtrBits := by
   simp [lockTableQuery, ptrBitsOfView, rootPtrBits, interiorPtrBits, rootBits,
-    interiorBits, View.token]
+    interiorBits]
   rfl
 
 /-- Hiding offset: two usable views obtained by actual reachable steps share

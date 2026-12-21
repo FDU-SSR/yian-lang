@@ -1,14 +1,16 @@
-import YianSafety.Core.Safety
+module
+
+public import YianSafety.Core.Safety
+import all YianSafety.Core.Safety
 
 /-!
 # Slice construction contracts
 
 Ordered checks for the two slice construction paths: the library
 `Index<Range<u64>>` implementation (SliceGetPtr, pointer addition and
-SliceFromParts) and the compiler `SliceRange` builtin.  Models use the View
-and Origin notions from `YianSafety.Core.View`; the full pointer model carries the
-raw data position separately so a slice starting inside its parent object is
-not rebased onto the object root.
+SliceFromParts) and the compiler `SliceRange` builtin.  Models use the Core
+`View.pointer` full pointer with its object-relative `dataAt` position, so a
+slice starting inside its parent object is not rebased onto the object root.
 
 Failures are classified by which semantic check rejects the construction;
 the correspondence with concrete error codes is documented in the library
@@ -59,22 +61,13 @@ private theorem checkedByteExtentWith_error_of_exceeds {failure : SliceFailure}
   unfold checkedByteExtentWith
   rw [ite_eq_right (Nat.not_le.mpr h)]
 
-/-- Full pointer fields restricted to the checked runtime representation:
-`dataAt` is the absolute offset of the raw data word from the origin base;
-`offset` is the current pointer offset from that data word; `extent` is the
-remaining byte extent from the data word. -/
-private structure FatPtr where
-  origin : Origin
-  token : Token
-  dataAt : Nat
-  offset : Nat
-  extent : Nat
-
-private def FatPtr.fieldsOK (p : FatPtr) : Prop :=
-  p.offset ≤ p.extent ∧ p.extent ≤ FAT_MAX_EXTENT_BYTES
-
-private def FatPtr.authorized (p : FatPtr) : Prop :=
-  p.dataAt + p.extent ≤ p.origin.requested
+private theorem pointer_slice_within {origin : Origin} {dataAt offset extent length : Nat}
+    {stride : Stride}
+    (authorized : Within { start := dataAt, extent := extent } origin.userRange)
+    (hspan : offset + length * stride.bytes ≤ extent) :
+    Within { start := dataAt + offset, extent := length * stride.bytes } origin.userRange := by
+  simp only [Within, ByteRange.stop, Origin.userRange] at authorized ⊢
+  omega
 
 /-- `SliceGetLen` reads the length stored in a slice view. -/
 private def sliceGetLen : View → Option Nat
@@ -83,11 +76,16 @@ private def sliceGetLen : View → Option Nat
 
 /-- `SliceGetPtr` on a slice: ByteExtent parent bound followed by a full
 pointer at offset zero with the slice data position and span. -/
-private def sliceGetPtr : View → Except SliceFailure FatPtr
-  | .slice origin token stride start length _authorized =>
-      if length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
-        .ok { origin := origin, token := token, dataAt := start,
-              offset := 0, extent := length * stride.bytes }
+private def sliceGetPtr : View → Except SliceFailure View
+  | .slice origin token stride start length authorized =>
+      if hlen : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
+        have hspan : length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES := by
+          have h1 : length * stride.bytes ≤
+              (FAT_MAX_EXTENT_BYTES / stride.bytes) * stride.bytes :=
+            Nat.mul_le_mul_right stride.bytes hlen
+          exact Nat.le_trans h1 (Nat.div_mul_le_self FAT_MAX_EXTENT_BYTES stride.bytes)
+        .ok (.pointer origin token start 0 (length * stride.bytes)
+          ⟨Nat.zero_le _, hspan⟩ authorized)
       else
         .error .parentExtent
   | _ => .error .pointerSpan
@@ -96,44 +94,46 @@ private theorem sliceGetPtr_succeeds {origin : Origin} {token : Token}
     {stride : Stride} {start length : Nat}
     {authorized : Within { start := start, extent := length * stride.bytes }
       origin.userRange}
-    {p : FatPtr}
+    {p : View}
     (h : sliceGetPtr (.slice origin token stride start length authorized) = .ok p) :
-    p.origin = origin ∧ p.token = token ∧ p.dataAt = start ∧ p.offset = 0 ∧
-      p.extent = length * stride.bytes ∧ p.extent ≤ FAT_MAX_EXTENT_BYTES ∧
-      p.fieldsOK ∧ p.authorized := by
+    ∃ (fields : fullPointerFieldsFit32 0 (length * stride.bytes))
+      (auth : Within { start := start, extent := length * stride.bytes }
+        origin.userRange),
+      p = .pointer origin token start 0 (length * stride.bytes) fields auth ∧
+      p.origin = origin ∧ p.token = token ∧
+      p.bytes = { start := start, extent := length * stride.bytes } ∧
+      p.rootOffset = start ∧
+      length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES := by
   simp only [sliceGetPtr] at h
   split at h
-  · rename_i hle
+  · rename_i hlen
     simp only [Except.ok.injEq] at h
-    subst h
-    have hmul : length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES := by
-      have h1 : length * stride.bytes ≤ (FAT_MAX_EXTENT_BYTES / stride.bytes) *
-          stride.bytes := Nat.mul_le_mul_right _ hle
+    cases h
+    have hspan : length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES := by
+      have h1 : length * stride.bytes ≤
+          (FAT_MAX_EXTENT_BYTES / stride.bytes) * stride.bytes :=
+        Nat.mul_le_mul_right stride.bytes hlen
       exact Nat.le_trans h1 (Nat.div_mul_le_self FAT_MAX_EXTENT_BYTES stride.bytes)
-    have hauth : start + length * stride.bytes ≤ origin.requested := by
-      simpa [Within, ByteRange.stop, Origin.userRange] using authorized.2
-    refine ⟨rfl, rfl, rfl, rfl, rfl, hmul, ?_, ?_⟩
-    · unfold FatPtr.fieldsOK
-      exact ⟨Nat.zero_le _, hmul⟩
-    · unfold FatPtr.authorized
-      omega
+    refine ⟨⟨Nat.zero_le _, hspan⟩, authorized, rfl, rfl, rfl, rfl, rfl, hspan⟩
   · simp at h
 
 private theorem sliceGetPtr_authorized {origin : Origin} {token : Token}
     {stride : Stride} {start length : Nat}
     {authorized : Within { start := start, extent := length * stride.bytes }
       origin.userRange}
-    {p : FatPtr}
+    {p : View}
     (h : sliceGetPtr (.slice origin token stride start length authorized) = .ok p) :
-    p.authorized :=
-  (sliceGetPtr_succeeds h).2.2.2.2.2.2.2
+    Within p.bytes p.origin.userRange := by
+  obtain ⟨fields, auth, hp, _⟩ := sliceGetPtr_succeeds h
+  cases hp
+  exact View.authorized _
 
-private theorem sliceGetPtr_authorized_any {source : View} {p : FatPtr}
-    (h : sliceGetPtr source = .ok p) : p.authorized := by
+private theorem sliceGetPtr_authorized_any {source : View} {p : View}
+    (h : sliceGetPtr source = .ok p) : Within p.bytes p.origin.userRange := by
   cases source with
   | slice origin token stride start length authorized =>
       exact sliceGetPtr_authorized h
-  | pointer _ _ _ _ _ _ => simp [sliceGetPtr] at h
+  | pointer _ _ _ _ _ _ _ => simp [sliceGetPtr] at h
   | reference _ _ _ _ _ => simp [sliceGetPtr] at h
 
 private theorem sliceGetPtr_parentExtent_fails {origin : Origin} {token : Token}
@@ -144,150 +144,203 @@ private theorem sliceGetPtr_parentExtent_fails {origin : Origin} {token : Token}
     sliceGetPtr (.slice origin token stride start length authorized) =
       .error .parentExtent := by
   simp only [sliceGetPtr]
-  rw [ite_eq_right (Nat.not_le.mpr hover)]
-
-/-- Pointer addition (nonnegative element count) checks the element count and
-the resulting offset, extent and 64-bit address span. -/
-private def pointerAdd (p : FatPtr) (stride : Stride) (elements : Nat) :
-    Except SliceFailure FatPtr :=
-  if elements ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
-    if _h : p.offset ≤ p.extent ∧
-        p.offset + elements * stride.bytes ≤ p.extent ∧
-        p.extent ≤ FAT_MAX_EXTENT_BYTES ∧
-        addressFits64 (p.origin.base + (p.dataAt +
-          (p.offset + elements * stride.bytes))) then
-      .ok { p with offset := p.offset + elements * stride.bytes }
-    else
-      .error .pointerSpan
-  else
-    .error .pointerSpan
-
-private theorem pointerAdd_succeeds {p q : FatPtr} {stride : Stride}
-    {elements : Nat}
-    (h : pointerAdd p stride elements = .ok q) :
-    q.origin = p.origin ∧ q.token = p.token ∧ q.dataAt = p.dataAt ∧
-      q.extent = p.extent ∧
-      q.offset = p.offset + elements * stride.bytes ∧
-      q.offset ≤ q.extent ∧ q.extent ≤ FAT_MAX_EXTENT_BYTES ∧
-      addressFits64 (q.origin.base + (q.dataAt + q.offset)) := by
-  unfold pointerAdd at h
-  split at h
-  · rename_i hle
-    split at h
-    · rename_i hguard
-      simp only [Except.ok.injEq] at h
-      subst h
-      rcases hguard with ⟨_, hnext, hfit, haddr⟩
-      exact ⟨rfl, rfl, rfl, rfl, rfl, hnext, hfit, haddr⟩
-    · simp at h
-  · simp at h
-
-private theorem pointerAdd_authorized {p q : FatPtr} {stride : Stride}
-    {elements : Nat} (h : pointerAdd p stride elements = .ok q)
-    (hp : p.authorized) : q.authorized := by
-  have hs := pointerAdd_succeeds h
-  unfold FatPtr.authorized at hp ⊢
-  rw [show q.dataAt = p.dataAt from hs.2.2.1,
-      show q.extent = p.extent from hs.2.2.2.1,
-      show q.origin = p.origin from hs.1]
-  exact hp
-
-private theorem pointerAdd_span_fails_of_delta_over {p : FatPtr} {stride : Stride}
-    {elements : Nat} (hover : FAT_MAX_EXTENT_BYTES / stride.bytes < elements) :
-    pointerAdd p stride elements = .error .pointerSpan := by
-  unfold pointerAdd
-  rw [ite_eq_right (Nat.not_le.mpr hover)]
-
-private theorem pointerAdd_error_pointerSpan {p : FatPtr} {stride : Stride}
-    {elements : Nat} {e : SliceFailure}
-    (h : pointerAdd p stride elements = .error e) : e = .pointerSpan := by
-  unfold pointerAdd at h
-  split at h
-  · split at h
-    · simp at h
-    · cases h; rfl
-  · cases h; rfl
-
-/-- `SliceFromParts`: parent ByteExtent then ViewParts span and address. -/
-private def sliceFromPartsChecked (p : FatPtr) (hpAuth : p.authorized)
-    (length : Nat) (stride : Stride) : Except SliceFailure View :=
-  if _hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
-    if hspan : p.offset + length * stride.bytes ≤ p.extent ∧
-        addressSpanFits64 p.origin.base (p.dataAt + p.offset)
-          (length * stride.bytes) then
-      have hauthWithin :
-          Within { start := p.dataAt + p.offset, extent := length * stride.bytes }
-            p.origin.userRange := by
-        unfold Within ByteRange.stop Origin.userRange
-        simp only
-        constructor
-        · exact Nat.zero_le _
-        · unfold FatPtr.authorized at hpAuth
-          omega
-      .ok (.slice p.origin p.token stride (p.dataAt + p.offset) length
-        hauthWithin)
-    else
-      .error .pointerSpan
-  else
-    .error .parentExtent
-
-private theorem sliceFromPartsChecked_result {p : FatPtr} {hpAuth : p.authorized}
-    {length : Nat} {stride : Stride} {v : View}
-    (h : sliceFromPartsChecked p hpAuth length stride = .ok v) :
-    ∃ auth,
-      v = .slice p.origin p.token stride (p.dataAt + p.offset) length auth ∧
-      v.origin = p.origin ∧ v.token = p.token ∧
-      v.sliceLength? = some length ∧
-      p.offset + length * stride.bytes ≤ p.extent ∧
-      addressSpanFits64 p.origin.base (p.dataAt + p.offset) (length * stride.bytes) := by
-  unfold sliceFromPartsChecked at h
-  split at h
-  · rename_i _hbyte
-    split at h
-    · rename_i hguard
-      simp only [Except.ok.injEq] at h
-      subst h
-      exact ⟨_, rfl, rfl, rfl, rfl, hguard.1, hguard.2⟩
-    · simp at h
-  · simp at h
-
-private theorem sliceFromPartsChecked_succeeds {p : FatPtr} {hpAuth : p.authorized}
-    {length : Nat} {stride : Stride}
-    (hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes)
-    (hspan : p.offset + length * stride.bytes ≤ p.extent ∧
-      addressSpanFits64 p.origin.base (p.dataAt + p.offset)
-        (length * stride.bytes)) :
-    ∃ v : View, sliceFromPartsChecked p hpAuth length stride = .ok v ∧
-      v.sliceLength? = some length := by
-  have hauth : Within
-      { start := p.dataAt + p.offset, extent := length * stride.bytes }
-      p.origin.userRange := by
-    unfold Within ByteRange.stop Origin.userRange
-    simp only
-    constructor
-    · exact Nat.zero_le _
-    · unfold FatPtr.authorized at hpAuth
-      omega
-  refine ⟨View.slice p.origin p.token stride (p.dataAt + p.offset) length hauth,
-    ?_, rfl⟩
-  unfold sliceFromPartsChecked
-  rw [dite_eq_left hbyte, dite_eq_left hspan]
-
-private theorem sliceFromPartsChecked_parentExtent_fails {p : FatPtr}
-    {hpAuth : p.authorized} {length : Nat} {stride : Stride}
-    (hover : FAT_MAX_EXTENT_BYTES / stride.bytes < length) :
-    sliceFromPartsChecked p hpAuth length stride = .error .parentExtent := by
-  unfold sliceFromPartsChecked
   rw [dite_eq_right (Nat.not_le.mpr hover)]
 
-private theorem sliceFromPartsChecked_pointerSpan_fails {p : FatPtr}
-    {hpAuth : p.authorized} {length : Nat} {stride : Stride}
+/-- Pointer addition (nonnegative element count) keeps the library's stronger
+premise: the resulting offset must stay within the extent, the extent fits the
+32-bit field, and the destination address fits 64 bits. -/
+private def pointerAdd (p : View) (stride : Stride) (elements : Nat) :
+    Except SliceFailure View :=
+  match p with
+  | .pointer origin token dataAt offset extent fields authorized =>
+      if elements ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
+        if hguard : offset ≤ extent ∧
+            offset + elements * stride.bytes ≤ extent ∧
+            addressFits64 (origin.base + dataAt +
+              (offset + elements * stride.bytes)) then
+          .ok (.pointer origin token dataAt
+            (offset + elements * stride.bytes) extent
+            ⟨Nat.le_trans hguard.2.1 fields.2, fields.2⟩ authorized)
+        else
+          .error .pointerSpan
+      else
+        .error .pointerSpan
+  | _ => .error .pointerSpan
+
+private theorem pointerAdd_pointer_succeeds {origin : Origin} {token : Token}
+    {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {stride : Stride} {elements : Nat} {q : View}
+    (h : pointerAdd (.pointer origin token dataAt offset extent fields authorized)
+      stride elements = .ok q) :
+    ∃ nextFields : fullPointerFieldsFit32
+        (offset + elements * stride.bytes) extent,
+      q = .pointer origin token dataAt (offset + elements * stride.bytes)
+        extent nextFields authorized ∧
+      offset + elements * stride.bytes ≤ extent ∧
+      extent ≤ FAT_MAX_EXTENT_BYTES ∧
+      addressFits64 (origin.base + dataAt +
+        (offset + elements * stride.bytes)) := by
+  simp only [pointerAdd] at h
+  split at h
+  · split at h
+    · rename_i hguard
+      simp only [Except.ok.injEq] at h
+      cases h
+      refine ⟨⟨Nat.le_trans hguard.2.1 fields.2, fields.2⟩, rfl,
+        hguard.2.1, fields.2, hguard.2.2⟩
+    · simp at h
+  · simp at h
+
+private theorem pointerAdd_succeeds {p q : View} {stride : Stride}
+    {elements : Nat}
+    (h : pointerAdd p stride elements = .ok q) :
+    ∃ origin token dataAt offset extent fields authorized nextFields,
+      p = .pointer origin token dataAt offset extent fields authorized ∧
+      q = .pointer origin token dataAt (offset + elements * stride.bytes)
+        extent nextFields authorized ∧
+      offset + elements * stride.bytes ≤ extent ∧
+      extent ≤ FAT_MAX_EXTENT_BYTES ∧
+      addressFits64 (origin.base + dataAt +
+        (offset + elements * stride.bytes)) := by
+  cases p with
+  | pointer origin token dataAt offset extent fields authorized =>
+      obtain ⟨nextFields, hq, hbound, hfit, haddr⟩ :=
+        pointerAdd_pointer_succeeds h
+      exact ⟨origin, token, dataAt, offset, extent, fields, authorized,
+        nextFields, rfl, hq, hbound, hfit, haddr⟩
+  | slice _ _ _ _ _ _ => simp [pointerAdd] at h
+  | reference _ _ _ _ _ => simp [pointerAdd] at h
+
+private theorem pointerAdd_authorized {p q : View} {stride : Stride}
+    {elements : Nat} (h : pointerAdd p stride elements = .ok q)
+    (hp : Within p.bytes p.origin.userRange) :
+    Within q.bytes q.origin.userRange := by
+  obtain ⟨origin, token, dataAt, offset, extent, fields, authorized,
+    nextFields, hpEq, hqEq, _⟩ := pointerAdd_succeeds h
+  rw [hqEq]
+  rw [hpEq] at hp
+  exact hp
+
+private theorem pointerAdd_span_fails_of_delta_over {p : View} {stride : Stride}
+    {elements : Nat} (hover : FAT_MAX_EXTENT_BYTES / stride.bytes < elements) :
+    pointerAdd p stride elements = .error .pointerSpan := by
+  cases p with
+  | pointer origin token dataAt offset extent fields authorized =>
+      simp only [pointerAdd]
+      rw [ite_eq_right (Nat.not_le.mpr hover)]
+  | slice _ _ _ _ _ _ => rfl
+  | reference _ _ _ _ _ => rfl
+
+private theorem pointerAdd_error_pointerSpan {p : View} {stride : Stride}
+    {elements : Nat} {e : SliceFailure}
+    (h : pointerAdd p stride elements = .error e) : e = .pointerSpan := by
+  cases p with
+  | pointer origin token dataAt offset extent fields authorized =>
+      simp only [pointerAdd] at h
+      split at h
+      · split at h
+        · simp at h
+        · cases h
+          rfl
+      · cases h
+        rfl
+  | slice _ _ _ _ _ _ =>
+      simp [pointerAdd] at h
+      exact h.symm
+  | reference _ _ _ _ _ =>
+      simp [pointerAdd] at h
+      exact h.symm
+
+/-- `SliceFromParts`: parent ByteExtent then ViewParts span and address. -/
+private def sliceFromPartsChecked (p : View)
+    (length : Nat) (stride : Stride) : Except SliceFailure View :=
+  match p with
+  | .pointer origin token dataAt offset extent _fields authorized =>
+      if _hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
+        if hspan : offset + length * stride.bytes ≤ extent ∧
+            addressSpanFits64 origin.base (dataAt + offset)
+              (length * stride.bytes) then
+          .ok (.slice origin token stride (dataAt + offset) length
+            (pointer_slice_within authorized hspan.1))
+        else
+          .error .pointerSpan
+      else
+        .error .parentExtent
+  | _ => .error .pointerSpan
+
+private theorem sliceFromPartsChecked_result {p : View} {length : Nat}
+    {stride : Stride} {v : View}
+    (h : sliceFromPartsChecked p length stride = .ok v) :
+    ∃ origin token dataAt offset extent fields authorized auth,
+      p = .pointer origin token dataAt offset extent fields authorized ∧
+      v = .slice origin token stride (dataAt + offset) length auth ∧
+      v.origin = p.origin ∧ v.token = p.token ∧
+      v.sliceLength? = some length ∧
+      offset + length * stride.bytes ≤ extent ∧
+      addressSpanFits64 origin.base (dataAt + offset)
+        (length * stride.bytes) := by
+  cases p with
+  | pointer origin token dataAt offset extent fields authorized =>
+      simp only [sliceFromPartsChecked] at h
+      split at h
+      · rename_i _hbyte
+        split at h
+        · rename_i hspan
+          simp only [Except.ok.injEq] at h
+          cases h
+          let auth : Within { start := dataAt + offset, extent := length * stride.bytes } origin.userRange :=
+            pointer_slice_within authorized hspan.1
+          refine ⟨origin, token, dataAt, offset, extent, fields, authorized,
+            auth, rfl, rfl, rfl, rfl, rfl, hspan.1, hspan.2⟩
+        · simp at h
+      · simp at h
+  | slice _ _ _ _ _ _ => simp [sliceFromPartsChecked] at h
+  | reference _ _ _ _ _ => simp [sliceFromPartsChecked] at h
+
+private theorem sliceFromPartsChecked_succeeds {origin : Origin} {token : Token}
+    {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {length : Nat} {stride : Stride}
     (hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes)
-    (hbad : ¬ (p.offset + length * stride.bytes ≤ p.extent ∧
-      addressSpanFits64 p.origin.base (p.dataAt + p.offset)
+    (hspan : offset + length * stride.bytes ≤ extent ∧
+      addressSpanFits64 origin.base (dataAt + offset)
+        (length * stride.bytes)) :
+    ∃ v : View,
+      sliceFromPartsChecked (.pointer origin token dataAt offset extent fields authorized)
+        length stride = .ok v ∧
+      v.sliceLength? = some length := by
+  let auth : Within { start := dataAt + offset, extent := length * stride.bytes } origin.userRange :=
+    pointer_slice_within authorized hspan.1
+  refine ⟨View.slice origin token stride (dataAt + offset) length auth, ?_, rfl⟩
+  simp only [sliceFromPartsChecked]
+  rw [dite_eq_left hbyte, dite_eq_left hspan]
+
+private theorem sliceFromPartsChecked_parentExtent_fails {origin : Origin}
+    {token : Token} {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {length : Nat} {stride : Stride}
+    (hover : FAT_MAX_EXTENT_BYTES / stride.bytes < length) :
+    sliceFromPartsChecked (.pointer origin token dataAt offset extent fields authorized)
+      length stride = .error .parentExtent := by
+  simp only [sliceFromPartsChecked]
+  rw [dite_eq_right (Nat.not_le.mpr hover)]
+
+private theorem sliceFromPartsChecked_pointerSpan_fails {origin : Origin}
+    {token : Token} {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {length : Nat} {stride : Stride}
+    (hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes)
+    (hbad : ¬ (offset + length * stride.bytes ≤ extent ∧
+      addressSpanFits64 origin.base (dataAt + offset)
         (length * stride.bytes))) :
-    sliceFromPartsChecked p hpAuth length stride = .error .pointerSpan := by
-  unfold sliceFromPartsChecked
+    sliceFromPartsChecked (.pointer origin token dataAt offset extent fields authorized)
+      length stride = .error .pointerSpan := by
+  simp only [sliceFromPartsChecked]
   rw [dite_eq_left hbyte]
   rw [dite_eq_right hbad]
 
@@ -300,18 +353,21 @@ private structure SliceShape where
   start : Nat
   length : Nat
 
-private def sliceFromPartsShape (p : FatPtr) (length : Nat) (stride : Stride) :
+private def sliceFromPartsShape (p : View) (length : Nat) (stride : Stride) :
     Except SliceFailure SliceShape :=
-  if length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
-    if p.offset + length * stride.bytes ≤ p.extent ∧
-        addressSpanFits64 p.origin.base (p.dataAt + p.offset)
-          (length * stride.bytes) then
-      .ok { origin := p.origin, token := p.token, stride := stride,
-            start := p.dataAt + p.offset, length := length }
-    else
-      .error .pointerSpan
-  else
-    .error .parentExtent
+  match p with
+  | .pointer origin token dataAt offset extent _fields _authorized =>
+      if length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
+        if offset + length * stride.bytes ≤ extent ∧
+            addressSpanFits64 origin.base (dataAt + offset)
+              (length * stride.bytes) then
+          .ok { origin := origin, token := token, stride := stride,
+                start := dataAt + offset, length := length }
+        else
+          .error .pointerSpan
+      else
+        .error .parentExtent
+  | _ => .error .pointerSpan
 
 /-- Semantic model of the library `Index<Range<u64>>` path. -/
 private def sliceRangeShape (source : View) (lo hi : Nat) :
@@ -414,7 +470,7 @@ private theorem sliceRangeShape_parentExtent_fails {origin : Origin} {token : To
   simp only [sliceRangeShape]
   rw [ite_eq_right hrange]
   simp only [sliceGetPtr]
-  rw [ite_eq_right (Nat.not_le.mpr hover)]
+  rw [dite_eq_right (Nat.not_le.mpr hover)]
 
 private theorem sliceRangeShape_ok {origin : Origin} {token : Token}
     {stride : Stride} {start length lo hi : Nat}
@@ -440,8 +496,11 @@ private theorem sliceRangeShape_ok {origin : Origin} {token : Token}
     | ok ptr =>
         rw [hget] at h
         dsimp only at h
-        have hp := sliceGetPtr_succeeds hget
-        cases hadd : pointerAdd ptr stride lo with
+        obtain ⟨pfields, pauth, hpEq, _, _, _, _, hpmul⟩ := sliceGetPtr_succeeds hget
+        subst ptr
+        cases hadd : pointerAdd
+            (.pointer origin token start 0 (length * stride.bytes) pfields pauth)
+            stride lo with
         | error e =>
             rw [hadd] at h
             dsimp only at h
@@ -449,36 +508,23 @@ private theorem sliceRangeShape_ok {origin : Origin} {token : Token}
         | ok moved =>
             rw [hadd] at h
             dsimp only at h
-            have hm := pointerAdd_succeeds hadd
-            unfold sliceFromPartsShape at h
+            obtain ⟨mfields, hmEq, _, _, _⟩ :=
+              pointerAdd_pointer_succeeds hadd
+            subst moved
+            simp only [sliceFromPartsShape] at h
             split at h
             · rename_i hbyte
               split at h
               · rename_i hspan
                 simp only [Except.ok.injEq] at h
-                subst h
+                cases h
                 have hlo : lo ≤ hi := Nat.le_of_not_gt (fun hgt => hrange (Or.inl hgt))
                 have hhi : hi ≤ length := Nat.le_of_not_gt (fun hgt => hrange (Or.inr hgt))
-                have hparMul : length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES := by
-                  rw [← hp.2.2.2.2.1]
-                  exact hp.2.2.2.2.2.1
                 have hparent : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes :=
-                  (Nat.le_div_iff_mul_le stride.positive).2 hparMul
-                have hstart : moved.dataAt = start := by
-                  rw [hm.2.2.1]
-                  exact hp.2.2.1
-                have hoff : moved.offset = lo * stride.bytes := by
-                  rw [hm.2.2.2.2.1, hp.2.2.2.1]
-                  exact Nat.zero_add _
-                have haddr := hspan.2
-                rw [hstart, hoff, hm.1, hp.1] at haddr
-                refine ⟨hlo, hhi, hparent, ?_, ?_, ?_, ?_, ?_, ?_⟩
-                · rw [hm.1, hp.1]
-                · rw [hm.2.1, hp.2.1]
-                · rfl
-                · rw [hstart, hoff]
-                · rfl
-                · exact haddr
+                  (Nat.le_div_iff_mul_le stride.positive).2 hpmul
+                refine ⟨hlo, hhi, hparent, rfl, rfl, rfl, ?_, rfl, ?_⟩
+                · simp only [Nat.zero_add]
+                · simpa only [Nat.zero_add] using hspan.2
               · simp at h
             · simp at h
 
@@ -496,45 +542,71 @@ private theorem sliceGetPtr_ok_of_le {origin : Origin} {token : Token}
     {authorized : Within { start := start, extent := length * stride.bytes }
       origin.userRange}
     (h : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes) :
-    ∃ p : FatPtr,
+    ∃ (fields : fullPointerFieldsFit32 0 (length * stride.bytes)) (p : View),
       sliceGetPtr (.slice origin token stride start length authorized) = .ok p ∧
-      p.origin = origin ∧ p.token = token ∧ p.dataAt = start ∧
-      p.offset = 0 ∧ p.extent = length * stride.bytes := by
-  refine ⟨{ origin := origin, token := token, dataAt := start, offset := 0, extent := length * stride.bytes }, ?_, rfl, rfl, rfl, rfl, rfl⟩
+      p = .pointer origin token start 0 (length * stride.bytes) fields authorized ∧
+      p.origin = origin ∧ p.token = token ∧
+      p.bytes = { start := start, extent := length * stride.bytes } ∧
+      p.rootOffset = start := by
+  have hspan : length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES := by
+    have h1 : length * stride.bytes ≤
+        (FAT_MAX_EXTENT_BYTES / stride.bytes) * stride.bytes :=
+      Nat.mul_le_mul_right stride.bytes h
+    exact Nat.le_trans h1 (Nat.div_mul_le_self FAT_MAX_EXTENT_BYTES stride.bytes)
+  let fields : fullPointerFieldsFit32 0 (length * stride.bytes) :=
+    ⟨Nat.zero_le _, hspan⟩
+  refine ⟨fields,
+    .pointer origin token start 0 (length * stride.bytes) fields authorized,
+    ?_, rfl, rfl, rfl, rfl, rfl⟩
   simp only [sliceGetPtr]
-  rw [ite_eq_left h]
+  rw [dite_eq_left h]
 
-private theorem pointerAdd_ok_of {p : FatPtr} {stride : Stride} {elements : Nat}
+private theorem pointerAdd_ok_of {origin : Origin} {token : Token}
+    {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {stride : Stride} {elements : Nat}
     (helem : elements ≤ FAT_MAX_EXTENT_BYTES / stride.bytes)
-    (hgood : p.offset ≤ p.extent ∧
-      p.offset + elements * stride.bytes ≤ p.extent ∧
-      p.extent ≤ FAT_MAX_EXTENT_BYTES ∧
-      addressFits64 (p.origin.base + (p.dataAt +
-        (p.offset + elements * stride.bytes)))) :
-    ∃ q : FatPtr,
-      pointerAdd p stride elements = .ok q ∧
-      q.origin = p.origin ∧ q.token = p.token ∧ q.dataAt = p.dataAt ∧
-      q.extent = p.extent ∧
-      q.offset = p.offset + elements * stride.bytes := by
-  refine ⟨{ p with offset := p.offset + elements * stride.bytes }, ?_, rfl, rfl,
-    rfl, rfl, rfl⟩
-  unfold pointerAdd
-  rw [ite_eq_left helem]
-  rw [dite_eq_left hgood]
+    (hgood : offset ≤ extent ∧
+      offset + elements * stride.bytes ≤ extent ∧
+      addressFits64 (origin.base + dataAt +
+        (offset + elements * stride.bytes))) :
+    ∃ (nextFields : fullPointerFieldsFit32
+        (offset + elements * stride.bytes) extent) (q : View),
+      pointerAdd (.pointer origin token dataAt offset extent fields authorized)
+        stride elements = .ok q ∧
+      q = .pointer origin token dataAt (offset + elements * stride.bytes)
+        extent nextFields authorized ∧
+      q.origin = origin ∧ q.token = token ∧
+      q.bytes = { start := dataAt, extent := extent } ∧
+      q.rootOffset = dataAt + offset + elements * stride.bytes := by
+  let nextFields : fullPointerFieldsFit32 (offset + elements * stride.bytes) extent :=
+    ⟨Nat.le_trans hgood.2.1 fields.2, fields.2⟩
+  refine ⟨nextFields, .pointer origin token dataAt (offset + elements * stride.bytes)
+    extent nextFields authorized, ?_, rfl, rfl, rfl, rfl, ?_⟩
+  · simp only [pointerAdd]
+    rw [ite_eq_left helem]
+    rw [dite_eq_left hgood]
+  · rw [Nat.add_assoc]
+    rfl
 
-private theorem sliceFromPartsShape_ok_of {p : FatPtr} {length : Nat}
-    {stride : Stride}
+private theorem sliceFromPartsShape_ok_of {origin : Origin} {token : Token}
+    {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {length : Nat} {stride : Stride}
     (hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes)
-    (hspan : p.offset + length * stride.bytes ≤ p.extent ∧
-      addressSpanFits64 p.origin.base (p.dataAt + p.offset)
+    (hspan : offset + length * stride.bytes ≤ extent ∧
+      addressSpanFits64 origin.base (dataAt + offset)
         (length * stride.bytes)) :
     ∃ shape : SliceShape,
-      sliceFromPartsShape p length stride = .ok shape ∧
-      shape.origin = p.origin ∧ shape.token = p.token ∧
-      shape.stride = stride ∧ shape.start = p.dataAt + p.offset ∧
+      sliceFromPartsShape (.pointer origin token dataAt offset extent
+        fields authorized) length stride = .ok shape ∧
+      shape.origin = origin ∧ shape.token = token ∧
+      shape.stride = stride ∧ shape.start = dataAt + offset ∧
       shape.length = length := by
-  refine ⟨{ origin := p.origin, token := p.token, stride := stride, start := p.dataAt + p.offset, length := length }, ?_, rfl, rfl, rfl, rfl, rfl⟩
-  unfold sliceFromPartsShape
+  refine ⟨{ origin := origin, token := token, stride := stride, start := dataAt + offset, length := length }, ?_, rfl, rfl, rfl, rfl, rfl⟩
+  simp only [sliceFromPartsShape]
   rw [ite_eq_left hbyte]
   rw [ite_eq_left hspan]
 
@@ -552,64 +624,58 @@ private theorem sliceRangeShape_ok_of_subSlice {origin : Origin} {token : Token}
       shape.start = start + lo * stride.bytes ∧ shape.length = hi - lo := by
   have hnot : ¬ (lo > hi ∨ hi > length) := by
     rintro (h | h) <;> omega
-  obtain ⟨p, hp, horig, htok, hdata, hoff, hext⟩ :=
+  obtain ⟨pfields, p, hp, hpEq, _, _, _, _⟩ :=
     sliceGetPtr_ok_of_le (origin := origin) (token := token) (stride := stride)
       (start := start) (length := length) (authorized := authorized) hparent
-  have hpAuth : p.authorized := by
-    unfold FatPtr.authorized
-    rw [hdata, hext, horig]
-    simpa [Within, ByteRange.stop, Origin.userRange] using authorized.2
-  have hspanP : p.offset + length * stride.bytes ≤ p.extent := by
-    rw [hoff, hext]
-    simp
-  have haddStart : addressFits64 (p.origin.base + (p.dataAt + (p.offset + lo * stride.bytes))) := by
-    rw [horig, hdata, hoff]
+  subst p
+  have hloBound : lo ≤ FAT_MAX_EXTENT_BYTES / stride.bytes :=
+    Nat.le_trans (Nat.le_trans hrange.1 hrange.2) hparent
+  have haddStart : addressFits64 (origin.base + start +
+      (0 + lo * stride.bytes)) := by
     simp only [Nat.zero_add]
     have hle : start + lo * stride.bytes ≤ start + hi * stride.bytes :=
       Nat.add_le_add_left (Nat.mul_le_mul_right stride.bytes hrange.1) start
-    exact Nat.lt_of_le_of_lt (Nat.add_le_add_left hle origin.base) haddr
-  have hptrGood : p.offset + lo * stride.bytes ≤ p.extent := by
-    rw [hoff, hext]
+    unfold addressFits64 at haddr ⊢
+    omega
+  have hgood : (0 : Nat) ≤ length * stride.bytes ∧
+      0 + lo * stride.bytes ≤ length * stride.bytes ∧
+      addressFits64 (origin.base + start +
+        (0 + lo * stride.bytes)) := by
+    refine ⟨Nat.zero_le _, ?_, haddStart⟩
     simp only [Nat.zero_add]
     exact Nat.mul_le_mul_right stride.bytes (Nat.le_trans hrange.1 hrange.2)
-  have hpfieldsFit : p.extent ≤ FAT_MAX_EXTENT_BYTES := by
-    rw [hext]
-    have h1 : length * stride.bytes ≤ (FAT_MAX_EXTENT_BYTES / stride.bytes) *
-        stride.bytes := Nat.mul_le_mul_right _ hparent
-    exact Nat.le_trans h1 (Nat.div_mul_le_self FAT_MAX_EXTENT_BYTES stride.bytes)
-  have hptrGoodFull : p.offset ≤ p.extent ∧
-      p.offset + lo * stride.bytes ≤ p.extent ∧
-      p.extent ≤ FAT_MAX_EXTENT_BYTES ∧
-      addressFits64 (p.origin.base + (p.dataAt + (p.offset + lo * stride.bytes))) :=
-    ⟨by rw [hoff]; exact Nat.zero_le _, hptrGood, hpfieldsFit, haddStart⟩
-  have hloBound : lo ≤ FAT_MAX_EXTENT_BYTES / stride.bytes :=
-    Nat.le_trans (Nat.le_trans hrange.1 hrange.2) hparent
-  obtain ⟨q, hq, qorig, qtok, qdata, qext, qoff⟩ :=
-    pointerAdd_ok_of (p := p) (stride := stride) (elements := lo) hloBound hptrGoodFull
+  obtain ⟨qfields, q, hq, hqEq, _, _, _, _⟩ :=
+    pointerAdd_ok_of (origin := origin) (token := token)
+      (dataAt := start) (offset := 0) (extent := length * stride.bytes)
+      (fields := pfields) (authorized := authorized)
+      (stride := stride) (elements := lo) hloBound hgood
+  subst q
   have hchildBound : hi - lo ≤ FAT_MAX_EXTENT_BYTES / stride.bytes :=
     Nat.le_trans (Nat.le_trans (Nat.sub_le _ _) hrange.2) hparent
-  have hspanQ : q.offset + (hi - lo) * stride.bytes ≤ q.extent := by
-    rw [qoff, qext, hext, hoff]
+  have hspanQ : (0 + lo * stride.bytes) + (hi - lo) * stride.bytes ≤
+      length * stride.bytes := by
     simp only [Nat.zero_add]
     rw [lo_mul_add_sub hrange.1]
     exact Nat.mul_le_mul_right stride.bytes hrange.2
-  have haddrQ : addressSpanFits64 q.origin.base (q.dataAt + q.offset)
-      ((hi - lo) * stride.bytes) := by
+  have haddrQ : addressSpanFits64 origin.base
+      (start + (0 + lo * stride.bytes)) ((hi - lo) * stride.bytes) := by
     constructor
-    · rw [qorig, horig, qdata, qoff, hdata, hoff]
-      simp only [Nat.zero_add]
+    · simp only [Nat.zero_add]
       have hle : start + lo * stride.bytes ≤ start + hi * stride.bytes :=
         Nat.add_le_add_left (Nat.mul_le_mul_right stride.bytes hrange.1) start
-      exact Nat.lt_of_le_of_lt (Nat.add_le_add_left hle origin.base) haddr
-    · rw [qorig, horig, qdata, qoff, hdata, hoff]
-      simp only [Nat.zero_add]
+      unfold addressFits64 at haddr ⊢
+      omega
+    · simp only [Nat.zero_add]
       have hrew : origin.base + (start + lo * stride.bytes) +
           (hi - lo) * stride.bytes = origin.base + (start + hi * stride.bytes) :=
         address_child_stop origin.base start lo hi stride.bytes hrange.1
       rw [hrew]
       exact haddr
   obtain ⟨shape, hshape, sorig, stok, sstride, sstart, slen⟩ :=
-    sliceFromPartsShape_ok_of (p := q) (length := hi - lo) (stride := stride)
+    sliceFromPartsShape_ok_of (origin := origin) (token := token)
+      (dataAt := start) (offset := 0 + lo * stride.bytes)
+      (extent := length * stride.bytes) (fields := qfields)
+      (authorized := authorized) (length := hi - lo) (stride := stride)
       hchildBound ⟨hspanQ, haddrQ⟩
   refine ⟨shape, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [sliceRangeShape]
@@ -619,11 +685,12 @@ private theorem sliceRangeShape_ok_of_subSlice {origin : Origin} {token : Token}
     rw [hq]
     dsimp only
     exact hshape
-  · rw [sorig, qorig, horig]
-  · rw [stok, qtok, htok]
-  · rw [sstride]
-  · rw [sstart, qdata, qoff, hdata, hoff, Nat.zero_add]
-  · rw [slen]
+  · exact sorig
+  · exact stok
+  · exact sstride
+  · rw [sstart]
+    simp only [Nat.zero_add]
+  · exact slen
 
 private theorem subSlice_checks {origin : Origin} {token : Token}
     {stride : Stride} {start length lo hi : Nat}
@@ -744,13 +811,17 @@ private theorem builtinSliceRange_address_span_fails {origin : Origin} {token : 
   rw [ite_eq_left hrange]
   rw [ite_eq_right hspan]
 
-private theorem sliceFromPartsShape_overflow_fails {p : FatPtr} {length : Nat}
-    {stride : Stride}
+private theorem sliceFromPartsShape_overflow_fails {origin : Origin} {token : Token}
+    {dataAt offset extent : Nat}
+    {fields : fullPointerFieldsFit32 offset extent}
+    {authorized : Within { start := dataAt, extent := extent } origin.userRange}
+    {length : Nat} {stride : Stride}
     (hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes)
-    (hover : ¬ addressSpanFits64 p.origin.base (p.dataAt + p.offset)
+    (hover : ¬ addressSpanFits64 origin.base (dataAt + offset)
       (length * stride.bytes)) :
-    sliceFromPartsShape p length stride = .error .pointerSpan := by
-  unfold sliceFromPartsShape
+    sliceFromPartsShape (.pointer origin token dataAt offset extent
+      fields authorized) length stride = .error .pointerSpan := by
+  simp only [sliceFromPartsShape]
   rw [ite_eq_left hbyte]
   rw [ite_eq_right (fun h => hover h.2)]
 
@@ -878,23 +949,30 @@ private theorem derived_slice_read_kind_mismatch_rejected {locks : Locks}
 
 /-! ## Redundancy of the child ByteExtent check (D002/T004) -/
 
-private def sliceFromPartsShapeSkipByteExtent (p : FatPtr) (length : Nat)
+private def sliceFromPartsShapeSkipByteExtent (p : View) (length : Nat)
     (stride : Stride) : Except SliceFailure SliceShape :=
-  if p.offset + length * stride.bytes ≤ p.extent ∧
-      addressSpanFits64 p.origin.base (p.dataAt + p.offset)
-        (length * stride.bytes) then
-    .ok { origin := p.origin, token := p.token, stride := stride,
-          start := p.dataAt + p.offset, length := length }
-  else
-    .error .pointerSpan
+  match p with
+  | .pointer origin token dataAt offset extent _fields _authorized =>
+      if offset + length * stride.bytes ≤ extent ∧
+          addressSpanFits64 origin.base (dataAt + offset)
+            (length * stride.bytes) then
+        .ok { origin := origin, token := token, stride := stride,
+              start := dataAt + offset, length := length }
+      else
+        .error .pointerSpan
+  | _ => .error .pointerSpan
 
-private theorem sliceFromPartsShape_skip_equiv {p : FatPtr} {length : Nat}
+private theorem sliceFromPartsShape_skip_equiv {p : View} {length : Nat}
     {stride : Stride}
     (hbyte : length ≤ FAT_MAX_EXTENT_BYTES / stride.bytes) :
     sliceFromPartsShape p length stride =
       sliceFromPartsShapeSkipByteExtent p length stride := by
-  unfold sliceFromPartsShape sliceFromPartsShapeSkipByteExtent
-  rw [ite_eq_left hbyte]
+  cases p with
+  | pointer origin token dataAt offset extent fields authorized =>
+      simp only [sliceFromPartsShape, sliceFromPartsShapeSkipByteExtent]
+      rw [ite_eq_left hbyte]
+  | slice _ _ _ _ _ _ => rfl
+  | reference _ _ _ _ _ => rfl
 
 private def sliceRangeShapeSkipChildByteExtent (source : View) (lo hi : Nat) :
     Except SliceFailure SliceShape :=
@@ -948,11 +1026,25 @@ private def sliceRangeShapeSkipParent (source : View) (lo hi : Nat) :
   | .slice origin token stride start length _authorized =>
       if lo > hi ∨ hi > length then
         .error .bounds
+      else if lo ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
+        if lo * stride.bytes ≤ length * stride.bytes ∧
+            length * stride.bytes ≤ FAT_MAX_EXTENT_BYTES ∧
+            addressFits64 (origin.base + start + lo * stride.bytes) then
+          if hi - lo ≤ FAT_MAX_EXTENT_BYTES / stride.bytes then
+            if lo * stride.bytes + (hi - lo) * stride.bytes ≤
+                length * stride.bytes ∧
+                addressSpanFits64 origin.base (start + lo * stride.bytes)
+                  ((hi - lo) * stride.bytes) then
+              .ok { origin := origin, token := token, stride := stride,
+                    start := start + lo * stride.bytes, length := hi - lo }
+            else
+              .error .pointerSpan
+          else
+            .error .parentExtent
+        else
+          .error .pointerSpan
       else
-        let ptr : FatPtr := { origin := origin, token := token, dataAt := start, offset := 0, extent := length * stride.bytes }
-        match pointerAdd ptr stride lo with
-        | .error e => .error e
-        | .ok moved => sliceFromPartsShape moved (hi - lo) stride
+        .error .pointerSpan
   | _ => .error .bounds
 
 /-- For any positive stride, a slice whose length is one past the parent
@@ -1002,10 +1094,12 @@ private theorem parent_bound_check_must_remain (stride : Stride) :
       have hdist : limitLen * stride.bytes + stride.bytes =
           (limitLen + 1) * stride.bytes := (Nat.succ_mul limitLen stride.bytes).symm
       omega
-    unfold pointerAdd
-    rw [ite_eq_left (Nat.zero_le _)]
-    rw [dite_eq_right (by
+    have hguard : ¬ (0 * stride.bytes ≤ (limitLen + 1) * stride.bytes ∧
+        (limitLen + 1) * stride.bytes ≤ FAT_MAX_EXTENT_BYTES ∧
+        addressFits64 (origin.base + 0 + 0 * stride.bytes)) := by
       intro hgood
-      exact Nat.not_le_of_gt hover hgood.2.2.1)]
+      exact Nat.not_le_of_gt hover hgood.2.1
+    rw [ite_eq_left (Nat.zero_le _)]
+    rw [ite_eq_right hguard]
 
 end YianSafety

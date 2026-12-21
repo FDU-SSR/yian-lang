@@ -71,7 +71,7 @@ theorem moveResult_monotone {view child : View} {stride : Stride}
     child.origin = view.origin ∧ child.token = view.token ∧
       Within child.bytes view.bytes := by
   cases view with
-  | pointer origin token offset extent fields authorized =>
+  | pointer origin token dataAt offset extent fields authorized =>
     unfold moveResult at h
     rcases h with ⟨_, rfl⟩
     exact ⟨rfl, rfl, ⟨Nat.le_refl _, Nat.le_refl _⟩⟩
