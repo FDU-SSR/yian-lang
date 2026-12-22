@@ -68,8 +68,7 @@ impl IoError {
             _ => IoErrorKind.Other,
         };
         let message = String.from(operation);
-        let buffer: u8[512];
-        @assume_init(buffer);
+        let buffer: u8[512] = [0u8; 512];
         let (data, capacity) = @ffi_parts(buffer.as_slice());
         let length = yian_io_error_message(code, data, capacity);
         if length >= 0i64 {

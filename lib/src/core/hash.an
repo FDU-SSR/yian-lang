@@ -40,14 +40,7 @@ pub struct Murmur3Hasher {
 
 impl Murmur3Hasher {
     static pub fn with_seed(seed: u64) -> Self {
-        let res: Self;
-        @assume_init(res);
-        res.state = seed;
-        res.len = 0;
-        res.tail_len = 0;
-        res.seed = seed;
-        // leave tail uninitialized
-        return res;
+        return Self(state=seed, len=0, tail=[0u8; 8], tail_len=0, seed=seed);
     }
     fn mix(k: u64) {
         let C1: u64 = 0x87c37b91114253d5;
@@ -73,7 +66,11 @@ impl Hasher for Murmur3Hasher {
 
         if self.tail_len > 0 {
             let k: u64 = 0;
-            @memcpy(&k, &self.tail[0], self.tail_len);
+            let index: u64 = 0;
+            while index < self.tail_len {
+                k |= u64(self.tail[index]) << (index * 8u64);
+                index += 1;
+            }
             state ^= k * C1;
         }
 
@@ -95,21 +92,27 @@ impl Hasher for Murmur3Hasher {
         self.len += total_len
 
         let offset: u64 = 0;
-        let bytes_ptr: u8* = bytes.ptr();
 
         if self.tail_len > 0 {
             let need: u64 = 8 - self.tail_len;
             let take: u64 = min((total_len - offset), need);
 
-            @memcpy(&self.tail[self.tail_len], bytes_ptr + offset, take);
+            let index: u64 = 0;
+            while index < take {
+                self.tail[self.tail_len + index] = bytes[offset + index];
+                index += 1;
+            }
 
-            self.tail_len += take
-            offset += take
+            self.tail_len += take;
+            offset += take;
 
             if self.tail_len == 8 {
-                let k: u64;
-                @assume_init(k);
-                @memcpy(&k, &self.tail[0], 8);
+                let k: u64 = 0;
+                let index: u64 = 0;
+                while index < 8 {
+                    k |= u64(self.tail[index]) << (index * 8u64);
+                    index += 1;
+                }
                 self.mix(k);
                 self.tail_len = 0;
             }
@@ -119,20 +122,28 @@ impl Hasher for Murmur3Hasher {
         let full_blocks: u64 = remaining_after_tail / 8;
 
         if full_blocks > 0 {
-            let block_ptr: u8* = bytes_ptr + offset;
-            for i in 0..full_blocks {
-                let k: u64;
-                @assume_init(k);
-                @memcpy(&k, block_ptr, 8);
+            let block: u64 = 0;
+            while block < full_blocks {
+                let k: u64 = 0;
+                let base: u64 = offset + block * 8;
+                let index: u64 = 0;
+                while index < 8 {
+                    k |= u64(bytes[base + index]) << (index * 8u64);
+                    index += 1;
+                }
                 self.mix(k);
-                block_ptr += 8;
+                block += 1;
             }
             offset += full_blocks * 8;
         }
 
         let remaining: u64 = total_len - offset;
         if remaining > 0 {
-            @memcpy(&self.tail[0], bytes_ptr + offset, remaining);
+            let index: u64 = 0;
+            while index < remaining {
+                self.tail[index] = bytes[offset + index];
+                index += 1;
+            }
             self.tail_len = remaining;
         }
     }

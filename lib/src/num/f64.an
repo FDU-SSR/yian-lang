@@ -181,7 +181,7 @@ struct FloatDecimal {
 
 impl FloatDecimal {
     static fn read(bytes: u8[], end: u64, point: i64) -> Self {
-        let result = Self(digits=@undef<u8[800]>(), count=0u64, point=point, truncated=false);
+        let result = Self(digits=[0u8; 800], count=0u64, point=point, truncated=false);
         let started = false;
         let position: u64 = 0u64;
         while position < end {
@@ -240,7 +240,7 @@ impl FloatDecimal {
 
     fn left_shift(bits: u64) {
         // A shift of at most 27 bits adds at most nine decimal digits.
-        let output: u8[809] = @undef<u8[809]>();
+        let output: u8[809] = [0u8; 809];
         let read = self.count;
         let write: u64 = 809u64;
         let carry: u64 = 0u64;

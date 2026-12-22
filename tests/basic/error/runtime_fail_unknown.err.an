@@ -1,0 +1,5 @@
+// @runtime_fail only accepts known safety/resource error code literals.
+
+fn main() {
+    @runtime_fail("X001");
+}

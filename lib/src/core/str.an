@@ -28,12 +28,13 @@ impl str {
         let i: u64 = 0;
 
         while i < len {
-            // Skip ASCII spans a word at a time with one eight-byte read and mask check rather than bytewise comparison.
-            // Use @memcpy into a local u64 to avoid an unaligned eight-byte dereference.
+            // Skip ASCII spans in eight-byte groups.
             while i + 8 <= len {
-                let word: u64 = 0;
-                @memcpy(&word, &bytes[i], 8);
-                if (word & 0x8080_8080_8080_8080u64) != 0 {
+                let offset: u64 = 0;
+                while offset < 8 && bytes[i + offset] < 128 {
+                    offset += 1;
+                }
+                if offset < 8 {
                     break;
                 }
                 i += 8;

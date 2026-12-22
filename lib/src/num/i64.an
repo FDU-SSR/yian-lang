@@ -9,9 +9,11 @@ impl i64 {
 
 impl Hash<Murmur3Hasher> for i64 {
     fn hash(hasher: Murmur3Hasher&) {
-        let value: i64 = *self;
-        let bytes: u8[8] = [0, 0, 0, 0, 0, 0, 0, 0];
-        @memcpy(&bytes, &value, 8);
+        let value: u64 = u64(*self);
+        let bytes: u8[8] = [
+            u8(value), u8(value >> 8u64), u8(value >> 16u64), u8(value >> 24u64),
+            u8(value >> 32u64), u8(value >> 40u64), u8(value >> 48u64), u8(value >> 56u64)
+        ];
         hasher.write(bytes.as_slice());
     }
 }

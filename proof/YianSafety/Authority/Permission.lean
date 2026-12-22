@@ -347,8 +347,9 @@ private inductive BuiltinKind where
 
 private def unrestrictedKinds : List BuiltinKind :=
   [BuiltinKind.SizeOf, BuiltinKind.AlignOf, BuiltinKind.Implements,
-   BuiltinKind.Panic, BuiltinKind.Append, BuiltinKind.Write,
-   BuiltinKind.Print, BuiltinKind.Println, BuiltinKind.Eprint, BuiltinKind.Eprintln]
+   BuiltinKind.Panic, BuiltinKind.RuntimeFail, BuiltinKind.Append,
+   BuiltinKind.Write, BuiltinKind.Print, BuiltinKind.Println,
+   BuiltinKind.Eprint, BuiltinKind.Eprintln]
 
 private def ffiKinds : List BuiltinKind :=
   [BuiltinKind.FfiAddr, BuiltinKind.FfiParts,
@@ -356,7 +357,7 @@ private def ffiKinds : List BuiltinKind :=
 
 private def restrictedKinds : List BuiltinKind :=
   [BuiltinKind.Undef, BuiltinKind.Dangling, BuiltinKind.BitCast,
-   BuiltinKind.Alloc, BuiltinKind.Realloc, BuiltinKind.RuntimeFail,
+   BuiltinKind.Alloc, BuiltinKind.Realloc,
    BuiltinKind.AssumeInit, BuiltinKind.MemCopy, BuiltinKind.SliceFromParts,
    BuiltinKind.SliceRange, BuiltinKind.SliceGetPtr, BuiltinKind.SliceGetLen,
    BuiltinKind.StrFromParts, BuiltinKind.StrGetPtr, BuiltinKind.StrGetLen,
@@ -366,7 +367,7 @@ private def allBuiltinKinds : List BuiltinKind :=
   unrestrictedKinds ++ ffiKinds ++ restrictedKinds
 
 private def BuiltinKind.isRestricted : BuiltinKind → Bool
-  | .Undef | .Dangling | .BitCast | .Alloc | .Realloc | .RuntimeFail
+  | .Undef | .Dangling | .BitCast | .Alloc | .Realloc
   | .AssumeInit | .MemCopy | .SliceFromParts | .SliceRange
   | .SliceGetPtr | .SliceGetLen | .StrFromParts | .StrGetPtr
   | .StrGetLen | .ArgBytes => true
@@ -377,14 +378,14 @@ private def BuiltinKind.isFfiBuiltin : BuiltinKind → Bool
   | _ => false
 
 private def BuiltinKind.isUnrestricted : BuiltinKind → Bool
-  | .SizeOf | .AlignOf | .Implements | .Panic | .Append | .Write
-  | .Print | .Println | .Eprint | .Eprintln => true
+  | .SizeOf | .AlignOf | .Implements | .Panic | .RuntimeFail | .Append
+  | .Write | .Print | .Println | .Eprint | .Eprintln => true
   | _ => false
 
 private theorem builtin_partition :
-    unrestrictedKinds.length = 10 ∧
+    unrestrictedKinds.length = 11 ∧
     ffiKinds.length = 4 ∧
-    restrictedKinds.length = 16 ∧
+    restrictedKinds.length = 15 ∧
     allBuiltinKinds.length = 30 ∧
     (∀ k : BuiltinKind, k ∈ allBuiltinKinds) ∧
     (∀ k : BuiltinKind,

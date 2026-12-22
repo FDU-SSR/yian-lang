@@ -21,6 +21,7 @@ impl TryVisit<Expr, AnalysisError> for RestrictedVisitor {
                     AlignOf => false,
                     Implements => false,
                     Panic => false,
+                    RuntimeFail => false,
                     FfiAddr => false,
                     FfiParts => false,
                     FfiNull => false,

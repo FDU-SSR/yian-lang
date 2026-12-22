@@ -416,7 +416,13 @@ impl RawVec {
     fn swap_remove(index: u64, stride: u64) {
         let last = self.len - 1;
         if stride != 0u64 && index != last {
-            @memcpy(self.data + index * stride, self.data + last * stride, stride);
+            let destination: u8* = self.data + index * stride;
+            let source: u8* = self.data + last * stride;
+            let offset: u64 = 0;
+            while offset < stride {
+                destination[offset] = source[offset];
+                offset += 1;
+            }
         }
         self.len = last;
     }

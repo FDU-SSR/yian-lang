@@ -49,7 +49,12 @@ impl Region {
 
             let (root, offset) = self.reserve(bytes, @alignof<T>());
             let data = @bitcast<T*>(root + offset);
-            @memcpy(@bitcast<u8*>(data), @bitcast<u8*>(values.ptr()), bytes);
+            let index: u64 = 0;
+            while index < values.len() {
+                let value: T = values[index];
+                data[index] = value;
+                index += 1;
+            }
             @slice_from_parts(data, values.len())
         }
     }

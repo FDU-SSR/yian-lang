@@ -24,10 +24,7 @@ impl u8 {
 
 impl Hash<Murmur3Hasher> for u8 {
     fn hash(hasher: Murmur3Hasher&) {
-        let val: u8 = *self;
-        let ptr: u8* = &val;
-        let buf: u8[1] = [0];
-        @memcpy(&buf, ptr, 1);
-        hasher.write(buf.as_slice());
+        let bytes: u8[1] = [*self];
+        hasher.write(bytes.as_slice());
     }
 }

@@ -511,7 +511,13 @@ impl RawTable {
         let index = next.find_vacant(hash, false);
         next.ctrls[index] = hash_fragment(hash);
         if stride != 0 {
-            @memcpy(next.buckets + index * stride, self.buckets + old_index * stride, stride);
+            let destination: u8* = next.buckets + index * stride;
+            let source: u8* = self.buckets + old_index * stride;
+            let offset: u64 = 0;
+            while offset < stride {
+                destination[offset] = source[offset];
+                offset += 1;
+            }
         }
         self.count_insert();
     }

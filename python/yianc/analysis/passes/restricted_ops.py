@@ -31,7 +31,6 @@ RESTRICTED_BUILTINS = frozenset(
         AST.BuiltinKind.StrFromParts,
         AST.BuiltinKind.StrGetPtr,
         AST.BuiltinKind.StrGetLen,
-        AST.BuiltinKind.RuntimeFail,
         AST.BuiltinKind.ArgBytes,
     }
 )

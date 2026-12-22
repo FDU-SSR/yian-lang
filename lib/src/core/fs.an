@@ -377,8 +377,7 @@ impl DirectoryCursor {
     }
     ffi fn read_entry() -> Result<Option<DirEntry>, IoError> {
         if self.handle == @ffi_null<DirHandle>() { return Result<Option<DirEntry>, IoError>.Err(msg=IoError.new(IoErrorKind.InvalidInput, "directory is closed")); }
-        let buffer: u8[4096];
-        @assume_init(buffer);
+        let buffer: u8[4096] = [0u8; 4096];
         let (data, count) = @ffi_parts(buffer.as_slice());
         let length = yian_io_dir_next(self.handle, data, count);
         if length < 0 {
