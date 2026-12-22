@@ -120,8 +120,7 @@ pub trait Read {
     }
     fn read_to_bytes() -> Result<Vec<u8>, IoError> {
         let output = Vec<u8>.new();
-        let buffer: u8[4096];
-        @assume_init(buffer);
+        let buffer: u8[4096] = [0u8; 4096];
         loop {
             let count = match self.read(buffer.as_slice()) {
                 Ok(n) => n,

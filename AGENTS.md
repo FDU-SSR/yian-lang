@@ -16,6 +16,12 @@ recovery; maintain only the compatibility that recovery needs.
 - Keep `CLAUDE.md` a relative symbolic link to `AGENTS.md`. Do not modify `bak/` or `.conda/` without explicit authorization. Regenerate `build/` artifacts through tools; do not hand-edit or commit them as source.
 - Changes to confirmed requirements, semantics, core design, public contracts, compatibility or acceptance standards require user confirmation. Make ordinary engineering choices within the established contract autonomously; do not ask again about choices already authorized.
 
+## Standard library safety
+
+- The standard library is responsible for the safety of every capability it exposes to ordinary code. Apply the [standard library safety rule](docs/security.md#stdlib-safety) when designing, implementing or reviewing library APIs, their internal helpers and compiler-generated calls.
+- Ordinary callers and callbacks may use any operation the language permits. Memory safety must hold even when they violate a documented functional contract. Check what they can observe on entry, what they can change through aliases or reentry, and what the library uses after success or failure. Establish each safety condition from enforced rules or actual code before the unsafe effect.
+- Treat an unmet obligation as a library safety issue. Report the affected path and block acceptance of that safety claim until resolved. Never shift the obligation to ordinary callers through documentation or proof assumptions.
+
 ## Strict Local Verification Policy
 
 This policy applies to investigation, planning experiments, implementation,
