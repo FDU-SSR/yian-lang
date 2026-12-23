@@ -456,3 +456,82 @@ file=YianSafety/Provenance/Closure.lean
   的抽象条件不在本库模型中，原生实现、真实 ABI 布局、字段分散写合并、字节拆解重组与整程序对应
   交给后续工作或外部实现；`FragmentContract` 不接受无展开的外部调用，也不把历史对象相同或输出满足
   局部安全性当作通过条件。
+
+# YIAN 类型推断规则一致性（`YianTypeSystem`）
+
+`YianTypeSystem` 是对 YIAN 类型推断核心规则（判定、目标传播、转换边界、调用与构造、数值与默认值、候选与失败、以及判例）的 Lean 4 声明式建模。它不实现推断算法、统一器、搜索队列或可执行参考推断器，也不证明编译器实现、运行语义、类型保持、进展或内存安全。所有声明均为 `private`，通过 [`YianTypeSystem.lean`](YianTypeSystem.lean) 汇集；普通导入不暴露内部定理。
+
+| 模块 | 内容 |
+| --- | --- |
+| [Core.lean](YianTypeSystem/Core.lean) | 位置、基类型与规范类型、声明与环境、表达式/语句/模式、可观察动作树 `ActNode`、约束与绑定记录、求值替换 |
+| [Targets.lean](YianTypeSystem/Targets.lean) | 带授权与来源路径的目标树 `ATy`、`MatchEq` 结构匹配、七类转换行与无环多步上下文解引用、`DeliverValue`、方程/数值约束/声明默认/数值默认与 `Step.Closed` |
+| [Typing.lean](YianTypeSystem/Typing.lean) | `Synth`/`Check`（折叠判断 `Judge`）、目标传播行、调用与构造共用规则、返回目标匹配、语句与块闭合、`if`/`match`/`loop`/`break`、数组/重复数组/元组、结构体/枚举/字段/索引、取址/解引用/显式转换、函数项/闭包/内建运算、`methodE`（接收者链、`Self&` 调整、实参上下文解引用回退轮、impl 条件）与输入/完成解释 |
+| [Resolution.lean](YianTypeSystem/Resolution.lean) | 完整候选的优先级与支配序、有限非空极大元与排列无关性、方法优先级、可见性过滤的投影解析（活跃链循环、兄弟分支已完成查询、外部资源上限耗尽）、限定/静态/动态/生成/信息/零参查询的输入证据 `QueryKind`/`QueryAuthority` |
+| [Properties.lean](YianTypeSystem/Properties.lean) | 动作树可观察等价、外层优先的支配序、严格偏序性质、接受/歧义/空结果及其互斥与唯一性 |
+| [ConversionFacts.lean](YianTypeSystem/ConversionFacts.lean) | 转换行分类与唯一性、`MatchEq` 功能性、无环多步解引用路径、`DeliverValue` 的无条件交付唯一性（在合法 `ConvCtx` 与闭合解引用目标下） |
+| [AuthorizationFacts.lean](YianTypeSystem/AuthorizationFacts.lean) | 授权事件来源、形状引导只产生 `guided`、`promoteConstruct`/`authForMatch` 行为、目标构造来源与严格目标不得转换的局部归纳 |
+| [AuthorizationTree.lean](YianTypeSystem/AuthorizationTree.lean) | 证明携带的 `Conversion` 字段、整棵动作树（含嵌套调用、分支与合成操作数）的转换授权/检查/来源根定理 `R003_conversion_tree`、严格权限不可能携带转换 |
+| [Candidates.lean](YianTypeSystem/Candidates.lean) | 方法候选的局部可行关系与四类状态（资格失败/参数失败/结果失败/已满足）、`Judge` 推导到已满足候选的桥接、候选优先级与方法轮次比较 |
+| [Verification.lean](YianTypeSystem/Verification.lean) | 将完成解释接入支配与选择理论；四项性质的集成定理、近/远方法与同层歧义桥接、转换授权局部事实、投影与方法优先序事实、聚合定理 `all_final_properties` |
+| [Final.lean](YianTypeSystem/Final.lean) | 四项性质、无条件交付唯一性、候选状态与查询证据、投影失败分类、非法转换条件的最终汇总 `final_all` 等 |
+
+## 构建与复现
+
+在 `proof/` 目录内使用固定工具链：
+
+```bash
+cd proof
+lake build YianTypeSystem
+printf 'import YianTypeSystem\n' | lake env lean --stdin
+```
+
+最终构建只编译上述模块，不构建 `YianSafety`。根入口导入全部 11 个最终模块；内部定理因 `private` 不可见，例如普通导入后 `#check YianTypeSystem.accepted_action_tree_unique` 只会因不可见而报未知标识符。局部检查在声明文件作用域内追加查询：
+
+```bash
+file=YianTypeSystem/Verification.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check accepted_action_tree_unique\n#check accepted_fields_equal\n#check accepted_not_ambiguous_input\n#check finite_input_dichotomy\n#check all_final_properties\n#print axioms all_final_properties\nend YianTypeSystem\n'; } | lake env lean --stdin
+```
+
+`ConversionFacts.lean`、`AuthorizationFacts.lean` 与 `Typing.lean` 的局部事实同样在各自文件作用域检查，例如：
+
+```bash
+file=YianTypeSystem/ConversionFacts.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check convRow_unique\n#check deliverValue_unique\n#check deliverValue_conv_none_vs_some_false\n#print axioms deliverValue_unique\nend YianTypeSystem\n'; } | lake env lean --stdin
+
+file=YianTypeSystem/AuthorizationFacts.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check authorization_provenance_summary\n#check target_provenance_summary\n#print axioms authorization_provenance_summary\nend YianTypeSystem\n'; } | lake env lean --stdin
+
+file=YianTypeSystem/Typing.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check synth_var_read\n#check synth_var_self\n#check check_var_read\nend YianTypeSystem\n'; } | lake env lean --stdin
+
+file=YianTypeSystem/AuthorizationTree.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check R003_conversion_tree\n#check complete_step_conversions_authorized\n#print axioms R003_conversion_tree\nend YianTypeSystem\n'; } | lake env lean --stdin
+
+file=YianTypeSystem/Candidates.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check candidate_status_total\n#check method_judge_status_satisfied\n#check result_fail_not_complete\n#print axioms candidate_status_total\nend YianTypeSystem\n'; } | lake env lean --stdin
+
+file=YianTypeSystem/Final.lean
+{ cat "$file"; printf '\nnamespace YianTypeSystem\n#check final_all\n#check final_R001_R002\n#check final_R003\n#check final_R004\n#check final_candidates\n#check final_query_evidence\n#print axioms final_all\nend YianTypeSystem\n'; } | lake env lean --stdin
+```
+
+上述定理与 `Verification.lean` 中列出的投影/方法优先序/转换唯一性定理只依赖无公理或标准逻辑公理 `propext`、`Classical.choice`、`Quot.sound` 的子集；不使用 `sorry`、`admit`、`native_decide` 或自定义公理。
+
+## 四项性质及当前证明范围
+
+- **R001/R002 确定性与一致性。** `CompleteAct` 是完成解释的可观察动作树集合。`AcceptedInput` 要求一个完整解释按外层优先的支配序支配或等价于所有完整解释；`accepted_action_tree_unique` 证明同输入任意两个接受解释的动作树相等，`accepted_fields_equal` 投影出结果类型、声明、实现、类型/常量实参、数值定型、转换、检查顺序、分支与清理结构相等。`finite_input_dichotomy` 对有限非空完整候选集给出“存在接受解释”或“歧义且无接受解释”的二分；接受与歧义互斥（`accepted_not_ambiguous_input`）。`D004_near_method_accepted`、`D004_far_method_accepted`、`D004_same_level_ambiguous` 在两个候选的完整性与互不可比前提下给出近/远选择与同层歧义的选择结论（定理名保留为代码中的实际名称）。
+- **R003 转换授权。** `Conversion` 是证明携带的记录：除位置、源/目标类型、种类、静态长度、检查序列与来源路径外，还携带目标授权 `auth = allowed`、来源根 `origin.Rooted` 以及 `ConvChecks`（检查项与静态长度符合转换表）的证明。因此 `R003_conversion_tree` 对**任意动作树的任意深度**（根节点、子节点、清理、嵌套调用与合成操作数）直接给出：每个转换的目标授权为 `allowed`、来源根为真实接收位置、检查/长度符合表格；`strict_conversion_impossible` 证明 `strict` 权限不可能携带转换。`DeliverValue` 的表行与上下文解引用只在目标授权为 `allowed` 时产生转换；`strict_target_no_conversion` 与 `AuthorizationFacts` 的 `auth_strict_target_no_conversion` 证明裸等式位置不能产生隐式转换，`never_delivery_no_conversion` 证明 `!` 不产生转换；`AuthorizationFacts` 还证明形状事件只产生 `guided`，`promoteConstruct` 与 `authForMatch` 只在非 `strict` 时允许 `allowed`，严格构造目标内部不存在任何允许节点，`paramTarget`/`constructTarget` 的授权和来源路径按构造保持，`authorization_provenance_summary` 汇总这些事实。当前剩余缺口是“某个 `allowed` 目标在具体判断规则中是否只能来自合法接收路径”的规则级归纳（尤其是组合目标与 `MatchEq` 形状事件）；输出树上的转换节点覆盖、目标授权、检查与来源根已经闭合。
+- **R004 互斥、覆盖与失败分类。** 严格支配序自反/传递/反对称及严格部分序性质、等价解释可互换、有限非空极大元存在、排列无关性、接受与歧义互斥由 `Properties.lean` 证明。投影重复在活跃链上必为循环（`projection_repeat_is_cycle`），同一投影在兄弟分支完成后复用不构成循环（`sibling_query_not_cycle`），活跃链无重复且外部上限到达、仍有可改变结论的候选分支时为耗尽（`growing_projection_chain_exhausted`），循环与耗尽互斥（`projection_cycle_not_exhaustion`），同一环境/外部上限/活跃链/查询的解析结果唯一（`projection_outcome_deterministic`）；投影候选按 `env.visible` 过滤，失败结果显式分为 `noImpl`、`insufficient`、`ambiguous`、`cycle`、`exhausted`。方法优先序满足普通实参轮优于实参上下文解引用轮、近处接收者优于远处、同一位置固有方法优于 trait（`method_priority_order`）；`methodE` 按实参根转换是否使用上下文解引用计算 `round`，`Candidates.lean` 把候选轮次、距离与类别接入同一 `Priority` 比较，并证明 `resultFail` 候选不参与完整候选比较。`Candidates.lean` 定义每个方法候选的局部可行关系与四类互斥状态（`ineligible`/`paramsFail`/`resultFail`/`satisfied`），`candidate_status_total` 证明状态完备，`method_judge_status_satisfied` 证明任意完整方法推导的候选必为 `satisfied`；`instMethodParams`/`instMethodResult` 处理 impl 泛型与类型级方法泛型实例化，条件输出绑定与唯一投影输出严格一致。`Resolution.QueryKind`/`QueryAuthority` 保留限定调用、静态/动态分派、生成调用、无实参信息查询与零参调用的各自证据（`qualified_fixes_trait`、`static_dispatch_fixes_decl`、`dynamic_dispatch_fixes_trait`、`generated_call_retains_operands`、`info_query_no_authority`、`zero_arg_call_not_info_query`）。转换行分类、`MatchEq` 功能性与交付唯一性在 `ConversionFacts.lean` 中证明：`deliverValue_conv_none_vs_some_false` 对同源同目标的无转换与有转换交付互斥；`deliverValue_unique` 在合法上下文（`ConvCtx.fnSigNoSelf`）与闭合解引用目标（`DeliverValue.deref` 的 `CtmClosed` 前提）下无条件给出 `delivered/eqs/events/conv` 一致。失败分类在模型内显式化：方法候选状态对应资格/参数/结果失败，投影结果对应无实现/不足/歧义/循环/耗尽，允许目标无可用交付由 `IllegalConversion` 表示；`final_all` 汇总 R001–R004、无条件唯一性、候选/查询/投影分类。具体表达式诊断码与错误位置文本不属于本模型。
+
+## 模型边界与未证明事项
+
+- **前提。** 名称、别名和常量在进入模型前已解析；类型使用展开后的规范表示，模型不实现别名展开或名称解析。`Sem` 固定提供已解析环境、指针模式、转换子判断与合法内建/转换签名。声明默认值按声明参数顺序只引用前序参数；类型/常量泛型模板约定、impl 头匹配与条件投影解析见 `Resolution.lean` 与 `Typing.lean` 的说明。
+- **目标与来源。** 目标以带授权和来源路径的树表示；裸变量位置的授权分为 `allowed` / `guided` / `strict`。非裸模式对已知值源的结构匹配给出 `guided` 证据；裸等式位置为 `strict` 且不允许隐式转换；形状引导只在构造尚未完成的表达式时提升为构造内部授权。**裸目标变量的 `E.ty` 不是形状证据**：`constructTarget` 只对非 `strict` 的裸变量做形状展开；`strict` 裸变量上的数组/元组/重复数组/取址构造走先综合再按严格等式交付（`eqVar`），因此数值默认仍能生效、空/全发散构造不会被任意地面类型自证。对非 `strict` 裸变量，形状优先使用整组证据所确定的地面类型；若其他形状位置未提供任何证据（例如发散的 `ValueLike` 实参），存在把数值元素定成任意地面类型而非数值默认的模型近似，属于尚未闭合的整组求解边界。
+- **已建模的表达式与控制流行。** 变量/常量/数值字面量与数值运算、括号/块（`let`、赋值、独立语句、`return`、`defer`）、`if`（含缺 else 与条件发散）、`match`（`wild`/`bind`/命名变体/元组模式，含嵌套）、带标签的 `loop`/`break`（含无值 break、带值 break、全无正常 break 的发散）、数组/重复数组/元组、结构体/枚举变体、字段/索引、函数/方法调用共用的声明规则、新鲜取址（保留原取址与目标所指临时值）、显式解引用/转换、函数项/闭包、内建运算符、panic/发散。循环正常出口由可达且值正常的 break 判定；闭包体在 `loops := []`、返回目标为闭包结果的上下文中检查；`defer` 操作数在 `loops := []`、无返回目标的上下文中检查；发散语句不要求局部闭合（`ClosedOrNever`），其变量可由循环目标或其它出口固定。
+- **方法范围。** `methodE` 建模带接收者表达式的点调用：接收者先无目标综合，沿无环 `Deref` 链按距离 `priorityDistance` 适配到方法实现目标，并以 `Self&` 记录接收者调整（`steps` 为解引用步数，`toTy = target&`）；同一位置固有方法类别为 0，trait 方法类别为 1；`traitSel` 只按 trait 限制候选；实参根转换使用上下文解引用时 `round = 1`，否则为 0。实现头按 `TSubst.matchTy` 把 impl 类型泛型（`.mvar`）和 impl 常量泛型（`.param impl.id`）与接收者端点匹配；方法类型泛型约定为 `.rigid impl.id i`，支持显式、整表省略与尾随默认实例化（`buildInstInfo`），未定方法变量由实参/返回目标/默认在闭合处确定；`methodMvarsOK` 要求结果和形参中剩余局部类型变量均属于本次方法泛型。impl 条件通过 `ConditionsResolveBindings` 在同一活跃链上解析，条件输出绑定与唯一投影输出的结果严格一致；不建模由唯一输出反向确定尚未绑定的局部参数。方法常量泛型、trait 默认方法展开、静态方法、限定调用把接收者作为首位置实参且不自动借用的语法和 trait object 动态分派未接入 `methodE`；限定调用只通过 `traitSel` 限制候选，静态/动态分派、生成调用、信息查询和零参调用的输入证据由 `Resolution.QueryKind`/`QueryAuthority` 保留，但不作为独立类型判断规则。条件目标/实参中的投影未在进入 `ResolveProj` 前归一化；方法接收者调整以链步数与端点类型记录，不展开为逐项转换/检查节点。
+- **模式与匹配范围。** `Core.Pattern` 只含 `wild`、`bind`、命名 `variant`、`tuple`；不建模字面量/范围/结构/序列/或模式/守卫/`@`/`..`/引用模式，也不证明模式穷尽性或报告不可达分支。被匹配值发散时，只有 `wild`/`bind` 模式能给出推导（变体/元组模式因无法由 `.never` 匹配而拒绝）。
+- **聚合与发散。** 数组/元组/重复数组按分量综合：元素类型为 `!` 的分量不使整个聚合类型坍缩为 `!`（例如 `(panic(), 1)` 的类型为 `(!, i32)`，`!` 可满足任意目标）；空数组综合引入局部元素变量，无目标或其它等式证据时因不闭合而拒绝；对 `strict` 裸变量目标的全发散聚合通过综合后 `eqVar` 交付。
+- **数值与长度。** 数值字面量以取值与整数/浮点类别建模，范围为整数位宽/符号与浮点可表示；运行时算术语义、舍入细节与真实地址/长度运算不进入模型；转换资格与元素大小无关，故未建模元素字节大小与零大小布局，仅建模模式（fat/raw）、静态长度来源与检查项。`DerefReach` 为无环路径，路径端点唯一性按同一访问列表证明；不同长度路径可有不同端点，交付出唯一性由 `MatchEq` 确定。
+- **转换的证明字段。** `Conversion`/`ConvInfo` 的授权、来源根与检查证明字段是命题字段，Lean 的证明不可区分性使两个数据相同的转换等价；动作树的可观察字段仍是位置、源/目标类型、种类、静态长度、检查、来源路径与授权等级。`Origin.equality` 仍保留在来源构造器中，但转换只能以 `allowed` 授权构造，因此 `strict` 的等式权限不能携带转换；规则级“允许只能来自非 strict 目标或非裸形状”的局部来源由 `AuthorizationFacts` 证明。
+- **合法环境与前提。** 合法 `ConvCtx` 要求 `fnSignature` 不把函数项映射到自身（`fnSigNoSelf`）；上下文解引用交付要求目标不含局部常量变量（`DeliverValue.deref` 的 `CtmClosed` 前提）。这两项是环境/规则前提，不再作为交付唯一性定理的附加条件；`ConvCtx` 的 `derefTarget` 无环/唯一与 `fnSignature` 唯一仍由环境提供。`TSubst.matchTy`/`fnSignature` 的抽象子判断须由使用者按环境给出。
+- **其他未证明/未使用项。** `ActNode.synthTy` 字段未由当前规则填充（保持 `none`）；`Judge` 的 `va` 参数未在规则中直接使用，授权由目标树和局部事件计算；`Ctx.retTargetAt`/`Ctx.loopTarget` 为辅助定义未在规则中调用。`basicSem` 的 `derefTarget`/`traitObjectOK`/`fnSignature`/`builtinSig`/`castOK` 为空关系，具体子判断须由使用者按环境提供。显式常量泛型实参列表不在表达式语法中表示（整表省略与尾随默认已建模）；方法泛型只支持类型泛型。
+- **不证明的事项。** 不证明统一算法存在或正确、搜索终止、预算函数最优、编译器与本模型等价、完整运行语义、类型保持与进展、内存安全、ABI、后端或性能。接受解释的唯一性定理在已建模的判断与动作语义上进行；未覆盖规则行、方法/投影/条件子判断的接入缺口与规则级 `allowed` 目标来源归纳缺口按上文列出，不据此声称整个语言或所有程序均已证明。

@@ -4,3 +4,6 @@ defaultTargets = ["YianSafety"]
 
 [[lean_lib]]
 name = "YianSafety"
+
+[[lean_lib]]
+name = "YianTypeSystem"
