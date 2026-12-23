@@ -1,0 +1,17 @@
+// A method match for a fresh address must not be reused for a stored pointer.
+struct Reader {
+    marker: u64,
+}
+
+impl Reader {
+    fn take(value: u64[]*) {}
+}
+
+fn main() {
+    let row: u64[2] = [1, 2];
+    let pointer: u64[2]* = &row;
+    let reader = Reader(0);
+    reader.take(&pointer);
+    let stored = &pointer;
+    reader.take(stored);
+}

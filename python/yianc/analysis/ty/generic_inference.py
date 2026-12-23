@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
+from yianc.analysis.coercion import (
+    Conversion, ConversionPlan, aggregate_elements, needs_context, plan_conversion, raw_pointer_slice_error,
+    result_sites, result_value, view_conversions,
+)
 from yianc.analysis.error import AnalysisError
 from yianc.analysis.ty import ty as Type
+from yianc.analysis.ty.type_ops import can_type_literal
+from yianc.analysis.unit import hir as HIR
 from yianc.frontend.lex.position import SrcSpan
 
 if TYPE_CHECKING:
@@ -66,14 +72,6 @@ class GenericInference:
             self.constrain(expected_ty.element_type, actual_ty.element_type)
             return
 
-        # Tiered-pointer degradation: a concrete `T[]`/`T&` annotation accepts a
-        # `T*`/`T[]` value (the tiered coerce reshapes after inference). Gated on
-        # non-generic expected types so generic method-lookup receiver targets
-        # (`T[]` for `T*`) stay unambiguous.
-        if isinstance(expected_ty, Type.SliceType) and not self.__type_ctx.contains_generic(expected_type_id) and isinstance(actual_ty, Type.PointerType):
-            self.constrain(expected_ty.element_type, actual_ty.pointee_type)
-            return
-
         # A borrowed parameter accepts an explicit `&value` pointer; infer the
         # pointee in both the concrete and the generic `T&` form.
         if isinstance(expected_ty, Type.RefType) and isinstance(actual_ty, Type.PointerType):
@@ -115,17 +113,7 @@ class GenericInference:
                 self.constrain(expected_arg, actual_arg)
             return
 
-        if self.__type_ctx.is_literal_type(actual_type_id):
-            if isinstance(actual_ty, Type.IntLiteralType) and not self.__type_ctx.is_integer_type(expected_type_id, include_literals=True):
-                raise AnalysisError(
-                    f"cannot infer generic arguments from '{self.__type_ctx.get_name(actual_type_id)}' for '{self.__type_ctx.get_name(expected_type_id)}'",
-                    self.__span,
-                )
-            if isinstance(actual_ty, Type.FloatLiteralType) and not isinstance(expected_ty, (Type.FloatType, Type.FloatLiteralType)):
-                raise AnalysisError(
-                    f"cannot infer generic arguments from '{self.__type_ctx.get_name(actual_type_id)}' for '{self.__type_ctx.get_name(expected_type_id)}'",
-                    self.__span,
-                )
+        if can_type_literal(self.__type_ctx, actual_type_id, expected_type_id):
             return
 
         if expected_type_id != actual_type_id:
@@ -134,31 +122,230 @@ class GenericInference:
                 self.__span,
             )
 
-    def constrain_arguments(self, pairs: Iterable[tuple[int, int]], *, allow_deref: bool = True) -> None:
-        """Infer from ordinary matches before checking conversions to concrete parameters."""
-        if not allow_deref:
-            for expected, actual in pairs:
+    def __partial_type(self, type_id: int) -> int:
+        substitutions = self.__known_substitutions()
+        if not substitutions:
+            return type_id
+        return self.__type_ctx.instantiate(type_id, substitutions)
+
+    def __known_substitutions(self) -> dict[int, int]:
+        substitutions: dict[int, int] = {}
+        for generic_id in list(self.__bindings):
+            candidates = self.__bindings[generic_id]
+            if not candidates:
+                continue
+            try:
+                value = self.__resolve_binding(generic_id, set(), final=False)
+            except AnalysisError:
+                continue
+            if value == self.__type_ctx.never_id:
+                continue
+            if self.__type_ctx.default_literals(value) != value:
+                continue
+            substitutions[generic_id] = value
+        return substitutions
+
+    def __constrain_candidate(self, expected: int, actual: int) -> None:
+        snapshot = {key: values.copy() for key, values in self.__bindings.items()}
+        try:
+            self.constrain(expected, actual)
+        except AnalysisError:
+            self.__bindings = defaultdict(list, snapshot)
+            raise
+
+    def __match_argument(self, expected: int, argument: HIR.Expr) -> None:
+        """Collect possible bindings. Only the solved target determines legality."""
+        ctx = self.__type_ctx
+        actual = argument.type_id
+        expected_ty = ctx[expected]
+        if actual == ctx.never_id:
+            if isinstance(expected_ty, (Type.GenericType, Type.ConstGenericType)):
                 self.constrain(expected, actual)
             return
 
-        unmatched: list[tuple[int, int, AnalysisError]] = []
-        for expected, actual in pairs:
-            saved = None
-            if self.__type_ctx.contains_generic(expected):
-                saved = defaultdict(list, {key: values.copy() for key, values in self.__bindings.items()})
-            try:
-                self.constrain(expected, actual)
-            except AnalysisError as error:
-                if saved is not None:
-                    self.__bindings = saved
-                unmatched.append((expected, actual, error))
+        pending = needs_context(ctx, argument)
+        if isinstance(expected_ty, Type.GenericType):
+            target = self.__partial_type(expected)
+            if not ctx.contains_generic(target):
+                try:
+                    plan = plan_conversion(ctx, argument, target)
+                except AnalysisError:
+                    pass
+                else:
+                    if plan.uses_view() or pending:
+                        self.__constrain_candidate(expected, target)
+                        return
 
-        if unmatched:
-            substs = self.substitutions()
-            for expected, actual, error in unmatched:
-                target = self.__type_ctx.instantiate(expected, substs)
-                if self.__type_ctx.contextual_deref_path(actual, target, self.__span) is None:
-                    raise error
+        if pending:
+            raise AnalysisError("aggregate literal requires a contextual type", argument.span)
+
+        if actual == expected or not isinstance(expected_ty, (Type.GenericType, Type.PointerType, Type.SliceType, Type.RefType)):
+            self.__constrain_candidate(expected, actual)
+            return
+        choices = view_conversions(ctx, actual)
+        if not choices:
+            self.__constrain_candidate(expected, actual)
+            return
+
+        # Only view selection uses the provisional type. In particular, a
+        # scalar or tuple argument still contributes to the original pattern.
+        target = self.__partial_type(expected) if ctx.contains_generic(expected) else expected
+        if actual == target:
+            self.__constrain_candidate(expected, actual)
+            return
+        for candidate, kind in choices:
+            if candidate != target:
+                continue
+            if kind == Conversion.RAW_POINTER_TO_SLICE:
+                raise raw_pointer_slice_error(ctx, actual, target, self.__span)
+            self.__constrain_candidate(expected, candidate)
+            return
+
+        self.__constrain_candidate(expected, actual)
+
+    def __array_candidates(self, pattern: int, actual: int) -> list[dict[int, int]]:
+        """Each interpretation binds the complete pattern, including array lengths."""
+        ctx = self.__type_ctx
+        target = ctx[pattern]
+        if not isinstance(target, (Type.PointerType, Type.SliceType)):
+            return []
+        views = view_conversions(ctx, actual)
+        targets = [
+            candidate for candidate, kind in views
+            if kind in (Conversion.ARRAY_DECAY, Conversion.ARRAY_VIEW) and type(ctx[candidate]) is type(target)
+        ]
+        if not targets:
+            return []
+        if isinstance(ctx[actual], Type.PointerType):
+            if isinstance(target, Type.PointerType):
+                if isinstance(ctx[target.pointee_type], Type.ArrayType):
+                    targets.insert(0, actual)
+                else:
+                    targets.append(actual)
+            else:
+                targets.extend(candidate for candidate, kind in views
+                               if kind == Conversion.TIERED_VIEW and isinstance(ctx[candidate], Type.SliceType))
+
+        candidates: list[dict[int, int]] = []
+        for candidate in targets:
+            trial = GenericInference(ctx, self.__span)
+            try:
+                trial.constrain(pattern, candidate)
+                candidates.append(trial.substitutions())
+            except AnalysisError:
+                continue
+        return candidates
+
+    def __feasible(self, bindings: dict[int, int]) -> bool:
+        """Whether candidate bindings merge with every constraint without defaulting literals."""
+        trial = GenericInference(self.__type_ctx, self.__span)
+        trial.__bindings = defaultdict(list, {key: values.copy() for key, values in self.__bindings.items()})
+        for key, value in bindings.items():
+            trial.constrain(key, value)
+        for generic_id, candidates in trial.__bindings.items():
+            if not candidates:
+                continue
+            try:
+                trial.__resolve_binding(generic_id, set(), final=False)
+            except AnalysisError:
+                return False
+        return True
+
+    def __propagate(self, choices: list[list[dict[int, int]]], fixed: dict[int, int]) -> bool:
+        while True:
+            before = len(fixed)
+            for alternatives in choices:
+                viable = [bindings for bindings in alternatives
+                          if all(fixed.get(key, value) == value for key, value in bindings.items())
+                          and self.__feasible(fixed | bindings)]
+                if not viable:
+                    return False
+                if len(viable) == 1:
+                    fixed.update(viable[0])
+            if len(fixed) == before:
+                return True
+
+    def __solve_views(self, choices: list[list[dict[int, int]]]) -> None:
+        if not choices:
+            return
+        initial = self.__known_substitutions()
+        fixed = initial.copy()
+        if not self.__propagate(choices, fixed):
+            raise AnalysisError("incompatible generic array views", self.__span)
+        for alternatives in choices:
+            if all(key in fixed for key in alternatives[0]):
+                continue
+            for bindings in alternatives:
+                if any(key in fixed and fixed[key] != value for key, value in bindings.items()):
+                    continue
+                trial = fixed | bindings
+                if self.__propagate(choices, trial):
+                    fixed = trial
+                    break
+            else:
+                raise AnalysisError("incompatible generic array views", self.__span)
+        for key, value in fixed.items():
+            if key not in initial:
+                self.constrain(key, value)
+
+    def __argument_elements(self, expected: int, argument: HIR.Expr) -> Iterator[tuple[int, HIR.Expr]]:
+        if isinstance(argument, HIR.ControlFlow) and argument.type_id not in (self.__type_ctx.never_id, self.__type_ctx.void_id):
+            for site in result_sites(argument):
+                value = result_value(site)
+                if value is None:
+                    raise AnalysisError("expected a value on every result path", site.span)
+                yield from self.__argument_elements(expected, value)
+            return
+        elements = aggregate_elements(self.__type_ctx, argument, expected)
+        if elements is None:
+            yield expected, argument
+            return
+        target = self.__type_ctx[expected]
+        if isinstance(target, Type.ArrayType):
+            source = self.__type_ctx[argument.type_id]
+            assert isinstance(source, Type.ArrayType)
+            self.constrain(target.length, source.length)
+        for element, element_type in elements:
+            yield from self.__argument_elements(element_type, element)
+
+    def constrain_arguments(
+        self, pairs: Iterable[tuple[int, HIR.Expr]], *, allow_contextual: bool = True,
+    ) -> list[ConversionPlan]:
+        """Infer from the original patterns, then check every complete expression."""
+        ctx = self.__type_ctx
+        arguments = list(pairs)
+        deferred: list[tuple[int, AnalysisError]] = []
+        shaped: list[list[dict[int, int]]] = []
+        views: list[list[dict[int, int]]] = []
+        for parameter, argument in arguments:
+            if not ctx.contains_generic(parameter):
+                continue
+            for expected, element in self.__argument_elements(parameter, argument):
+                if not ctx.contains_generic(expected):
+                    continue
+                candidates = self.__array_candidates(expected, element.type_id)
+                if candidates:
+                    pattern = ctx[expected]
+                    if isinstance(pattern, Type.PointerType) and isinstance(ctx[pattern.pointee_type], Type.ArrayType):
+                        shaped.append(candidates)
+                    else:
+                        views.append(candidates)
+                    continue
+                try:
+                    self.__match_argument(expected, element)
+                except AnalysisError as error:
+                    # Another argument may determine this parameter's target.
+                    deferred.append((expected, error))
+
+        self.__solve_views(shaped + views)
+        substitutions = self.substitutions()
+        for expected, error in deferred:
+            if ctx.contains_generic(ctx.instantiate(expected, substitutions)):
+                raise error
+        return [
+            plan_conversion(ctx, argument, self.instantiate(parameter), allow_contextual=allow_contextual)
+            for parameter, argument in arguments
+        ]
 
     def instantiate(self, type_id: int) -> int:
         """Instantiate a type with the solved substitutions.
@@ -219,7 +406,7 @@ class GenericInference:
         for generic_id, type_id in list(self.__solved_substs.items()):
             self.__solved_substs[generic_id] = self.__type_ctx.default_literals(self.__type_ctx.instantiate(type_id, self.__solved_substs))
 
-    def __resolve_binding(self, generic_id: int, resolving: set[int]) -> int:
+    def __resolve_binding(self, generic_id: int, resolving: set[int], *, final: bool = True) -> int:
         """Resolve one generic parameter into a concrete candidate type.
 
         A binding may have several candidate types. They are resolved one by one
@@ -229,6 +416,9 @@ class GenericInference:
         Args:
             generic_id: The generic type ID being resolved.
             resolving: The current recursion stack of generic IDs.
+            final: Whether to choose literal defaults and require a concrete
+                result. Partial target substitution keeps literals for later
+                argument constraints.
 
         Returns:
             The resolved type ID for the generic parameter.
@@ -237,7 +427,7 @@ class GenericInference:
             AnalysisError: If no candidate exists, merging fails, or a cycle is
             detected.
         """
-        if self.__solved_substs is not None and generic_id in self.__solved_substs:
+        if final and self.__solved_substs is not None and generic_id in self.__solved_substs:
             return self.__solved_substs[generic_id]
 
         if generic_id in resolving:
@@ -256,27 +446,28 @@ class GenericInference:
 
         merged_type_id: int | None = None
         for candidate_type_id in candidates:
-            resolved_candidate = self.__resolve_type(candidate_type_id, resolving)
+            resolved_candidate = self.__resolve_type(candidate_type_id, resolving, final=final)
             if merged_type_id is None:
                 merged_type_id = resolved_candidate
             else:
                 merged_type_id = self.__type_ctx.merge_types([merged_type_id, resolved_candidate], self.__span)
 
         assert merged_type_id is not None
-        merged_type_id = self.__type_ctx.default_literals(merged_type_id)
 
-        if self.__type_ctx.contains_generic(merged_type_id):
-            raise AnalysisError(
-                f"cannot infer generic parameter '{self.__type_ctx.get_name(generic_id)}'",
-                self.__span,
-            )
+        if final:
+            merged_type_id = self.__type_ctx.default_literals(merged_type_id)
+            if self.__type_ctx.contains_generic(merged_type_id):
+                raise AnalysisError(
+                    f"cannot infer generic parameter '{self.__type_ctx.get_name(generic_id)}'",
+                    self.__span,
+                )
 
         resolving.remove(generic_id)
-        if self.__solved_substs is not None:
+        if final and self.__solved_substs is not None:
             self.__solved_substs[generic_id] = merged_type_id
         return merged_type_id
 
-    def __resolve_type(self, type_id: int, resolving: set[int]) -> int:
+    def __resolve_type(self, type_id: int, resolving: set[int], *, final: bool = True) -> int:
         """Recursively replace any nested generic bindings inside a type.
 
         Composite types are rebuilt from their resolved children so the final
@@ -288,49 +479,49 @@ class GenericInference:
         match ty:
             case Type.GenericType() | Type.ConstGenericType():
                 if type_id in self.__bindings:
-                    return self.__resolve_binding(type_id, resolving)
+                    return self.__resolve_binding(type_id, resolving, final=final)
                 return type_id
             case Type.LiteralValueType():
                 return type_id
             case Type.PointerType(pointee_type=pointee_type):
-                return self.__type_ctx.alloc_pointer(self.__resolve_type(pointee_type, resolving))
+                return self.__type_ctx.alloc_pointer(self.__resolve_type(pointee_type, resolving, final=final))
             case Type.RefType(pointee_type=pointee_type):
-                return self.__type_ctx.alloc_ref(self.__resolve_type(pointee_type, resolving))
+                return self.__type_ctx.alloc_ref(self.__resolve_type(pointee_type, resolving, final=final))
             case Type.TraitObjectType(trait_type_id=trait_type_id):
-                return self.__type_ctx.alloc_trait_object(self.__resolve_type(trait_type_id, resolving))
+                return self.__type_ctx.alloc_trait_object(self.__resolve_type(trait_type_id, resolving, final=final))
             case Type.SliceType(element_type=element_type):
-                return self.__type_ctx.alloc_slice(self.__resolve_type(element_type, resolving))
+                return self.__type_ctx.alloc_slice(self.__resolve_type(element_type, resolving, final=final))
             case Type.ArrayType(element_type=element_type, length=length):
                 return self.__type_ctx.alloc_array(
-                    self.__resolve_type(element_type, resolving),
-                    self.__resolve_type(length, resolving),
+                    self.__resolve_type(element_type, resolving, final=final),
+                    self.__resolve_type(length, resolving, final=final),
                 )
             case Type.TupleType(element_types=element_types):
-                return self.__type_ctx.alloc_tuple([self.__resolve_type(element_type, resolving) for element_type in element_types])
+                return self.__type_ctx.alloc_tuple([self.__resolve_type(element_type, resolving, final=final) for element_type in element_types])
             case Type.FunctionPointerType(parameter_types=parameter_types, return_type=return_type):
                 return self.__type_ctx.alloc_function_pointer(
-                    [self.__resolve_type(parameter_type, resolving) for parameter_type in parameter_types],
-                    self.__resolve_type(return_type, resolving),
+                    [self.__resolve_type(parameter_type, resolving, final=final) for parameter_type in parameter_types],
+                    self.__resolve_type(return_type, resolving, final=final),
                 )
             case Type.StructType(generic_args=generic_args):
                 if len(generic_args) == 0:
                     return type_id
-                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving) for arg_type in generic_args])
+                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving, final=final) for arg_type in generic_args])
             case Type.EnumType(generic_args=generic_args):
                 if len(generic_args) == 0:
                     return type_id
-                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving) for arg_type in generic_args])
+                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving, final=final) for arg_type in generic_args])
             case Type.TraitType(generic_args=generic_args):
                 if len(generic_args) == 0:
                     return type_id
-                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving) for arg_type in generic_args])
+                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving, final=final) for arg_type in generic_args])
             case Type.MethodType(generic_args=generic_args):
                 if len(generic_args) == 0:
                     return type_id
-                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving) for arg_type in generic_args])
+                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving, final=final) for arg_type in generic_args])
             case Type.FunctionType(generic_args=generic_args):
                 if len(generic_args) == 0:
                     return type_id
-                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving) for arg_type in generic_args])
+                return self.__type_ctx.alloc_instance(type_id, [self.__resolve_type(arg_type, resolving, final=final) for arg_type in generic_args])
             case _:
                 return type_id

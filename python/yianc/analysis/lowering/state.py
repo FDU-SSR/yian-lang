@@ -1,7 +1,7 @@
 """Mutable state for checking one definition at a time."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from enum import Enum
 from typing import Callable
@@ -23,12 +23,6 @@ from yianc.frontend.lex.position import SrcSpan
 from yianc.frontend.parse import ast as AST
 from yianc.frontend.parse.ast_type import ASTType, ConstExpr
 from yianc.frontend.parse import ast_type as ASTTy
-
-
-@dataclass
-class LoopFrame:
-    span: SrcSpan
-    break_value_type_ids: list[int] = field(default_factory=list[int])
 
 
 class DefKind(Enum):
@@ -67,7 +61,6 @@ class DefinitionState:
 
         # flow
         self.__locals: list[int] = []
-        self.__loop_stack: list[LoopFrame] = []
         self.__scope_depth: int = 0
         self.__current_span: SrcSpan = SrcSpan.empty()
         # callback to report discovered reachable definition type ids
@@ -177,10 +170,6 @@ class DefinitionState:
         return self.__locals
 
     @property
-    def loop_stack(self) -> list[LoopFrame]:
-        return self.__loop_stack
-
-    @property
     def scope_depth(self) -> int:
         return self.__scope_depth
 
@@ -210,7 +199,6 @@ class DefinitionState:
 
         # reset flow state
         self.__locals = []
-        self.__loop_stack = []
         self.__scope_depth = 0
         self.__current_span = ast_body.span
         return facts
@@ -240,13 +228,6 @@ class DefinitionState:
             raise AnalysisError(f"Variable '{name.name}' is already defined in the current scope", name.span)
         self.push_local(symbol_id)
         return symbol_id
-
-    # loop stack
-    def push_loop(self, frame: LoopFrame) -> None:
-        self.__loop_stack.append(frame)
-
-    def pop_loop(self) -> LoopFrame:
-        return self.__loop_stack.pop()
 
     # helpers
     def resolve_type(self, ast_type: ASTType) -> int:

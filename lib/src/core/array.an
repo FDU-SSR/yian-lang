@@ -7,7 +7,7 @@ from std.core.iter import IntoIterator;
 
 impl<T, const N: u64> T[N] {
     pub fn as_slice() -> T[] {
-        @slice_from_parts(@bitcast<T*>(self), N)
+        self
     }
 
     pub fn to_vec() -> Vec<T> {
@@ -15,7 +15,7 @@ impl<T, const N: u64> T[N] {
     }
 
     pub fn ptr() -> T* {
-        @bitcast<T*>(self)
+        self
     }
 }
 
@@ -25,7 +25,8 @@ impl<T, const N: u64> Index<u64> for T[N] {
         if *index >= N {
             @runtime_fail("S001");
         }
-        @bitcast<T*>(self) + *index
+        let view: T[] = self;
+        view.ptr() + *index
     }
 }
 
@@ -35,19 +36,18 @@ impl<T, const N: u64> Index<Range<u64>> for T[N] {
         if (*range).start > (*range).end || (*range).end > N {
             @runtime_fail("S001");
         }
-        let start: T* = @bitcast<T*>(self) + (*range).start;
-        let len: u64 = (*range).end - (*range).start;
-        @slice_from_parts(start, len)
+        let start = (*range).start;
+        let end = (*range).end;
+        let view: T[] = self;
+        return view[start..end];
     }
 }
 
 impl<T, const N: u64> IntoIterator for T[N] {
     typedef IntoIter = SliceIter<T>;
     fn into_iter() -> SliceIter<T> {
-        SliceIter<T>(
-            ptr=@bitcast<T*>(self),
-            n=N,
-        )
+        let view: T[] = self;
+        view.into_iter()
     }
 }
 

@@ -1,0 +1,43 @@
+struct Counter {
+    marker: u64,
+}
+
+trait CountElements {
+    fn count(items: u64[]) -> u64;
+}
+
+trait CountRows {
+    fn count(items: u64[3][]) -> u64;
+}
+
+impl CountElements for Counter {
+    fn count(items: u64[]) -> u64 {
+        items.len()
+    }
+}
+
+impl CountRows for Counter {
+    fn count(items: u64[3][]) -> u64 {
+        items.len()
+    }
+}
+
+fn second<T>(first: T, second: T) -> T {
+    second
+}
+
+fn main() {
+    let counter = Counter(marker=0);
+    let row: u64[3] = [1, 2, 3];
+    let pointer: u64[3]* = &row;
+    let elements: u64[] = row.as_slice();
+
+    assert second(elements, pointer).len() == 3: "the first argument supplies a view target";
+
+    comptime if @sizeof<u64*>() == 8u64 {
+        assert counter.count(pointer) == 3: "raw mode selects the element slice";
+    } else {
+        assert CountElements.count<Counter>(&counter, pointer) == 3: "the array view has three elements";
+        assert CountRows.count<Counter>(&counter, pointer) == 1: "the ordinary pointer view has one row";
+    }
+}

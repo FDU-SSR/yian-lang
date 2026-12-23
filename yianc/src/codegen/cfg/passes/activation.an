@@ -222,19 +222,26 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: ValueId, r
     let target_pointer = is_pointer_like(types, target);
     if !source_pointer || !target_pointer { return; }
     if types.is_zst(target) { return; }
-    let array = false;
+    let array_rebind = false;
+    let array_view = false;
     match store.require(source) {
         Pointer(inner) | Reference(inner) => match store.require(*inner) {
-            Array(element, length) => match store.require(target) {
-                Pointer(target_element) | Reference(target_element) => {
-                    if *element == *target_element {
-                        match store.require(*length) {
-                            LiteralValue(_, negative, _) => { if !*negative { array = true; } },
-                            _ => {},
-                        }
+            Array(element, length) => {
+                let literal_length = match store.require(*length) {
+                    LiteralValue(_, negative, _) => !*negative,
+                    _ => false,
+                };
+                if literal_length {
+                    match store.require(target) {
+                        Pointer(target_element) | Reference(target_element) => {
+                            if *element == *target_element { array_rebind = true; }
+                        },
+                        Slice(target_element) => {
+                            if *element == *target_element { array_view = true; }
+                        },
+                        _ => {},
                     }
-                },
-                _ => {},
+                }
             },
             _ => {},
         },
@@ -244,7 +251,7 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: ValueId, r
     if types.raw_pointers() { return; }
     match (store.require(source), store.require(target)) {
         (Pointer(_), Pointer(_)) => {
-            if array {
+            if array_rebind {
                 push_guard(guards, GuardKind.ByteExtent, GuardSite.Before);
                 push_guard(guards, GuardKind.CastAccess, GuardSite.Before);
             }
@@ -255,7 +262,14 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: ValueId, r
             push_guard(guards, GuardKind.CastNonempty, GuardSite.Before);
             push_guard(guards, GuardKind.CastView, GuardSite.Before);
         },
-        (Pointer(_), Slice(_)) => push_guard(guards, GuardKind.PointerRemaining, GuardSite.Before),
+        (Pointer(_), Slice(_)) => {
+            if array_view {
+                push_guard(guards, GuardKind.ByteExtent, GuardSite.Before);
+                push_guard(guards, GuardKind.CastAccess, GuardSite.Before);
+            } else {
+                push_guard(guards, GuardKind.PointerRemaining, GuardSite.Before);
+            }
+        },
         _ => {},
     }
 }

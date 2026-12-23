@@ -1,0 +1,7 @@
+// Every value-producing branch must match the slice target.
+fn main() {
+    let row: u64[2] = [1, 2];
+    let pointer: u64[2]* = &row;
+    let n: u64 = 1;
+    let result: u64[] = if n == 1 { pointer } else { n + n };
+}

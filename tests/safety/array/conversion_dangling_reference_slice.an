@@ -1,0 +1,20 @@
+// A dangling array reference converted to a slice fails when the slice is used.
+//
+// The T[N]& -> T[] conversion preserves the reference's lifetime word and does
+// not check it by itself. The returned reference outlives its frame, so the
+// view inherits a stale word; reading an element runs the view's lifetime
+// check and terminates with S002.
+//
+// Expected exit code: 1
+
+fn dangling_reference() -> u64[4]& {
+    let local: u64[4] = [1, 2, 3, 4];
+    &local
+}
+
+fn main() {
+    let reference: u64[4]& = dangling_reference();
+    let view: u64[] = reference;
+    let first: u64 = view[0];
+    assert first == 1: "unreachable";
+}

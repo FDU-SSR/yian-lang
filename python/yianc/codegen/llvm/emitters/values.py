@@ -84,37 +84,41 @@ class ValueEmitter:
         dest_ll_type = self.__ll_type_ctx.get_ll_type(to_type).ir_type
 
         if self.__ll_type_ctx.is_zst(value_type_id) or self.__ll_type_ctx.is_zst(to_type):
-            empty_array: Type.ArrayType | None = None
-            if isinstance(src, Type.ArrayType):
-                empty_array = src
-            elif isinstance(src, (Type.PointerType, Type.RefType)):
-                pointee = self.__type_ctx[src.pointee_type]
-                if isinstance(pointee, Type.ArrayType):
-                    empty_array = pointee
-            is_empty = False
-            if empty_array is not None:
-                length_ty = self.__type_ctx[empty_array.length]
-                is_empty = isinstance(length_ty, Type.LiteralValueType) and length_ty.value == 0
-            if is_empty and isinstance(dst, Type.PointerType) \
-                    and not self.__type_ctx.is_zst(dst.pointee_type):
-                slot = self.__builder.gep(
-                    self.__core.context.module.get_lock_table(),
-                    [ir.Constant(ir.IntType(64), 0), ir.Constant(ir.IntType(64), ABI.LITERAL_LOCK_INDEX)],  # type: ignore
-                    inbounds=True,
-                )  # type: ignore
-                if self.__core.context.raw_pointers or raw:
-                    byte_slot = cast(
-                        ir.Value,
-                        self.__builder.bitcast(slot, ir.PointerType(ir.IntType(8))),  # type: ignore
-                    )
-                    result = self.__core.ir.bitcast(byte_slot, dest_ll_type)
-                else:
-                    data = LLValue(self.__type_ctx.alloc_pointer(self.__type_ctx.u8_id), slot)  # type: ignore
-                    word = LLValue(self.__type_ctx.u64_id, self.__pointers.literal_word())
-                    zero = self.__u64(0)
-                    result = self.__pointers.build_fat(data, word, zero, zero, to_type).ir_val
+            array_source = self.__array_slice_source(src, dst)
+            if array_source is not None:
+                result = self.__zst_array_to_slice(array_source, to_type)
             else:
-                result = ir.Constant(dest_ll_type, ir.Undefined)  # type: ignore
+                empty_array: Type.ArrayType | None = None
+                if isinstance(src, Type.ArrayType):
+                    empty_array = src
+                elif isinstance(src, (Type.PointerType, Type.RefType)):
+                    pointee = self.__type_ctx[src.pointee_type]
+                    if isinstance(pointee, Type.ArrayType):
+                        empty_array = pointee
+                is_empty = False
+                if empty_array is not None:
+                    length_ty = self.__type_ctx[empty_array.length]
+                    is_empty = isinstance(length_ty, Type.LiteralValueType) and length_ty.value == 0
+                if is_empty and isinstance(dst, Type.PointerType) \
+                        and not self.__type_ctx.is_zst(dst.pointee_type):
+                    slot = self.__builder.gep(
+                        self.__core.context.module.get_lock_table(),
+                        [ir.Constant(ir.IntType(64), 0), ir.Constant(ir.IntType(64), ABI.LITERAL_LOCK_INDEX)],  # type: ignore
+                        inbounds=True,
+                    )  # type: ignore
+                    if self.__core.context.raw_pointers or raw:
+                        byte_slot = cast(
+                            ir.Value,
+                            self.__builder.bitcast(slot, ir.PointerType(ir.IntType(8))),  # type: ignore
+                        )
+                        result = self.__core.ir.bitcast(byte_slot, dest_ll_type)
+                    else:
+                        data = LLValue(self.__type_ctx.alloc_pointer(self.__type_ctx.u8_id), slot)  # type: ignore
+                        word = LLValue(self.__type_ctx.u64_id, self.__pointers.literal_word())
+                        zero = self.__u64(0)
+                        result = self.__pointers.build_fat(data, word, zero, zero, to_type).ir_val
+                else:
+                    result = ir.Constant(dest_ll_type, ir.Undefined)  # type: ignore
         elif isinstance(src, (Type.IntType, Type.CharType, Type.BoolType)) and isinstance(
             dst, (Type.IntType, Type.CharType, Type.BoolType)
         ):
@@ -153,6 +157,8 @@ class ValueEmitter:
             result = self.__ref_to_pointer(value, src, dst, to_type, dest_ll_type)
         elif isinstance(src, Type.PointerType) and isinstance(dst, Type.SliceType):
             result = self.__pointer_to_slice(value, src, to_type)
+        elif isinstance(src, Type.RefType) and isinstance(dst, Type.SliceType):
+            result = self.__ref_to_slice(value, src, to_type)
         elif isinstance(src, Type.SliceType) and isinstance(dst, Type.RefType):
             result = self.__slice_to_ref(value, to_type)
         else:
@@ -171,6 +177,9 @@ class ValueEmitter:
         if self.__pointers.is_fat(value):
             src_pointee = self.__type_ctx[src.pointee_type]
             if isinstance(src_pointee, Type.ArrayType) and src_pointee.element_type == dst.pointee_type:
+                # Re-anchoring T[N]* -> T* requires a live source covering the
+                # complete array; the element pointer inherits the array word.
+                self.__fat_safety.check_safe_access(value)
                 eff = self.__pointers.fat_addr(value, src.pointee_type)
                 data = LLValue(self.__type_ctx.alloc_pointer(self.__type_ctx.u8_id), eff.ir_val)  # type: ignore
                 word = self.__pointers.extract_fat_field(value, ABI.FAT_WORD)
@@ -228,6 +237,11 @@ class ValueEmitter:
         return value.ir_val
 
     def __pointer_to_slice(self, value: LLValue, src: Type.PointerType, to_type: int) -> ir.Value:
+        src_pointee = self.__type_ctx[src.pointee_type]
+        target = self.__type_ctx[to_type]
+        if isinstance(src_pointee, Type.ArrayType) and isinstance(target, Type.SliceType) \
+                and self.__type_ctx.is_same_type(src_pointee.element_type, target.element_type):
+            return self.__array_pointer_to_slice(value, src, src_pointee, to_type)
         data = self.__pointers.fat_addr(value, src.pointee_type)
         if self.__core.context.raw_pointers:
             slice_value = self.__core.ir.undef(to_type)
@@ -239,6 +253,88 @@ class ValueEmitter:
         index = self.__pointers.extract_fat_field(value, ABI.FAT_INDEX)
         remaining = LLValue(self.__type_ctx.u64_id, self.__builder.sub(size.ir_val, index.ir_val))  # type: ignore
         return self.__pointers.build_fat(data, word, self.__u64(0), remaining, to_type).ir_val
+
+    def __array_pointer_to_slice(
+        self, value: LLValue, src: Type.PointerType, array: Type.ArrayType, to_type: int,
+    ) -> ir.Value:
+        """T[N]* -> T[]: validate whole-array access and use the static length N."""
+        self.__check_static_view_count(array)
+        length = self.__u64(self.__literal_array_length(array))
+        if self.__core.context.raw_pointers:
+            slice_value = self.__core.ir.undef(to_type)
+            data = LLValue(self.__type_ctx.alloc_pointer(array.element_type), value.ir_val)  # type: ignore
+            slice_value = self.__core.ir.insert_value(slice_value, data, 0)
+            return self.__core.ir.insert_value(slice_value, length, 1).ir_val
+        self.__fat_safety.check_safe_access(value)
+        data = self.__pointers.fat_addr(value, src.pointee_type)
+        word = self.__pointers.extract_fat_field(value, ABI.FAT_WORD)
+        return self.__pointers.build_fat(data, word, self.__u64(0), length, to_type).ir_val
+
+    def __ref_to_slice(self, value: LLValue, src: Type.RefType, to_type: int) -> ir.Value:
+        """T[N]& -> T[]: build a slice view from the reference data/word and static N."""
+        src_pointee = self.__type_ctx[src.pointee_type]
+        target = self.__type_ctx[to_type]
+        if not isinstance(src_pointee, Type.ArrayType) or not isinstance(target, Type.SliceType) \
+                or not self.__type_ctx.is_same_type(src_pointee.element_type, target.element_type):
+            raise ValueError(
+                f"reference-to-slice conversion requires an array reference matching '{self.__type_ctx.get_name(to_type)}', "
+                f"got '{self.__type_ctx.get_name(src.pointee_type)}'"
+            )
+        self.__check_static_view_count(src_pointee)
+        length = self.__u64(self.__literal_array_length(src_pointee))
+        if self.__core.context.raw_pointers:
+            data = LLValue(self.__type_ctx.alloc_pointer(src_pointee.element_type), value.ir_val)  # type: ignore
+            slice_value = self.__core.ir.undef(to_type)
+            slice_value = self.__core.ir.insert_value(slice_value, data, 0)
+            return self.__core.ir.insert_value(slice_value, length, 1).ir_val
+        data = self.__pointers.extract_fat_field(value, ABI.FAT_DATA)
+        word = self.__pointers.extract_fat_field(value, ABI.FAT_WORD)
+        return self.__pointers.build_fat(data, word, self.__u64(0), length, to_type).ir_val
+
+    def __array_slice_source(self, src: Type.Ty, dst: Type.Ty) -> Type.ArrayType | None:
+        """Return the source array when an array pointer/reference converts to a matching slice."""
+        if not isinstance(dst, Type.SliceType):
+            return None
+        array: Type.ArrayType | None = None
+        if isinstance(src, (Type.PointerType, Type.RefType)):
+            pointee = self.__type_ctx[src.pointee_type]
+            if isinstance(pointee, Type.ArrayType):
+                array = pointee
+        if array is None or not self.__type_ctx.is_same_type(array.element_type, dst.element_type):
+            return None
+        return array
+
+    def __zst_array_to_slice(self, array: Type.ArrayType, to_type: int) -> ir.Value:
+        """Build a slice view for a zero-sized array pointer/reference.
+
+        A zero-sized element keeps a null data pointer with the static length and
+        environment word; an empty non-ZST array uses a non-null literal lock slot
+        and length 0 so a slice payload remains distinguishable for niche enums.
+        """
+        count = self.__literal_array_length(array)
+        element_zst = self.__ll_type_ctx.is_zst(array.element_type)
+        length = self.__u64(count)
+        if element_zst:
+            data_ir: ir.Value = ir.Constant(self.__ll_type_ctx.ptr_type, None)  # type: ignore
+            word = self.__pointers.env_word()
+        else:
+            if count != 0:
+                raise ValueError("zero-sized array slice conversion requires a zero length or a zero-sized element")
+            slot = self.__builder.gep(
+                self.__core.context.module.get_lock_table(),
+                [ir.Constant(ir.IntType(64), 0), ir.Constant(ir.IntType(64), ABI.LITERAL_LOCK_INDEX)],  # type: ignore
+                inbounds=True,
+            )  # type: ignore
+            data_ir = self.__core.ir.bitcast(slot, self.__ll_type_ctx.ptr_type)
+            word = self.__pointers.literal_word()
+        data = LLValue(self.__type_ctx.alloc_pointer(self.__type_ctx.u8_id), data_ir)  # type: ignore
+        if self.__core.context.raw_pointers:
+            slice_value = self.__core.ir.undef(to_type)
+            slice_value = self.__core.ir.insert_value(slice_value, data, 0)
+            return self.__core.ir.insert_value(slice_value, length, 1).ir_val
+        return self.__pointers.build_fat(
+            data, LLValue(self.__type_ctx.u64_id, word), self.__u64(0), length, to_type,
+        ).ir_val
 
     def __slice_to_ref(self, value: LLValue, to_type: int) -> ir.Value:
         if self.__core.context.raw_pointers:

@@ -1,12 +1,10 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.analysis.ty.method_lookup import lookup_method_args, lookup_method, deref_method;
-from yianc.analysis.ty.relations import default_type;
-from yianc.analysis.hir.node import HirKind, Unary, Block;
+from yianc.analysis.ty.method_lookup import lookup_method_with_generics, lookup_method, deref_method;
+from yianc.analysis.hir.node import HirKind, Unary;
 from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
-from std.core.iter import Iterator, IntoIterator;
 
 fn operator_method(op: BinaryOperator) -> str {
     match op {
@@ -80,8 +78,6 @@ impl ExprChecker {
             return Result<HirId, AnalysisError>.Err(self.error(span, "operator has no applicable implementation"));
         }
 
-        let prefix = Vec<HirId>.new();
-        rollback prefix.drop();
         let receiver = left;
         let name = self.ctx.names.intern(spelling);
         let reference = self.ctx.types.reference(self.type_of(receiver));
@@ -95,11 +91,9 @@ impl ExprChecker {
             right
         };
         arguments.push(argument);
-        let types = Vec<TypeId>.new();
-        defer types.drop();
-        types.push(self.type_of(argument));
         let required = self.ctx.intrinsic(operator_trait(op));
-        let method = lookup_method_args(self.ctx, self.type_of(receiver), name, required, Option<Vec<TypeId>&>.Some(&types), self.ctx.span(self.unit, span))?;
+        let method = lookup_method_with_generics(self.ctx, self.type_of(receiver), name, required, &arguments,
+            Option<Vec<TypeId>&>.None, self.ctx.span(self.unit, span), true)?;
         let result = self.call_values(span, method, &arguments, Option<HirId>.Some(borrowed), Option<Span>.None)?;
 
         if op == BinaryOperator.Index {
@@ -114,12 +108,6 @@ impl ExprChecker {
             }
         }
 
-        if prefix.len() == 0 {
-            return Result<HirId, AnalysisError>.Ok(result);
-        }
-
-        prefix.push(result);
-        commit;
-        Result<HirId, AnalysisError>.Ok(self.node(span, self.type_of(result), self.ctx.hir.require(result).is_place, HirKind.Block(Block(prefix))))
+        Result<HirId, AnalysisError>.Ok(result)
     }
 }

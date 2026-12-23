@@ -1,0 +1,39 @@
+// A pointer to never has a concrete pointee type for method selection. Only the
+// trait method whose parameter type matches that pointer is a candidate.
+
+fn stop() -> ! {
+    @panic("stop")
+}
+
+trait NeverOps {
+    fn count(pointer: !*) -> u64;
+}
+
+trait IntOps {
+    fn count(pointer: i64*) -> u64;
+}
+
+struct Counter {
+    marker: u64,
+}
+
+impl NeverOps for Counter {
+    fn count(pointer: !*) -> u64 {
+        1
+    }
+}
+
+impl IntOps for Counter {
+    fn count(pointer: i64*) -> u64 {
+        2
+    }
+}
+
+fn main() {
+    let counter: Counter = Counter(marker=0);
+    if false {
+        let never: ! = stop()
+        let pointer: !* = &never
+        assert counter.count(pointer) == 1: "only the !* trait method matches"
+    }
+}

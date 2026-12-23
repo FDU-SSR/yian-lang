@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 from yianc.analysis.error import AnalysisError
 from yianc.analysis.ty import ty as Type
@@ -11,6 +12,7 @@ from yianc.analysis.ty.impl import Impl, ImplRegistry
 from yianc.analysis.ty.intrinsics import IntrinsicIds
 from yianc.analysis.ty.name import TypeFormatter
 from yianc.analysis.ty.space import TypeSpace
+from yianc.analysis.unit import hir as HIR
 from yianc.error import CompilerError
 from yianc.frontend.lex.position import SrcSpan
 
@@ -211,6 +213,11 @@ class TypeCtx(IntrinsicIds):
     @classmethod
     def intrinsic_custom_type(cls, intrinsic: Type.IntrinsicCustomType) -> int:
         return cls.INTRINSIC_CUSTOM_TYPE_DICT[intrinsic]
+
+    @cached_property
+    def contextual_element_id(self) -> int:
+        """Provisional type for expressions awaiting a target, never a call binding."""
+        return self.alloc_generic("<contextual element>")
 
     def alloc_generic(self, name: str) -> int:
         return self.__space.alloc_generic(name)
@@ -913,7 +920,7 @@ class TypeCtx(IntrinsicIds):
             self.__deref_chain_cache[type_id] = tuple(chain)
         return chain
 
-    def method_lookup(self, receiver_type_id: int, receiver_span: SrcSpan, method_name: str, generic_args: list[int] | None, arg_type_ids: list[int]) -> LookupResult | None:
+    def method_lookup(self, receiver_type_id: int, receiver_span: SrcSpan, method_name: str, generic_args: list[int] | None, arguments: Sequence[HIR.Expr]) -> LookupResult | None:
         """
         Lookup a method for a given caller type. See details in `manual/impl.md`.
 
@@ -921,15 +928,17 @@ class TypeCtx(IntrinsicIds):
         matching method implementations at each level. Returns the first match
         with the fewest dereferences.
         """
-        cache_key = (receiver_type_id, method_name, tuple(generic_args or ()), tuple(arg_type_ids))
-        if self.__memoize_enabled and cache_key in self.__method_lookup_cache:
+        # A type-only key omits the literal elements and result paths used in matching.
+        cacheable = self.__memoize_enabled and not any(isinstance(arg, HIR.Aggregate | HIR.ControlFlow | HIR.Unary | HIR.Binary) for arg in arguments)
+        cache_key = (receiver_type_id, method_name, tuple(generic_args or ()), tuple(arg.type_id for arg in arguments))
+        if cacheable and cache_key in self.__method_lookup_cache:
             result = self.__method_lookup_cache[cache_key]
         else:
             chain = self.deref_chain(receiver_type_id)
-            result = self.__search_methods(chain, receiver_span, method_name, generic_args, arg_type_ids, allow_deref=False)
-            if result is None and arg_type_ids:
-                result = self.__search_methods(chain, receiver_span, method_name, generic_args, arg_type_ids, allow_deref=True)
-            if self.__memoize_enabled:
+            result = self.__search_methods(chain, receiver_span, method_name, generic_args, arguments, allow_contextual=False)
+            if result is None and arguments:
+                result = self.__search_methods(chain, receiver_span, method_name, generic_args, arguments, allow_contextual=True)
+            if cacheable:
                 self.__method_lookup_cache[cache_key] = result
 
         if isinstance(result, _AmbiguousMethod):
@@ -941,7 +950,7 @@ class TypeCtx(IntrinsicIds):
 
     def __search_methods(
         self, chain: list[int], receiver_span: SrcSpan, method_name: str,
-        generic_args: list[int] | None, arg_type_ids: list[int], *, allow_deref: bool,
+        generic_args: list[int] | None, arguments: Sequence[HIR.Expr], *, allow_contextual: bool,
     ) -> LookupResult | None | _AmbiguousMethod:
         for deref_count, type_at_level in enumerate(chain):
             candidates: list[tuple[LookupResult, int | None, int]] = []
@@ -956,8 +965,8 @@ class TypeCtx(IntrinsicIds):
                     type_at_level_ty.trait_type_id,
                     method_name,
                     generic_args,
-                    arg_type_ids,
-                    allow_deref=allow_deref,
+                    arguments,
+                    allow_contextual=allow_contextual,
                 )
                 if dynamic_lookup is not None:
                     dynamic_lookup.deref_count = deref_count
@@ -1002,14 +1011,14 @@ class TypeCtx(IntrinsicIds):
                     assert isinstance(instantiated_method_ty, Type.MethodType)
 
                 parameters = self.get_params(instantiated_method_id)
-                if len(parameters) != len(arg_type_ids):
+                if len(parameters) != len(arguments):
                     continue
 
                 arg_inference = GenericInference(self, receiver_span)
                 try:
                     arg_inference.constrain_arguments(
-                        ((param.type_id, actual) for param, actual in zip(parameters, arg_type_ids)),
-                        allow_deref=allow_deref,
+                        ((param.type_id, actual) for param, actual in zip(parameters, arguments)),
+                        allow_contextual=allow_contextual,
                     )
                     arg_substs = arg_inference.substitutions()
                 except AnalysisError:
@@ -1075,7 +1084,7 @@ class TypeCtx(IntrinsicIds):
 
     def trait_method_lookup(
         self, self_type_id: int, trait_type_id: int, trait_args: list[int | None],
-        method_name: str, generic_args: list[int], arg_type_ids: list[int], span: SrcSpan,
+        method_name: str, generic_args: list[int], arguments: Sequence[HIR.Expr], span: SrcSpan,
     ) -> LookupResult:
         """Select a trait method by trait identity and exact Self type.
 
@@ -1108,7 +1117,7 @@ class TypeCtx(IntrinsicIds):
             if len(generic_args) > len(method_generics):
                 continue
             parameters = self.get_params(method_id)
-            if len(parameters) != len(arg_type_ids):
+            if len(parameters) != len(arguments):
                 continue
 
             inference = GenericInference(self, span)
@@ -1121,8 +1130,11 @@ class TypeCtx(IntrinsicIds):
                     inference.constrain(pattern, actual)
                 substs = inference.substitutions()
                 argument_inference = GenericInference(self, span)
-                for parameter, actual in zip(parameters, arg_type_ids):
-                    argument_inference.constrain(self.instantiate(parameter.type_id, substs), actual)
+                argument_pairs = (
+                    (self.instantiate(parameter.type_id, substs), actual)
+                    for parameter, actual in zip(parameters, arguments)
+                )
+                argument_inference.constrain_arguments(argument_pairs, allow_contextual=True)
                 substs |= argument_inference.substitutions()
             except AnalysisError:
                 continue
@@ -1161,9 +1173,9 @@ class TypeCtx(IntrinsicIds):
         trait_type_id: int,
         method_name: str,
         generic_args: list[int] | None,
-        arg_type_ids: list[int],
+        arguments: Sequence[HIR.Expr],
         *,
-        allow_deref: bool,
+        allow_contextual: bool,
     ) -> LookupResult | None:
         if generic_args:
             return None
@@ -1181,13 +1193,13 @@ class TypeCtx(IntrinsicIds):
         if method_generic_count > 0:
             return None
         parameters = self.get_params(method_id)
-        if len(parameters) != len(arg_type_ids):
+        if len(parameters) != len(arguments):
             return None
         inference = GenericInference(self, receiver_span)
         try:
             inference.constrain_arguments(
-                ((param.type_id, actual) for param, actual in zip(parameters, arg_type_ids)),
-                allow_deref=allow_deref,
+                ((param.type_id, actual) for param, actual in zip(parameters, arguments)),
+                allow_contextual=allow_contextual,
             )
             method_id = inference.instantiate(method_id)
         except AnalysisError:

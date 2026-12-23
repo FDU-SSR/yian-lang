@@ -13,6 +13,14 @@ fn abs<T>(a: T) -> T {
     return a;
 }
 
+fn same<T>(first: T, second: T) -> T {
+    first
+}
+
+fn stop() -> ! {
+    @panic("stop")
+}
+
 fn case_generic_function_calls() {
     // 1) explicit type arguments
     let x: i32 = add<i32>(10, 20);
@@ -26,6 +34,23 @@ fn case_generic_function_calls() {
     let n: f64 = abs(-3.2);
     assert n > 3.1 && n < 3.3: "Expected 3.2";
 
+}
+
+fn case_generic_literal_constraints() {
+    let scalar: i64 = 1;
+    let pair: (i64, u64) = same((0, 2u64), (scalar, 3u64));
+    assert pair[0] == 0: "literal tuple element chooses the inferred type";
+    assert pair[1] == 2u64: "concrete tuple element chooses the inferred type";
+}
+
+fn case_generic_never_constraint() {
+    let value: i64 = 1;
+    if false {
+        let first: i64 = same(stop(), value);
+        assert first == value: "never first argument does not determine T";
+        let second: i64 = same(value, stop());
+        assert second == value: "never second argument does not determine T";
+    }
 }
 
 fn times_two<T>(value: T) -> T {
@@ -54,5 +79,7 @@ fn case_generic_call_chain() {
 
 fn main() {
     case_generic_function_calls();
+    case_generic_literal_constraints();
+    case_generic_never_constraint();
     case_generic_call_chain();
 }

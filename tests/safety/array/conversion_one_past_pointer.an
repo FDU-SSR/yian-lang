@@ -1,0 +1,15 @@
+// Re-anchoring an array pointer to T* checks the complete source array span.
+//
+// `pointer += 1` leaves the u64[4]* at one-past, where offset == extent. The
+// T[N]* -> T* conversion performs the array re-anchor access check and
+// terminates with S002 rather than producing a pointer past the array.
+//
+// Expected exit code: 1
+
+fn main() {
+    let values: u64[4] = [10, 20, 30, 40];
+    let pointer: u64[4]* = &values;
+    pointer += 1;
+    let narrowed: u64* = pointer;
+    assert *narrowed == 10: "unreachable";
+}

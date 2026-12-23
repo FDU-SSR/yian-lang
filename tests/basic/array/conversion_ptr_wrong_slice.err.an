@@ -1,0 +1,8 @@
+// A T[N]* conversion keeps the array element type; turning it into a slice of
+// a different element type is rejected.
+
+fn main() {
+    let values: u64[4] = [1, 2, 3, 4];
+    let pointer: u64[4]* = &values;
+    let bad: i32[] = pointer;
+}

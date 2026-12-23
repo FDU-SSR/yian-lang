@@ -204,6 +204,7 @@ class OpBuilder:
     def build_dyn_value(self, span: SrcSpan, value: AST.Expr) -> HIR.Expr:
         value_hir = self.__evaluator.value(value)
 
+        value_hir = self.__evaluator.coerce(value_hir, self.__type_ctx.default_literals(value_hir.type_id))
         ptr_type_id = self.__type_ctx.alloc_pointer(value_hir.type_id)
         expr = HIR.DynValue(span=span, value=value_hir, type_id=ptr_type_id, is_place=False)
         return expr
@@ -225,7 +226,8 @@ class OpBuilder:
                 )
             element_hir = None
         else:
-            element_type_id = element_hir.type_id
+            element_type_id = self.__type_ctx.default_literals(element_hir.type_id)
+            element_hir = self.__evaluator.coerce(element_hir, element_type_id)
 
         ptr_type_id = self.__type_ctx.alloc_pointer(element_type_id)
         expr = HIR.DynBuffer(
@@ -365,7 +367,7 @@ class OpBuilder:
     def __build_assign(self, span: SrcSpan, left: AST.Expr, right: AST.Expr) -> HIR.Expr:
         from yianc.analysis.lowering.assign_check import build_assign
         left_hir = self.__evaluator.value(left)
-        right_hir = self.__evaluator.value(right)
+        right_hir = self.__evaluator.contextual_value(right)
         return build_assign(self.__type_ctx, self.__evaluator.coerce, span, left_hir, right_hir)
 
     def __build_add_assign(self, span: SrcSpan, left: AST.Expr, right: AST.Expr) -> HIR.Expr:
@@ -794,7 +796,7 @@ class OpBuilder:
 
         lookup = self.__type_ctx.method_lookup(
             receiver.type_id, receiver.span, method_name, None,
-            [arg.type_id for arg in args],
+            args,
         )
         if lookup is None:
             return None

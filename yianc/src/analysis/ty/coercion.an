@@ -6,6 +6,7 @@ from yianc.analysis.ty.relations import compatible;
 from yianc.common.ids import HirId, TypeId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
+from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.types.space import ERROR_TYPE_ID, U64_TYPE_ID, UNIT_TYPE_ID;
 from yianc.types.substitution import has_generic;
 from std.core.iter import Iterator, IntoIterator;
@@ -37,30 +38,98 @@ pub fn loop_exits(ctx: ResolutionContext&, body: HirId) -> Result<Vec<HirId>, An
     }
 }
 
-// Check a provisional argument without committing its conversions or scheduling their methods.
+// Pointer addresses can only rebuild directly convertible operands.
+pub fn address_operand_target(ctx: ResolutionContext&, operand: HirId, expected: TypeId) -> Result<Option<TypeId>, AnalysisError> {
+    let actual = ctx.hir.require(operand).type_id;
+    let target = match ctx.types.require(expected) {
+        Pointer(inner) if actual != *inner => {
+            if coercion_matches(ctx, operand, *inner, false)? {
+                Option<TypeId>.Some(*inner)
+            } else {
+                Option<TypeId>.None
+            }
+        },
+        Reference(inner) if actual != *inner => Option<TypeId>.Some(*inner),
+        _ => Option<TypeId>.None,
+    };
+    Result<Option<TypeId>, AnalysisError>.Ok(target)
+}
+
 pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected: TypeId) -> Result<bool, AnalysisError> {
+    coercion_matches(ctx, id, expected, true)
+}
+
+// A conversion constraint keeps the original expression so feasibility uses
+// the same HIR check as final matching. Type-only constraints arise from
+// type arguments and const generic lengths.
+pub struct ArgumentConstraint {
+    pub expected: TypeId,
+    pub actual: TypeId,
+    pub expression: Option<HirId>,
+}
+
+enum ArgumentPass {
+    Collect { constraints: Vec<ArgumentConstraint>& },
+    Direct,
+    Contextual,
+}
+
+pub fn collect_argument(ctx: ResolutionContext&, id: HirId, pattern: TypeId,
+    constraints: Vec<ArgumentConstraint>&) -> Result<(), AnalysisError> {
+        visit_argument(ctx, id, pattern, ArgumentPass.Collect(constraints))?;
+        Result<(), AnalysisError>.Ok(())
+    }
+
+pub fn coercion_matches(ctx: ResolutionContext&, id: HirId, expected: TypeId, contextual: bool) -> Result<bool, AnalysisError> {
+    let phase = if contextual { ArgumentPass.Contextual } else { ArgumentPass.Direct };
+    visit_argument(ctx, id, expected, phase)
+}
+
+// Only expression constructors expose children. A stored aggregate contributes one type.
+// Collection records constraints without deciding whether an unsolved target is legal.
+fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: ArgumentPass) -> Result<bool, AnalysisError> {
     let node = ctx.hir.require(id);
-    if compatible(ctx, node.type_id, expected) {
-        return Result<bool, AnalysisError>.Ok(true);
+    let collecting = match phase { Collect(_) => true, _ => false };
+    if collecting {
+        if !has_generic(ctx.types, expected) {
+            return Result<bool, AnalysisError>.Ok(true);
+        }
+    } else {
+        if compatible(ctx, node.type_id, expected) {
+            return Result<bool, AnalysisError>.Ok(true);
+        }
+        if has_generic(ctx.types, expected) {
+            return Result<bool, AnalysisError>.Ok(false);
+        }
     }
-    if has_generic(ctx.types, expected) {
-        return Result<bool, AnalysisError>.Ok(false);
-    }
+    let contextual = match phase { Contextual => true, _ => false };
     match &node.kind {
+        Unary(unary) if unary.op == UnaryOperator.AddrOf && !collecting => {
+            match ctx.types.require(expected) {
+                Pointer(_) if !contextual => return Result<bool, AnalysisError>.Ok(false),
+                _ => {},
+            }
+            if let Some(target) = address_operand_target(ctx, unary.operand, expected)? {
+                if let Pointer(_) = ctx.types.require(expected) {
+                    return Result<bool, AnalysisError>.Ok(true);
+                }
+                return visit_argument(ctx, unary.operand, target, phase);
+            }
+        },
         Block(block) => {
             if let Some(last) = block.stmts.last() {
-                return contextual_coercion_matches(ctx, *last, expected);
+                return visit_argument(ctx, *last, expected, phase);
             }
         },
         If(branch) => {
             if let Some(otherwise) = branch.else_branch {
-                return Result<bool, AnalysisError>.Ok(contextual_coercion_matches(ctx, branch.then_branch, expected)? &&
-                    contextual_coercion_matches(ctx, otherwise, expected)?);
+                return Result<bool, AnalysisError>.Ok(visit_argument(ctx, branch.then_branch, expected, phase)? &&
+                    visit_argument(ctx, otherwise, expected, phase)?);
             }
         },
         Match(value) => {
             for arm in value.arms {
-                if !contextual_coercion_matches(ctx, arm.body, expected)? {
+                if !visit_argument(ctx, arm.body, expected, phase)? {
                     return Result<bool, AnalysisError>.Ok(false);
                 }
             }
@@ -72,12 +141,14 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
             for exit in exits {
                 match &ctx.hir.require(*exit).kind {
                     Break(Some(value)) => {
-                        if !contextual_coercion_matches(ctx, *value, expected)? {
+                        if !visit_argument(ctx, *value, expected, phase)? {
                             return Result<bool, AnalysisError>.Ok(false);
                         }
                     },
                     Break(None) => {
-                        if expected != TypeId(UNIT_TYPE_ID) {
+                        if let Collect(constraints) = phase {
+                            constraints.push(ArgumentConstraint(expected, TypeId(UNIT_TYPE_ID), Option<HirId>.None));
+                        } elif expected != TypeId(UNIT_TYPE_ID) {
                             return Result<bool, AnalysisError>.Ok(false);
                         }
                     },
@@ -92,7 +163,7 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
                     return Result<bool, AnalysisError>.Ok(false);
                 }
                 for index in 0u64..fields.len() {
-                    if !contextual_coercion_matches(ctx, value.field_values[index], (*fields)[index])? {
+                    if !visit_argument(ctx, value.field_values[index], (*fields)[index], phase)? {
                         return Result<bool, AnalysisError>.Ok(false);
                     }
                 }
@@ -101,11 +172,14 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
         },
         Array(value) => {
             if let Array(element, length) = ctx.types.require(expected) {
-                if *length != ctx.types.literal(value.elements.len(), false, TypeId(U64_TYPE_ID)) {
+                let count = ctx.types.literal(value.elements.len(), false, TypeId(U64_TYPE_ID));
+                if let Collect(constraints) = phase {
+                    constraints.push(ArgumentConstraint(*length, count, Option<HirId>.None));
+                } elif *length != count {
                     return Result<bool, AnalysisError>.Ok(false);
                 }
                 for member in value.elements {
-                    if !contextual_coercion_matches(ctx, *member, *element)? {
+                    if !visit_argument(ctx, *member, *element, phase)? {
                         return Result<bool, AnalysisError>.Ok(false);
                     }
                 }
@@ -115,12 +189,23 @@ pub fn contextual_coercion_matches(ctx: ResolutionContext&, id: HirId, expected:
         ArrayRepeat(value) => {
             if let Array(element, length) = ctx.types.require(expected) {
                 if let Array(_, actual_length) = ctx.types.require(node.type_id) {
-                    return Result<bool, AnalysisError>.Ok(*actual_length == *length &&
-                        contextual_coercion_matches(ctx, value.element, *element)?);
+                    if let Collect(constraints) = phase {
+                        constraints.push(ArgumentConstraint(*length, *actual_length, Option<HirId>.None));
+                    } elif *actual_length != *length {
+                        return Result<bool, AnalysisError>.Ok(false);
+                    }
+                    return visit_argument(ctx, value.element, *element, phase);
                 }
             }
         },
         _ => {},
+    }
+    if let Collect(constraints) = phase {
+        constraints.push(ArgumentConstraint(expected, coercion_argument_type(ctx, id), Option<HirId>.Some(id)));
+        return Result<bool, AnalysisError>.Ok(true);
+    }
+    if !contextual {
+        return Result<bool, AnalysisError>.Ok(false);
     }
     match contextual_deref_path(ctx, node.type_id, expected, node.span)? {
         Some(path) => {

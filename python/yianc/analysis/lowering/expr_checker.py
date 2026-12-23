@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
+from yianc.analysis.coercion import (
+    Conversion, ConversionPlan, direct_conversion, loop_exits, needs_context, plan_conversion, result_sites,
+)
 from yianc.analysis.const_eval import ConstantValue
 from yianc.analysis.error import AnalysisError, EditorIncomplete, unresolved_name
 from yianc.analysis.lowering.assign_check import build_assign
@@ -9,7 +14,7 @@ from yianc.analysis.lowering.closure import ClosureHelper
 from yianc.analysis.lowering.format import FormatDestination, FormatLowering
 from yianc.analysis.lowering.op_builder import OpBuilder
 from yianc.analysis.lowering.pattern_checker import PatternChecker, PatternRoot
-from yianc.analysis.lowering.state import LoopFrame, DefinitionState
+from yianc.analysis.lowering.state import DefinitionState
 from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolKind
 from yianc.analysis.ty import ty as Type
 from yianc.analysis.ty.context import DerefLoad, TypeCtx
@@ -60,9 +65,10 @@ class ExprChecker:
         self.__op_builder = OpBuilder(ctx, self, self.__call_dispatcher)
         self.__pattern_checker = PatternChecker(ctx, self, self.__op_builder)
         self.__format_lowering = FormatLowering(ctx, self)
+        self.__loop_contexts: list[bool] = []
         self.__defer_loop_base: int | None = None
 
-    def value(self, expr: AST.Expr, *, preserve_literal_if: bool = False) -> HIR.Expr:
+    def value(self, expr: AST.Expr, *, contextual: bool = False) -> HIR.Expr:
         if self.__ctx.editor_recovery and expr.syntax_recovered:
             if isinstance(expr, AST.Call):
                 self.value(expr.callee)
@@ -82,7 +88,12 @@ class ExprChecker:
                 self.value(expr.element)
                 self.value(expr.count)
             raise EditorIncomplete("Incomplete editor expression", expr.span)
-        result = self.__value(expr, preserve_literal_if)
+        result = self.__value(expr, contextual)
+        if not contextual and isinstance(result, (HIR.If, HIR.Match, HIR.Loop)):
+            # Without an outer target, materialize the common branch type now.
+            result = self.coerce(result, result.type_id)
+        if contextual and needs_context(self.__ctx.type_ctx, result):
+            return result
         if self.__ctx.editor_recovery and not self.__ctx.type_ctx.editor_type_available(result.type_id):
             raise EditorIncomplete("Unresolved editor type", expr.span)
         if expr.syntax_span is not None:
@@ -91,18 +102,11 @@ class ExprChecker:
             )
         return result
 
-    def argument_value(self, expr: AST.Expr) -> HIR.Expr:
-        """Evaluate a call or constructor argument with native literal context.
+    def contextual_value(self, expr: AST.Expr) -> HIR.Expr:
+        """Preserve literal operands until the target type is known."""
+        return self.value(expr, contextual=True)
 
-        The native compiler propagates an expected parameter type into an
-        untyped `if` argument, so the chosen callable can narrow its literal
-        branches. Python resolves arguments before selecting the callable;
-        keeping the literal type on a direct `if` argument lets inference and
-        the later coercion apply the same narrowing.
-        """
-        return self.value(expr, preserve_literal_if=True)
-
-    def __value(self, expr: AST.Expr, preserve_literal_if: bool) -> HIR.Expr:
+    def __value(self, expr: AST.Expr, contextual: bool) -> HIR.Expr:
         """Evaluate an expression and return its value (HIR.Expr)."""
         ch_expr().trace(lambda: f"value({type(expr).__name__})")
         match expr:
@@ -112,15 +116,15 @@ class ExprChecker:
                 raise EditorIncomplete("Incomplete editor expression", expr.span)
             # --- control-flow / statement-like expressions ---
             case AST.Block():
-                return self.check_block(expr)
+                return self.check_block(expr, contextual=contextual)
             case AST.If():
-                return self.lower_if(expr, preserve_literals=preserve_literal_if)
+                return self.lower_if(expr, contextual)
             case AST.ComptimeIf():
-                return self.lower_comptime_if(expr)
+                return self.lower_comptime_if(expr, contextual)
             case AST.Loop():
-                return self.lower_loop(expr)
+                return self.lower_loop(expr, contextual)
             case AST.Match():
-                return self.lower_match(expr)
+                return self.lower_match(expr, contextual)
             case AST.Return():
                 return self.lower_return(expr)
             case AST.Break():
@@ -178,11 +182,11 @@ class ExprChecker:
             case AST.Literal():
                 return self.__handle_literal(expr)
             case AST.Tuple():
-                return self.__handle_tuple(expr)
+                return self.__handle_tuple(expr, contextual)
             case AST.Array():
-                return self.__handle_array(expr)
+                return self.__handle_array(expr, contextual)
             case AST.ArrayRepeat():
-                return self.__handle_array_repeat(expr)
+                return self.__handle_array_repeat(expr, contextual)
             case AST.ClosureExpr():
                 return self.__closure_helper.check_closure_expr(expr)
 
@@ -387,34 +391,55 @@ class ExprChecker:
             case Tok.BoolLiteral():
                 return HIR.BoolLiteral(span=node.span, value=literal.value, type_id=TypeCtx.bool_id, is_place=False)
 
-    def __handle_tuple(self, node: AST.Tuple) -> HIR.Expr:
-        elements = [self.value(element) for element in node.elements]
-        type_id = self.__ctx.type_ctx.alloc_tuple([element.type_id for element in elements])
+    def __handle_tuple(self, node: AST.Tuple, contextual: bool) -> HIR.Expr:
+        ctx = self.__ctx.type_ctx
+        elements = [self.value(element, contextual=contextual) for element in node.elements]
+        if any(needs_context(ctx, element) for element in elements):
+            type_id = ctx.contextual_element_id
+        else:
+            type_id = ctx.alloc_tuple([element.type_id for element in elements])
         return HIR.Tuple(span=node.span, field_values=elements, type_id=type_id, is_place=False)
 
-    def __handle_array(self, node: AST.Array) -> HIR.Expr:
+    def __handle_array(self, node: AST.Array, contextual: bool) -> HIR.Expr:
         if not node.elements:
             raise AnalysisError("Cannot infer the type of an empty array literal", node.span)
 
-        elements = [self.value(element) for element in node.elements]
-        element_type_id = self.__ctx.type_ctx.infer_common_type([element.type_id for element in elements], node.span, "array elements")
-        if any(element.type_id != element_type_id for element in elements):
-            elements = [self.coerce(element, element_type_id) for element in elements]
+        ctx = self.__ctx.type_ctx
+        elements = [self.value(element, contextual=contextual) for element in node.elements]
+        types = [element.type_id for element in elements]
+        if any(needs_context(ctx, element) for element in elements):
+            element_type = ctx.contextual_element_id
+        else:
+            try:
+                element_type = ctx.infer_common_type(types, node.span, "array elements")
+            except AnalysisError:
+                merged = self.__common_conversion_target(types)
+                if merged is not None:
+                    element_type = merged
+                elif contextual:
+                    element_type = ctx.contextual_element_id
+                else:
+                    raise
+        # A common type is only a candidate for inference. Converting here
+        # would hide the source type from a later contextual conversion.
+        if not contextual:
+            elements = [self.coerce(element, element_type) for element in elements]
 
-        length_id = self.__ctx.type_ctx.alloc_literal_value(len(elements), self.__ctx.type_ctx.u64_id)
-        type_id = self.__ctx.type_ctx.alloc_array(element_type_id, length_id)
-        return HIR.Array(span=node.span, element_type=element_type_id, elements=elements, type_id=type_id, is_place=False)
+        length = ctx.alloc_literal_value(len(elements), ctx.u64_id)
+        type_id = ctx.alloc_array(element_type, length)
+        return HIR.Array(span=node.span, element_type=element_type, elements=elements, type_id=type_id, is_place=False)
 
-    def __handle_array_repeat(self, node: AST.ArrayRepeat) -> HIR.Expr:
-        element = self.value(node.element)
-        element_type_id = self.__ctx.type_ctx.default_literals(element.type_id)
+    def __handle_array_repeat(self, node: AST.ArrayRepeat, contextual: bool) -> HIR.Expr:
+        ctx = self.__ctx.type_ctx
+        element = self.value(node.element, contextual=contextual)
+        element_type = element.type_id if contextual else ctx.default_literals(element.type_id)
+        if needs_context(ctx, element):
+            element_type = ctx.contextual_element_id
 
         count_expr = self.value(node.count)
-        count_type_id = self.__extract_count_type_id(count_expr, node.span)
-
-        type_id = self.__ctx.type_ctx.alloc_array(element_type_id, count_type_id)
-        return HIR.ArrayRepeat(span=node.span, element_type=element_type_id,
-                               element=element, type_id=type_id, is_place=False)
+        count_type = self.__extract_count_type_id(count_expr, node.span)
+        type_id = ctx.alloc_array(element_type, count_type)
+        return HIR.ArrayRepeat(span=node.span, element_type=element_type, element=element, type_id=type_id, is_place=False)
 
     def __extract_count_type_id(self, expr: HIR.Expr, span: SrcSpan) -> int:
         """Extract the length type_id for :meth:`alloc_array` from a count expression.
@@ -438,301 +463,107 @@ class ExprChecker:
             "array repeat count must be a compile-time constant", span)
 
     def coerce(self, expr: HIR.Expr, expected: int) -> HIR.Expr:
-        try:
-            return self.__coerce_ordinary(expr, expected)
-        except AnalysisError:
-            path = self.__ctx.type_ctx.contextual_deref_path(expr.type_id, expected, expr.span)
-            if path is None:
-                raise
+        return self.apply_conversion(plan_conversion(self.__ctx.type_ctx, expr, expected))
 
-        current = expr
-        for step in path:
-            if isinstance(step, DerefLoad):
-                current = HIR.Unary(expr.span, UnaryOperator.Deref, current, step.target, is_place=True)
-            else:
-                current = self.__call_dispatcher.build_method_call(expr.span, current, step, [], "Deref coercion")
-        return current
+    def apply_conversion(self, plan: ConversionPlan) -> HIR.Expr:
+        """Materialize a checked plan only after a callable or target has been selected."""
+        result = self.__materialize(plan)
+        if result.type_id not in (plan.target, TypeCtx.never_id):
+            raise AssertionError("conversion did not produce its checked target")
+        return result
 
-    def __coerce_ordinary(self, expr: HIR.Expr, expected: int) -> HIR.Expr:
-        if self.__ctx.type_ctx.is_same_type(expr.type_id, expected):
+    def __materialize(self, plan: ConversionPlan) -> HIR.Expr:
+        ctx = self.__ctx.type_ctx
+        expr, expected, kind = plan.source, plan.target, plan.kind
+        if kind == Conversion.IDENTITY:
             return expr
-        ch_coerce().trace(lambda: f"coerce {self.__ctx.type_ctx.get_name(expr.type_id)} -> {self.__ctx.type_ctx.get_name(expected)}")
-
-        # never is subtype of everything — no coercion needed
-        if expr.type_id == TypeCtx.never_id:
-            return expr
-
-        expected_ty = self.__ctx.type_ctx[expected]
-        expr_ty = self.__ctx.type_ctx[expr.type_id]
-
-        if isinstance(expected_ty, Type.TraitObjectType):
-            trait_type_id = expected_ty.trait_type_id
-            self.__ctx.type_ctx.check_trait_object_safe(trait_type_id, expr.span)
-            if not isinstance(expr_ty, (Type.PointerType, Type.RefType)):
-                raise AnalysisError(
-                    f"trait object '{self.__ctx.type_ctx.get_name(expected)}' requires a concrete pointer or reference, "
-                    f"got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-                    expr.span,
-                )
-            concrete_type_id = expr_ty.pointee_type
-            if isinstance(self.__ctx.type_ctx[concrete_type_id], Type.TraitObjectType):
-                raise AnalysisError("trait-object upcasts are not supported", expr.span)
-            if isinstance(expr, HIR.Unary) and expr.op == UnaryOperator.AddrOf and not expr.operand.is_place:
-                raise AnalysisError("cannot create a trait object from a temporary value", expr.span)
-            impl_match = self.__ctx.type_ctx.get_trait_impl(concrete_type_id, trait_type_id)
-            if impl_match is None:
-                raise AnalysisError(
-                    f"type '{self.__ctx.type_ctx.get_name(concrete_type_id)}' does not implement "
-                    f"'{self.__ctx.type_ctx.get_name(trait_type_id)}'",
-                    expr.span,
-                )
-            impl, substitutions = impl_match
-            trait_ty = self.__ctx.type_ctx[trait_type_id]
-            assert isinstance(trait_ty, Type.TraitType)
-            method_ids: list[int] = []
-            for method_name, trait_method_id in self.__ctx.type_ctx.get_trait_methods(trait_type_id).items():
-                trait_method_ty = self.__ctx.type_ctx[trait_method_id]
-                assert isinstance(trait_method_ty, Type.MethodType)
-                if trait_method_ty.custom_def.is_static:
+        ch_coerce().trace(lambda: f"coerce {ctx.get_name(expr.type_id)} -> {ctx.get_name(expected)}")
+        values = [self.apply_conversion(child) for child in plan.children]
+        target = ctx[expected]
+        if kind == Conversion.CONTROL_FLOW:
+            assert isinstance(expr, HIR.ControlFlow)
+            for site, value in zip(result_sites(expr), values, strict=True):
+                if value.type_id == ctx.never_id:
                     continue
-                impl_method_id = impl.methods[method_name]
-                concrete_method_id = self.__ctx.type_ctx.instantiate(impl_method_id, substitutions)
-                method_ids.append(concrete_method_id)
-                self.__ctx.report_def(concrete_method_id)
-            return HIR.TraitObjectCoerce(
-                span=expr.span,
-                value=expr,
-                concrete_type_id=concrete_type_id,
-                trait_type_id=trait_type_id,
-                method_ids=method_ids,
-                type_id=expected,
-                is_place=False,
-            )
-
-        # Array decay: T[N] -> T*.  Take the address of an array value and
-        # re-anchor the resulting T[N]* at its first element.
-        if (
-            isinstance(expected_ty, Type.PointerType)
-            and isinstance(expr_ty, Type.ArrayType)
-            and expected == self.__ctx.type_ctx.alloc_pointer(expr_ty.element_type)
-        ):
-            addr = HIR.Unary(
-                span=expr.span,
-                op=UnaryOperator.AddrOf,
-                operand=expr,
-                type_id=self.__ctx.type_ctx.alloc_pointer(expr.type_id),
-                is_place=False,
-            )
-            return HIR.BitCast(
-                span=expr.span,
-                value=addr,
-                target_type=expected,
-                type_id=expected,
-                is_place=False,
-            )
-
-        # Re-anchor T[N]* -> T* without copying the array.
-        if isinstance(expected_ty, Type.PointerType) and isinstance(expr_ty, Type.PointerType):
-            pointee_ty = self.__ctx.type_ctx[expr_ty.pointee_type]
-            if isinstance(pointee_ty, Type.ArrayType) and expected == self.__ctx.type_ctx.alloc_pointer(pointee_ty.element_type):
-                return HIR.BitCast(
-                    span=expr.span,
-                    value=expr,
-                    target_type=expected,
-                    type_id=expected,
-                    is_place=False,
-                )
-
-        # Tiered-pointer degradation (docs/security.md §tiered-pointers):
-        # explicit annotation downgrades along T* → T[] → T&. The value-level
-        # representation (dropping index/size fields) is codegen's job — here we
-        # relabel via BitCast and let codegen re-shape the value.
-        if isinstance(expr_ty, Type.PointerType) and isinstance(expected_ty, Type.SliceType) and expected == self.__ctx.type_ctx.alloc_slice(expr_ty.pointee_type):
-            # Raw pointer mode: a bare `T*` carries no length, so downgrading it
-            # to `T[]` would fabricate a size out of thin air. Reject it and ask
-            # the user to materialize the slice explicitly.
-            if self.__ctx.type_ctx.raw_pointers:
-                raise AnalysisError(
-                    f"cannot coerce '{self.__ctx.type_ctx.get_name(expr.type_id)}' to '{self.__ctx.type_ctx.get_name(expected)}' in raw pointer mode; "
-                    "implicit pointer-to-slice conversion is not supported",
-                    expr.span,
-                )
-            return HIR.BitCast(span=expr.span, value=expr, target_type=expected, type_id=expected, is_place=False)
-        # `T* -> U&`: the pointee can also coerce (literal typing). First coerce the addressed expression to
-        # the expected pointee (making the address `U*`), then apply the `T* -> T&` conversion below. Otherwise
-        # `&<literal>` retains `T*` in the reference, materializes the literal's type, and yields invalid reads.
-        if isinstance(expr_ty, Type.PointerType) and isinstance(expected_ty, Type.RefType) \
-                and not self.__ctx.type_ctx.is_same_type(expr_ty.pointee_type, expected_ty.pointee_type) \
-                and isinstance(expr, HIR.Unary) and expr.op == UnaryOperator.AddrOf:
-            expr.operand = self.coerce(expr.operand, expected_ty.pointee_type)
-            expr.type_id = self.__ctx.type_ctx.alloc_pointer(expected_ty.pointee_type)
-            expr_ty = self.__ctx.type_ctx[expr.type_id]
-        if isinstance(expr_ty, Type.PointerType) and isinstance(expected_ty, Type.RefType) \
-                and expected == self.__ctx.type_ctx.alloc_ref(expr_ty.pointee_type):
-            return HIR.BitCast(
-                span=expr.span,
-                value=expr,
-                target_type=expected,
-                type_id=expected,
-                is_place=False,
-            )
-
-        if isinstance(expr_ty, Type.SliceType) and isinstance(expected_ty, Type.RefType) \
-                and expected == self.__ctx.type_ctx.alloc_ref(expr_ty.element_type):
-            return HIR.BitCast(
-                span=expr.span,
-                value=expr,
-                target_type=expected,
-                type_id=expected,
-                is_place=False,
-            )
-
-        match expr:
-            case HIR.IntLiteral():
-                if not isinstance(expected_ty, (Type.IntType, Type.FloatType, Type.IntLiteralType, Type.FloatLiteralType)):
-                    raise AnalysisError(f"cannot coerce integer literal to '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                expr.type_id = expected
-                return expr
-            case HIR.FloatLiteral():
-                if not isinstance(expected_ty, (Type.FloatType, Type.FloatLiteralType)):
-                    raise AnalysisError(f"cannot coerce float literal to '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                expr.type_id = expected
-                return expr
-            case HIR.CharLiteral() | HIR.StrLiteral() | HIR.BoolLiteral() | HIR.Var() | HIR.Ty() | HIR.Closure():
-                if not self.__ctx.type_ctx.is_same_type(expr.type_id, expected):
-                    raise AnalysisError(
-                        f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-                        expr.span,
-                    )
-                return expr
-            case HIR.Tuple():
-                if not isinstance(expected_ty, Type.TupleType):
-                    raise AnalysisError(f"Expected tuple type but got '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                if len(expected_ty.element_types) != len(expr.field_values):
-                    raise AnalysisError("Tuple element count does not match the expected type", expr.span)
-                expr.field_values = [
-                    self.coerce(field, expected_element)
-                    for field, expected_element in zip(expr.field_values, expected_ty.element_types)
-                ]
-                expr.type_id = expected
-                return expr
-            case HIR.Array():
-                if not isinstance(expected_ty, Type.ArrayType):
-                    raise AnalysisError(f"Expected array type but got '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                expr.elements = [self.coerce(element, expected_ty.element_type) for element in expr.elements]
-                expr.element_type = expected_ty.element_type
-                expr.type_id = expected
-                return expr
-            case HIR.ArrayRepeat():
-                if not isinstance(expected_ty, Type.ArrayType):
-                    raise AnalysisError(f"Expected array type but got '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                expr.element = self.coerce(expr.element, expected_ty.element_type)
-                expr.element_type = expected_ty.element_type
-                expr.type_id = expected
-                return expr
-            case HIR.Binary():
-                if isinstance(expr_ty, (Type.IntLiteralType, Type.FloatLiteralType)):
-                    expr.left = self.coerce(expr.left, expected)
-                    expr.right = self.coerce(expr.right, expected)
-                    expr.type_id = expected
-                return expr
-            case HIR.Unary():
-                if isinstance(expr_ty, (Type.IntLiteralType, Type.FloatLiteralType)):
-                    expr.operand = self.coerce(expr.operand, expected)
-                    expr.type_id = expected
-                elif isinstance(expr_ty, Type.PointerType) and isinstance(expected_ty, Type.PointerType):
-                    expr.operand = self.coerce(expr.operand, expected_ty.pointee_type)
-                    expr.type_id = expected
-                elif expr.type_id != expected:
-                    raise AnalysisError(
-                        f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' "
-                        f"but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-                        expr.span,
-                    )
-                return expr
-            case HIR.DynValue():
-                if not isinstance(expected_ty, Type.PointerType):
-                    raise AnalysisError(f"Expected pointer type for dynamic value, got '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                expr.value = self.coerce(expr.value, expected_ty.pointee_type)
-                expr.type_id = expected
-                return expr
-            case HIR.DynBuffer():
-                if not isinstance(expected_ty, Type.PointerType):
-                    raise AnalysisError(f"Expected pointer type for dynamic buffer, got '{self.__ctx.type_ctx.get_name(expected)}'", expr.span)
-                if expr.element is None:
-                    # ZST element: nothing to initialize, pointee must match as written.
-                    if not self.__ctx.type_ctx.is_same_type(expr.element_type, expected_ty.pointee_type):
-                        raise AnalysisError(
-                            f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-                            expr.span,
-                        )
+                if isinstance(site, HIR.Break):
+                    site.value = value
                 else:
-                    expr.element = self.coerce(expr.element, expected_ty.pointee_type)
-                    expr.element_type = expected_ty.pointee_type
-                expr.type_id = expected
+                    site.stmts[-1] = value
+                    site.type_id = expected
+            expr.type_id = expected
+            return expr
+        if kind == Conversion.AGGREGATE:
+            if isinstance(expr, HIR.Tuple):
+                return replace(expr, field_values=values, type_id=expected)
+            assert isinstance(target, Type.ArrayType)
+            if isinstance(expr, HIR.Array):
+                return replace(expr, elements=values, element_type=target.element_type, type_id=expected)
+            assert isinstance(expr, HIR.ArrayRepeat)
+            return replace(expr, element=values[0], element_type=target.element_type, type_id=expected)
+        if kind == Conversion.LITERAL:
+            if isinstance(expr, HIR.Binary):
+                return replace(expr, left=values[0], right=values[1], type_id=expected)
+            if isinstance(expr, HIR.Unary):
+                return replace(expr, operand=values[0], type_id=expected)
+            assert isinstance(expr, (HIR.IntLiteral, HIR.FloatLiteral))
+            return replace(expr, type_id=expected)
+        if kind == Conversion.DEREF:
+            current = expr
+            for step in plan.steps:
+                if isinstance(step, DerefLoad):
+                    current = HIR.Unary(expr.span, UnaryOperator.Deref, current, step.target, is_place=True)
+                else:
+                    current = self.__call_dispatcher.build_method_call(expr.span, current, step, [], "Deref coercion")
+            return current
+        if kind == Conversion.TRAIT_OBJECT:
+            source = ctx[expr.type_id]
+            assert isinstance(source, (Type.PointerType, Type.RefType)) and isinstance(target, Type.TraitObjectType)
+            for method in plan.methods:
+                self.__ctx.report_def(method)
+            return HIR.TraitObjectCoerce(
+                span=expr.span, value=expr, concrete_type_id=source.pointee_type, trait_type_id=target.trait_type_id,
+                method_ids=list(plan.methods), type_id=expected, is_place=False,
+            )
+        if kind == Conversion.ADDRESS:
+            assert isinstance(expr, HIR.Unary) and isinstance(target, (Type.PointerType, Type.RefType))
+            expr = replace(expr, operand=values[0], type_id=ctx.alloc_pointer(target.pointee_type))
+            if isinstance(target, Type.PointerType):
                 return expr
-            case HIR.Block() | HIR.If() | HIR.Loop() | HIR.Match():
-                # Expression-typed control flow: coerce by updating type_id
-                # (literal types → concrete types, etc.)
-                if isinstance(expr_ty, (Type.IntLiteralType, Type.FloatLiteralType)):
-                    if not isinstance(expected_ty, (Type.IntType, Type.FloatType, Type.IntLiteralType, Type.FloatLiteralType)):
-                        raise AnalysisError(
-                            f"cannot coerce literal-typed block/if/loop/match to '{self.__ctx.type_ctx.get_name(expected)}'",
-                            expr.span)
-                    return self.__coerce_control_flow(expr, expected)
-                elif isinstance(expr_ty, (Type.IntType, Type.FloatType)) \
-                        and isinstance(expected_ty, (Type.IntType, Type.FloatType)):
-                    # Defaulted literals inside a tail block/if/match still need
-                    # the declared result type. Recurse into the value-producing
-                    # branches; non-literal leaves reject through coerce().
-                    return self.__coerce_control_flow(expr, expected)
-                elif expr.type_id != expected:
-                    raise self.__control_flow_type_error(expr, expected)
-                return expr
-            case _:
-                if expr.type_id != expected:
-                    raise AnalysisError(
-                        f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' "
-                        f"but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-                        expr.span,
-                    )
-                return expr
+        elif kind == Conversion.ARRAY_DECAY:
+            array = values[0] if values else expr
+            expr = HIR.Unary(expr.span, UnaryOperator.AddrOf, array, ctx.alloc_pointer(array.type_id), False)
+        else:
+            assert kind in (Conversion.ARRAY_VIEW, Conversion.TIERED_VIEW)
+        return HIR.BitCast(span=expr.span, value=expr, target_type=expected, type_id=expected, is_place=False)
 
-    def __coerce_control_flow(self, expr: HIR.Expr, expected: int) -> HIR.Expr:
-        """Coerce defaulted literals in the value-producing branches of control flow."""
-        if isinstance(expr, HIR.Block):
-            if not expr.stmts:
-                raise self.__control_flow_type_error(expr, expected)
-            last = expr.stmts[-1]
-            if last.type_id == TypeCtx.never_id:
-                return expr
-            if last.type_id == TypeCtx.void_id:
-                raise self.__control_flow_type_error(expr, expected)
-            expr.stmts[-1] = self.__coerce_control_flow(last, expected)
-            expr.type_id = expected
-            return expr
-        if isinstance(expr, HIR.If):
-            if expr.else_branch is None:
-                raise self.__control_flow_type_error(expr, expected)
-            expr.then_branch = self.__coerce_control_flow(expr.then_branch, expected)
-            expr.else_branch = self.__coerce_control_flow(expr.else_branch, expected)
-            expr.type_id = expected
-            return expr
-        if isinstance(expr, HIR.Match):
-            for arm in expr.arms:
-                arm.body = self.__coerce_control_flow(arm.body, expected)
-            expr.type_id = expected
-            return expr
-        if isinstance(expr, HIR.Loop):
-            raise self.__control_flow_type_error(expr, expected)
-        return self.coerce(expr, expected)
+    def __implicit_conversion_available(self, actual_type_id: int, expected_type_id: int) -> bool:
+        """Whether the source can directly acquire the proposed common type."""
+        ctx = self.__ctx.type_ctx
+        conversion = direct_conversion(ctx, actual_type_id, expected_type_id)
+        if conversion is not None:
+            return conversion != Conversion.RAW_POINTER_TO_SLICE
+        actual_ty = ctx[actual_type_id]
+        expected_ty = ctx[expected_type_id]
+        if isinstance(actual_ty, Type.ArrayType) and isinstance(expected_ty, Type.ArrayType):
+            return actual_ty.length == expected_ty.length \
+                and self.__implicit_conversion_available(actual_ty.element_type, expected_ty.element_type)
+        return False
 
-    def __control_flow_type_error(self, expr: HIR.Expr, expected: int) -> AnalysisError:
-        return AnalysisError(
-            f"Expected type '{self.__ctx.type_ctx.get_name(expected)}' "
-            f"but got '{self.__ctx.type_ctx.get_name(expr.type_id)}'",
-            expr.span,
-        )
+    def __common_conversion_target(self, type_ids: list[int]) -> int | None:
+        """Select a direct conversion target among the original result types."""
+        merged = next((type_id for type_id in type_ids if type_id != TypeCtx.never_id), None)
+        if merged is None:
+            return TypeCtx.never_id
+        for type_id in type_ids:
+            if type_id == TypeCtx.never_id or self.__ctx.type_ctx.is_same_type(merged, type_id):
+                continue
+            if self.__implicit_conversion_available(type_id, merged):
+                continue
+            if self.__implicit_conversion_available(merged, type_id):
+                merged = type_id
+                continue
+            return None
+        return merged
 
     def call_method(self, receiver: HIR.Expr, method_name: str, generic_args: list[int] | None, args: list[HIR.Expr]) -> HIR.Expr:
         return self.__call_dispatcher.dispatch_method_call(receiver.span, receiver, method_name, generic_args, args, "method call")
@@ -771,25 +602,28 @@ class ExprChecker:
     # block / control-flow lowering (expression-oriented)
     # ------------------------------------------------------------------
 
-    def check_block(self, ast_block: AST.Block) -> HIR.Block:
+    def check_block(self, ast_block: AST.Block, *, contextual: bool = False, tail_type: int | None = None) -> HIR.Block:
         self.__ctx.enter_scope()
         stmts: list[HIR.Expr] = []
         symbols = self.__ctx.symbol_ctx
         assert symbols is not None
         try:
             first_error: AnalysisError | None = None
-            for stmt in ast_block.stmts:
+            for index, stmt in enumerate(ast_block.stmts):
                 checkpoint = symbols.checkpoint() if self.__ctx.editor_recovery else None
-                loop_counts = [len(frame.break_value_type_ids) for frame in self.__ctx.loop_stack]
                 try:
-                    stmts.append(self.value(stmt))
+                    if index == len(ast_block.stmts) - 1 and (contextual or tail_type not in (None, TypeCtx.void_id)):
+                        tail = self.contextual_value(stmt)
+                        if tail_type is not None and tail.type_id not in (TypeCtx.void_id, TypeCtx.never_id):
+                            tail = self.coerce(tail, tail_type)
+                        stmts.append(tail)
+                    else:
+                        stmts.append(self.value(stmt))
                 except AnalysisError as error:
                     if not self.__ctx.editor_recovery:
                         raise
                     if checkpoint is not None:
                         symbols.restore(checkpoint)
-                    for frame, count in zip(self.__ctx.loop_stack, loop_counts):
-                        del frame.break_value_type_ids[count:]
                     failed_statement = stmt.expr if isinstance(stmt, AST.Semi) else stmt
                     if isinstance(failed_statement, AST.VarDecl):
                         available = False
@@ -817,6 +651,8 @@ class ExprChecker:
                 self.__ctx.names.record_scope(ast_block.full_span() or ast_block.span, symbols)
             self.__ctx.exit_scope()
         block_type_id = stmts[-1].type_id if stmts else TypeCtx.void_id
+        if contextual and stmts and needs_context(self.__ctx.type_ctx, stmts[-1]):
+            block_type_id = self.__ctx.type_ctx.contextual_element_id
         return HIR.Block(span=ast_block.span, stmts=stmts, type_id=block_type_id, is_place=False)
 
     def lower_var_decl(self, stmt: AST.VarDecl) -> HIR.Let:
@@ -827,13 +663,12 @@ class ExprChecker:
                 raise AnalysisError("cannot infer the type of a variable without an initializer", stmt.span)
             init_expr = self.value(stmt.init_expr)
             var_type_id = self.__ctx.type_ctx.default_literals(init_expr.type_id)
-            init_expr = self.coerce(init_expr, var_type_id)
         else:
             var_type_id = self.__ctx.resolve_type(stmt.var_type)
             resolved_var_type = var_type_id
             if isinstance(self.__ctx.type_ctx[resolved_var_type], Type.TraitType):
                 raise AnalysisError("trait types are unsized; use 'Trait&' for a trait object", stmt.span)
-            init_expr = self.coerce(self.value(stmt.init_expr), var_type_id) if stmt.init_expr is not None else None
+            init_expr = self.contextual_value(stmt.init_expr) if stmt.init_expr is not None else None
 
         symbol_id = self.__ctx.declare_local(stmt.name, var_type_id, replace=True)
 
@@ -850,7 +685,7 @@ class ExprChecker:
             value = self.coerce(value, self.__ctx.type_ctx.default_literals(value.type_id))
         else:
             type_id = self.__ctx.resolve_type(stmt.var_type)
-            value = self.coerce(self.value(stmt.init_expr), type_id)
+            value = self.coerce(self.contextual_value(stmt.init_expr), type_id)
 
         value_ty = self.__ctx.type_ctx[value.type_id]
         if isinstance(stmt.var_type, ASTTy.DeducedType) and isinstance(value_ty, Type.PointerType) and self.__pattern_tests_value(stmt.pattern):
@@ -888,7 +723,26 @@ class ExprChecker:
             return expr
         return HIR.Semi(span=stmt.span, expr=expr, type_id=TypeCtx.void_id, is_place=False)
 
-    def lower_if(self, stmt: AST.If, preserve_literals: bool = False) -> HIR.If:
+    def __result_type(self, types: list[int], span: SrcSpan, contextual: bool) -> int:
+        ctx = self.__ctx.type_ctx
+        if contextual and ctx.contextual_element_id in types:
+            if ctx.void_id in types:
+                raise AnalysisError("expected a value on every result path", span)
+            return ctx.contextual_element_id
+        try:
+            merged = ctx.merge_types(types, span)
+        except AnalysisError:
+            if ctx.void_id in types:
+                raise
+            if contextual:
+                return ctx.contextual_element_id
+            target = self.__common_conversion_target(types)
+            if target is None:
+                raise
+            merged = target
+        return merged if contextual else ctx.default_literals(merged)
+
+    def lower_if(self, stmt: AST.If, contextual: bool) -> HIR.If:
         assert self.__ctx.symbol_ctx is not None
 
         if stmt.elif_branches:
@@ -897,47 +751,52 @@ class ExprChecker:
             raise AnalysisError("Unexpected let condition after desugaring", stmt.condition.span)
 
         cond_expr = self.coerce(self.value(stmt.condition), TypeCtx.bool_id)
-        then_block = self.check_block(stmt.then_branch)
-        else_block = self.check_block(stmt.else_branch) if stmt.else_branch is not None else None
+        contextual = contextual and stmt.else_branch is not None
+        then_block = self.check_block(stmt.then_branch, contextual=contextual)
+        else_block = self.check_block(stmt.else_branch, contextual=contextual) if stmt.else_branch is not None else None
 
         branch_types = [then_block.type_id]
         if else_block is not None:
             branch_types.append(else_block.type_id)
         else:
             branch_types.append(TypeCtx.void_id)
-        if_type_id = self.__ctx.type_ctx.merge_types(branch_types, stmt.span)
-        if not preserve_literals:
-            if_type_id = self.__ctx.type_ctx.default_literals(if_type_id)
+        if_type_id = self.__result_type(branch_types, stmt.span, contextual)
 
         return HIR.If(span=stmt.span, cond=cond_expr, then_branch=then_block, else_branch=else_block, type_id=if_type_id, is_place=False)
 
-    def lower_comptime_if(self, stmt: AST.ComptimeIf) -> HIR.Block:
+    def lower_comptime_if(self, stmt: AST.ComptimeIf, contextual: bool) -> HIR.Block:
         cond_expr = self.coerce(self.value(stmt.condition), TypeCtx.bool_id)
         if self.__ctx.evaluate_comptime_condition(cond_expr):
-            return self.check_block(stmt.then_branch)
+            return self.check_block(stmt.then_branch, contextual=contextual)
         if stmt.else_branch is None:
             return HIR.Block(span=stmt.span, stmts=[], type_id=TypeCtx.void_id, is_place=False)
-        return self.check_block(stmt.else_branch)
+        return self.check_block(stmt.else_branch, contextual=contextual)
 
-    def lower_loop(self, stmt: AST.Loop) -> HIR.Loop:
-        loop_frame = LoopFrame(span=stmt.span)
-        self.__ctx.push_loop(loop_frame)
+    def lower_loop(self, stmt: AST.Loop, contextual: bool) -> HIR.Loop:
+        self.__loop_contexts.append(contextual)
         try:
-            body_block = self.check_block(stmt.body)
-            if not loop_frame.break_value_type_ids:
-                loop_type_id = TypeCtx.never_id
-            else:
-                loop_type_id = self.__ctx.type_ctx.merge_types(
-                    loop_frame.break_value_type_ids, stmt.span)
-                loop_type_id = self.__ctx.type_ctx.default_literals(loop_type_id)
-            return HIR.Loop(span=stmt.span, body=body_block, type_id=loop_type_id, is_place=False)
+            body = self.check_block(stmt.body)
         finally:
-            self.__ctx.pop_loop()
+            self.__loop_contexts.pop()
 
-    def lower_match(self, stmt: AST.Match) -> HIR.Expr:
+        ctx = self.__ctx.type_ctx
+        types: list[int] = []
+        for exit_node in loop_exits(body):
+            value = exit_node.value
+            if value is None:
+                types.append(ctx.void_id)
+            else:
+                types.append(ctx.contextual_element_id if needs_context(ctx, value) else value.type_id)
+        loop_type = self.__result_type(types, stmt.span, contextual)
+        return HIR.Loop(span=stmt.span, body=body, type_id=loop_type, is_place=False)
+
+    def lower_match(self, stmt: AST.Match, contextual: bool) -> HIR.Expr:
         assert self.__ctx.symbol_ctx is not None
         value_expr = self.value(stmt.expr)
-        value_expr.type_id = self.__ctx.type_ctx.default_literals(value_expr.type_id)
+        ctx = self.__ctx.type_ctx
+        default_type = ctx.default_literals(value_expr.type_id)
+        if default_type != value_expr.type_id:
+            value_expr = self.coerce(value_expr, default_type)
         value_type = self.__ctx.type_ctx[value_expr.type_id]
         if isinstance(value_type, Type.PointerType):
             if not isinstance(value_expr, HIR.Unary) or value_expr.op != UnaryOperator.AddrOf:
@@ -955,7 +814,7 @@ class ExprChecker:
                     arm.pattern, matched_type_id, root_mode=PatternRoot.TEST, by_ref=is_ref,
                 )
                 guard = self.coerce(self.value(arm.guard), TypeCtx.bool_id) if arm.guard is not None else None
-                body = self.check_block(arm.body)
+                body = self.check_block(arm.body, contextual=contextual)
                 arms.append(HIR.MatchArm(
                     span=arm.span, pattern=pattern, guard=guard, body=body,
                     origin=HIR.MatchArmOrigin(arm.origin.value),
@@ -963,44 +822,8 @@ class ExprChecker:
                 body_types.append(body.type_id)
             finally:
                 self.__ctx.exit_scope()
-        if body_types:
-            try:
-                match_type_id = self.__ctx.type_ctx.merge_types(body_types, stmt.span)
-            except AnalysisError as original:
-                match_type_id = -1
-                candidates: list[int] = []
-                for body_type in body_types:
-                    for candidate in self.__ctx.type_ctx.deref_chain(body_type):
-                        if candidate not in candidates:
-                            candidates.append(candidate)
-                for candidate in candidates:
-                    tails: list[HIR.Expr] = []
-                    matched = True
-                    for arm in arms:
-                        try:
-                            body = arm.body
-                            if isinstance(body, HIR.Block) and body.stmts:
-                                tails.append(self.coerce(body.stmts[-1], candidate))
-                            else:
-                                matched = False
-                                break
-                        except AnalysisError:
-                            matched = False
-                            break
-                    if matched:
-                        for index, arm in enumerate(arms):
-                            body = arm.body
-                            if isinstance(body, HIR.Block) and body.stmts:
-                                body.stmts[-1] = tails[index]
-                                body.type_id = candidate
-                        match_type_id = candidate
-                        break
-                if match_type_id == -1:
-                    raise original
-        else:
-            match_type_id = TypeCtx.never_id
-        match_type_id = self.__ctx.type_ctx.default_literals(match_type_id)
-        return HIR.Match(span=stmt.span, value=value_expr, arms=arms, type_id=match_type_id, is_place=False, is_ref=is_ref)
+        match_type = self.__result_type(body_types, stmt.span, contextual)
+        return HIR.Match(stmt.span, value_expr, arms, match_type, False, is_ref)
 
     def lower_return(self, stmt: AST.Return) -> HIR.Return:
         assert self.__ctx.symbol_ctx is not None
@@ -1024,31 +847,24 @@ class ExprChecker:
                 raise AnalysisError("function returning '()' cannot return a value", stmt.expr.span)
             return HIR.Return(span=stmt.span, value=value_expr, type_id=TypeCtx.never_id, is_place=False)
 
-        value_expr = self.coerce(self.value(stmt.expr), return_type_id)
+        value_expr = self.coerce(self.contextual_value(stmt.expr), return_type_id)
         return HIR.Return(span=stmt.span, value=value_expr, type_id=TypeCtx.never_id, is_place=False)
 
     def lower_break(self, stmt: AST.Break) -> HIR.Break:
-        if self.__defer_loop_base == len(self.__ctx.loop_stack):
+        if self.__defer_loop_base == len(self.__loop_contexts):
             raise AnalysisError("'break' requires a loop inside the deferred action", stmt.span)
 
-        if not self.__ctx.loop_stack:
+        if not self.__loop_contexts:
             raise AnalysisError("'break' is only allowed inside a loop", stmt.span)
 
-        loop_frame = self.__ctx.loop_stack[-1]
-        value: HIR.Expr | None = None
-        if stmt.expr is not None:
-            value = self.value(stmt.expr)
-            loop_frame.break_value_type_ids.append(value.type_id)
-        else:
-            loop_frame.break_value_type_ids.append(TypeCtx.void_id)
-
+        value = self.value(stmt.expr, contextual=self.__loop_contexts[-1]) if stmt.expr is not None else None
         return HIR.Break(span=stmt.span, type_id=TypeCtx.never_id, is_place=False, value=value)
 
     def lower_continue(self, stmt: AST.Continue) -> HIR.Continue:
-        if self.__defer_loop_base == len(self.__ctx.loop_stack):
+        if self.__defer_loop_base == len(self.__loop_contexts):
             raise AnalysisError("'continue' requires a loop inside the deferred action", stmt.span)
 
-        if not self.__ctx.loop_stack:
+        if not self.__loop_contexts:
             raise AnalysisError("'continue' is only allowed inside a loop", stmt.span)
 
         return HIR.Continue(span=stmt.span, type_id=TypeCtx.never_id, is_place=False)
@@ -1057,7 +873,7 @@ class ExprChecker:
         if self.__defer_loop_base is not None:
             raise AnalysisError("nested defer is not allowed inside a deferred action", stmt.span)
 
-        self.__defer_loop_base = len(self.__ctx.loop_stack)
+        self.__defer_loop_base = len(self.__loop_contexts)
         try:
             action = self.value(stmt.action)
         finally:

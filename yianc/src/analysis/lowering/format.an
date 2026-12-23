@@ -13,7 +13,7 @@ from yianc.frontend.source import Span;
 from yianc.common.ids import UnitId, HirId, TypeId, SymbolId, PatternId, ScopeId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
-from yianc.analysis.ty.method_lookup import lookup_method_args;
+from yianc.analysis.ty.method_lookup import lookup_method_args, lookup_method_with_generics;
 from yianc.analysis.ty.relations import default_type;
 from yianc.analysis.ty.aggregate import payload_fields;
 from std.core.iter import Iterator, IntoIterator;
@@ -309,17 +309,18 @@ fn write_value_call(checker: ExprChecker&, span: Span, receiver: HirId, library:
 
     let spec = default_spec_call(checker, span, library)?;
     let spec_reference = reference_of(checker, span, spec);
-    let arguments = Vec<TypeId>.new();
-    defer arguments.drop();
-    arguments.push(checker.type_of(argument));
-    arguments.push(checker.ctx.types.reference(library.format_spec_type));
-    let name = checker.ctx.names.intern("write_value");
-    let method = lookup_method_args(checker.ctx, formatter_type, name, Option<TypeId>.None,
-        Option<Vec<TypeId>&>.Some(&arguments), checker.ctx.span(checker.unit, span))?;
+    call_write_value(checker, span, receiver, formatter_type, argument, spec_reference)
+}
+
+fn call_write_value(checker: ExprChecker&, span: Span, receiver: HirId, formatter_type: TypeId,
+    argument: HirId, spec_reference: HirId) -> Result<HirId, AnalysisError> {
     let values = Vec<HirId>.new();
     defer values.drop();
     values.push(argument);
     values.push(spec_reference);
+    let name = checker.ctx.names.intern("write_value");
+    let method = lookup_method_with_generics(checker.ctx, formatter_type, name, Option<TypeId>.None,
+        &values, Option<Vec<TypeId>&>.None, checker.ctx.span(checker.unit, span), true)?;
     checker.call_values(span, method, &values, Option<HirId>.Some(receiver), Option<Span>.None)
 }
 
@@ -442,18 +443,7 @@ fn write_spec_value(checker: ExprChecker&, span: Span, receiver: HirId, library:
     value_symbol: SymbolId, spec_symbol: SymbolId) -> Result<HirId, AnalysisError> {
     let address = reference_of(checker, span, variable(checker, span, value_symbol, true));
     let spec_reference = reference_of(checker, span, variable(checker, span, spec_symbol, true));
-    let arguments = Vec<TypeId>.new();
-    defer arguments.drop();
-    arguments.push(checker.type_of(address));
-    arguments.push(checker.ctx.types.reference(library.format_spec_type));
-    let name = checker.ctx.names.intern("write_value");
-    let method = lookup_method_args(checker.ctx, library.formatter_type, name, Option<TypeId>.None,
-        Option<Vec<TypeId>&>.Some(&arguments), checker.ctx.span(checker.unit, span))?;
-    let values = Vec<HirId>.new();
-    defer values.drop();
-    values.push(address);
-    values.push(spec_reference);
-    checker.call_values(span, method, &values, Option<HirId>.Some(receiver), Option<Span>.None)
+    call_write_value(checker, span, receiver, library.formatter_type, address, spec_reference)
 }
 
 // One specified field: evaluate the value once, then each dynamic count with an immediate range check,

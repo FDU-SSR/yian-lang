@@ -1,0 +1,8 @@
+// A sibling pointer cannot give an array value an intermediate pointer conversion.
+fn take(input: u64[][2]) {}
+
+fn main() {
+    let row: u64[2] = [1, 2];
+    let pointer: u64* = &row;
+    take([row, pointer]);
+}

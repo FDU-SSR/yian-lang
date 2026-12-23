@@ -54,61 +54,91 @@ pub fn default_type(ctx: ResolutionContext&, id: TypeId) -> TypeId {
     }
 }
 
-pub fn compatible(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> bool {
+// A type pair can select a representation change, never an aggregate rebuild.
+pub enum DirectConversion {
+    Identity,
+    Literal,
+    View,
+    BitCast,
+    Decay,
+    TraitObject,
+    RawSlice,
+    Unsupported,
+}
+
+pub fn direct_conversion(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> DirectConversion {
     if actual == expected || actual == TypeId(NEVER_TYPE_ID) {
+        return DirectConversion.Identity;
+    }
+
+    let target = ctx.types.require(expected);
+    match ctx.types.require(actual) {
+        IntLiteral => match target {
+            Integer(_, _) | CScalar(_) | Float(_) | FloatLiteral => DirectConversion.Literal,
+            _ => DirectConversion.Unsupported,
+        },
+        FloatLiteral => match target {
+            Float(_) => DirectConversion.Literal,
+            _ => DirectConversion.Unsupported,
+        },
+        Pointer(inner) | Reference(inner) => {
+            let pointer = match ctx.types.require(actual) { Pointer(_) => true, _ => false };
+            match target {
+                TraitObject(_) => return DirectConversion.TraitObject,
+                Reference(value) if pointer && *inner == *value => return DirectConversion.BitCast,
+                Slice(value) if pointer && *inner == *value => {
+                    return if ctx.raw_pointers { DirectConversion.RawSlice } else { DirectConversion.BitCast };
+                },
+                _ => {},
+            }
+            if let Array(element, _) = ctx.types.require(*inner) {
+                match target {
+                    Pointer(value) if *element == *value && pointer => return DirectConversion.BitCast,
+                    Pointer(value) | Slice(value) if *element == *value => return DirectConversion.View,
+                    _ => {},
+                }
+            }
+            DirectConversion.Unsupported
+        },
+        Slice(element) => match target {
+            Reference(value) if *element == *value => DirectConversion.BitCast,
+            _ => DirectConversion.Unsupported,
+        },
+        Array(element, _) => match target {
+            Pointer(value) if *element == *value => DirectConversion.Decay,
+            _ => DirectConversion.Unsupported,
+        },
+        _ => DirectConversion.Unsupported,
+    }
+}
+
+pub fn compatible(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> bool {
+    match direct_conversion(ctx, actual, expected) {
+        Unsupported | RawSlice => false,
+        _ => true,
+    }
+}
+
+// Selecting a common type proposes a target. Each result must still coerce to it.
+pub fn common_target(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> bool {
+    if compatible(ctx, actual, expected) {
         return true;
     }
-
-    if actual == TypeId(INT_LITERAL_TYPE_ID) {
-        return match *ctx.types.get(expected).unwrap() {
-            Integer(_, _) => true, CScalar(_) => true, Float(_) => true, IntLiteral => true, FloatLiteral => true, _ => false
-        };
-    }
-
-    if actual == TypeId(FLOAT_LITERAL_TYPE_ID) {
-        return match *ctx.types.get(expected).unwrap() {
-            Float(_) => true,
-            _ => false,
-        };
-    }
-
-    match *ctx.types.get(actual).unwrap() {
-        Pointer(inner) => match *ctx.types.get(expected).unwrap() {
-            Reference(value) => *inner == *value,
-            Slice(value) => !ctx.raw_pointers && *inner == *value,
-            Pointer(value) => match *ctx.types.get(*inner).unwrap() {
-                Array(element, _) => *element == *value, _ => false
-            },
-            TraitObject(_) => true,
+    match ctx.types.require(actual) {
+        Array(element, length) => match ctx.types.require(expected) {
+            Array(value, count) => *length == *count && common_target(ctx, *element, *value),
             _ => false,
         },
-        Reference(inner) => match *ctx.types.get(expected).unwrap() {
-            TraitObject(_) => true, _ => false
-        },
-        Slice(element) => match *ctx.types.get(expected).unwrap() {
-            Reference(value) => *element == *value, _ => false
-        },
-        Array(element, length) => match *ctx.types.get(expected).unwrap() {
-            Pointer(value) => *element == *value,
-            Array(value, count) => *length == *count && compatible(ctx, *element, *value),
-            _ => false,
-        },
-        Tuple(elements) => match *ctx.types.get(expected).unwrap() {
+        Tuple(elements) => match ctx.types.require(expected) {
             Tuple(values) => {
                 if elements.len() != values.len() {
                     return false;
                 }
-
-                let index = 0u64;
-
-                while index < elements.len() {
-                    if !compatible(ctx, elements[index], values[index]) {
+                for index in 0u64..elements.len() {
+                    if !common_target(ctx, (*elements)[index], (*values)[index]) {
                         return false;
                     }
-
-                    index += 1;
                 }
-
                 true
             },
             _ => false,

@@ -1,14 +1,13 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.types.callable import store_signature;
-from yianc.types.space import TypeSpace, ERROR_TYPE_ID, UNIT_TYPE_ID;
+from yianc.types.space import TypeSpace, UNIT_TYPE_ID;
 from yianc.types.model import Parameter, AccessMode;
 from yianc.analysis.ty.display import type_text;
 from yianc.common.ids import TypeId, NameId, ImplId, HirId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
-from yianc.analysis.ty.relations import compatible, default_type;
-from yianc.analysis.ty.coercion import contextual_coercion_matches, coercion_argument_type;
+from yianc.analysis.ty.arguments import CallArguments, match_parameters;
 from yianc.analysis.ty.trait_solver import conditions, query_budget, trait_description, TraitMatch, TraitQuery;
 from yianc.analysis.ty.impl_check import validate_impl;
 from yianc.analysis.ty.projection import normalize;
@@ -79,21 +78,15 @@ pub fn lookup_method(ctx: ResolutionContext&, target: TypeId, name: NameId, requ
 
 pub fn lookup_method_args(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>, arguments: Option<Vec<TypeId>&>, span: SourceSpan) -> Result<TypeId, AnalysisError> {
     let inputs = match arguments {
-        Some(types) => MethodArguments.Types(types),
-        None => MethodArguments.Unspecified,
+        Some(types) => CallArguments.Types(types),
+        None => CallArguments.Unspecified,
     };
     lookup_method_candidates(ctx, target, name, required, inputs, Option<Vec<TypeId>&>.None, span, true)
 }
 
-enum MethodArguments {
-    Unspecified,
-    Types { values: Vec<TypeId>& },
-    Expressions { values: Vec<HirId>& },
-}
-
 // Explicit method arguments constrain each isolated candidate before value arguments and bounds.
 fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
-    arguments: MethodArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
+    arguments: CallArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
     candidates: Vec<MethodCandidate>&, allow_deref: bool) -> Result<(Option<AccessMode>, Vec<TraitQuery>), AnalysisError> {
         let hidden = Option<AccessMode>.None;
         let reason = Vec<TraitQuery>.new();
@@ -258,7 +251,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
 
 pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
     arguments: Vec<HirId>&, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
-        lookup_method_candidates(ctx, target, name, required, MethodArguments.Expressions(arguments), explicit, span, allow_deref)
+        lookup_method_candidates(ctx, target, name, required, CallArguments.Expressions(arguments), explicit, span, allow_deref)
     }
 
 fn append_failure_causes(ctx: ResolutionContext&, message: String&, causes: Vec<TraitQuery>&) {
@@ -279,12 +272,12 @@ fn append_failure_causes(ctx: ResolutionContext&, message: String&, causes: Vec<
 }
 
 fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
-    arguments: MethodArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
+    arguments: CallArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
         let candidates = Vec<MethodCandidate>.new();
         defer candidates.drop();
         let (hidden, causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, false)?;
         defer causes.drop();
-        if allow_deref && candidates.is_empty() && !(arguments matches MethodArguments.Unspecified) {
+        if allow_deref && candidates.is_empty() && !(arguments matches CallArguments.Unspecified) {
             let (converted_hidden, converted_causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, true)?;
             if hidden.is_none() { hidden = converted_hidden; }
             causes.drop();
@@ -417,7 +410,7 @@ pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: 
                 remaining -= 1;
                 candidates.clear();
                 let name = ctx.names.intern("deref");
-                collect_methods(ctx, current, name, deref, MethodArguments.Unspecified,
+                collect_methods(ctx, current, name, deref, CallArguments.Unspecified,
                     Option<Vec<TypeId>&>.None, span, &candidates, false)?;
                 if candidates.is_empty() {
                     return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
@@ -441,7 +434,7 @@ pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: 
     Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.Some(path))
 }
 
-fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodArguments,
+fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: CallArguments,
     substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan, allow_deref: bool) -> Result<bool, AnalysisError> {
         let count = match &arguments {
             Types(values) => values.len(),
@@ -459,74 +452,8 @@ fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodArg
             return Result<bool, AnalysisError>.Ok(false);
         }
 
-        let unmatched = Vec<u64>.new();
-        defer unmatched.drop();
-        for index in 0u64..parameters.len() {
-            let expected = normalize(ctx, substitute(ctx.types, parameters[index].type_id, substitutions)?, span)?;
-            let actual = match &arguments {
-                Types(values) => (*values)[index],
-                Expressions(values) => coercion_argument_type(ctx, (*values)[index]),
-                Unspecified => @panic("method argument count requires a list"),
-            };
-            let is_match = false;
-            if actual != TypeId(ERROR_TYPE_ID) {
-                if allow_deref && has_generic(ctx.types, expected) {
-                    let trial = substitutions.clone();
-                    defer trial.drop();
-                    is_match = match_parameter(ctx, expected, actual, &trial);
-                    if is_match {
-                        for entry in trial.entries() {
-                            substitutions.insert(*entry[0], *entry[1]);
-                        }
-                    }
-                } else {
-                    is_match = match_parameter(ctx, expected, actual, substitutions);
-                }
-            }
-
-            if !is_match {
-                if !allow_deref {
-                    return Result<bool, AnalysisError>.Ok(false);
-                }
-                unmatched.push(index);
-            }
-        }
-
-        for index in unmatched {
-            let expected = normalize(ctx, substitute(ctx.types, parameters[*index].type_id, substitutions)?, span)?;
-            let matched = match &arguments {
-                Expressions(values) => contextual_coercion_matches(ctx, (*values)[*index], expected)?,
-                Types(values) => {
-                    let actual = (*values)[*index];
-                    if compatible(ctx, actual, expected) {
-                        true
-                    } else {
-                        match contextual_deref_path(ctx, actual, expected, span)? {
-                            Some(path) => { path.drop(); true },
-                            None => false,
-                        }
-                    }
-                },
-                Unspecified => @panic("method argument count requires a list"),
-            };
-            if !matched {
-                return Result<bool, AnalysisError>.Ok(false);
-            }
-        }
-
-        Result<bool, AnalysisError>.Ok(true)
-    }
-
-fn match_parameter(ctx: ResolutionContext&, expected: TypeId, actual: TypeId,
-    substitutions: HashMap<TypeId, TypeId>&) -> bool {
-        compatible(ctx, actual, expected) || match ctx.types.require(expected) {
-            Reference(inner) => match ctx.types.require(actual) {
-                Pointer(value) => compatible(ctx, *value, *inner) ||
-                infer(ctx.types, *inner, default_type(ctx, *value), substitutions),
-                _ => infer(ctx.types, expected, default_type(ctx, actual), substitutions),
-            },
-            _ => infer(ctx.types, expected, default_type(ctx, actual), substitutions),
-        }
+        let mismatch = match_parameters(ctx, parameters, arguments, substitutions, span, allow_deref)?;
+        Result<bool, AnalysisError>.Ok(mismatch.is_none())
     }
 
 // Omitted trait arguments are query variables, not bindings shared by competing impls.

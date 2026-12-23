@@ -1,0 +1,19 @@
+// A dangling array reference converted to a pointer fails when dereferenced.
+//
+// The T[N]& -> T* conversion copies the reference's data address and stale
+// lifetime word into a full pointer. Dereferencing the pointer checks that
+// word and terminates with S002.
+//
+// Expected exit code: 1
+
+fn dangling_reference() -> u64[4]& {
+    let local: u64[4] = [1, 2, 3, 4];
+    &local
+}
+
+fn main() {
+    let reference: u64[4]& = dangling_reference();
+    let pointer: u64* = reference;
+    let first: u64 = *pointer;
+    assert first == 1: "unreachable";
+}

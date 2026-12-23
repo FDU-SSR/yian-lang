@@ -511,6 +511,8 @@ class Closure:
 
 
 Literal: TypeAlias = IntLiteral | FloatLiteral | CharLiteral | StrLiteral | BoolLiteral
+Aggregate: TypeAlias = Tuple | Array | ArrayRepeat
+ControlFlow: TypeAlias = Block | If | Match | Loop
 
 
 Expr: TypeAlias = (
@@ -519,13 +521,11 @@ Expr: TypeAlias = (
     | MethodCall | TraitObjectMethodCall | VariantConstruct | FieldAccess | TupleAccess
     | ArrayAccess | SliceAccess
     | DynValue | DynBuffer | Builtin
-    | Tuple | Array | ArrayRepeat
+    | Aggregate
     | Var | Literal | Ty | Closure
-    | Block
+    | ControlFlow
     | Return | Break | Continue | Defer
-    | If | Loop
     | Delete
-    | Match
     | Semi
     | Let
     | PatternLet

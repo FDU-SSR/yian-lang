@@ -33,7 +33,7 @@ class CallDispatcher:
         ch_call().trace(lambda: f"dispatch '{method_name}' on {self.__ctx.type_ctx.get_name(receiver.type_id)}")
         lookup = self.__ctx.type_ctx.method_lookup(
             receiver.type_id, receiver.span, method_name, generic_args,
-            [arg.type_id for arg in args],
+            args,
         )
 
         if lookup is None:
@@ -144,7 +144,7 @@ class CallDispatcher:
             raise AnalysisError("named arguments are not supported for callable values", span)
         if len(param_types) != len(args):
             raise AnalysisError(f"callable expects {len(param_types)} arguments, got {len(args)}", span)
-        coerced_args = [self.__expr.coerce(self.__expr.argument_value(arg.value), pt) for arg, pt in zip(args, param_types)]
+        coerced_args = [self.__expr.coerce(self.__expr.contextual_value(arg.value), pt) for arg, pt in zip(args, param_types)]
         if report_id is not None:
             self.__ctx.report_def(report_id)
         return HIR.Invoke(span=span, callable=callee, args=coerced_args, type_id=return_type, is_place=False)
@@ -184,7 +184,7 @@ class CallDispatcher:
     ) -> HIR.MethodCall:
         lookup = self.__ctx.type_ctx.trait_method_lookup(
             self_type, trait_type, trait_args, method_name, generic_args,
-            [arg.type_id for arg in args], span,
+            args, span,
         )
         receiver = HIR.Ty(span=span, type_id=self_type, is_place=False)
         return self.build_method_call(span, receiver, lookup, args, "trait-qualified call")
@@ -363,11 +363,11 @@ class CallDispatcher:
         for arg in node.args[1:]:
             if arg.name is not None:
                 raise AnalysisError("named arguments are not supported for trait-qualified call", arg.name.span)
-            args.append(self.__expr.argument_value(arg.value))
+            args.append(self.__expr.contextual_value(arg.value))
 
         lookup = self.__ctx.type_ctx.trait_method_lookup(
             self_type_id, trait_type_id, trait_args, method_name, method_generics,
-            [arg.type_id for arg in args], node.span,
+            args, node.span,
         )
         method_ty = self.__ctx.type_ctx[lookup.method_id]
         assert isinstance(method_ty, Type.MethodType)
@@ -436,14 +436,8 @@ class CallDispatcher:
         if len(args) != len(fields):
             raise AnalysisError(f"variant '{variant.name}' expects {len(fields)} arguments, got {len(args)}", span)
 
-        arg_values = [self.__expr.argument_value(arg.value) for arg in args]
-        field_type_ids = [field.type_id for field in fields]
-
-        inference = GenericInference(self.__ctx.type_ctx, span)
-        inference.constrain_arguments((field_type, value.type_id) for field_type, value in zip(field_type_ids, arg_values))
-
-        coerced_values = [self.__expr.coerce(val, inference.instantiate(field_type_id)) for field_type_id, val in zip(field_type_ids, arg_values)]
-        args_dict = {field.name: val for field, val in zip(fields, coerced_values)}
+        arg_values = [self.__expr.contextual_value(arg.value) for arg in args]
+        args_dict, inference = self.__infer_fields(span, fields, arg_values)
         return self.__finish_variant_construction(span, enum_type_id, variant, args_dict, inference)
 
     def __finish_variant_construction(
@@ -468,21 +462,16 @@ class CallDispatcher:
     def __resolve_positional_args(self, args: list[AST.Arg], context_name: str) -> list[HIR.Expr]:
         if self.__has_named_arg(args):
             raise AnalysisError(f"named arguments are not supported for {context_name}", args[0].span)
-        return [self.__expr.argument_value(arg.value) for arg in args]
+        return [self.__expr.contextual_value(arg.value) for arg in args]
 
     def __infer_arguments(self, span: SrcSpan, expected_type_ids: list[int], args: list[AST.Arg], context_name: str) -> tuple[list[HIR.Expr], GenericInference]:
         if len(expected_type_ids) != len(args):
             raise AnalysisError(f"{context_name} expects {len(expected_type_ids)} arguments, got {len(args)}", span)
 
         inference = GenericInference(self.__ctx.type_ctx, span)
-        values = [self.__expr.argument_value(arg.value) for arg in args]
-        inference.constrain_arguments(
-            (expected, self.__decayed_type_for_inference(expected, value.type_id))
-            for expected, value in zip(expected_type_ids, values)
-        )
-
-        coerced_args = [self.__expr.coerce(value, inference.instantiate(expected_type_id)) for expected_type_id, value in zip(expected_type_ids, values)]
-        return coerced_args, inference
+        values = [self.__expr.contextual_value(arg.value) for arg in args]
+        plans = inference.constrain_arguments(zip(expected_type_ids, values, strict=True))
+        return [self.__expr.apply_conversion(plan) for plan in plans], inference
 
     def __infer_receiver_and_args(self, span: SrcSpan, receiver: HIR.Expr, expected_type_ids: list[int], args: list[HIR.Expr], context_name: str) -> tuple[HIR.Expr, list[HIR.Expr], GenericInference]:
         if len(expected_type_ids) != len(args) + 1:
@@ -490,35 +479,18 @@ class CallDispatcher:
 
         inference = GenericInference(self.__ctx.type_ctx, span)
         inference.constrain(expected_type_ids[0], receiver.type_id)
-        inference.constrain_arguments(
-            (expected, self.__decayed_type_for_inference(expected, value.type_id))
-            for expected, value in zip(expected_type_ids[1:], args)
-        )
-
+        plans = inference.constrain_arguments(zip(expected_type_ids[1:], args, strict=True))
         coerced_receiver = self.__expr.coerce(receiver, inference.instantiate(expected_type_ids[0]))
-        coerced_args = [self.__expr.coerce(value, inference.instantiate(expected_type_id)) for expected_type_id, value in zip(expected_type_ids[1:], args)]
-        return coerced_receiver, coerced_args, inference
+        return coerced_receiver, [self.__expr.apply_conversion(plan) for plan in plans], inference
 
-    def __decayed_type_for_inference(self, expected_type_id: int, actual_type_id: int) -> int:
-        """Expose array decay to generic argument inference.
-
-        The actual coercion is still emitted by ExprChecker.coerce().  This
-        helper only supplies the post-decay shape while solving generic type
-        parameters; keeping it here avoids changing method overload lookup.
-        """
-        expected_ty = self.__ctx.type_ctx[expected_type_id]
-        if not isinstance(expected_ty, Type.PointerType):
-            return actual_type_id
-
-        expected_pointee_ty = self.__ctx.type_ctx[expected_ty.pointee_type]
-        actual_ty = self.__ctx.type_ctx[actual_type_id]
-        if isinstance(actual_ty, Type.ArrayType) and not isinstance(expected_pointee_ty, Type.ArrayType):
-            return self.__ctx.type_ctx.alloc_pointer(actual_ty.element_type)
-        if isinstance(actual_ty, Type.PointerType):
-            actual_pointee_ty = self.__ctx.type_ctx[actual_ty.pointee_type]
-            if isinstance(actual_pointee_ty, Type.ArrayType) and not isinstance(expected_pointee_ty, Type.ArrayType):
-                return self.__ctx.type_ctx.alloc_pointer(actual_pointee_ty.element_type)
-        return actual_type_id
+    def __infer_fields(
+        self, span: SrcSpan, fields: Sequence[Type.StructField], values: Sequence[HIR.Expr],
+    ) -> tuple[dict[str, HIR.Expr], GenericInference]:
+        inference = GenericInference(self.__ctx.type_ctx, span)
+        plans = inference.constrain_arguments((field.type_id, value) for field, value in zip(fields, values, strict=True))
+        return {
+            field.name: self.__expr.apply_conversion(plan) for field, plan in zip(fields, plans, strict=True)
+        }, inference
 
     def __resolve_named_or_positional_struct_args(self, span: SrcSpan, struct_type_id: int, fields: list[Type.StructField], args: list[AST.Arg]) -> tuple[dict[str, HIR.Expr], GenericInference]:
         if not args:
@@ -538,22 +510,13 @@ class CallDispatcher:
                     raise AnalysisError(f"unknown field '{arg.name.name}' in struct constructor", arg.name.span)
                 if field.name in resolved_values:
                     raise AnalysisError(f"duplicate field '{field.name}' in struct constructor", arg.name.span)
-                resolved_values[field.name] = self.__expr.argument_value(arg.value)
+                resolved_values[field.name] = self.__expr.contextual_value(arg.value)
 
             if len(resolved_values) != len(fields):
                 missing = [field.name for field in fields if field.name not in resolved_values]
                 if missing:
                     raise AnalysisError(f"missing struct fields: {', '.join(missing)}", span)
-            inference = GenericInference(self.__ctx.type_ctx, span)
-            inference.constrain_arguments((field.type_id, resolved_values[field.name].type_id) for field in fields)
-
-            return (
-                {
-                    field.name: self.__expr.coerce(resolved_values[field.name], inference.instantiate(field.type_id))
-                    for field in fields
-                },
-                inference,
-            )
+            return self.__infer_fields(span, fields, [resolved_values[field.name] for field in fields])
 
         if len(args) != len(fields):
             raise AnalysisError(
@@ -561,17 +524,7 @@ class CallDispatcher:
                 span,
             )
 
-        inference = GenericInference(self.__ctx.type_ctx, span)
-        values = [self.__expr.argument_value(arg.value) for arg in args]
-        inference.constrain_arguments((field.type_id, value.type_id) for field, value in zip(fields, values))
-
-        return (
-            {
-                field.name: self.__expr.coerce(value, inference.instantiate(field.type_id))
-                for field, value in zip(fields, values)
-            },
-            inference,
-        )
+        return self.__infer_fields(span, fields, [self.__expr.contextual_value(arg.value) for arg in args])
 
     def __resolve_named_variant_args(self, span: SrcSpan, variant: Type.EnumVariant, args: list[AST.Arg]) -> tuple[dict[str, HIR.Expr], GenericInference]:
         if any(arg.name is None for arg in args):
@@ -592,21 +545,14 @@ class CallDispatcher:
                 raise AnalysisError(f"unknown field '{arg.name.name}' in variant '{variant.name}'", arg.name.span)
             if field.name in resolved_values:
                 raise AnalysisError(f"duplicate field '{field.name}' in variant '{variant.name}'", arg.name.span)
-            resolved_values[field.name] = self.__expr.argument_value(arg.value)
+            resolved_values[field.name] = self.__expr.contextual_value(arg.value)
 
         if len(resolved_values) != len(fields):
             missing = [field.name for field in fields if field.name not in resolved_values]
             if missing:
                 raise AnalysisError(f"missing variant fields: {', '.join(missing)}", span)
 
-        inference = GenericInference(self.__ctx.type_ctx, span)
-        inference.constrain_arguments((field.type_id, resolved_values[field.name].type_id) for field in fields)
-
-        coerced_args = {
-            field.name: self.__expr.coerce(resolved_values[field.name], inference.instantiate(field.type_id))
-            for field in fields
-        }
-        return coerced_args, inference
+        return self.__infer_fields(span, fields, [resolved_values[field.name] for field in fields])
 
     def __has_named_arg(self, args: list[AST.Arg]) -> bool:
         return any(arg.name is not None for arg in args)

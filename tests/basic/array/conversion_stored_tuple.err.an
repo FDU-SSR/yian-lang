@@ -1,0 +1,7 @@
+fn take(value: (u64[], u64)) {}
+
+fn main() {
+    let row: u64[2] = [1, 2];
+    let stored: (u64[2]*, u64) = (&row, 0);
+    take(stored);
+}

@@ -2,8 +2,8 @@ from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.resolution.types import fill_defaults;
 from yianc.analysis.ty.aggregate import payload_fields;
-from yianc.analysis.ty.relations import default_type, has_literal;
-from yianc.analysis.ty.coercion import coercion_argument_type;
+from yianc.analysis.ty.arguments import infer_arguments;
+from yianc.analysis.ty.coercion import ArgumentConstraint, collect_argument;
 from std.core.convert import From;
 from yianc.types.substitution import substitute, has_generic;
 from yianc.analysis.ty.callable import instance_substitutions;
@@ -53,6 +53,8 @@ impl ExprChecker {
         }
 
         let values = Vec<(NameId, HirId)>.new();
+        let constraints = Vec<ArgumentConstraint>.new();
+        defer constraints.drop();
         let field_spans = Vec<Option<SourceSpan>>.new();
         let substitutions = instance_substitutions(self.ctx, type_id);
         defer substitutions.drop();
@@ -100,9 +102,8 @@ impl ExprChecker {
                 self.expression_expected(args[index].value, expected)?
             };
 
-            let actual = coercion_argument_type(self.ctx, value);
-            if !has_literal(self.ctx, actual) {
-                self.match_argument(expected, default_type(self.ctx, actual), &substitutions);
+            if has_generic(self.ctx.types, expected) {
+                collect_argument(self.ctx, value, expected, &constraints)?;
             }
 
             values.push((field.name, value));
@@ -113,19 +114,7 @@ impl ExprChecker {
             index += 1;
         }
 
-        for entry in values {
-            for field in body.fields {
-                if entry[0] == field.name {
-                    let expected = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
-
-                    let actual = coercion_argument_type(self.ctx, entry[1]);
-                    if has_generic(self.ctx.types, expected) && !self.match_argument(expected, default_type(self.ctx, actual), &substitutions) {
-                        return Result<HirId, AnalysisError>.Err(self.error(span, "constructor field cannot be matched to its type"));
-                    }
-                }
-            }
-        }
-
+        infer_arguments(self.ctx, &constraints, &substitutions, self.ctx.span(self.unit, span), true)?;
         let arguments = Vec<TypeId>.new();
         defer arguments.drop();
         let header = *self.ctx.types.definition(definition).unwrap();
@@ -217,6 +206,8 @@ impl ExprChecker {
             }
 
             let values = Vec<(NameId, HirId)>.new();
+            let constraints = Vec<ArgumentConstraint>.new();
+            defer constraints.drop();
             let field_spans = Vec<Option<SourceSpan>>.new();
             rollback {
                 values.drop();
@@ -255,8 +246,7 @@ impl ExprChecker {
                 let target = normalize(self.ctx, substitute(self.ctx.types, expected[field].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
                 let value = if has_generic(self.ctx.types, target) {
                     let value = self.expression_argument(args[index].value)?;
-                    let actual = coercion_argument_type(self.ctx, value);
-                    self.match_argument(target, default_type(self.ctx, actual), &substitutions);
+                    collect_argument(self.ctx, value, target, &constraints)?;
                     value
                 } else {
                     self.expression_expected(args[index].value, target)?
@@ -271,6 +261,7 @@ impl ExprChecker {
                 index += 1;
             }
 
+            infer_arguments(self.ctx, &constraints, &substitutions, self.ctx.span(self.unit, span), true)?;
             let arguments = Vec<TypeId>.new();
             defer arguments.drop();
             let header = *self.ctx.types.definition(definition).unwrap();

@@ -13,7 +13,6 @@ from yianc.analysis.lowering.expr_checker import ExprChecker
 from yianc.analysis.symbol.context import SymbolCtx
 from yianc.analysis.symbol.symbol import SymbolKind
 from yianc.analysis.ty import ty as Type
-from yianc.analysis.ty.context import TypeCtx
 from yianc.analysis.unit import hir as HIR
 from yianc.analysis.unit.def_point import DefPoint
 from yianc.analysis.unit.unit_data import UnitData
@@ -281,10 +280,7 @@ class TypeCheck:
 
         self.__current_params = list(self.__ctx.locals)
 
-        body = self.__check_body_with_parameter_patterns(def_point.ast_body)
-        return_type_id = func_ty.return_type(self.__ctx.type_ctx)
-        self.__coerce_expression_body_tail(body, return_type_id)
-        return body
+        return self.__check_body_with_parameter_patterns(def_point.ast_body, func_ty.return_type(self.__ctx.type_ctx))
 
     def __check_method(self, def_point: DefPoint) -> HIR.Block:
         method_ty = self.__ctx.type_ctx[self.__current_type_id]
@@ -330,10 +326,7 @@ class TypeCheck:
 
         self.__current_params = list(self.__ctx.locals)
 
-        body = self.__check_body_with_parameter_patterns(def_point.ast_body)
-        return_type_id = method_ty.return_type(self.__ctx.type_ctx)
-        self.__coerce_expression_body_tail(body, return_type_id)
-        return body
+        return self.__check_body_with_parameter_patterns(def_point.ast_body, method_ty.return_type(self.__ctx.type_ctx))
 
     def __check_closure(self, def_point: DefPoint) -> HIR.Block:
         """Type-check a closure body with captures and parameters as local variables."""
@@ -369,31 +362,10 @@ class TypeCheck:
 
         self.__current_params = list(self.__ctx.locals)
 
-        body = self.__check_body_with_parameter_patterns(def_point.ast_body)
-        return_type_id = closure_ty.return_type
-        self.__coerce_expression_body_tail(body, return_type_id)
-        return body
+        return self.__check_body_with_parameter_patterns(def_point.ast_body, closure_ty.return_type)
 
-    def __check_body_with_parameter_patterns(self, ast_body: AST.Block) -> HIR.Block:
+    def __check_body_with_parameter_patterns(self, ast_body: AST.Block, return_type: int) -> HIR.Block:
         bindings = [self.__expr_helper.lower_pattern_let(binding) for binding in ast_body.parameter_bindings]
-        body = self.__expr_helper.check_block(ast_body)
+        body = self.__expr_helper.check_block(ast_body, tail_type=return_type)
         body.stmts[:0] = bindings
         return body
-
-    def __coerce_expression_body_tail(self, body: HIR.Block, return_type_id: int) -> None:
-        """Align an implicit expression return with the declared return type.
-
-        Explicit ``return`` expressions already go through
-        :meth:`ExprChecker.lower_return`.  A block's final expression is
-        otherwise emitted directly as the function result, so it needs the
-        same pointer/reference (and literal) coercion before CFG lowering.
-        Diverging and statement-valued tails do not produce a return value.
-        """
-        if not body.stmts or return_type_id == TypeCtx.void_id:
-            return
-        last = body.stmts[-1]
-        if last.type_id in (TypeCtx.void_id, TypeCtx.never_id):
-            return
-        if last.type_id != return_type_id:
-            body.stmts[-1] = self.__expr_helper.coerce(last, return_type_id)
-        body.type_id = return_type_id

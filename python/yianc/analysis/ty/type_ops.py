@@ -104,14 +104,10 @@ def __gcd_literal_type(ctx: TypeCtx, left_type_id: int, right_type_id: int, span
     left_ty = ctx[left_type_id]
     right_ty = ctx[right_type_id]
 
-    if isinstance(left_ty, Type.IntLiteralType):
-        if isinstance(right_ty, Type.IntLiteralType):
-            return ctx.int_literal_id
-        if isinstance(right_ty, Type.FloatLiteralType):
-            return ctx.float_literal_id
-    if isinstance(left_ty, Type.FloatLiteralType):
-        if isinstance(right_ty, Type.IntLiteralType | Type.FloatLiteralType):
-            return ctx.float_literal_id
+    if can_type_literal(ctx, left_type_id, right_type_id):
+        return right_type_id
+    if can_type_literal(ctx, right_type_id, left_type_id):
+        return left_type_id
 
     if isinstance(left_ty, Type.ArrayType) and isinstance(right_ty, Type.ArrayType):
         if left_ty.length != right_ty.length:
@@ -267,14 +263,13 @@ def contains_generic(ctx: TypeCtx, type_id: int) -> bool:
     return __contains(type_id)
 
 
-def is_int_literal_type(ctx: TypeCtx, type_id: int) -> bool:
-    ty = ctx[type_id]
-    return isinstance(ty, Type.IntLiteralType)
-
-
-def is_float_literal_type(ctx: TypeCtx, type_id: int) -> bool:
-    ty = ctx[type_id]
-    return isinstance(ty, Type.FloatLiteralType)
+def can_type_literal(ctx: TypeCtx, actual: int, expected: int) -> bool:
+    """Only an unresolved numeric type can acquire a type from its context."""
+    if actual == ctx.int_literal_id:
+        return is_numeric_type(ctx, expected)
+    if actual == ctx.float_literal_id:
+        return isinstance(ctx[expected], (Type.FloatType, Type.FloatLiteralType))
+    return False
 
 
 def is_zst(ctx: TypeCtx, type_id: int) -> bool:
@@ -373,14 +368,10 @@ def __merge_two(ctx: TypeCtx, left_type_id: int, right_type_id: int, span: SrcSp
             return left_type_id
         raise AnalysisError(f"const value mismatch: {left_ty.value} vs {right_ty.value}", span)
 
-    if is_int_literal_type(ctx, left_type_id):
-        return __merge_int_literal(ctx, left_type_id, right_type_id, span)
-    if is_float_literal_type(ctx, left_type_id):
-        return __merge_float_literal(ctx, left_type_id, right_type_id, span)
-    if is_int_literal_type(ctx, right_type_id):
-        return __merge_int_literal(ctx, right_type_id, left_type_id, span)
-    if is_float_literal_type(ctx, right_type_id):
-        return __merge_float_literal(ctx, right_type_id, left_type_id, span)
+    if can_type_literal(ctx, left_type_id, right_type_id):
+        return right_type_id
+    if can_type_literal(ctx, right_type_id, left_type_id):
+        return left_type_id
 
     if isinstance(left_ty, Type.PointerType) and isinstance(right_ty, Type.PointerType):
         return ctx.alloc_pointer(__merge_two(ctx, left_ty.pointee_type, right_ty.pointee_type, span))
@@ -438,27 +429,5 @@ def __merge_two(ctx: TypeCtx, left_type_id: int, right_type_id: int, span: SrcSp
 
     raise AnalysisError(
         f"incompatible types: {ctx.get_name(left_type_id)} vs {ctx.get_name(right_type_id)}",
-        span,
-    )
-
-
-def __merge_int_literal(ctx: TypeCtx, literal_type_id: int, other_type_id: int, span: SrcSpan) -> int:
-    other_ty = ctx[other_type_id]
-    if isinstance(other_ty, (Type.IntType, Type.FloatType, Type.IntLiteralType, Type.FloatLiteralType)):
-        return other_type_id
-    raise AnalysisError(
-        f"cannot merge integer literal with '{ctx.get_name(other_type_id)}'",
-        span,
-    )
-
-
-def __merge_float_literal(ctx: TypeCtx, literal_type_id: int, other_type_id: int, span: SrcSpan) -> int:
-    other_ty = ctx[other_type_id]
-    if isinstance(other_ty, (Type.FloatType, Type.FloatLiteralType)):
-        return other_type_id
-    if isinstance(other_ty, Type.IntLiteralType):
-        return literal_type_id
-    raise AnalysisError(
-        f"cannot merge float literal with '{ctx.get_name(other_type_id)}'",
         span,
     )

@@ -1,0 +1,272 @@
+// Generic inference and const generic lengths for array conversions.
+//
+// Parameter types `T*` and `T[]` infer the element type from `T[N]*` and
+// `T[N]&` sources, generic struct fields and method arguments use the same
+// matching, and const generic array lengths convert with the same rules.
+// Array-shaped pointer parameters such as `T[M]*` and `T[3]*` infer their
+// parameters from array pointers, array references, and array value decay.
+// The basic runner selects this source in both fat and raw pointer modes.
+
+struct ViewBox<T> {
+    pointer: T*,
+    slice: T[],
+}
+
+struct PointerPair<T> {
+    value: T,
+    ptr: T*,
+}
+
+fn keep_pointer<T>(ptr: T*, value: T) -> T* {
+    ptr
+}
+
+fn row_width<T, const N: u64>(ptr: T[N]*, value: T) -> u64 {
+    N
+}
+
+fn common_pointer<T>(left: T*, right: T*) -> T* {
+    left
+}
+
+struct GenericReader {
+    bias: u64,
+}
+
+struct SeededView<T> {
+    seed: T,
+    input: T[],
+}
+
+enum SeededChoice<T> {
+    Values { seed: T, input: T[] },
+}
+
+fn seeded<T>(seed: T, input: T[]) -> T {
+    input[0]
+}
+
+impl GenericReader {
+    fn keep_pointer<T>(ptr: T*, value: T) -> T* {
+        ptr
+    }
+
+    fn seeded<T>(seed: T, input: T[]) -> T {
+        input[0]
+    }
+
+    fn paired<T>(pair: (T, T[])) -> T {
+        pair[1][0]
+    }
+
+    fn read_pointer<U>(pointer: U*) -> U {
+        *pointer
+    }
+
+    fn read_slice<U>(slice: U[]) -> U {
+        slice[0]
+    }
+
+    fn first_row_pointer<T>(value: T, pointer: T[2]*) -> T {
+        (*pointer)[0]
+    }
+}
+
+struct RowReader {
+    grid: u8[3][4],
+}
+
+impl RowReader {
+    fn first_row<T, const M: u64>(pointer: T[M]*) -> T {
+        (*pointer)[0]
+    }
+
+    fn first_fixed<T>(pointer: T[3]*) -> T {
+        (*pointer)[0]
+    }
+}
+
+// Inherent methods on arrays convert the receiver reference for generic T and N.
+impl<T, const N: u64> T[N] {
+    fn conversion_slice_len() -> u64 {
+        let view: T[] = self;
+        view.len()
+    }
+
+    fn conversion_pointer_first() -> T {
+        let pointer: T* = self;
+        *pointer
+    }
+}
+
+fn take_pointer<T>(pointer: T*) -> T {
+    *pointer
+}
+
+fn take_slice<T>(slice: T[]) -> T {
+    slice[0]
+}
+
+fn first_row_ref<T, const M: u64>(pointer: T[M]*) -> T {
+    (*pointer)[0]
+}
+
+fn first_row_fixed<T>(pointer: T[3]*) -> T {
+    (*pointer)[0]
+}
+
+fn first_row_value<T, const M: u64>(pointer: T[M]*) -> T {
+    (*pointer)[0]
+}
+
+fn first_row_pointer_after_value<T>(value: T, pointer: T[2]*) -> T {
+    (*pointer)[0]
+}
+
+fn const_slice_len<const N: u64>(values: u64[N]&) -> u64 {
+    let view: u64[] = values;
+    view.len()
+}
+
+fn const_pointer_first<const N: u64>(values: u64[N]&) -> u64 {
+    let pointer: u64* = values;
+    *pointer
+}
+
+fn const_slice_from_pointer_len<const N: u64>(values: u64[N]*) -> u64 {
+    let view: u64[] = values;
+    view.len()
+}
+
+fn const_pointer_from_pointer<const N: u64>(values: u64[N]*) -> u64* {
+    let pointer: u64* = values;
+    pointer
+}
+
+fn case_generic_functions() {
+    let arr: u64[4] = [11, 22, 33, 44];
+    let ap: u64[4]* = &arr;
+    let ar: u64[4]& = &arr;
+
+    assert take_pointer(ap) == 11: "T inferred from T[N]* for T*";
+    assert take_pointer(ar) == 11: "T inferred from T[N]& for T*";
+    assert take_pointer(arr) == 11: "T inferred from array decay for T*";
+    assert take_slice(ap) == 11: "T inferred from T[N]* for T[]";
+    assert take_slice(ar) == 11: "T inferred from T[N]& for T[]";
+
+    assert arr.conversion_slice_len() == 4: "generic impl converts T[N]& to T[]";
+    assert arr.conversion_pointer_first() == 11: "generic impl converts T[N]& to T*";
+}
+
+fn case_generic_aggregates_and_methods() {
+    let arr: u64[4] = [5, 6, 7, 8];
+    let ap: u64[4]* = &arr;
+    let ar: u64[4]& = &arr;
+
+    let explicit: ViewBox<u64> = ViewBox<u64>(pointer=ap, slice=ar);
+    assert *explicit.pointer == 5: "generic struct field T[N]* -> T*";
+    assert explicit.slice.len() == 4: "generic struct field T[N]& -> T[]";
+    assert explicit.slice[2] == 7: "generic struct slice elements";
+
+    // Field inference determines T from the array pointer and reference sources.
+    let inferred = ViewBox(pointer=ap, slice=ar);
+    assert *inferred.pointer == 5: "inferred generic struct pointer field";
+    assert inferred.slice.len() == 4: "inferred generic struct slice field";
+
+    let reader: GenericReader = GenericReader(bias=0);
+    assert seeded(0, ap) == 5: "the array determines the unsuffixed seed type";
+    assert reader.seeded(0, ap) == 5: "method inference agrees with function inference";
+    assert reader.seeded(0u64, ar) == 5: "an explicit matching seed retains its type";
+    assert reader.paired((0, ap)) == 5: "tuple fields contribute separate constraints";
+    let seeded_view = SeededView(seed=0, input=ap);
+    assert seeded_view.input[0] == 5: "named fields share inference";
+    let choice = SeededChoice.Values(0, ap);
+    match choice {
+        Values(seed, input) => assert seed == 0 && input[0] == 5,
+    }
+    assert reader.read_pointer(ap) == 5: "method argument infers U from T[N]*";
+    assert reader.read_pointer(ar) == 5: "method argument infers U from T[N]&";
+    assert reader.read_slice(ap) == 5: "method argument infers U from T[N]* for U[]";
+    assert reader.read_slice(ar) == 5: "method argument infers U from T[N]& for U[]";
+}
+
+fn case_const_generic_functions() {
+    let arr: u64[4] = [3, 4, 5, 6];
+    let ap: u64[4]* = &arr;
+    let ar: u64[4]& = &arr;
+
+    assert const_slice_len<4>(ar) == 4: "const N, T[N]& -> T[]";
+    assert const_slice_len<4>(&arr) == 4: "array pointer passed for a T[N]& parameter";
+    assert const_pointer_first<4>(ar) == 3: "const N, T[N]& -> T*";
+    assert const_pointer_first<4>(&arr) == 3: "array pointer argument for a T[N]& parameter";
+    assert const_slice_from_pointer_len<4>(ap) == 4: "const N, T[N]* -> T[]";
+    let first: u64* = const_pointer_from_pointer<4>(ap);
+    assert *first == 3: "const N, T[N]* -> T*";
+}
+
+fn case_generic_row_pointer_functions() {
+    let grid: u8[3][4] = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]];
+    let rows: u8[3][4]& = &grid;
+    let grid_pointer: u8[3][4]* = &grid;
+
+    assert first_row_ref(rows) == 1: "reference source infers T and M for T[M]*";
+    assert first_row_fixed(grid_pointer) == 1: "length mismatch falls back to element inference for T[3]*";
+    assert first_row_value(grid) == 1: "array value decay infers T and M for T[M]*";
+}
+
+fn case_generic_row_pointer_methods() {
+    let reader: RowReader = RowReader(grid=[[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]);
+    let rows: u8[3][4]& = &reader.grid;
+    let grid_pointer: u8[3][4]* = &reader.grid;
+
+    assert reader.first_row(rows) == 1: "method reference source infers T and M for T[M]*";
+    assert reader.first_fixed(rows) == 1: "method reference source infers T for T[3]*";
+    assert reader.first_fixed(grid_pointer) == 1: "method pointer source infers T for T[3]*";
+}
+
+fn case_generic_pointer_target_conversion() {
+    let grid: u64[2][2] = [[4, 5], [6, 7]];
+    let grid_pointer: u64[2][2]* = &grid;
+    let value: u64 = 4;
+    let reader: GenericReader = GenericReader(bias=0);
+
+    assert first_row_pointer_after_value(value, grid_pointer) == 4: "earlier value selects the T[2]* target";
+    assert reader.first_row_pointer(value, grid_pointer) == 4: "method value selects the T[2]* target";
+}
+
+fn case_joint_inference() {
+    let row: u64[2] = [11, 12];
+    let ptr = &row;
+    let left = PointerPair(value=row, ptr=ptr);
+    let right = PointerPair(ptr=ptr, value=row);
+    assert (*left.ptr)[1] == 12 && (*right.ptr)[1] == 12: "field order preserves the whole array";
+    let reader = GenericReader(0);
+    assert (*keep_pointer(ptr, row))[1] == 12: "a later argument requires the original pointer";
+    assert (*reader.keep_pointer(ptr, row))[1] == 12: "method lookup preserves the original pointer";
+    assert *keep_pointer(ptr, row[0]) == 11: "a scalar requires the element view";
+
+    let grid: u64[2][3] = [[1, 2], [3, 4], [5, 6]];
+    assert (*common_pointer(ptr, &grid))[1] == 12: "only the second pointer decays";
+    assert (*common_pointer(&grid, ptr))[1] == 2: "only the first pointer decays";
+    assert row_width(&grid, row[0]) == 2: "the element view binds the inner length";
+    assert row_width(&grid, row) == 3: "the whole pointer binds the outer length";
+    assert row_width(&grid, 0) == 2: "an unsuffixed literal leaves only the element view";
+    assert row_width(&grid, 0u64) == 2: "a typed literal leaves only the element view";
+    assert row_width<u64, 2>(&grid, 0) == 2: "explicit arguments select the element view";
+
+    let deep: u64[2][3][4] = [[[1, 2], [3, 4], [5, 6]], [[7, 8], [9, 10], [11, 12]],
+        [[13, 14], [15, 16], [17, 18]], [[19, 20], [21, 22], [23, 24]]];
+    assert row_width(&deep, [0, 0]) == 3: "an array literal leaves the row view";
+    assert row_width(&deep, [0u64, 0u64]) == 3: "a typed array literal keeps the row view";
+    assert row_width<u64[2], 3>(&deep, [0, 0]) == 3: "explicit arguments accept the array literal";
+}
+
+fn main() {
+    case_joint_inference();
+    case_generic_functions();
+    case_generic_aggregates_and_methods();
+    case_const_generic_functions();
+    case_generic_row_pointer_functions();
+    case_generic_row_pointer_methods();
+    case_generic_pointer_target_conversion();
+}

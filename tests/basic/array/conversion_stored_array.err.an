@@ -1,0 +1,17 @@
+struct Reader {
+    marker: u64,
+}
+
+impl Reader {
+    fn take(value: u64[][1]) -> u64 {
+        value[0].len()
+    }
+}
+
+fn main() {
+    let row: u64[2] = [1, 2];
+    let pointer = &row;
+    let reader = Reader(0);
+    let stored: u64[2]*[1] = [pointer];
+    reader.take(stored);
+}

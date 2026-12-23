@@ -1,0 +1,19 @@
+// Converting a dangling array pointer to a slice checks the source lifetime at
+// the conversion and terminates with S002.
+//
+// The returned u64[4]* carries the expired frame word of the function that
+// produced it. T[N]* -> T[] requires the source pointer to be live for the
+// complete array span, so the conversion fails before constructing the view.
+//
+// Expected exit code: 1
+
+fn dangling_pointer() -> u64[4]* {
+    let local: u64[4] = [1, 2, 3, 4];
+    &local
+}
+
+fn main() {
+    let pointer: u64[4]* = dangling_pointer();
+    let view: u64[] = pointer;
+    assert view.len() == 4: "unreachable";
+}

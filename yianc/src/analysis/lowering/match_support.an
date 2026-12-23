@@ -3,7 +3,7 @@ from yianc.analysis.hir.node import HirKind, Match as HirMatch, MatchArm as HirM
 from yianc.analysis.hir.pattern import PatternKind, BindPattern, EnumPattern;
 from yianc.analysis.ty.aggregate import payload_fields;
 from yianc.analysis.ty.callable import instance_substitutions;
-from yianc.analysis.ty.relations import compatible, default_type;
+from yianc.analysis.ty.relations import common_target, default_type;
 from yianc.types.model import EnumVariant;
 from yianc.types.substitution import substitute;
 from yianc.analysis.ty.projection import normalize;
@@ -43,8 +43,8 @@ impl MatchBuilder {
             self.result_type = TypeId(ERROR_TYPE_ID);
         } elif self.result_type == TypeId(NEVER_TYPE_ID) {
             self.result_type = type_id;
-        } elif !compatible(self.checker.ctx, type_id, self.result_type) {
-            if compatible(self.checker.ctx, self.result_type, type_id) {
+        } elif !common_target(self.checker.ctx, type_id, self.result_type) {
+        if common_target(self.checker.ctx, self.result_type, type_id) {
                 self.result_type = type_id;
             } elif self.pending {
                 self.result_type = TypeId(ERROR_TYPE_ID);

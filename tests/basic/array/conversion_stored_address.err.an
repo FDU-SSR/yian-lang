@@ -1,0 +1,9 @@
+// An existing pointer cannot be rebuilt as the address of a temporary slice.
+fn take(value: u64[]*) {}
+
+fn main() {
+    let row: u64[2] = [1, 2];
+    let pointer: u64[2]* = &row;
+    let stored = &pointer;
+    take(stored);
+}

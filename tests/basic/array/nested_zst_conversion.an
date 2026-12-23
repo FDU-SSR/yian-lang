@@ -1,0 +1,85 @@
+// Nested array, zero-sized element, and zero-length array conversions.
+//
+// `T[M][N]*` and `T[M][N]&` convert to `T[M]*` and `T[M][]` with the outer
+// length N. Slices of zero-sized elements retain their element count, and a
+// zero-length non-ZST array yields an empty slice that is still a valid Some
+// payload for the niche-optimized Option<T[]>. The basic runner selects this
+// source in both fat and raw pointer modes.
+
+fn case_nested_arrays() {
+    let matrix: u64[2][3] = [[1, 2], [3, 4], [5, 6]];
+    let ap: u64[2][3]* = &matrix;
+    let ar: u64[2][3]& = &matrix;
+
+    let rows_from_pointer: u64[2][] = ap;
+    assert rows_from_pointer.len() == 3: "T[M][N]* -> T[M][] length is N";
+    assert rows_from_pointer[0][1] == 2: "T[M][N]* first row element";
+    assert rows_from_pointer[2][0] == 5: "T[M][N]* last row element";
+
+    let rows_from_reference: u64[2][] = ar;
+    assert rows_from_reference.len() == 3: "T[M][N]& -> T[M][] length is N";
+    assert rows_from_reference[1][1] == 4: "T[M][N]& middle row element";
+
+    let rows_pointer_from_pointer: u64[2]* = ap;
+    assert (*rows_pointer_from_pointer)[1] == 2: "T[M][N]* -> T[M]* dereferences row 0";
+    assert rows_pointer_from_pointer[1][0] == 3: "T[M][N]* -> T[M]* reaches row 1";
+    assert rows_pointer_from_pointer[2][1] == 6: "T[M][N]* -> T[M]* reaches row 2";
+
+    let rows_pointer_from_reference: u64[2]* = ar;
+    assert (*rows_pointer_from_reference)[0] == 1: "T[M][N]& -> T[M]* dereferences row 0";
+    assert rows_pointer_from_reference[1][1] == 4: "T[M][N]& -> T[M]* reaches row 1";
+
+    let row_slice: u64[] = rows_pointer_from_pointer;
+    assert row_slice.len() == 2: "T[M]* -> T[] uses the inner length M";
+    assert row_slice[1] == 2: "row slice element";
+}
+
+fn case_zero_sized_elements() {
+    let units: ()[3];
+    let units_pointer: ()[3]* = &units;
+    let units_reference: ()[3]& = &units;
+
+    let slice_from_pointer: ()[] = units_pointer;
+    let slice_from_reference: ()[] = units_reference;
+    assert slice_from_pointer.len() == 3: "ZST slice from array pointer keeps length 3";
+    assert slice_from_reference.len() == 3: "ZST slice from array reference keeps length 3";
+
+    let element_pointer: ()* = units_pointer;
+    let element_reference: ()* = units_reference;
+    assert @sizeof<()*>() == 0: "pointer to a zero-sized element is zero-sized";
+    assert element_pointer == element_reference: "zero-sized pointer conversions agree";
+}
+
+fn case_zero_length_arrays() {
+    let empty: i32[0];
+    let empty_pointer: i32[0]* = &empty;
+    let empty_reference: i32[0]& = &empty;
+
+    let slice_from_pointer: i32[] = empty_pointer;
+    let slice_from_reference: i32[] = empty_reference;
+    assert slice_from_pointer.len() == 0: "zero-length array pointer slice length is 0";
+    assert slice_from_reference.len() == 0: "zero-length array reference slice length is 0";
+
+    let maybe_from_pointer: Option<i32[]> = Option<i32[]>.Some(slice_from_pointer);
+    assert maybe_from_pointer.is_some(): "zero-length slice from array pointer is Some";
+    let maybe_from_reference: Option<i32[]> = Option<i32[]>.Some(slice_from_reference);
+    assert maybe_from_reference.is_some(): "zero-length slice from array reference is Some";
+    assert @sizeof<Option<i32[]>>() == @sizeof<i32[]>(): "Option<i32[]> keeps the slice niche";
+    let some_length: u64 = match maybe_from_reference {
+        Some(view) => view.len(),
+        None => 99,
+    };
+    assert some_length == 0: "Some zero-length slice keeps length 0";
+    let none_slice: Option<i32[]> = Option<i32[]>.None;
+    assert none_slice.is_none(): "None remains distinct from a zero-length Some";
+
+    let pointer_from_pointer: i32* = empty_pointer;
+    let pointer_from_reference: i32* = empty_reference;
+    assert pointer_from_pointer == pointer_from_reference: "zero-length array pointers share the placeholder base";
+}
+
+fn main() {
+    case_nested_arrays();
+    case_zero_sized_elements();
+    case_zero_length_arrays();
+}

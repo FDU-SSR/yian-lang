@@ -5,55 +5,18 @@ from yianc.common.integer_value import IntegerValue, IntegerWidth;
 from yianc.common.integer import cast_integer, integer_fits;
 from yianc.analysis.constant.floating import round_float, integer_float;
 from yianc.types.model import TypeData;
-from yianc.types.substitution import infer, substitute, has_generic;
+from yianc.types.substitution import infer, substitute;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
 from yianc.analysis.ty.display import type_text;
 from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
-from yianc.analysis.ty.relations import compatible, default_type;
-from yianc.analysis.ty.coercion import contextual_coercion_matches;
-from std.collections.hash_map import HashMap;
+from yianc.analysis.ty.relations import compatible, direct_conversion;
+from yianc.analysis.ty.coercion import address_operand_target, contextual_coercion_matches;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import ERROR_TYPE_ID, FLOAT_LITERAL_TYPE_ID, INT_LITERAL_TYPE_ID, U64_TYPE_ID;
 
 impl ExprChecker {
-    pub fn match_argument(expected: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
-        if actual == TypeId(ERROR_TYPE_ID) {
-            return false;
-        }
-        if !has_generic(self.ctx.types, expected) {
-            return self.infer_argument(expected, actual, substitutions);
-        }
-
-        let trial = substitutions.clone();
-        defer trial.drop();
-        if !self.infer_argument(expected, actual, &trial) {
-            return false;
-        }
-        for entry in trial.entries() {
-            substitutions.insert(*entry[0], *entry[1]);
-        }
-        true
-    }
-
-    fn infer_argument(expected: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
-        match *self.ctx.types.get(expected).unwrap() {
-            Reference(inner) => match *self.ctx.types.get(actual).unwrap() {
-                Pointer(value) => return compatible(self.ctx, *value, *inner) || infer(self.ctx.types, *inner, default_type(self.ctx, *value), substitutions),
-                Slice(value) => return infer(self.ctx.types, *inner, *value, substitutions),
-                _ => {},
-            },
-            Pointer(inner) => match *self.ctx.types.get(actual).unwrap() {
-                Array(value, _) => return infer(self.ctx.types, *inner, *value, substitutions),
-                _ => {},
-            },
-            _ => {},
-        }
-
-        infer(self.ctx.types, expected, default_type(self.ctx, actual), substitutions)
-    }
-
     // Owning aggregate lists are copied before rewriting IDs; loop exits are finalized during construction.
     pub fn convert(id: HirId, expected: TypeId) -> Result<Option<HirId>, AnalysisError> {
         let node = *self.ctx.hir.require(id);
@@ -150,21 +113,16 @@ impl ExprChecker {
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Unary(Unary(unary.op, operand)))));
                 }
                 if unary.op == UnaryOperator.AddrOf {
+                    if let Some(pointee) = address_operand_target(self.ctx, unary.operand, expected)? {
+                        let value = self.coerce(unary.operand, pointee)?;
+                        let pointer = self.ctx.types.pointer(pointee);
+                        let address = self.node(node.span.span, pointer, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, value)));
+                        if pointer == expected {
+                            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(address));
+                        }
+                        return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
+                    }
                     match target {
-                        Pointer(pointee) => {
-                            if self.type_of(unary.operand) != *pointee && compatible(self.ctx, self.type_of(unary.operand), *pointee) {
-                                let value = self.coerce(unary.operand, *pointee)?;
-                                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, value)))));
-                            }
-                        },
-                        Reference(pointee) => {
-                            if self.type_of(unary.operand) != *pointee {
-                                let value = self.coerce(unary.operand, *pointee)?;
-                                let pointer = self.ctx.types.pointer(*pointee);
-                                let address = self.node(node.span.span, pointer, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, value)));
-                                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
-                            }
-                        },
                         FunctionPointer(parameters, result) => {
                             match &self.ctx.hir.require(unary.operand).kind {
                                 Ty => return self.convert_function_address(id, expected, parameters, *result),
@@ -182,38 +140,28 @@ impl ExprChecker {
             TraitObject(trait_id) => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.make_trait_object(id, expected, *trait_id)?)), _ => {}
         }
 
-        let bitcast = match actual {
-            Pointer(inner) => match target {
-                Reference(value) => *inner == *value,
-                Slice(value) => {
-                    if self.ctx.raw_pointers && *inner == *value {
-                        let source_name = type_text(self.ctx, node.type_id);
-                        defer source_name.drop();
-                        let target_name = type_text(self.ctx, expected);
-                        defer target_name.drop();
-                        let message = String.from("cannot coerce '");
-                        defer message.drop();
-                        message.push_str(source_name.as_str());
-                        message.push_str("' to '");
-                        message.push_str(target_name.as_str());
-                        message.push_str("' in raw pointer mode; implicit pointer-to-slice conversion is not supported");
-                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
-                    }
-                    !self.ctx.raw_pointers && *inner == *value
-                },
-                Pointer(value) => match self.ctx.types.require(*inner) {
-                    Array(element, _) => *element == *value, _ => false
-                },
-                _ => false,
+        match direct_conversion(self.ctx, node.type_id, expected) {
+            View => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected))))),
+            BitCast => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(id, expected))))),
+            Decay => {
+                let pointer = self.ctx.types.pointer(node.type_id);
+                let address = self.node(node.span.span, pointer, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, id)));
+                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
             },
-            Slice(element) => match target {
-                Reference(value) => *element == *value, _ => false
+            RawSlice => {
+                let source_name = type_text(self.ctx, node.type_id);
+                defer source_name.drop();
+                let target_name = type_text(self.ctx, expected);
+                defer target_name.drop();
+                let message = String.from("cannot coerce '");
+                defer message.drop();
+                message.push_str(source_name.as_str());
+                message.push_str("' to '");
+                message.push_str(target_name.as_str());
+                message.push_str("' in raw pointer mode; implicit pointer-to-slice conversion is not supported");
+                return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
             },
-            _ => false,
-        };
-
-        if bitcast {
-            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(id, expected)))));
+            _ => {},
         }
 
         match &node.kind {
@@ -269,20 +217,6 @@ impl ExprChecker {
 
                     let value = self.coerce(array.element, *element)?;
                     return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.ArrayRepeat(ArrayRepeat(*element, value)))));
-                },
-                _ => {},
-            },
-            _ => {},
-        }
-
-        match actual {
-            Array(element, _) => match target {
-                Pointer(value) => {
-                    if *element == *value {
-                        let pointer = self.ctx.types.pointer(node.type_id);
-                        let address = self.node(node.span.span, pointer, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, id)));
-                        return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
-                    }
                 },
                 _ => {},
             },

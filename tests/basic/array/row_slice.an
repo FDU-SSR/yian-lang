@@ -1,0 +1,56 @@
+// Existing whole-row pointer-to-slice conversion remains distinct from the
+// array-source conversion that produces a slice of the array's elements.
+
+fn row_count(rows: u64[3][]) -> u64 {
+    rows.len()
+}
+
+fn first_value(rows: u64[3][]) -> u64 {
+    rows[0][0]
+}
+
+fn count_rows_after_value<T>(value: T, rows: T[]) -> u64 {
+    rows.len()
+}
+
+fn count_rows_after_scalar<T>(rows: T[3][], value: T) -> u64 {
+    rows.len()
+}
+
+struct RowCounter {
+    marker: u64,
+}
+
+impl RowCounter {
+    fn count_after_value<T>(value: T, rows: T[]) -> u64 {
+        rows.len()
+    }
+}
+
+trait RowOps {
+    fn count<T>(rows: T[3][], value: T) -> u64;
+}
+
+struct RowOpsImpl {
+    marker: u64,
+}
+
+impl RowOps for RowOpsImpl {
+    fn count<T>(rows: T[3][], value: T) -> u64 {
+        rows.len()
+    }
+}
+
+fn main() {
+    let row: u64[3] = [1, 2, 3]
+    let pointer: u64[3]* = &row
+    assert row_count(pointer) == 1: "row pointer creates a one-row slice"
+    assert first_value(pointer) == 1: "slice indexes the row"
+    assert count_rows_after_value(row, pointer) == 1: "earlier value selects the generic row-slice target"
+    let scalar: u64 = 0
+    assert count_rows_after_scalar(pointer, scalar) == 1: "later scalar selects the generic row-slice target"
+    let counter: RowCounter = RowCounter(marker=0)
+    assert counter.count_after_value(row, pointer) == 1: "method value selects the generic row-slice target"
+    let ops: RowOpsImpl = RowOpsImpl(marker=0)
+    assert RowOps.count<RowOpsImpl>(&ops, pointer, scalar) == 1: "trait-qualified call defers the generic row-slice target"
+}

@@ -1,0 +1,17 @@
+// Converting an array pointer to a slice checks that the source still covers
+// the complete array span.
+//
+// `pointer += 1` moves the u64[4]* to one-past: offset == extent, which is a
+// valid pointer value. The T[N]* -> T[] conversion runs the full-array access
+// check before building the view and terminates with S002 instead of forming
+// a slice at an invalid address.
+//
+// Expected exit code: 1
+
+fn main() {
+    let values: u64[4] = [10, 20, 30, 40];
+    let pointer: u64[4]* = &values;
+    pointer += 1;
+    let view: u64[] = pointer;
+    assert view.len() == 4: "unreachable";
+}

@@ -1,0 +1,15 @@
+struct Reader {
+    marker: u64,
+}
+
+impl Reader {
+    fn take<T>(seed: T, input: T[]) -> T {
+        input[0]
+    }
+}
+
+fn main() {
+    let row: u64[2] = [1, 2];
+    let reader = Reader(0);
+    reader.take(0i32, &row);
+}

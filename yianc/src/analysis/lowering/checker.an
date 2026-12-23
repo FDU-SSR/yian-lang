@@ -3,7 +3,7 @@ from yianc.analysis.resolution.types import resolve_type;
 from yianc.types.model import TypeData, AccessMode;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Cast, Unary, Let as HirLet, If as HirIf, Binary as HirBinary, Unary as HirUnary, PatternLet as HirPatternLet;
+from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Unary, Let as HirLet, If as HirIf, Binary as HirBinary, Unary as HirUnary, PatternLet as HirPatternLet;
 from yianc.analysis.ty.method_lookup import contextual_deref_path, DerefStep;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.common.ids import UnitId, ScopeId, HirId, SymbolId, TypeId, DefId;
@@ -12,7 +12,7 @@ from yianc.frontend.ast.node import Block, Expr, ExprData, Literal, Pattern;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind;
-from yianc.analysis.ty.relations import compatible, default_type;
+from yianc.analysis.ty.relations import default_type;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_TYPE_ID;
@@ -174,33 +174,26 @@ impl ExprChecker {
         }
         defer if let Some(problem) = &conversion_error { problem.drop(); };
 
-        if conversion_error.is_some() || !compatible(self.ctx, node.type_id, expected) {
-            let span = node.span.span;
-            if let Some(path) = contextual_deref_path(self.ctx, node.type_id, expected, node.span)? {
-                defer path.drop();
-                return self.apply_deref_path(span, id, path.as_slice());
-            }
-
-            if let Some(problem) = conversion_error {
-                conversion_error = Option<AnalysisError>.None;
-                return Result<HirId, AnalysisError>.Err(problem);
-            }
-
-            let wanted = type_text(self.ctx, expected);
-            defer wanted.drop();
-            let actual = type_text(self.ctx, node.type_id);
-            defer actual.drop();
-            let message = String.from("Expected type '");
-            defer message.drop();
-            message.push_str(wanted.as_str());
-            message.push_str("' but got '");
-            message.push_str(actual.as_str());
-            message.push_str("'");
-            return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.TypeMismatch, message.as_str()));
+        let span = node.span.span;
+        if let Some(path) = contextual_deref_path(self.ctx, node.type_id, expected, node.span)? {
+            defer path.drop();
+            return self.apply_deref_path(span, id, path.as_slice());
         }
-
-        // Literal conversion is represented explicitly so constants and code generation agree.
-        Result<HirId, AnalysisError>.Ok(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected))))
+        if let Some(problem) = conversion_error {
+            conversion_error = Option<AnalysisError>.None;
+            return Result<HirId, AnalysisError>.Err(problem);
+        }
+        let wanted = type_text(self.ctx, expected);
+        defer wanted.drop();
+        let actual = type_text(self.ctx, node.type_id);
+        defer actual.drop();
+        let message = String.from("Expected type '");
+        defer message.drop();
+        message.push_str(wanted.as_str());
+        message.push_str("' but got '");
+        message.push_str(actual.as_str());
+        message.push_str("'");
+        return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.TypeMismatch, message.as_str()));
     }
 
     pub fn apply_deref_path(span: Span, value: HirId, path: DerefStep[]) -> Result<HirId, AnalysisError> {
@@ -371,7 +364,7 @@ impl ExprChecker {
                 Option<TypeId>.None
             };
             let lowered = match &statement.data {
-                Rollback(action = action, ..) => {
+                Rollback(action=action, ..) => {
                     let value = self.rollback_statement(statement.span, *action, *flag.unwrap())?;
                     self.apply_tail_expected(value, tail_expected)?
                 },

@@ -110,6 +110,34 @@ impl FunctionLowering {
         }
     }
 
+    // An array pointer/reference whose element matches the slice target.
+    fn array_slice_source(source: TypeId, target: TypeId) -> Option<(TypeId, TypeId, u64)> {
+        let store = self.owner.types.semantic_store();
+        let target_element = match store.require(target) {
+            Slice(element) => *element,
+            _ => return Option<(TypeId, TypeId, u64)>.None,
+        };
+        let array = match store.require(source) {
+            Pointer(inner) | Reference(inner) => *inner,
+            _ => return Option<(TypeId, TypeId, u64)>.None,
+        };
+        let element = match store.require(array) {
+            Array(element, _) => *element,
+            _ => return Option<(TypeId, TypeId, u64)>.None,
+        };
+        if element != target_element {
+            return Option<(TypeId, TypeId, u64)>.None;
+        }
+        let count = match store.require(array) {
+            Array(_, length) => match store.require(*length) {
+                LiteralValue(bits, false, _) => *bits,
+                _ => return Option<(TypeId, TypeId, u64)>.None,
+            },
+            _ => @panic("array slice source is not an array"),
+        };
+        Option<(TypeId, TypeId, u64)>.Some((array, element, count))
+    }
+
     pub fn pointer_cast(source: TypeId, target: TypeId, value: IrValue) -> IrValue {
         if source == target { return value; }
         let store = self.owner.types.semantic_store();
@@ -129,6 +157,35 @@ impl FunctionLowering {
 
         let module = self.owner.module;
         let zero = self.integer(0u64);
+
+        match self.array_slice_source(source, target) {
+            Some((array_type, element, count)) => {
+                if self.owner.types.is_zst(source) {
+                    let element_zst = self.owner.types.is_zst(element);
+                    let data = if element_zst { module.const_null(module.pointer_type(0u32)) } else { self.lock_slot(self.integer(LITERAL_WORD)) };
+                    let word = if element_zst { ENV_WORD } else { LITERAL_WORD };
+                    return self.make_view(target, data, self.integer(word), self.integer(count));
+                }
+                let data = self.pointer_data(source, value);
+                let word = self.pointer_word(source, value);
+                match source_type {
+                    Pointer(_) => {
+                        if !self.owner.types.raw_pointers() {
+                            self.require_guard(GuardKind.ByteExtent, GuardSite.Before);
+                            let stride = module.abi_size(self.owner.types.value_type(array_type));
+                            let extent = self.checked_byte_extent(self.integer(1u64), stride, FAT_MAX_EXTENT_BYTES, "R001");
+                            self.require_guard(GuardKind.CastAccess, GuardSite.Before);
+                            self.check_live(source, value, "S002");
+                            self.check_pointer_span(value, extent, "S002");
+                        }
+                    },
+                    _ => {},
+                }
+                return self.make_view(target, data, word, self.integer(count));
+            },
+            None => {},
+        }
+
         let array = false;
         let empty = false;
         match source_type {
