@@ -42,6 +42,7 @@ pub const C_CHAR_TYPE_ID: u64 = 19;
 pub const C_INT_TYPE_ID: u64 = 20;
 pub const C_UINT_TYPE_ID: u64 = 21;
 pub const C_SIZE_TYPE_ID: u64 = 22;
+pub const EMPTY_ARRAY_ELEMENT_TYPE_ID: u64 = 23;
 
 pub struct TypeSpace {
     values: Arena<TypeData>,
@@ -57,7 +58,7 @@ impl TypeSpace {
         let types = Self(Arena<TypeData>.new(), Arena<TypeDefinition>.new(),
             HashMap<TypeKey, TypeId>.new(), HashMap<TypeId, ProcedureSymbol>.new(),
             HashMap<DefId, TypeId>.new(), HashMap<TypeId, TypeId>.new());
-        // The unit type occupies ID 0 and builtin records occupy the fixed 1..22 prefix; later types allocate from 23 onwards.
+        // The unit type occupies ID 0 and builtin records occupy the fixed 1..23 prefix; later types allocate from 24 onwards.
         let unit = Vec<TypeId>.new();
         types.tuple(&unit);
         unit.drop();
@@ -83,6 +84,7 @@ impl TypeSpace {
         types.register_builtin(TypeData.CScalar(CScalarKind.Int));
         types.register_builtin(TypeData.CScalar(CScalarKind.UInt));
         types.register_builtin(TypeData.CScalar(CScalarKind.Size));
+        types.register_builtin(TypeData.EmptyArrayElement);
         types
     }
 
@@ -126,6 +128,7 @@ impl TypeSpace {
             Str => TypeKey.Str,
             IntLiteral => TypeKey.IntLiteral,
             FloatLiteral => TypeKey.FloatLiteral,
+            EmptyArrayElement => TypeKey.EmptyArrayElement,
             Integer(bits, signed) => {
                 if *bits != 8 && *bits != 16 && *bits != 32 && *bits != 64 {
                     data.drop();

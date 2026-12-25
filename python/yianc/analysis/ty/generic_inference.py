@@ -251,42 +251,29 @@ class GenericInference:
                 return False
         return True
 
-    def __propagate(self, choices: list[list[dict[int, int]]], fixed: dict[int, int]) -> bool:
-        while True:
-            before = len(fixed)
-            for alternatives in choices:
-                viable = [bindings for bindings in alternatives
-                          if all(fixed.get(key, value) == value for key, value in bindings.items())
-                          and self.__feasible(fixed | bindings)]
-                if not viable:
-                    return False
-                if len(viable) == 1:
-                    fixed.update(viable[0])
-            if len(fixed) == before:
-                return True
-
-    def __solve_views(self, choices: list[list[dict[int, int]]]) -> None:
-        if not choices:
-            return
-        initial = self.__known_substitutions()
-        fixed = initial.copy()
-        if not self.__propagate(choices, fixed):
-            raise AnalysisError("incompatible generic array views", self.__span)
-        for alternatives in choices:
-            if all(key in fixed for key in alternatives[0]):
+    def __select_array_candidate(
+        self, expected: int, argument: HIR.Expr, candidates: list[dict[int, int]], *, allow_contextual: bool,
+    ) -> bool:
+        ctx = self.__type_ctx
+        for bindings in candidates:
+            if not self.__feasible(bindings):
                 continue
-            for bindings in alternatives:
-                if any(key in fixed and fixed[key] != value for key, value in bindings.items()):
-                    continue
-                trial = fixed | bindings
-                if self.__propagate(choices, trial):
-                    fixed = trial
-                    break
-            else:
-                raise AnalysisError("incompatible generic array views", self.__span)
-        for key, value in fixed.items():
-            if key not in initial:
+
+            trial = GenericInference(ctx, self.__span)
+            trial.__bindings = defaultdict(list, {key: values.copy() for key, values in self.__bindings.items()})
+            try:
+                for key, value in bindings.items():
+                    trial.constrain(key, value)
+                target = trial.__partial_type(expected)
+                if not ctx.contains_generic(target):
+                    plan_conversion(ctx, argument, target, allow_contextual=allow_contextual)
+            except AnalysisError:
+                continue
+
+            for key, value in bindings.items():
                 self.constrain(key, value)
+            return True
+        return False
 
     def __argument_elements(self, expected: int, argument: HIR.Expr) -> Iterator[tuple[int, HIR.Expr]]:
         if isinstance(argument, HIR.ControlFlow) and argument.type_id not in (self.__type_ctx.never_id, self.__type_ctx.void_id):
@@ -311,12 +298,10 @@ class GenericInference:
     def constrain_arguments(
         self, pairs: Iterable[tuple[int, HIR.Expr]], *, allow_contextual: bool = True,
     ) -> list[ConversionPlan]:
-        """Infer from the original patterns, then check every complete expression."""
+        """Select each input interpretation in source order, then check delivery."""
         ctx = self.__type_ctx
         arguments = list(pairs)
         deferred: list[tuple[int, AnalysisError]] = []
-        shaped: list[list[dict[int, int]]] = []
-        views: list[list[dict[int, int]]] = []
         for parameter, argument in arguments:
             if not ctx.contains_generic(parameter):
                 continue
@@ -325,19 +310,15 @@ class GenericInference:
                     continue
                 candidates = self.__array_candidates(expected, element.type_id)
                 if candidates:
-                    pattern = ctx[expected]
-                    if isinstance(pattern, Type.PointerType) and isinstance(ctx[pattern.pointee_type], Type.ArrayType):
-                        shaped.append(candidates)
-                    else:
-                        views.append(candidates)
-                    continue
+                    if self.__select_array_candidate(expected, element, candidates, allow_contextual=allow_contextual):
+                        continue
                 try:
                     self.__match_argument(expected, element)
                 except AnalysisError as error:
-                    # Another argument may determine this parameter's target.
+                    # Later inputs can complete an unresolved type without changing
+                    # an interpretation already selected for an earlier input.
                     deferred.append((expected, error))
 
-        self.__solve_views(shaped + views)
         substitutions = self.substitutions()
         for expected, error in deferred:
             if ctx.contains_generic(ctx.instantiate(expected, substitutions)):

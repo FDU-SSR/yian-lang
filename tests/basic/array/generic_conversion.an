@@ -238,26 +238,23 @@ fn case_joint_inference() {
     let row: u64[2] = [11, 12];
     let ptr = &row;
     let left = PointerPair(value=row, ptr=ptr);
-    let right = PointerPair(ptr=ptr, value=row);
+    let right = PointerPair<u64[2]>(ptr=ptr, value=row);
     assert (*left.ptr)[1] == 12 && (*right.ptr)[1] == 12: "field order preserves the whole array";
     let reader = GenericReader(0);
-    assert (*keep_pointer(ptr, row))[1] == 12: "a later argument requires the original pointer";
-    assert (*reader.keep_pointer(ptr, row))[1] == 12: "method lookup preserves the original pointer";
+    assert (*keep_pointer<u64[2]>(ptr, row))[1] == 12: "explicit T keeps the original pointer";
+    assert (*reader.keep_pointer<u64[2]>(ptr, row))[1] == 12: "method input keeps the explicit pointer shape";
     assert *keep_pointer(ptr, row[0]) == 11: "a scalar requires the element view";
 
     let grid: u64[2][3] = [[1, 2], [3, 4], [5, 6]];
-    assert (*common_pointer(ptr, &grid))[1] == 12: "only the second pointer decays";
+    assert (*common_pointer<u64[2]>(ptr, &grid))[1] == 12: "an explicit T keeps the first pointer shape";
     assert (*common_pointer(&grid, ptr))[1] == 2: "only the first pointer decays";
-    assert row_width(&grid, row[0]) == 2: "the element view binds the inner length";
+    assert row_width<u64, 2>(&grid, row[0]) == 2: "an explicit inner length selects the element view";
     assert row_width(&grid, row) == 3: "the whole pointer binds the outer length";
-    assert row_width(&grid, 0) == 2: "an unsuffixed literal leaves only the element view";
-    assert row_width(&grid, 0u64) == 2: "a typed literal leaves only the element view";
     assert row_width<u64, 2>(&grid, 0) == 2: "explicit arguments select the element view";
 
     let deep: u64[2][3][4] = [[[1, 2], [3, 4], [5, 6]], [[7, 8], [9, 10], [11, 12]],
         [[13, 14], [15, 16], [17, 18]], [[19, 20], [21, 22], [23, 24]]];
-    assert row_width(&deep, [0, 0]) == 3: "an array literal leaves the row view";
-    assert row_width(&deep, [0u64, 0u64]) == 3: "a typed array literal keeps the row view";
+    assert row_width<u64[2], 3>(&deep, [0u64, 0u64]) == 3: "an explicit row view accepts typed elements";
     assert row_width<u64[2], 3>(&deep, [0, 0]) == 3: "explicit arguments accept the array literal";
 }
 

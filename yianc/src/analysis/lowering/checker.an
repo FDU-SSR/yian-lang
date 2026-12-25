@@ -4,7 +4,9 @@ from yianc.types.model import TypeData, AccessMode;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Unary, Let as HirLet, If as HirIf, Binary as HirBinary, Unary as HirUnary, PatternLet as HirPatternLet;
-from yianc.analysis.ty.method_lookup import contextual_deref_path, DerefStep;
+from yianc.analysis.ty.method_lookup import contextual_deref_path, contextual_deref_path_with_query, DerefStep;
+from yianc.analysis.ty.trait_solver import QueryContext;
+from yianc.analysis.ty.projection import normalize, normalize_with_query;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.common.ids import UnitId, ScopeId, HirId, SymbolId, TypeId, DefId;
 from yianc.common.location import SourceSpan;
@@ -13,6 +15,8 @@ from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind;
 from yianc.analysis.ty.relations import default_type;
+from yianc.analysis.ty.validation import validate_value;
+from yianc.types.substitution import has_generic;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_TYPE_ID;
@@ -27,6 +31,7 @@ pub struct ExprChecker {
     pub defer_loop_base: Option<u64>,
     pub parameter_binding: bool,
     pub next_try: u64,
+    active_query: Option<QueryContext&>,
 }
 
 pub struct LoopContext {
@@ -80,7 +85,8 @@ impl Drop for ExprChecker {
 
 impl ExprChecker {
     static pub fn new(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId) -> Self {
-        Self(ctx, unit, scope, false, Vec<LoopContext>.new(), Option<u64>.None, false, 0u64)
+        Self(ctx, unit, scope, false, Vec<LoopContext>.new(), Option<u64>.None, false, 0u64,
+            Option<QueryContext&>.None)
     }
 
     pub fn at_defer_loop_base() -> bool {
@@ -96,6 +102,25 @@ impl ExprChecker {
 
     pub fn type_of(id: HirId) -> TypeId {
         self.ctx.hir.get(id).unwrap().type_id
+    }
+
+    pub(package) fn active_query() -> Option<QueryContext&> {
+        self.active_query
+    }
+
+    pub(package) fn has_active_query() -> bool {
+        self.active_query.is_some()
+    }
+
+    pub(package) fn set_active_query(query: Option<QueryContext&>) {
+        self.active_query = query;
+    }
+
+    pub(package) fn normalize_type(type_id: TypeId, span: SourceSpan) -> Result<TypeId, AnalysisError> {
+        match &self.active_query {
+            Some(query) => normalize_with_query(self.ctx, type_id, span, *query),
+            None => normalize(self.ctx, type_id, span),
+        }
     }
 
     // The nearest callable scope supplies the result context; module/const scopes have none.
@@ -155,46 +180,77 @@ impl ExprChecker {
     }
 
     pub fn coerce(id: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
-        let node = *self.ctx.hir.get(id).unwrap();
-
-        if node.type_id == expected || node.type_id == TypeId(NEVER_TYPE_ID) {
-            return Result<HirId, AnalysisError>.Ok(id);
+        match &self.active_query {
+            Some(query) => self.coerce_with_deref(id, expected, true, Option<QueryContext&>.Some(*query)),
+            None => self.coerce_with_deref(id, expected, true, Option<QueryContext&>.None),
         }
-
-        let conversion_error = Option<AnalysisError>.None;
-        match self.convert(id, expected) {
-            Ok(Some(value)) => return Result<HirId, AnalysisError>.Ok(value),
-            Ok(None) => {},
-            Err(problem) => {
-                if problem.kind != AnalysisErrorKind.User {
-                    return Result<HirId, AnalysisError>.Err(problem);
-                }
-                conversion_error = Option<AnalysisError>.Some(problem);
-            },
-        }
-        defer if let Some(problem) = &conversion_error { problem.drop(); };
-
-        let span = node.span.span;
-        if let Some(path) = contextual_deref_path(self.ctx, node.type_id, expected, node.span)? {
-            defer path.drop();
-            return self.apply_deref_path(span, id, path.as_slice());
-        }
-        if let Some(problem) = conversion_error {
-            conversion_error = Option<AnalysisError>.None;
-            return Result<HirId, AnalysisError>.Err(problem);
-        }
-        let wanted = type_text(self.ctx, expected);
-        defer wanted.drop();
-        let actual = type_text(self.ctx, node.type_id);
-        defer actual.drop();
-        let message = String.from("Expected type '");
-        defer message.drop();
-        message.push_str(wanted.as_str());
-        message.push_str("' but got '");
-        message.push_str(actual.as_str());
-        message.push_str("'");
-        return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.TypeMismatch, message.as_str()));
     }
+
+    pub(package) fn coerce_direct(id: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
+        match &self.active_query {
+            Some(query) => self.coerce_with_deref(id, expected, false, Option<QueryContext&>.Some(*query)),
+            None => self.coerce_with_deref(id, expected, false, Option<QueryContext&>.None),
+        }
+    }
+
+    pub(package) fn coerce_candidate(id: HirId, expected: TypeId, allow_deref: bool,
+        query: QueryContext&) -> Result<HirId, AnalysisError> {
+            self.coerce_with_deref(id, expected, allow_deref, Option<QueryContext&>.Some(query))
+        }
+
+    fn coerce_with_deref(id: HirId, expected: TypeId, allow_deref: bool,
+        query: Option<QueryContext&>) -> Result<HirId, AnalysisError> {
+            let previous_query = self.active_query;
+            if let Some(active) = query {
+                self.active_query = Option<QueryContext&>.Some(active);
+            }
+            defer self.active_query = previous_query;
+            let node = *self.ctx.hir.get(id).unwrap();
+
+            if node.type_id == expected || node.type_id == TypeId(NEVER_TYPE_ID) {
+                return Result<HirId, AnalysisError>.Ok(id);
+            }
+
+            let conversion_error = Option<AnalysisError>.None;
+            match self.convert_direct(id, expected, allow_deref) {
+                Ok(Some(value)) => return Result<HirId, AnalysisError>.Ok(value),
+                Ok(None) => {},
+                Err(problem) => {
+                    if problem.kind != AnalysisErrorKind.User {
+                        return Result<HirId, AnalysisError>.Err(problem);
+                    }
+                    conversion_error = Option<AnalysisError>.Some(problem);
+                },
+            }
+            defer if let Some(problem) = &conversion_error { problem.drop(); };
+
+            let span = node.span.span;
+            if allow_deref {
+                let path = match query {
+                    Some(value) => contextual_deref_path_with_query(self.ctx, node.type_id, expected, node.span, value)?,
+                    None => contextual_deref_path(self.ctx, node.type_id, expected, node.span)?,
+                };
+                if let Some(path) = path {
+                    defer path.drop();
+                    return self.apply_deref_path(span, id, path.as_slice());
+                }
+            }
+            if let Some(problem) = conversion_error {
+                conversion_error = Option<AnalysisError>.None;
+                return Result<HirId, AnalysisError>.Err(problem);
+            }
+            let wanted = type_text(self.ctx, expected);
+            defer wanted.drop();
+            let actual = type_text(self.ctx, node.type_id);
+            defer actual.drop();
+            let message = String.from("Expected type '");
+            defer message.drop();
+            message.push_str(wanted.as_str());
+            message.push_str("' but got '");
+            message.push_str(actual.as_str());
+            message.push_str("'");
+            return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.TypeMismatch, message.as_str()));
+        }
 
     pub fn apply_deref_path(span: Span, value: HirId, path: DerefStep[]) -> Result<HirId, AnalysisError> {
         let current = value;
@@ -258,6 +314,7 @@ impl ExprChecker {
     // Discarding coerces the value to its default type and keeps non-diverging results as unit statements.
     pub fn discard(span: Span, value: Expr&) -> Result<HirId, AnalysisError> {
         let lowered = self.expression(value)?;
+        validate_value(self.ctx, self.type_of(lowered), self.ctx.span(self.unit, value.span))?;
         let concrete = default_type(self.ctx, self.type_of(lowered));
         let converted = self.coerce(lowered, concrete)?;
         let result = if self.type_of(converted) == TypeId(NEVER_TYPE_ID) {
@@ -314,7 +371,7 @@ impl ExprChecker {
 
     fn apply_tail_expected(value: HirId, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         match expected {
-            Some(target) if target != TypeId(ERROR_TYPE_ID) => self.coerce(value, target),
+            Some(target) if target != TypeId(ERROR_TYPE_ID) && !has_generic(self.ctx.types, target) => self.coerce(value, target),
             _ => Result<HirId, AnalysisError>.Ok(value),
         }
     }

@@ -10,7 +10,7 @@ impl ContextValidator {
     fn callable(body: Block&) -> Result<(), DesugarError> {
         let previous = self.in_callable;
         self.in_callable = true;
-        let result = body.try_walk<DesugarError>(self);
+        let result = body.try_walk<ContextValidator, DesugarError>(self);
         self.in_callable = previous;
         result
     }
@@ -18,7 +18,7 @@ impl ContextValidator {
 impl TryVisit<Item, DesugarError> for ContextValidator {
     fn enter(node: Item&) -> Result<WalkControl, DesugarError> {
         match &node.data {
-            FuncDef(body = body, ..) => {
+            FuncDef(body=body, ..) => {
                 self.callable(*body)?;
                 Result<WalkControl, DesugarError>.Ok(WalkControl.Skip)
             },
@@ -42,11 +42,11 @@ impl TryVisit<Expr, DesugarError> for ContextValidator {
                 }
                 Result<WalkControl, DesugarError>.Ok(WalkControl.Continue)
             },
-            ClosureExpr(captures = captures, body = body, ..) => {
+            ClosureExpr(captures=captures, body=body, ..) => {
                 let index: u64 = 0;
 
                 while index < captures.len() {
-                    (*captures)[index].try_walk<DesugarError>(self)?;
+                    (*captures)[index].try_walk<ContextValidator, DesugarError>(self)?;
                     index += 1;
                 }
 
@@ -61,6 +61,6 @@ impl TryVisit<Expr, DesugarError> for ContextValidator {
 // Validate propagation return contexts without changing the tree; return the first error encountered during traversal.
 pub fn validate_propagation(program: Program&) -> Result<(), DesugarError> {
     let validator = ContextValidator(in_callable=false);
-    program.try_walk<DesugarError>(&validator)?;
+    program.try_walk<ContextValidator, DesugarError>(&validator)?;
     Result<(), DesugarError>.Ok(val=())
 }

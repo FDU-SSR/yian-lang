@@ -4,7 +4,7 @@ from yianc.types.model import TypeData;
 from yianc.analysis.ty.display import type_text;
 from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I32_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, U64_TYPE_ID;
+from yianc.types.space import EMPTY_ARRAY_ELEMENT_TYPE_ID, ERROR_TYPE_ID, F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I32_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, U64_TYPE_ID;
 
 pub fn is_integer(ctx: ResolutionContext&, id: TypeId) -> bool {
     match *ctx.types.get(id).unwrap() {
@@ -119,31 +119,96 @@ pub fn compatible(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> 
     }
 }
 
-// Selecting a common type proposes a target. Each result must still coerce to it.
-pub fn common_target(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> bool {
-    if compatible(ctx, actual, expected) {
-        return true;
+// Inferred siblings produce one strict common type without choosing a conversion.
+pub fn unify(ctx: ResolutionContext&, left: TypeId, right: TypeId) -> Option<TypeId> {
+    if left == TypeId(ERROR_TYPE_ID) || right == TypeId(ERROR_TYPE_ID) {
+        return Option<TypeId>.Some(TypeId(ERROR_TYPE_ID));
     }
-    match ctx.types.require(actual) {
-        Array(element, length) => match ctx.types.require(expected) {
-            Array(value, count) => *length == *count && common_target(ctx, *element, *value),
-            _ => false,
+    if left == TypeId(NEVER_TYPE_ID) {
+        return Option<TypeId>.Some(right);
+    }
+    if right == TypeId(NEVER_TYPE_ID) || left == right {
+        return Option<TypeId>.Some(left);
+    }
+    if left == TypeId(EMPTY_ARRAY_ELEMENT_TYPE_ID) {
+        return Option<TypeId>.Some(right);
+    }
+    if right == TypeId(EMPTY_ARRAY_ELEMENT_TYPE_ID) {
+        return Option<TypeId>.Some(left);
+    }
+
+    match ctx.types.require(left) {
+        IntLiteral => match ctx.types.require(right) {
+            IntLiteral => Option<TypeId>.Some(left),
+            FloatLiteral | Integer(..) | CScalar(..) | Float(..) => Option<TypeId>.Some(right),
+            _ => Option<TypeId>.None,
         },
-        Tuple(elements) => match ctx.types.require(expected) {
+        FloatLiteral => match ctx.types.require(right) {
+            IntLiteral | FloatLiteral => Option<TypeId>.Some(left),
+            Float(..) => Option<TypeId>.Some(right),
+            _ => Option<TypeId>.None,
+        },
+        Integer(..) | CScalar(..) => match ctx.types.require(right) {
+            IntLiteral => Option<TypeId>.Some(left),
+            _ => Option<TypeId>.None,
+        },
+        Float(..) => match ctx.types.require(right) {
+            IntLiteral | FloatLiteral => Option<TypeId>.Some(left),
+            _ => Option<TypeId>.None,
+        },
+        Array(element, length) => match ctx.types.require(right) {
+            Array(value, count) => {
+                if *length != *count {
+                    return Option<TypeId>.None;
+                }
+                match unify(ctx, *element, *value) {
+                    Some(common) => {
+                        if common == TypeId(ERROR_TYPE_ID) {
+                            Option<TypeId>.Some(common)
+                        } else {
+                            Option<TypeId>.Some(ctx.types.array(common, *length))
+                        }
+                    },
+                    None => Option<TypeId>.None,
+                }
+            },
+            _ => Option<TypeId>.None,
+        },
+        Tuple(elements) => match ctx.types.require(right) {
             Tuple(values) => {
                 if elements.len() != values.len() {
-                    return false;
+                    return Option<TypeId>.None;
                 }
+
+                let common = Vec<TypeId>.new();
+                defer common.drop();
+                let failed = false;
+                let has_error = false;
                 for index in 0u64..elements.len() {
-                    if !common_target(ctx, (*elements)[index], (*values)[index]) {
-                        return false;
+                    match unify(ctx, (*elements)[index], (*values)[index]) {
+                        Some(type_id) => {
+                            if type_id == TypeId(ERROR_TYPE_ID) {
+                                has_error = true;
+                            }
+                            common.push(type_id);
+                        },
+                        None => {
+                            failed = true;
+                            common.push(TypeId(ERROR_TYPE_ID));
+                        },
                     }
                 }
-                true
+                if has_error {
+                    return Option<TypeId>.Some(TypeId(ERROR_TYPE_ID));
+                }
+                if failed {
+                    return Option<TypeId>.None;
+                }
+                Option<TypeId>.Some(ctx.types.tuple(&common))
             },
-            _ => false,
+            _ => Option<TypeId>.None,
         },
-        _ => false,
+        _ => Option<TypeId>.None,
     }
 }
 

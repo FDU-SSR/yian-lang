@@ -15,7 +15,7 @@ struct RestrictedVisitor {
 impl TryVisit<Expr, AnalysisError> for RestrictedVisitor {
     fn enter(node: Expr&) -> Result<WalkControl, AnalysisError> {
         match &node.data {
-            Builtin(kind = kind, ..) => {
+            Builtin(kind=kind, ..) => {
                 let restricted = match kind {
                     SizeOf => false,
                     AlignOf => false,
@@ -64,7 +64,7 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
 pub fn check_program(id: UnitId, root: Program&, permissions: SourcePermissions&) -> Result<(), AnalysisError> {
     if !permissions.allows_restricted {
         let visitor = RestrictedVisitor(id);
-        if let Err(error) = root.try_walk<AnalysisError>(&visitor) {
+        if let Err(error) = root.try_walk<RestrictedVisitor, AnalysisError>(&visitor) {
             return Result<(), AnalysisError>.Err(error.with_stage(AnalysisStage.Restricted));
         }
     }

@@ -594,6 +594,10 @@ impl<T> Encode for T[] if T: Encode {
     }
 }
 
+fn decode_slice_element<T>(input: Decoder&, index: u64) -> Result<T, Diagnostic> {
+    T.decode(input)
+}
+
 // The element count and storage are validated before the callback runs; the first
 // element error propagates unchanged and the partial region stays owned by Decoder.
 impl<T> Decode for T[] if T: Decode {
@@ -602,8 +606,7 @@ impl<T> Decode for T[] if T: Decode {
         defer input.leave();
         let count = input.read_word64()?;
         input.validate_slice<T>(count)?;
-        let values = input.region.try_alloc_slice_with<T, Diagnostic>(count,
-            |input = input| (index: u64) -> Result<T, Diagnostic> { T.decode(input) })?;
+        let values = input.region.try_alloc_slice_with(count, input, &decode_slice_element<T>)?;
         Result<T[], Diagnostic>.Ok(values)
     }
 }

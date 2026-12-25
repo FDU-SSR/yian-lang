@@ -62,12 +62,12 @@ impl Region {
     // The initializer runs for indices 0..count in order after the slice space
     // is reserved. Callbacks may allocate from this same region; the returned
     // slice remains valid until the region is dropped.
-    pub fn alloc_slice_with<F, T>(count: u64, init: F) -> T[] {
+    pub fn alloc_slice_with<C, T>(count: u64, context: C&, init: fn(C&, u64) -> T) -> T[] {
         comptime if @sizeof<T>() == 0u64 {
             let slot = @dangling<T>();
             let index = 0u64;
             while index < count {
-                *slot = init(index);
+                *slot = init(context, index);
                 index += 1u64;
             }
             return @slice_from_parts(slot, count);
@@ -80,7 +80,7 @@ impl Region {
             let data = self.reserve_slice<T>(bytes, @alignof<T>());
             let index = 0u64;
             while index < count {
-                *(data + index) = init(index);
+                *(data + index) = init(context, index);
                 index += 1u64;
             }
             @slice_from_parts(data, count)
@@ -91,36 +91,37 @@ impl Region {
     // partial slice. The reserved space and callback sub-allocations stay in
     // place until the region is dropped; callers release any external
     // resources created before the failure.
-    pub fn try_alloc_slice_with<F, T, E>(count: u64, init: F) -> Result<T[], E> {
-        comptime if @sizeof<T>() == 0u64 {
-            let slot = @dangling<T>();
-            let index = 0u64;
-            while index < count {
-                match init(index) {
-                    Ok(value) => { *slot = value; },
-                    Err(problem) => { return Result<T[], E>.Err(msg=problem); },
+    pub fn try_alloc_slice_with<C, T, E>(count: u64, context: C&,
+        init: fn(C&, u64) -> Result<T, E>) -> Result<T[], E> {
+            comptime if @sizeof<T>() == 0u64 {
+                let slot = @dangling<T>();
+                let index = 0u64;
+                while index < count {
+                    match init(context, index) {
+                        Ok(value) => { *slot = value; },
+                        Err(problem) => { return Result<T[], E>.Err(msg=problem); },
+                    }
+                    index += 1u64;
                 }
-                index += 1u64;
-            }
-            return Result<T[], E>.Ok(val=@slice_from_parts(slot, count));
-        } else {
-            let bytes = checked_bytes(count, @sizeof<T>());
-            if count == 0u64 {
-                return Result<T[], E>.Ok(val=@slice_from_parts(@dangling<T>(), 0u64));
-            }
+                return Result<T[], E>.Ok(val=@slice_from_parts(slot, count));
+            } else {
+                let bytes = checked_bytes(count, @sizeof<T>());
+                if count == 0u64 {
+                    return Result<T[], E>.Ok(val=@slice_from_parts(@dangling<T>(), 0u64));
+                }
 
-            let data = self.reserve_slice<T>(bytes, @alignof<T>());
-            let index = 0u64;
-            while index < count {
-                match init(index) {
-                    Ok(value) => { *(data + index) = value; },
-                    Err(problem) => { return Result<T[], E>.Err(msg=problem); },
+                let data = self.reserve_slice<T>(bytes, @alignof<T>());
+                let index = 0u64;
+                while index < count {
+                    match init(context, index) {
+                        Ok(value) => { *(data + index) = value; },
+                        Err(problem) => { return Result<T[], E>.Err(msg=problem); },
+                    }
+                    index += 1u64;
                 }
-                index += 1u64;
+                Result<T[], E>.Ok(val=@slice_from_parts(data, count))
             }
-            Result<T[], E>.Ok(val=@slice_from_parts(data, count))
         }
-    }
 
     // Returns a target-aligned pointer into reserved space. Blocks keep their
     // addresses when the directory grows, so the pointer stays valid while

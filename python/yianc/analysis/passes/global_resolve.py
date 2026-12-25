@@ -20,7 +20,7 @@ from yianc.analysis.state import SemanticState
 from yianc.analysis.error import AnalysisError, EditorIncomplete
 from yianc.analysis.source_provenance import default_stdlib_root
 from yianc.analysis.symbol.context import SymbolCtx
-from yianc.analysis.symbol.symbol import AliasSymbol, SymbolAttribute, SymbolKind
+from yianc.analysis.symbol.symbol import AliasSymbol, Symbol, SymbolAttribute, SymbolKind
 from yianc.analysis.ty import ty as Type
 from yianc.frontend.lex.position import SrcSpan
 from yianc.frontend.parse import ast as AST
@@ -141,7 +141,7 @@ class GlobalResolve:
                 case AST.AttrKind.PubFfi:
                     res.add(SymbolAttribute.FfiPublic)
                 case AST.AttrKind.PubPackage:
-                    continue
+                    res.add(SymbolAttribute.Package)
                 case _:
                     continue
         return res
@@ -324,6 +324,11 @@ class GlobalResolve:
                             item.target.span,
                         )
                     raise AnalysisError(f"Symbol '{item.target.name}' is not found in the imported unit", item.target.span)
+                if not self.__package_visible(target_symbol, target_unit, unit):
+                    raise AnalysisError(
+                        f"Symbol '{item.target.name}' exists in the imported unit but is not declared 'pub'",
+                        item.target.span,
+                    )
                 if target_symbol.kind == SymbolKind.Variable:
                     raise AnalysisError(f"Cannot import variable '{item.target.name}'", item.target.span)
                 if SymbolAttribute.FfiPublic in target_symbol.attributes and not unit.allows_ffi:
@@ -817,11 +822,22 @@ class GlobalResolve:
                 original = source.symbol_ctx.lookup_exportable(name)
                 if original is None:
                     parent.denied[symbol_id] = AnalysisError(f"Recipe reference '{name}' is not declared 'pub'", spec.span)
+                elif not self.__package_visible(original, source, unit):
+                    parent.denied[symbol_id] = AnalysisError(f"Recipe reference '{name}' is not declared 'pub'", spec.span)
                 elif SymbolAttribute.FfiPublic in original.attributes and not unit.allows_ffi:
                     parent.denied[symbol_id] = AnalysisError(f"Symbol '{name}' requires FFI permission", spec.span)
                 elif packages and packages.package_of(source.path) not in packages.visible_from(packages.package_of(unit.path)):
                     parent.denied[symbol_id] = AnalysisError(f"Recipe reference '{name}' requires an undeclared package dependency", spec.span)
         return parent
+
+    def __package_visible(self, symbol: Symbol | AliasSymbol, owner: UnitData, importer: UnitData) -> bool:
+        if SymbolAttribute.Package not in symbol.attributes:
+            return True
+        packages = self.__ctx.packages
+        if packages is None:
+            return False
+        owner_package = packages.package_of(owner.path)
+        return owner_package is not None and owner_package == packages.package_of(importer.path)
 
     def __resolve_impl(self, unit: UnitData, impl: AST.Impl) -> None:
         # resolve generics, target type and trait

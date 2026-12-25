@@ -4,11 +4,12 @@ from yianc.types.substitution import has_generic;
 from yianc.analysis.ty.properties import is_zst;
 from yianc.analysis.hir.node import HirKind, Binary as HirBinary, Unary as HirUnary, Block as HirBlock;
 from yianc.common.ids import HirId, TypeId;
-from yianc.frontend.ast.node import Expr;
+from yianc.analysis.lowering.arguments import SourceArgument;
+from yianc.frontend.ast.node import Expr, TypeSyntax, Identifier;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.analysis.ty.relations import compatible, is_integer, is_numeric, default_type;
+from yianc.analysis.ty.relations import unify, is_integer, is_numeric, default_type;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID, UNIT_TYPE_ID;
 
@@ -24,8 +25,8 @@ impl ExprChecker {
     pub fn unary(span: Span, op: UnaryOperator, operand: Expr&) -> Result<HirId, AnalysisError> {
         if op == UnaryOperator.Neg {
             match &operand.data {
-                Literal(literal = literal, ..) => match literal {
-                    Integer(value = value, ..) => {
+                Literal(literal=literal, ..) => match literal {
+                    Integer(value=value, ..) => {
                         // The smallest signed value is checked after its leading sign.
                         let signed = match &value.data.suffix {
                             Unsuffixed | I8 | I16 | I32 | I64 | Int => true,
@@ -107,7 +108,13 @@ impl ExprChecker {
 
     pub fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
         if op == BinaryOperator.In {
-            return self.membership(span, left, right);
+            let arguments = Vec<SourceArgument>.new();
+            defer arguments.drop();
+            arguments.push(SourceArgument(name=Option<Identifier&>.None, value=left, span=left.span));
+            let generics: TypeSyntax[0];
+            let empty_generics: TypeSyntax[] = generics.as_slice();
+            return self.method_arguments(span, Option<Span>.None, right, "contains", empty_generics,
+                &arguments, Option<TypeId>.None);
         }
 
         if op == BinaryOperator.Range {
@@ -188,14 +195,9 @@ impl ExprChecker {
             return self.overloaded_binary(span, op, lhs, rhs);
         }
 
-        let common = if lhs_type == rhs_type {
-            lhs_type
-        } elif compatible(self.ctx, lhs_type, rhs_type) {
-            rhs_type
-        } elif compatible(self.ctx, rhs_type, lhs_type) {
-            lhs_type
-        } else {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "binary operands have incompatible types"));
+        let common = match unify(self.ctx, lhs_type, rhs_type) {
+            Some(value) => value,
+            None => return Result<HirId, AnalysisError>.Err(self.error(span, "binary operands have incompatible types")),
         };
         let boolean_bit = (op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor) && common == TypeId(BOOL_TYPE_ID);
 

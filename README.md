@@ -144,3 +144,4 @@ case with `python scripts/run_cve.py --case CVE-2021-33304`; `--list` and
 - [Quick start](docs/grammar/00.quick_start.md)
 - [Language and tooling overview](docs/proposal.md)
 - [Memory-safety model](docs/security.md)
+- [Type inference rules — proof sketch](docs/type-inference-proof.md)

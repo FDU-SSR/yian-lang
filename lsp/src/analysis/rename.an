@@ -113,50 +113,50 @@ impl TryVisit<Identifier, str> for RenameOccurrences {
 
 fn check_procedure(tokens: Vec<Token>, procedure: Option<QueryDecl&>, occurrences: Vec<RenameOccurrence>&,
     names: TextPool&, text: str, source_path: str) -> Result<(), str> {
-    let tree = match parse_source(tokens, names, text, source_path) {
-        Ok(value) => value,
-        Err(problem) => {
-            problem.drop();
-            return Result<(), str>.Err("could not parse the declaration file for rename");
-        },
-    };
-    defer tree.drop();
-    if !occurrences.is_empty() {
-        // The query index coalesces declarations sharing a source span.
-        let visitor = RenameOccurrences(occurrences);
-        tree.root.try_walk<str>(&visitor)?;
-    }
-    let declaration = match procedure {
-        Some(value) => value,
-        None => return Result<(), str>.Ok(()),
-    };
-    if declaration.kind == DeclKind.Method && declaration.owner.is_some() {
-        return Result<(), str>.Err("renaming a trait method requires updating its implementations");
-    }
-    if declaration.kind == DeclKind.Alias && declaration.owner.is_some() {
-        return Result<(), str>.Err("renaming a trait associated type requires updating all references");
-    }
-    for item in tree.root.data.items {
-        match &item.data {
-            ExternBlock(functions = functions, ..) => {
-                for function in *functions {
-                    if function.data.name.span.start == declaration.span.start {
-                        return Result<(), str>.Err("external functions are named by the native linkage");
-                    }
-                }
+        let tree = match parse_source(tokens, names, text, source_path) {
+            Ok(value) => value,
+            Err(problem) => {
+                problem.drop();
+                return Result<(), str>.Err("could not parse the declaration file for rename");
             },
-            Impl(trait_type = Some(_), items = methods, ..) => {
-                for method in *methods {
-                    if method.data.decl.data.name.span.start == declaration.span.start {
-                        return Result<(), str>.Err("renaming a trait method requires updating its declaration");
-                    }
-                }
-            },
-            _ => {},
+        };
+        defer tree.drop();
+        if !occurrences.is_empty() {
+            // The query index coalesces declarations sharing a source span.
+            let visitor = RenameOccurrences(occurrences);
+            tree.root.try_walk<RenameOccurrences, str>(&visitor)?;
         }
+        let declaration = match procedure {
+            Some(value) => value,
+            None => return Result<(), str>.Ok(()),
+        };
+        if declaration.kind == DeclKind.Method && declaration.owner.is_some() {
+            return Result<(), str>.Err("renaming a trait method requires updating its implementations");
+        }
+        if declaration.kind == DeclKind.Alias && declaration.owner.is_some() {
+            return Result<(), str>.Err("renaming a trait associated type requires updating all references");
+        }
+        for item in tree.root.data.items {
+            match &item.data {
+                ExternBlock(functions=functions, ..) => {
+                    for function in *functions {
+                        if function.data.name.span.start == declaration.span.start {
+                            return Result<(), str>.Err("external functions are named by the native linkage");
+                        }
+                    }
+                },
+                Impl(trait_type=Some(_), items=methods, ..) => {
+                    for method in *methods {
+                        if method.data.decl.data.name.span.start == declaration.span.start {
+                            return Result<(), str>.Err("renaming a trait method requires updating its declaration");
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        Result<(), str>.Ok(())
     }
-    Result<(), str>.Ok(())
-}
 
 fn file_edits(query: QuerySnapshot&, file: u64, target: u64, declaration: QueryDecl&,
     new_name: Option<str>, names: TextPool&) -> Result<Value, str> {

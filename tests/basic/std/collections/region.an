@@ -24,6 +24,19 @@ struct Guard {
     drops: u64*,
 }
 
+struct CounterContext {
+    calls: u64&,
+}
+
+struct ReentrantContext {
+    heads: Vec<u64*>&,
+    region: Region&,
+}
+
+struct GuardContext {
+    drops: u64*,
+}
+
 impl Drop for Guard {
     fn drop() {
         *self.drops += 1u64;
@@ -38,22 +51,74 @@ fn big_value(base: u64, index: u64) -> u64 {
     base * 1_000_000u64 + index
 }
 
-fn offset_at(index: u64) -> u64 {
+fn offset_at(context: ()&, index: u64) -> u64 {
     index * 2u64
 }
 
-fn read_element(index: u64) -> Result<u64, str> {
+fn read_element(context: ()&, index: u64) -> Result<u64, str> {
     if index == 3u64 {
         return Result<u64, str>.Err(msg="bad element");
     }
     Result<u64, str>.Ok(val=index + 10u64)
 }
 
+fn fixed_value<T>(context: T&, index: u64) -> T {
+    *context
+}
+
+fn add_base(base: u64&, index: u64) -> u64 {
+    *base + index
+}
+
+fn big_value_at(base: u64&, index: u64) -> u64 {
+    big_value(*base, index)
+}
+
+fn add_base_result(base: u64&, index: u64) -> Result<u64, str> {
+    Result<u64, str>.Ok(val=*base + index)
+}
+
+fn counted_value(context: CounterContext&, index: u64) -> u64 {
+    *context.calls += 1u64;
+    index
+}
+
+fn counted_result(context: CounterContext&, index: u64) -> Result<u64, str> {
+    *context.calls += 1u64;
+    Result<u64, str>.Ok(val=index)
+}
+
+fn counted_unit(context: CounterContext&, index: u64) -> () {
+    *context.calls += 1u64;
+    unit()
+}
+
+fn counted_result_unit(context: CounterContext&, index: u64) -> Result<(), str> {
+    *context.calls += 1u64;
+    if index == 2u64 {
+        return Result<(), str>.Err(msg="zst failure");
+    }
+    Result<(), str>.Ok(val=unit())
+}
+
+fn reentrant_child_value(base: u64&, index: u64) -> u64 {
+    *base * 1000u64 + index
+}
+
+fn reentrant_parent_value(context: ReentrantContext&, index: u64) -> u64 {
+    let child_base = index;
+    let child = context.region.alloc_slice_with(REENTRANT_CHILD_COUNT, &child_base, &reentrant_child_value);
+    context.heads.push(child.ptr());
+    child[REENTRANT_CHILD_COUNT - 1u64]
+}
+
+fn guard_value(context: GuardContext&, index: u64) -> Guard {
+    Guard(drops=context.drops)
+}
+
 // The returned slice is owned by `region` and stays valid until it is dropped.
 fn fill_big(region: Region&, base: u64) -> u64[] {
-    region.alloc_slice_with<u64>(BIG_COUNT, |seed = base| (index: u64) -> u64 {
-        big_value(seed, index)
-    })
+    region.alloc_slice_with(BIG_COUNT, &base, &big_value_at)
 }
 
 fn check_big(values: u64[], base: u64) {
@@ -85,9 +150,8 @@ fn check_mixed_types() {
     assert sample.id == 99u64 && sample.tag: "struct value";
     assert !*flag: "bool value";
 
-    let fallible = region.try_alloc_slice_with<u64, str>(3u64, || (index: u64) -> Result<u64, str> {
-        Result<u64, str>.Ok(val=40u64 + index)
-    });
+    let base = 40u64;
+    let fallible = region.try_alloc_slice_with(3u64, &base, &add_base_result);
     match fallible {
         Ok(values) => {
             assert values.len() == 3u64: "fallible slice length";
@@ -111,15 +175,21 @@ fn check_mixed_types() {
 // modes share the same padding code.
 fn check_slot_padding() {
     let region = Region.new();
-    let first16 = region.alloc_slice_with<u16>(1u64, || (index: u64) -> u16 { 11u16 });
+    let value16_first = 11u16;
+    let first16 = region.alloc_slice_with(1u64, &value16_first, &fixed_value<u16>);
     let gap16 = region.alloc(1u8);
-    let second16 = region.alloc_slice_with<u16>(1u64, || (index: u64) -> u16 { 12u16 });
-    let first32 = region.alloc_slice_with<u32>(1u64, || (index: u64) -> u32 { 21u32 });
+    let value16_second = 12u16;
+    let second16 = region.alloc_slice_with(1u64, &value16_second, &fixed_value<u16>);
+    let value32_first = 21u32;
+    let first32 = region.alloc_slice_with(1u64, &value32_first, &fixed_value<u32>);
     let gap32 = region.alloc(1u8);
-    let second32 = region.alloc_slice_with<u32>(1u64, || (index: u64) -> u32 { 22u32 });
-    let first64 = region.alloc_slice_with<u64>(1u64, || (index: u64) -> u64 { 31u64 });
+    let value32_second = 22u32;
+    let second32 = region.alloc_slice_with(1u64, &value32_second, &fixed_value<u32>);
+    let value64_first = 31u64;
+    let first64 = region.alloc_slice_with(1u64, &value64_first, &fixed_value<u64>);
     let gap64 = region.alloc(1u8);
-    let second64 = region.alloc_slice_with<u64>(1u64, || (index: u64) -> u64 { 32u64 });
+    let value64_second = 32u64;
+    let second64 = region.alloc_slice_with(1u64, &value64_second, &fixed_value<u64>);
 
     // A one-byte gap forces the next slot to the following alignment boundary.
     comptime if IS_RAW_MODE {
@@ -138,12 +208,14 @@ fn check_slot_padding() {
 
     // Mixed single-value allocations use the same padding rules.
     let mixed = Region.new();
-    let mixed_first = mixed.alloc_slice_with<u64>(1u64, || (index: u64) -> u64 { 100u64 });
+    let mixed_first_value = 100u64;
+    let mixed_first = mixed.alloc_slice_with(1u64, &mixed_first_value, &fixed_value<u64>);
     let small_byte = mixed.alloc(1u8);
     let small_half = mixed.alloc(2u16);
     let small_word = mixed.alloc(3u32);
     let small_wide = mixed.alloc(4u64);
-    let mixed_second = mixed.alloc_slice_with<u64>(1u64, || (index: u64) -> u64 { 200u64 });
+    let mixed_second_value = 200u64;
+    let mixed_second = mixed.alloc_slice_with(1u64, &mixed_second_value, &fixed_value<u64>);
     comptime if IS_RAW_MODE {
         // Offsets: 0 (u64 slice), 8 (u8), 10 (u16), 12 (u32), 16 (u64), 24 (u64 slice).
         assert mixed_second.ptr() - mixed_first.ptr() == 3: "mixed allocation offsets";
@@ -160,16 +232,13 @@ fn check_slot_padding() {
 fn check_block_and_directory_growth() {
     let region = Region.new();
     let anchor = region.alloc(0xDEAD_BEEF_CAFE_BABEu64);
-    let first = region.alloc_slice_with<u64>(BLOCK_FILL_COUNT, |base = 5u64| (index: u64) -> u64 {
-        big_value(base, index)
-    });
+    let first_base = 5u64;
+    let first = region.alloc_slice_with(BLOCK_FILL_COUNT, &first_base, &big_value_at);
 
     // Fill the first block and spill into further blocks.
     let filler_index = 0u64;
     while filler_index < 16u64 {
-        let filler = region.alloc_slice_with<u64>(BLOCK_FILL_COUNT, |base = filler_index| (index: u64) -> u64 {
-            big_value(base, index)
-        });
+        let filler = region.alloc_slice_with(BLOCK_FILL_COUNT, &filler_index, &big_value_at);
         assert filler.len() == BLOCK_FILL_COUNT: "filler length";
         assert filler[0u64] == big_value(filler_index, 0u64): "filler head";
         assert filler[BLOCK_FILL_COUNT - 1u64] == big_value(filler_index, BLOCK_FILL_COUNT - 1u64): "filler tail";
@@ -183,7 +252,8 @@ fn check_block_and_directory_growth() {
     let big_c = fill_big(&region, 13u64);
     let big_d = fill_big(&region, 14u64);
     let big_e = fill_big(&region, 15u64);
-    let late = region.alloc_slice_with<u64>(4u64, || (index: u64) -> u64 { 900u64 + index });
+    let late_base = 900u64;
+    let late = region.alloc_slice_with(4u64, &late_base, &add_base);
 
     assert *anchor == 0xDEAD_BEEF_CAFE_BABEu64: "anchor readable after directory growth";
     assert first.len() == BLOCK_FILL_COUNT: "first slice length";
@@ -215,9 +285,10 @@ fn check_oversized_first() {
 
 fn check_function_initializers() {
     let region = Region.new();
-    let offsets = region.alloc_slice_with<u64>(4u64, offset_at);
+    let no_context = ();
+    let offsets = region.alloc_slice_with(4u64, &no_context, &offset_at);
     assert offsets.len() == 4u64 && offsets[3u64] == 6u64: "function initializer";
-    let values = region.try_alloc_slice_with<u64, str>(5u64, read_element);
+    let values = region.try_alloc_slice_with(5u64, &no_context, &read_element);
     match values {
         Ok(_) => assert false: "named function fallible slice must fail",
         Err(problem) => assert problem == "bad element": "named function error",
@@ -243,7 +314,8 @@ fn check_copy_from_vec_and_release() {
     assert copied[2u64].id == 30u64 && copied[2u64].tag: "copy remains after source release";
 
     // Element fields that reference other allocations are copied shallowly.
-    let child = region.alloc_slice_with<u64>(2u64, || (index: u64) -> u64 { 50u64 + index });
+    let child_base = 50u64;
+    let child = region.alloc_slice_with(2u64, &child_base, &add_base);
     let holders = Vec<Row>.new();
     holders.push(Row(values=child));
     let copied_holders = region.alloc_slice(holders.as_slice());
@@ -262,13 +334,8 @@ fn check_copy_from_vec_and_release() {
 fn check_reentrant_callbacks() {
     let region = Region.new();
     let heads = Vec<u64*>.new();
-    let parent = region.alloc_slice_with<u64>(REENTRANT_COUNT, |tracked = &heads, owner=&region| (index: u64) -> u64 {
-        let child = owner.alloc_slice_with<u64>(REENTRANT_CHILD_COUNT, |base = index| (inner: u64) -> u64 {
-            base * 1000u64 + inner
-        });
-        tracked.push(child.ptr());
-        child[REENTRANT_CHILD_COUNT - 1u64]
-    });
+    let context = ReentrantContext(heads=&heads, region=&region);
+    let parent = region.alloc_slice_with(REENTRANT_COUNT, &context, &reentrant_parent_value);
 
     assert parent.len() == REENTRANT_COUNT: "parent slice length";
     let parent_index = 0u64;
@@ -286,7 +353,8 @@ fn check_reentrant_callbacks() {
         child_index += 1u64;
     }
 
-    let late = region.alloc_slice_with<u64>(3u64, || (index: u64) -> u64 { 700u64 + index });
+    let late_base = 700u64;
+    let late = region.alloc_slice_with(3u64, &late_base, &add_base);
     assert late.len() == 3u64 && late[2u64] == 702u64: "allocation after reentrant callbacks";
     let last_child = heads[REENTRANT_COUNT - 1u64];
     assert *last_child == (REENTRANT_COUNT - 1u64) * 1000u64: "child survives later allocations";
@@ -297,15 +365,10 @@ fn check_empty_and_zst() {
     let region = Region.new();
 
     let empty_calls = 0u64;
-    let empty = region.alloc_slice_with<u64>(0u64, |counter = &empty_calls| (index: u64) -> u64 {
-        *counter += 1u64;
-        index
-    });
+    let empty_context = CounterContext(calls=&empty_calls);
+    let empty = region.alloc_slice_with(0u64, &empty_context, &counted_value);
     assert empty.len() == 0u64 && empty_calls == 0u64: "zero length invokes no initializer";
-    let empty_try = region.try_alloc_slice_with<u64, str>(0u64, |counter = &empty_calls| (index: u64) -> Result<u64, str> {
-        *counter += 1u64;
-        Result<u64, str>.Ok(val=index)
-    });
+    let empty_try = region.try_alloc_slice_with(0u64, &empty_context, &counted_result);
     match empty_try {
         Ok(values) => assert values.len() == 0u64: "empty fallible slice length",
         Err(_) => assert false: "empty fallible slice must succeed",
@@ -313,20 +376,16 @@ fn check_empty_and_zst() {
     assert empty_calls == 0u64: "fallible zero length invokes no initializer";
 
     let empty_zst_calls = 0u64;
-    let empty_zst = region.alloc_slice_with<()>(0u64, |counter = &empty_zst_calls| (index: u64) -> () {
-        *counter += 1u64;
-        unit()
-    });
+    let empty_zst_context = CounterContext(calls=&empty_zst_calls);
+    let empty_zst = region.alloc_slice_with(0u64, &empty_zst_context, &counted_unit);
     assert empty_zst.len() == 0u64 && empty_zst_calls == 0u64: "empty zst invokes no initializer";
 
     let unit_value = region.alloc(unit());
     assert *unit_value == (): "zst alloc";
 
     let zst_calls = 0u64;
-    let zst_built = region.alloc_slice_with<()>(4u64, |counter = &zst_calls| (index: u64) -> () {
-        *counter += 1u64;
-        unit()
-    });
+    let zst_context = CounterContext(calls=&zst_calls);
+    let zst_built = region.alloc_slice_with(4u64, &zst_context, &counted_unit);
     assert zst_built.len() == 4u64: "zst slice length";
     assert zst_calls == 4u64: "zst slice invokes initializer per index";
     let zst_iterated = 0u64;
@@ -344,13 +403,8 @@ fn check_empty_and_zst() {
     assert zst_copied.len() == 3u64: "zst slice copy keeps logical length";
 
     let try_calls = 0u64;
-    let failed = region.try_alloc_slice_with<(), str>(3u64, |counter = &try_calls| (index: u64) -> Result<(), str> {
-        *counter += 1u64;
-        if index == 2u64 {
-            return Result<(), str>.Err(msg="zst failure");
-        }
-        Result<(), str>.Ok(val=unit())
-    });
+    let try_context = CounterContext(calls=&try_calls);
+    let failed = region.try_alloc_slice_with(3u64, &try_context, &counted_result_unit);
     match failed {
         Ok(_) => assert false: "expected zst failure",
         Err(problem) => assert problem == "zst failure": "zst error value",
@@ -366,9 +420,8 @@ fn check_payload_drop() {
     let drops = 0u64;
     let region = Region.new();
     let first = region.alloc(Guard(drops=&drops));
-    let guards = region.alloc_slice_with<Guard>(2u64, |counter = &drops| (index: u64) -> Guard {
-        Guard(drops=counter)
-    });
+    let context = GuardContext(drops=&drops);
+    let guards = region.alloc_slice_with(2u64, &context, &guard_value);
     assert guards.len() == 2u64: "guard slice length";
     assert drops == 0u64: "allocation does not drop payloads";
 

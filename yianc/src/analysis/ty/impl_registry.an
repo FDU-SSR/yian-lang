@@ -16,7 +16,7 @@ pub struct ImplRecord {
     pub trait_id: Option<TypeId>,
     pub conditions: Vec<ImplCondition>,
     pub determined_parameters: Vec<TypeId>,
-    pub condition_order: Vec<u64>,
+    pub condition_stages: Vec<Vec<u64>>,
     pub methods: HashMap<NameId, TypeId>,
     pub associated: HashMap<NameId, TypeId>,
 }
@@ -27,7 +27,7 @@ impl Drop for ImplRecord {
 
         self.conditions.drop();
         self.determined_parameters.drop();
-        self.condition_order.drop();
+        self.condition_stages.drop();
         self.methods.drop();
         self.associated.drop();
     }
@@ -56,13 +56,13 @@ impl ImplRegistry {
         self.records.get(id.index)
     }
 
-    pub fn set_condition_plan(id: ImplId, determined: Vec<TypeId>, order: Vec<u64>) {
+    pub fn set_condition_plan(id: ImplId, determined: Vec<TypeId>, stages: Vec<Vec<u64>>) {
         match self.records.get(id.index) {
             Some(record) => {
                 record.determined_parameters.drop();
-                record.condition_order.drop();
+                record.condition_stages.drop();
                 record.determined_parameters = determined;
-                record.condition_order = order;
+                record.condition_stages = stages;
             },
             None => {},
         }

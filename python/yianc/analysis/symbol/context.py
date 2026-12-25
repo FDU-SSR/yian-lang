@@ -161,8 +161,9 @@ class SymbolCtx:
         )
         self.__all_symbols[symbol_id] = symbol
 
-        # add a pub symbol to global scope will be exported
-        if (SymbolAttribute.Public in attributes or SymbolAttribute.FfiPublic in attributes) and self.__current_scope.parent is None:
+        # Visibility by package is checked by GlobalResolver after lookup.
+        if (SymbolAttribute.Public in attributes or SymbolAttribute.FfiPublic in attributes or
+                SymbolAttribute.Package in attributes) and self.__current_scope.parent is None:
             self.__ensure_exportable_owned()
             self.__exportable_symbols[name] = symbol_id
 
@@ -195,7 +196,8 @@ class SymbolCtx:
         symbol_id = self.__next_symbol_id()
         self.__current_scope.symbols[name] = symbol_id
         self.__all_symbols[symbol_id] = AliasSymbol(symbol_id, name, alias_id, attributes, span)
-        if (SymbolAttribute.Public in attributes or SymbolAttribute.FfiPublic in attributes) and self.__current_scope.parent is None:
+        if (SymbolAttribute.Public in attributes or SymbolAttribute.FfiPublic in attributes or
+                SymbolAttribute.Package in attributes) and self.__current_scope.parent is None:
             self.__ensure_exportable_owned()
             self.__exportable_symbols[name] = symbol_id
         return symbol_id

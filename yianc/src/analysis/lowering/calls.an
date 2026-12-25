@@ -1,8 +1,8 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.ty.callable import signature, schedule, instance_substitutions;
-from yianc.analysis.ty.projection import normalize;
-from yianc.types.substitution import infer, substitute, has_generic;
+from yianc.types.callable import CallableSignature;
+from yianc.types.substitution import substitute, has_generic;
 from yianc.types.model import NominalKind;
 from yianc.analysis.hir.node import HirKind, Invoke, Cast, Call as HirCall, MethodCall as HirMethodCall;
 from yianc.common.ids import HirId, TypeId;
@@ -10,9 +10,9 @@ from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Expr, Argument, Identifier;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.analysis.ty.relations import default_type, is_numeric, is_integer;
+from yianc.analysis.ty.relations import is_numeric, is_integer;
 from yianc.analysis.ty.validation import contains_ffi;
-from yianc.analysis.ty.arguments import CallArguments, match_parameters;
+from yianc.analysis.ty.arguments import infer_input, finish_numeric_inputs;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID;
 
@@ -156,112 +156,151 @@ impl ExprChecker {
 
     pub fn call_with_receiver(span: Span, type_id: TypeId, args: Argument[], receiver: Option<HirId>,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
-        let arguments = borrow_arguments(args);
-        defer arguments.drop();
-        self.call_with_receiver_arguments(span, type_id, &arguments, receiver, name_span)
-    }
+            let arguments = borrow_arguments(args);
+            defer arguments.drop();
+            self.call_with_receiver_arguments(span, type_id, &arguments, receiver, name_span)
+        }
 
     fn call_with_receiver_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&, receiver: Option<HirId>,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
-        let nominal = match self.ctx.types.require(type_id) {
-            Nominal(definition, _) => *definition,
-            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "expression is not callable")),
-        };
-        let definition = match self.ctx.types.complete_definition(nominal) {
-            Function(value) => value,
-            Method(value) => value,
-            Struct(_) => return self.construct_arguments(span, type_id, args, name_span),
-            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "type is not callable")),
-        };
+            let nominal = match self.ctx.types.require(type_id) {
+                Nominal(definition, _) => *definition,
+                _ => return Result<HirId, AnalysisError>.Err(self.error(span, "expression is not callable")),
+            };
+            let definition = match self.ctx.types.complete_definition(nominal) {
+                Function(value) => value,
+                Method(value) => value,
+                Struct(_) => return self.construct_arguments(span, type_id, args, name_span),
+                _ => return Result<HirId, AnalysisError>.Err(self.error(span, "type is not callable")),
+            };
 
-        if args.len() != definition.parameters.len() {
-            return Result<HirId, AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), args.len(), receiver.is_some()));
-        }
-
-        let values = Vec<HirId>.new();
-        defer values.drop();
-        let substitutions = instance_substitutions(self.ctx, type_id);
-        defer substitutions.drop();
-        let index = 0u64;
-
-        while index < args.len() {
-            let arg = args[index];
-
-            match &arg.name {
-                Some(_) => return Result<HirId, AnalysisError>.Err(self.error(arg.span, "function arguments cannot be named")),
-                None => {},
+            if args.len() != definition.parameters.len() {
+                return Result<HirId, AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), args.len(), receiver.is_some()));
             }
 
-            let expected = normalize(self.ctx, substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?, self.ctx.span(self.unit, arg.span))?;
-            let value = if has_generic(self.ctx.types, expected) {
-                self.expression_argument(arg.value)?
-            } else {
-                self.expression_expected(arg.value, expected)?
+            let values = Vec<HirId>.new();
+            defer values.drop();
+            let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+            defer numeric.drop();
+            let substitutions = instance_substitutions(self.ctx, type_id);
+            defer substitutions.drop();
+            let bindable = Vec<TypeId>.new();
+            defer bindable.drop();
+            let header = *self.ctx.types.definition(nominal).unwrap();
+            let inherited = match self.ctx.types.complete_definition(nominal) {
+                Method(value) => value.inherited_generics,
+                _ => 0u64,
             };
-            values.push(value);
-            index += 1;
+            for generic_index in inherited..header.generic_count() {
+                bindable.push(*header.generic(generic_index).unwrap());
+            }
+            let index = 0u64;
+
+            while index < args.len() {
+                let arg = args[index];
+
+                match &arg.name {
+                    Some(_) => return Result<HirId, AnalysisError>.Err(self.error(arg.span, "function arguments cannot be named")),
+                    None => {},
+                }
+
+                let expected = self.normalize_type(substitute(self.ctx.types, definition.parameters[index].type_id, &substitutions)?, self.ctx.span(self.unit, arg.span))?;
+                let value = if has_generic(self.ctx.types, expected) {
+                    let value = self.expression_expected(arg.value, expected)?;
+                    infer_input(self.ctx, value, expected, &substitutions, &numeric,
+                        &bindable, self.ctx.span(self.unit, arg.span), true, self.active_query())?;
+                    value
+                } else {
+                    self.expression_expected(arg.value, expected)?
+                };
+                values.push(value);
+                index += 1;
+            }
+
+            finish_numeric_inputs(self.ctx, &numeric, &substitutions, &bindable,
+                self.ctx.span(self.unit, span), true, self.active_query())?;
+
+            let actual_arguments = Vec<TypeId>.new();
+            defer actual_arguments.drop();
+            index = 0;
+
+            while index < header.generic_count() {
+                let generic = *header.generic(index).unwrap();
+                match substitutions.get(&generic) {
+                    Some(value) => actual_arguments.push(*value),
+                    None => {
+                        if index < inherited {
+                            actual_arguments.push(generic);
+                        } else {
+                            return Result<HirId, AnalysisError>.Err(self.unbound_arguments(span, type_id));
+                        }
+                    },
+                }
+                index += 1;
+            }
+
+            let instance = self.normalize_type(self.ctx.types.instance(nominal, &actual_arguments)?, self.ctx.span(self.unit, span))?;
+            self.call_values(span, instance, &values, receiver, name_span)
         }
 
-        self.call_values(span, type_id, &values, receiver, name_span)
-    }
-
-    // Prepared arguments are borrowed. The HIR receives a separate ID list on success.
+    // The selected callable instance is concrete; this boundary only checks delivery.
 
     pub fn call_values(span: Span, type_id: TypeId, arguments: Vec<HirId>&, receiver: Option<HirId>,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+            let (instance, callable) = self.validate_call(span, type_id, arguments.len(), receiver)?;
+            let values = arguments.clone();
+            rollback values.drop();
+            for index in 0u64..values.len() {
+                values[index] = self.coerce(values[index], callable.parameters[index].type_id)?;
+            }
+            commit;
+            self.finish_call(span, instance, callable, values, receiver, name_span)
+        }
+
+    pub(package) fn call_values_prepared(span: Span, type_id: TypeId, arguments: Vec<HirId>&,
+        receiver: Option<HirId>, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+            let (instance, callable) = self.validate_call(span, type_id, arguments.len(), receiver)?;
+            self.finish_call(span, instance, callable, arguments.clone(), receiver, name_span)
+        }
+
+    fn validate_call(span: Span, type_id: TypeId, argument_count: u64, receiver: Option<HirId>)
+    -> Result<(TypeId, CallableSignature), AnalysisError> {
         let nominal = match self.ctx.types.require(type_id) {
             Nominal(definition, _) => *definition,
-            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "call requires a callable definition")),
+            _ => return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "call requires a callable definition")),
         };
         let definition = match self.ctx.types.complete_definition(nominal) {
             Function(value) => value,
             Method(value) => value,
-            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "definition is not callable")),
+            _ => return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "definition is not callable")),
         };
 
-        if arguments.len() != definition.parameters.len() {
-            return Result<HirId, AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), arguments.len(), receiver.is_some()));
+        if argument_count != definition.parameters.len() {
+            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), argument_count, receiver.is_some()));
         }
 
         if definition.ffi_only && !self.ffi_allowed {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "FFI-only call requires an ffi function"));
+            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "FFI-only call requires an ffi function"));
         }
 
-        let values = arguments.clone();
-        rollback values.drop();
-        let substitutions = instance_substitutions(self.ctx, type_id);
-        defer substitutions.drop();
-        let mismatch = match_parameters(self.ctx, &definition.parameters, CallArguments.Expressions(arguments),
-            &substitutions, self.ctx.span(self.unit, span), true)?;
-        if let Some((index, expected, actual)) = mismatch {
-            let location = self.ctx.hir.require(values[index]).span;
-            return Result<HirId, AnalysisError>.Err(self.inference_error(location.span, expected, actual));
-        }
-
-        let actual_arguments = Vec<TypeId>.new();
-        defer actual_arguments.drop();
-        let header = *self.ctx.types.definition(nominal).unwrap();
-        let index = 0u64;
-
-        while index < header.generic_count() {
-            let generic = *header.generic(index).unwrap();
-
-            match substitutions.get(&generic) {
-                Some(value) => actual_arguments.push(*value),
-                None => return Result<HirId, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
-            }
-
-            index += 1;
-        }
-
-        let instance = self.ctx.types.instance(nominal, &actual_arguments)?;
-        let instance = normalize(self.ctx, instance, self.ctx.span(self.unit, span))?;
+        let instance = self.normalize_type(type_id, self.ctx.span(self.unit, span))?;
         if !definition.is_header && has_generic(self.ctx.types, instance) {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "function instance requires concrete generic arguments"));
+            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "function instance requires concrete generic arguments"));
         }
 
+        let header = self.ctx.types.definition(nominal).unwrap().header();
         let callable = signature(self.ctx, instance)?;
-        defer callable.drop();
+
+        if header.kind == NominalKind.Method {
+            if callable.is_static && receiver.is_some() {
+                return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "static method call cannot have a receiver"));
+            }
+            if !callable.is_static && receiver.is_none() {
+                return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "instance method call requires a receiver"));
+            }
+        } elif receiver.is_some() {
+            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "function call cannot have a method receiver"));
+        }
 
         if !self.ffi_allowed {
             // Permission follows the declaration, rather than a concrete generic binding.
@@ -274,30 +313,26 @@ impl ExprChecker {
             }
 
             if exposed {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "C ABI call signature requires an ffi function"));
+                return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "C ABI call signature requires an ffi function"));
             }
         }
 
-        index = 0;
-
-        while index < values.len() {
-            values[index] = self.coerce(values[index], callable.parameters[index].type_id)?;
-            index += 1;
-        }
-
-        if !callable.is_header {
-            schedule(self.ctx, instance)?;
-        }
-
-        commit;
-        let owned_name = match name_span {
-            Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)),
-            None => Option<SourceSpan>.None,
-        };
-        let kind = match receiver {
-            Some(value) => HirKind.MethodCall(HirMethodCall(value, instance, values, owned_name)),
-            None => HirKind.Call(HirCall(instance, values, owned_name)),
-        };
-        Result<HirId, AnalysisError>.Ok(self.node(span, callable.result, false, kind))
+        Result<(TypeId, CallableSignature), AnalysisError>.Ok((instance, callable))
     }
+
+    fn finish_call(span: Span, instance: TypeId, callable: CallableSignature, values: Vec<HirId>,
+        receiver: Option<HirId>, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+            if !callable.is_header {
+                schedule(self.ctx, instance)?;
+            }
+            let owned_name = match name_span {
+                Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)),
+                None => Option<SourceSpan>.None,
+            };
+            let kind = match receiver {
+                Some(value) => HirKind.MethodCall(HirMethodCall(value, instance, values, owned_name)),
+                None => HirKind.Call(HirCall(instance, values, owned_name)),
+            };
+            Result<HirId, AnalysisError>.Ok(self.node(span, callable.result, false, kind))
+        }
 }

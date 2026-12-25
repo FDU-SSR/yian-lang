@@ -1,6 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.ty.impl_registry import ImplRecord;
-from yianc.analysis.ty.trait_solver import trait_definition;
+from yianc.analysis.ty.trait_solver import trait_definition, query_budget;
 from yianc.analysis.ty.projection import associated_output;
 from yianc.types.substitution import substitute, apply_state, follow_substitution;
 from yianc.common.ids import TypeId, NameId, DefId, ImplId;
@@ -73,6 +73,7 @@ fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
         Str => state.text.push_str("str"),
         IntLiteral => state.text.push_str("intlit"),
         FloatLiteral => state.text.push_str("floatlit"),
+        EmptyArrayElement => state.text.push_str("empty-array-element"),
         Integer(bits, signed) => {
             state.text.push_str("int");
             append_number(&state.text, u64(bits));
@@ -352,11 +353,11 @@ fn unify(ctx: ResolutionContext&, left_in: TypeId, right_in: TypeId, state: Hash
 
     // Unknown or undetermined leaves cannot prove disjointness on either side.
     match ldata {
-        Error | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => return true,
+        Error | EmptyArrayElement | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => return true,
         _ => {},
     }
     match rdata {
-        Error | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => return true,
+        Error | EmptyArrayElement | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => return true,
         _ => {},
     }
 
@@ -433,7 +434,7 @@ fn unify(ctx: ResolutionContext&, left_in: TypeId, right_in: TypeId, state: Hash
             Closure(_, _, _, _, _, _) => true,
             _ => false,
         },
-        Error | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) |
+        Error | EmptyArrayElement | Projection(_, _) | QualifiedProjection(_, _, _) | ConstUnary(_, _) | ConstBinary(_, _, _) |
         Generic(_) | ConstGeneric(_, _) | SelfType(_) => return true,
     }
 }
@@ -454,10 +455,6 @@ fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirem
         if requirements.len() == 0 {
             return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Satisfiable);
         }
-        if depth >= budget {
-            return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown);
-        }
-
         let current = requirements.pop().unwrap();
         let target = apply_state(ctx.types, &state, current.target)?;
         let trait_type = apply_state(ctx.types, &state, current.trait_id)?;
@@ -469,6 +466,9 @@ fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirem
                     return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown);
                 }
             }
+        }
+        if depth >= budget {
+            return Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Unknown);
         }
 
         let trait_base = ctx.types.base_trait(trait_type);
@@ -609,8 +609,8 @@ fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirem
 fn probe_conditions(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<TypeId, TypeId>) -> Result<ProbeResult, AnalysisError> {
     let active = Vec<String>.new();
     let fresh = HashSet<TypeId>.new();
-    let raw = ctx.types.len() * 2u64 + 1u64;
-    let budget = if raw < 64u64 { raw } else { 64u64 };
+    let first = requirements[0];
+    let budget = query_budget(ctx, first.target, first.trait_id);
     probe_requirements(ctx, requirements, state, active, fresh, 0u64, budget)
 }
 

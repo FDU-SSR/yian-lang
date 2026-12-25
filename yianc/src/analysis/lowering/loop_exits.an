@@ -10,23 +10,31 @@ from yianc.types.space import UNIT_TYPE_ID;
 impl ExprChecker {
     // This runs during HIR construction, before any analysis result exposes the body.
     // Child links are finalized after the read-only walk has released its traversal state.
-    pub fn typed_loop(span: Span, body: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
-        let exits = loop_exits(self.ctx, body)?;
-        defer exits.drop();
+    pub(package) fn typed_loop(span: Span, body: HirId, expected: TypeId,
+        allow_deref: bool) -> Result<HirId, AnalysisError> {
+            let exits = loop_exits(self.ctx, body)?;
+            defer exits.drop();
 
-        for id in exits {
-            match &self.ctx.hir.require(*id).kind {
-                Break(value) => match value {
-                    Some(inner) => { *value = Option<HirId>.Some(self.coerce(*inner, expected)?); },
-                    None => {
-                        if expected != TypeId(UNIT_TYPE_ID) {
-                            return Result<HirId, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
-                        }
+            for id in exits {
+                match &self.ctx.hir.require(*id).kind {
+                    Break(value) => match value {
+                        Some(inner) => {
+                            let adjusted = if allow_deref {
+                                self.coerce(*inner, expected)?
+                            } else {
+                                self.coerce_direct(*inner, expected)?
+                            };
+                            *value = Option<HirId>.Some(adjusted);
+                        },
+                        None => {
+                            if expected != TypeId(UNIT_TYPE_ID) {
+                                return Result<HirId, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
+                            }
+                        },
                     },
-                },
-                _ => @panic("collected loop exit is not a break"),
+                    _ => @panic("collected loop exit is not a break"),
+                }
             }
+            Result<HirId, AnalysisError>.Ok(self.node(span, expected, false, HirKind.Loop(body)))
         }
-        Result<HirId, AnalysisError>.Ok(self.node(span, expected, false, HirKind.Loop(body)))
-    }
 }

@@ -65,6 +65,10 @@ fn views(left: u64[3]*, right: u64[2]*) -> u64[][2] {
     [left, right]
 }
 
+fn take<T>(pointer: T*, value: T) -> T {
+    value
+}
+
 fn lengths(input: u64[][2]) -> u64 {
     input[0].len() * 10 + input[1].len()
 }
@@ -86,16 +90,24 @@ fn main() {
     assert counter.measure(pointers) == 1: "a stored array selects the exact trait method";
     let typed: (u64[], u64) = (pointer, 0);
     let reference: u64[3]& = &row;
-    let address: u64[]* = &pointer;
+    let view: u64[] = pointer;
+    let address: u64[]* = &view;
     assert pointed_length(address) == 3: "a typed slice address is passed unchanged";
-    assert pointed_length(&pointer) == 3: "a function supplies the addressed slice type";
-    assert counter.pointed_length(&pointer) == 3: "a method supplies the addressed slice type";
-    assert counter.pointed_length(&reference) == 3: "a reference supplies the same array length";
+    assert pointed_length(&view) == 3: "a stored slice supplies the addressed slice type";
+    assert counter.pointed_length(&view) == 3: "a method receives an address to a stored slice";
+    let reference_view: u64[] = reference;
+    assert counter.pointed_length(&reference_view) == 3: "a stored reference view keeps its array length";
     assert counter.choose(&pointer) == 1: "a direct match wins over rebuilding the address";
     let stored = &pointer;
     assert counter.choose(stored) == 1: "a stored pointer retains its pointee type";
-    let indirect = Indirect(value=&pointer);
+    let indirect = Indirect(value=&view);
     assert pointed_length(indirect.value) == 3: "a field supplies the addressed slice type";
+
+    let second_row: u64[2] = [4, 5];
+    let second_pointer: u64[2]* = &second_row;
+    let pair_views: u64[][2] = views(pointer, second_pointer);
+    let pair = take<u64[][2]>(&pair_views, [second_pointer, pointer]);
+    assert pair[0].len() == 2 && pair[1].len() == 3: "explicit aggregate shape preserves each slice length";
 
     assert length((pointer, 0)) == 3: "a function argument converts the tuple element";
     assert counter.count((pointer, 1)) == 4: "method lookup uses the tuple element target";

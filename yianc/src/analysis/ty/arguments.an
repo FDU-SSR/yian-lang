@@ -1,119 +1,183 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.analysis.ty.coercion import ArgumentConstraint, collect_argument, coercion_matches, coercion_argument_type;
-from yianc.analysis.ty.method_lookup import contextual_deref_path;
-from yianc.analysis.ty.projection import normalize;
+from yianc.analysis.ty.coercion import InputConstraint, collect_input, input_matches, input_type;
+from yianc.analysis.ty.method_lookup import contextual_deref_path_with_query;
+from yianc.analysis.ty.projection import normalize_with_query;
+from yianc.analysis.ty.trait_solver import QueryContext, query_budget, new_query_context;
 from yianc.analysis.ty.relations import compatible, default_type, has_literal;
 from yianc.common.ids import HirId, TypeId;
 from yianc.common.location import SourceSpan;
-from yianc.diagnostics.model import AnalysisError;
+from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.types.model import Parameter;
-from yianc.types.space import ERROR_TYPE_ID;
-from yianc.types.substitution import has_generic, infer, substitute;
+from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID;
+from yianc.types.substitution import has_empty_array_element, has_generic, infer, substitute;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
-pub enum CallArguments {
-    Unspecified,
-    Types { values: Vec<TypeId>& },
-    Expressions { values: Vec<HirId>& },
-}
+// Candidate arguments are fixed in source order. Numeric literals remain pending
+// until the call boundary, where later inputs may have supplied their type.
+fn has_unbound_input_target(ctx: ResolutionContext&, expected: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> Result<bool, AnalysisError> {
+        let resolved = expected;
+        let steps = substitutions.len() + 1u64;
+        let index = 0u64;
+        while index < steps {
+            let next = substitute(ctx.types, resolved, substitutions)?;
+            if next == resolved {
+                break;
+            }
+            resolved = next;
+            index += 1u64;
+        }
+
+        let probe = substitutions.clone();
+        defer probe.drop();
+        for generic in *bindable {
+            if substitutions.contains(generic) {
+                continue;
+            }
+            let marker = match ctx.types.require(*generic) {
+                ConstGeneric(_, value_type) => ctx.types.literal(0u64, false, *value_type),
+                _ => TypeId(ERROR_TYPE_ID),
+            };
+            probe.insert(*generic, marker);
+        }
+
+        let marked = substitute(ctx.types, resolved, &probe)?;
+        Result<bool, AnalysisError>.Ok(marked != resolved)
+    }
+
+pub fn infer_input(ctx: ResolutionContext&, id: HirId, pattern: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&, numeric: Vec<(TypeId, TypeId, Option<HirId>)>&,
+    bindable: Vec<TypeId>&, span: SourceSpan, contextual: bool,
+    query: Option<QueryContext&>) -> Result<(), AnalysisError> {
+        match query {
+            Some(active) => infer_input_with_query(ctx, id, pattern, substitutions, numeric, bindable, span, contextual, active),
+            None => {
+                let active = new_query_context(query_budget(ctx, pattern, pattern));
+                defer active.drop();
+                infer_input_with_query(ctx, id, pattern, substitutions, numeric, bindable, span, contextual, &active)
+            },
+        }
+    }
+
+pub(package) fn infer_input_with_query(ctx: ResolutionContext&, id: HirId, pattern: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&, numeric: Vec<(TypeId, TypeId, Option<HirId>)>&,
+    bindable: Vec<TypeId>&, span: SourceSpan, contextual: bool, query: QueryContext&) -> Result<(), AnalysisError> {
+        if !has_generic(ctx.types, pattern) {
+            return Result<(), AnalysisError>.Ok(());
+        }
+        let current = Vec<InputConstraint>.new();
+        defer current.drop();
+        collect_input(ctx, id, pattern, &current, query)?;
+        for constraint in current {
+            let expected = constraint.expected;
+            let actual = constraint.actual;
+            if has_empty_array_element(ctx.types, actual) {
+                continue;
+            }
+            if has_literal(ctx, constraint.actual) {
+                numeric.push((constraint.expected, constraint.actual, constraint.expression));
+            } else {
+                infer_constraint(ctx, *constraint, substitutions, bindable, contextual, span, query)?;
+                if actual != TypeId(ERROR_TYPE_ID) &&
+                has_unbound_input_target(ctx, expected, substitutions, bindable)? {
+                    let fixed = normalize_with_query(ctx, substitute(ctx.types, expected, substitutions)?, span, query)?;
+                    if actual != fixed && actual != TypeId(NEVER_TYPE_ID) {
+                        return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Inference,
+                            Option<SourceSpan>.Some(span), "cannot infer generic arguments from this input"));
+                    }
+                }
+            }
+        }
+        Result<(), AnalysisError>.Ok(())
+    }
+
+pub fn finish_numeric_inputs(ctx: ResolutionContext&, numeric: Vec<(TypeId, TypeId, Option<HirId>)>&,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&,
+    span: SourceSpan, contextual: bool, query: Option<QueryContext&>) -> Result<(), AnalysisError> {
+        match query {
+            Some(active) => finish_numeric_inputs_with_query(ctx, numeric, substitutions, bindable, span, contextual, active),
+            None => {
+                let query_target = if numeric.len() == 0u64 { TypeId(ERROR_TYPE_ID) } else { numeric[0][0] };
+                let active = new_query_context(query_budget(ctx, query_target, query_target));
+                defer active.drop();
+                finish_numeric_inputs_with_query(ctx, numeric, substitutions, bindable, span, contextual, &active)
+            },
+        }
+    }
+
+pub(package) fn finish_numeric_inputs_with_query(ctx: ResolutionContext&, numeric: Vec<(TypeId, TypeId, Option<HirId>)>&,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&,
+    span: SourceSpan, contextual: bool, query: QueryContext&) -> Result<(), AnalysisError> {
+        for floats in 0u64..2u64 {
+            for pending in *numeric {
+                if is_float_literal(ctx, pending[1]) != (floats == 0u64) {
+                    continue;
+                }
+                infer_constraint(ctx, InputConstraint(pending[0], pending[1], pending[2]),
+                    substitutions, bindable, contextual, span, query)?;
+            }
+        }
+        Result<(), AnalysisError>.Ok(())
+    }
 
 // Both callers check arity first. Only the selected call reports a mismatch at the argument span.
-pub fn match_parameters(ctx: ResolutionContext&, parameters: Vec<Parameter>&, arguments: CallArguments,
-    substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan, contextual: bool) -> Result<Option<(u64, TypeId, TypeId)>, AnalysisError> {
-        let constraints = Vec<ArgumentConstraint>.new();
-        defer constraints.drop();
+pub(package) fn match_types_with_query(ctx: ResolutionContext&, parameters: Vec<Parameter>&, arguments: Vec<TypeId>&,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&,
+    span: SourceSpan, contextual: bool, query: QueryContext&) -> Result<bool, AnalysisError> {
+        let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+        defer numeric.drop();
         for index in 0u64..parameters.len() {
             let pattern = parameters[index].type_id;
             if !has_generic(ctx.types, pattern) {
                 continue;
             }
-            let expected = normalize(ctx, substitute(ctx.types, pattern, substitutions)?, span)?;
-            match &arguments {
-                Expressions(values) => collect_argument(ctx, (*values)[index], expected, &constraints)?,
-                Types(values) => constraints.push(ArgumentConstraint(expected, (*values)[index], Option<HirId>.None)),
-                Unspecified => @panic("parameter matching requires arguments"),
+            let expected = normalize_with_query(ctx, substitute(ctx.types, pattern, substitutions)?, span, query)?;
+            if has_literal(ctx, arguments[index]) {
+                numeric.push((expected, arguments[index], Option<HirId>.None));
+            } else {
+                infer_constraint(ctx, InputConstraint(expected, arguments[index], Option<HirId>.None),
+                    substitutions, bindable, contextual, span, query)?;
             }
         }
-        infer_arguments(ctx, &constraints, substitutions, span, contextual)?;
+        finish_numeric_inputs_with_query(ctx, &numeric, substitutions, bindable, span, contextual, query)?;
 
         for index in 0u64..parameters.len() {
-            let expected = normalize(ctx, substitute(ctx.types, parameters[index].type_id, substitutions)?, span)?;
-            let matched = match &arguments {
-                Expressions(values) => coercion_matches(ctx, (*values)[index], expected, contextual)?,
-                Types(values) => {
-                    let actual = (*values)[index];
-                    if compatible(ctx, actual, expected) {
-                        true
-                    } elif contextual {
-                        match contextual_deref_path(ctx, actual, expected, span)? {
-                            Some(path) => { path.drop(); true },
-                            None => false,
-                        }
-                    } else {
-                        false
-                    }
-                },
-                Unspecified => @panic("parameter matching requires arguments"),
-            };
-            if !matched {
-                let actual = match &arguments {
-                    Expressions(values) => coercion_argument_type(ctx, (*values)[index]),
-                    Types(values) => (*values)[index],
-                    Unspecified => @panic("parameter matching requires arguments"),
-                };
-                return Result<Option<(u64, TypeId, TypeId)>, AnalysisError>.Ok(Option<(u64, TypeId, TypeId)>.Some((index, expected, actual)));
+            let expected = normalize_with_query(ctx, substitute(ctx.types, parameters[index].type_id, substitutions)?, span, query)?;
+            if compatible(ctx, arguments[index], expected) {
+                continue;
             }
-        }
-        Result<Option<(u64, TypeId, TypeId)>, AnalysisError>.Ok(Option<(u64, TypeId, TypeId)>.None)
-    }
-
-// A nested array view can bind both T and N. Keep the bindings of each
-// interpretation together so that selecting a row also selects its length.
-struct Choice {
-    preserves_shape: bool,
-    preferred: HashMap<TypeId, TypeId>,
-    alternative: HashMap<TypeId, TypeId>,
-}
-
-impl Drop for Choice {
-    fn drop() {
-        self.preferred.drop();
-        self.alternative.drop();
-    }
-}
-
-fn agrees(left: HashMap<TypeId, TypeId>&, right: HashMap<TypeId, TypeId>&) -> bool {
-    for entry in left.entries() {
-        if let Some(value) = right.get(entry[0]) {
-            if *value != *entry[1] {
-                return false;
+            if contextual {
+                if let Some(path) = contextual_deref_path_with_query(ctx, arguments[index], expected, span, query)? {
+                    path.drop();
+                    continue;
+                }
             }
+            return Result<bool, AnalysisError>.Ok(false);
         }
+        Result<bool, AnalysisError>.Ok(true)
     }
-    true
-}
-
-fn bind(bindings: HashMap<TypeId, TypeId>&, substitutions: HashMap<TypeId, TypeId>&) {
-    for entry in bindings.entries() {
-        substitutions.insert(*entry[0], *entry[1]);
-    }
-}
 
 // A constraint is satisfied when the supplied target admits its expression.
 // Type-only constraints (type arguments and const generic lengths) use type matching.
-fn constraint_matches(ctx: ResolutionContext&, constraint: ArgumentConstraint&, expected: TypeId,
-    contextual: bool, span: SourceSpan) -> Result<bool, AnalysisError> {
-        if expected == TypeId(ERROR_TYPE_ID) || has_generic(ctx.types, expected) {
+fn constraint_matches(ctx: ResolutionContext&, constraint: InputConstraint&, expected: TypeId,
+    contextual: bool, span: SourceSpan, query: QueryContext&) -> Result<bool, AnalysisError> {
+        if expected == TypeId(ERROR_TYPE_ID) {
+            return Result<bool, AnalysisError>.Ok(true);
+        }
+        if has_empty_array_element(ctx.types, constraint.actual) {
+            return Result<bool, AnalysisError>.Ok(false);
+        }
+        if has_generic(ctx.types, expected) {
             return Result<bool, AnalysisError>.Ok(true);
         }
         match &constraint.expression {
             Some(id) => {
-                let actual = coercion_argument_type(ctx, *id);
+                let actual = input_type(ctx, *id);
                 if actual == TypeId(ERROR_TYPE_ID) || has_generic(ctx.types, actual) {
                     return Result<bool, AnalysisError>.Ok(true);
                 }
-                coercion_matches(ctx, *id, expected, contextual)
+                input_matches(ctx, *id, expected, contextual, query)
             },
             None => {
                 let actual = constraint.actual;
@@ -124,7 +188,7 @@ fn constraint_matches(ctx: ResolutionContext&, constraint: ArgumentConstraint&, 
                     return Result<bool, AnalysisError>.Ok(true);
                 }
                 if contextual {
-                    if let Some(path) = contextual_deref_path(ctx, actual, expected, span)? {
+                    if let Some(path) = contextual_deref_path_with_query(ctx, actual, expected, span, query)? {
                         path.drop();
                         return Result<bool, AnalysisError>.Ok(true);
                     }
@@ -132,94 +196,6 @@ fn constraint_matches(ctx: ResolutionContext&, constraint: ArgumentConstraint&, 
                 Result<bool, AnalysisError>.Ok(false)
             },
         }
-    }
-
-// Every constraint must admit a candidate before shape preference picks one.
-fn constraints_admit(ctx: ResolutionContext&, constraints: Vec<ArgumentConstraint>&,
-    bindings: HashMap<TypeId, TypeId>&, contextual: bool, span: SourceSpan) -> Result<bool, AnalysisError> {
-        for constraint in *constraints {
-            let expected = normalize(ctx, substitute(ctx.types, constraint.expected, bindings)?, span)?;
-            if !constraint_matches(ctx, &constraint, expected, contextual, span)? {
-                return Result<bool, AnalysisError>.Ok(false);
-            }
-        }
-        Result<bool, AnalysisError>.Ok(true)
-    }
-
-fn admits(ctx: ResolutionContext&, constraints: Vec<ArgumentConstraint>&,
-    trial: HashMap<TypeId, TypeId>&, substitutions: HashMap<TypeId, TypeId>&,
-    contextual: bool, span: SourceSpan) -> Result<bool, AnalysisError> {
-        let merged = substitutions.clone();
-        defer merged.drop();
-        bind(trial, &merged);
-        constraints_admit(ctx, constraints, &merged, contextual, span)
-    }
-
-// Each choice is binary. Trying one side forces every alternative that
-// conflicts with it. Propagate until no new binding follows or a choice fails.
-fn propagate(choices: Vec<Choice>&, trial: HashMap<TypeId, TypeId>&) -> bool {
-    loop {
-        let before = trial.len();
-        for choice in *choices {
-            let first = agrees(&choice.preferred, trial);
-            let second = agrees(&choice.alternative, trial);
-            if !first && !second {
-                return false;
-            }
-            if first != second {
-                if first {
-                    bind(&choice.preferred, trial);
-                } else {
-                    bind(&choice.alternative, trial);
-                }
-            }
-        }
-        if before == trial.len() {
-            return true;
-        }
-    }
-}
-
-// Returns the complete bindings only when every choice has a feasible
-// selection. Conflict and infeasibility yield None so the caller cannot commit
-// partial bindings.
-fn solve_choices(ctx: ResolutionContext&, choices: Vec<Choice>&, fixed: HashMap<TypeId, TypeId>&,
-    constraints: Vec<ArgumentConstraint>&, substitutions: HashMap<TypeId, TypeId>&, contextual: bool,
-    span: SourceSpan) -> Result<Option<HashMap<TypeId, TypeId>>, AnalysisError> {
-        let solution = fixed.clone();
-        rollback solution.drop();
-        if !propagate(choices, &solution) || !admits(ctx, constraints, &solution, substitutions, contextual, span)? {
-            return Result<Option<HashMap<TypeId, TypeId>>, AnalysisError>.Ok(Option<HashMap<TypeId, TypeId>>.None);
-        }
-        // An explicit array shape is more specific than a bare element view.
-        for priority in 0u64..2u64 {
-            for choice in *choices {
-                if choice.preserves_shape != (priority == 0) {
-                    continue;
-                }
-                if !agrees(&choice.preferred, &solution) || !agrees(&choice.alternative, &solution) {
-                    continue;
-                }
-                let trial = solution.clone();
-                defer trial.drop();
-                bind(&choice.preferred, &trial);
-                if propagate(choices, &trial) && admits(ctx, constraints, &trial, substitutions, contextual, span)? {
-                    solution.clear();
-                    bind(&trial, &solution);
-                    continue;
-                }
-                let fallback = solution.clone();
-                defer fallback.drop();
-                bind(&choice.alternative, &fallback);
-                if !propagate(choices, &fallback) || !admits(ctx, constraints, &fallback, substitutions, contextual, span)? {
-                    return Result<Option<HashMap<TypeId, TypeId>>, AnalysisError>.Ok(Option<HashMap<TypeId, TypeId>>.None);
-                }
-                solution.clear();
-                bind(&fallback, &solution);
-            }
-        }
-        commit;
-        Result<Option<HashMap<TypeId, TypeId>>, AnalysisError>.Ok(Option<HashMap<TypeId, TypeId>>.Some(solution))
     }
 
 // A type pair supplies at most two structural targets. Keep the array itself
@@ -271,61 +247,56 @@ fn inference_targets(ctx: ResolutionContext&, pattern: TypeId, actual: TypeId) -
     return (actual, actual);
 }
 
-// All constraints in a round see the same incoming substitutions. Structural
-// inference can bind a prefix before failing, so each trial owns its map.
-pub fn infer_arguments(ctx: ResolutionContext&, constraints: Vec<ArgumentConstraint>&,
-    substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan, contextual: bool) -> Result<(), AnalysisError> {
-        if constraints.is_empty() {
+fn merge_bindings(source: HashMap<TypeId, TypeId>&, destination: HashMap<TypeId, TypeId>&) {
+    for entry in source.entries() {
+        destination.insert(*entry[0], *entry[1]);
+    }
+}
+
+fn try_inference_target(ctx: ResolutionContext&, constraint: InputConstraint&, pattern: TypeId,
+    candidate_target: TypeId, substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&, contextual: bool,
+    span: SourceSpan, query: QueryContext&) -> Result<bool, AnalysisError> {
+        let candidate = substitutions.clone();
+        defer candidate.drop();
+        if !infer(ctx.types, pattern, candidate_target, &candidate, bindable) {
+            return Result<bool, AnalysisError>.Ok(false);
+        }
+
+        let expected = normalize_with_query(ctx, substitute(ctx.types, constraint.expected, &candidate)?, span, query)?;
+        if !constraint_matches(ctx, &constraint, expected, contextual, span, query)? {
+            return Result<bool, AnalysisError>.Ok(false);
+        }
+        merge_bindings(&candidate, substitutions);
+        Result<bool, AnalysisError>.Ok(true)
+    }
+
+fn infer_constraint(ctx: ResolutionContext&, constraint: InputConstraint,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&, contextual: bool,
+    span: SourceSpan, query: QueryContext&) -> Result<(), AnalysisError> {
+        if constraint.actual == TypeId(ERROR_TYPE_ID) ||
+            has_empty_array_element(ctx.types, constraint.actual) {
             return Result<(), AnalysisError>.Ok(());
         }
-        let working = substitutions.clone();
-        defer working.drop();
-        for literals in 0u64..2u64 {
-            let fixed = HashMap<TypeId, TypeId>.new();
-            defer fixed.drop();
-            let choices = Vec<Choice>.new();
-            defer choices.drop();
-            for constraint in *constraints {
-                let actual = constraint.actual;
-                if actual == TypeId(ERROR_TYPE_ID) || has_literal(ctx, actual) != (literals != 0) {
-                    continue;
-                }
-                let expected = normalize(ctx, substitute(ctx.types, constraint.expected, &working)?, span)?;
-                if !has_generic(ctx.types, expected) || compatible(ctx, actual, expected) {
-                    continue;
-                }
-                let (first, second) = inference_targets(ctx, expected, default_type(ctx, actual));
-                let choice = Choice(first == actual, HashMap<TypeId, TypeId>.new(), HashMap<TypeId, TypeId>.new());
-                let primary = infer(ctx.types, expected, first, &choice.preferred);
-                let alternate = first != second && infer(ctx.types, expected, second, &choice.alternative);
-                if primary && alternate {
-                    choices.push(choice);
-                    continue;
-                }
-                // A structural mismatch may still coerce once another argument supplies
-                // the target. Final expression checking owns the source diagnostic.
-                if primary || alternate {
-                    let bindings = if primary { &choice.preferred } else { &choice.alternative };
-                    for entry in bindings.entries() {
-                        if let Some(previous) = fixed.get(entry[0]) {
-                            // A direct view can be the common target for two uses of T.
-                            if !compatible(ctx, *previous, *entry[1]) {
-                                continue;
-                            }
-                        }
-                        fixed.insert(*entry[0], *entry[1]);
-                    }
-                }
-                choice.drop();
-            }
-            match solve_choices(ctx, &choices, &fixed, constraints, &working, contextual, span)? {
-                Some(values) => {
-                    bind(&values, &working);
-                    values.drop();
-                },
-                None => return Result<(), AnalysisError>.Ok(()),
-            }
+
+        let pattern = normalize_with_query(ctx, substitute(ctx.types, constraint.expected, substitutions)?, span, query)?;
+        if !has_generic(ctx.types, pattern) || compatible(ctx, constraint.actual, pattern) {
+            return Result<(), AnalysisError>.Ok(());
         }
-        bind(&working, substitutions);
+
+        let actual = default_type(ctx, constraint.actual);
+        let (first, second) = inference_targets(ctx, pattern, actual);
+        if try_inference_target(ctx, &constraint, pattern, first, substitutions, bindable, contextual, span, query)? {
+            return Result<(), AnalysisError>.Ok(());
+        }
+        if second != first {
+            try_inference_target(ctx, &constraint, pattern, second, substitutions, bindable, contextual, span, query)?;
+        }
         Result<(), AnalysisError>.Ok(())
     }
+
+fn is_float_literal(ctx: ResolutionContext&, type_id: TypeId) -> bool {
+    match ctx.types.require(type_id) {
+        FloatLiteral => true,
+        _ => false,
+    }
+}

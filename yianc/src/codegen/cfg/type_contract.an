@@ -27,7 +27,7 @@ fn assert_visit(types: TypeSpace&, type_id: TypeId, visited: HashSet<u64>&) {
     match &data {
         Never | Bool | Char | Str | Integer(_, _) | CScalar(_) | Float(_) | Opaque(_, _) => {},
         IntLiteral | FloatLiteral => @panic("literal type reached CFG"),
-        Error | Generic(_) | ConstGeneric(_, _) | SelfType(_) | ConstUnary(_, _) | ConstBinary(_, _, _) | LiteralValue(_, _, _) | Projection(_, _) | QualifiedProjection(_, _, _) => @panic("unresolved type reached CFG"),
+        Error | EmptyArrayElement | Generic(_) | ConstGeneric(_, _) | SelfType(_) | ConstUnary(_, _) | ConstBinary(_, _, _) | LiteralValue(_, _, _) | Projection(_, _) | QualifiedProjection(_, _, _) => @panic("unresolved type reached CFG"),
         BoundTrait(trait_id, _, values) => {
             assert_visit(types, *trait_id, visited);
             for value in *values {

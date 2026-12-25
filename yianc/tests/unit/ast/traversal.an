@@ -151,14 +151,14 @@ fn error_rules(names: TextPool&, region: Region&, span: Span) {
     let root = region.alloc(Expr(data=ExprData.Binary(op=BinaryOperator.Add, left=left, right=right), span=span));
     let failure = Failure(String.new(), 0u64);
     defer failure.trace.drop();
-    match root.try_walk<str>(&failure) {
+    match root.try_walk<Failure, str>(&failure) {
         Ok(_) => @panic("first error accepted"),
         Err(message) => assert message == "second identifier": "string error",
     };
     assert failure.trace.as_str() == "EEIieEI": "first error stops siblings and suppresses leaves";
     let other = OtherFailure(String.new());
     defer other.trace.drop();
-    match root.try_walk<MyErr>(&other) {
+    match root.try_walk<OtherFailure, MyErr>(&other) {
         Ok(_) => @panic("custom error accepted"),
         Err(problem) => {
             assert problem.stage == 7u64: "custom error payload";

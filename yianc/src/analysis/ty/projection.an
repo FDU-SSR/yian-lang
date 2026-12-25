@@ -2,7 +2,9 @@ from yianc.analysis.resolution.context import ResolutionContext, ActiveProjectio
 from yianc.types.substitution import substitute;
 from yianc.types.callable import store_substitutions;
 from yianc.analysis.ty.impl_registry import ImplRecord;
-from yianc.analysis.ty.trait_solver import trait_definition, query_budget, select_projection_impl;
+from yianc.analysis.ty.trait_solver import trait_definition, query_budget, select_projection_impl,
+QueryContext, QueryKind, QueryEntry, new_query_context, enter_query, leave_query,
+replace_query, active_projection_frames;
 from yianc.analysis.ty.impl_check import validate_impl;
 from yianc.common.ids import TypeId, NameId, DefId;
 from yianc.common.location import SourceSpan;
@@ -129,9 +131,11 @@ pub fn open_type(ctx: ResolutionContext&, type_id: TypeId) -> bool {
     }
 }
 
-fn cycle_message(ctx: ResolutionContext&, name: NameId) -> String {
+fn cycle_message(ctx: ResolutionContext&, query: QueryContext&, name: NameId) -> String {
     let message = String.from("associated type projection cycle: ");
-    for frame in *ctx.projection_stack {
+    let frames = active_projection_frames(query);
+    defer frames.drop();
+    for frame in *frames {
         message.push_str(ctx.names.text(frame.name));
         message.push_str(" -> ");
     }
@@ -139,43 +143,26 @@ fn cycle_message(ctx: ResolutionContext&, name: NameId) -> String {
     message
 }
 
-fn projection_active(ctx: ResolutionContext&, base: TypeId, trait_id: Option<TypeId>, name: NameId) -> bool {
-    for frame in *ctx.projection_stack {
-        if frame.base != base || frame.name != name {
-            continue;
-        }
-        match &frame.trait_id {
-            Some(active) => match trait_id {
-                Some(requested) => if *active == requested { return true; },
-                None => return true,
-            },
-            None => return true,
-        }
-    }
-    false
+fn projection_cycle_error(ctx: ResolutionContext&, query: QueryContext&, span: SourceSpan, name: NameId) -> AnalysisError {
+    let message = cycle_message(ctx, query, name);
+    defer message.drop();
+    AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span), message.as_str())
 }
 
-fn normalize_list(ctx: ResolutionContext&, values: Vec<TypeId>&, span: SourceSpan, depth: u64, budget: u64, visited: HashSet<TypeId>&) -> Result<Vec<TypeId>, AnalysisError> {
-    let result = Vec<TypeId>.new();
-    rollback result.drop();
-    for value in *values {
-        result.push(normalize_inner(ctx, *value, span, depth + 1u64, budget, visited)?);
+fn normalize_list(ctx: ResolutionContext&, values: Vec<TypeId>&, span: SourceSpan,
+    visited: HashSet<TypeId>&, query: QueryContext&) -> Result<Vec<TypeId>, AnalysisError> {
+        let result = Vec<TypeId>.new();
+        rollback result.drop();
+        for value in *values {
+            result.push(normalize_inner(ctx, *value, span, visited, query)?);
+        }
+        commit;
+        Result<Vec<TypeId>, AnalysisError>.Ok(result)
     }
-    commit;
-    Result<Vec<TypeId>, AnalysisError>.Ok(result)
-}
 
 fn normalize_projection(ctx: ResolutionContext&, base_value: TypeId, trait_id: Option<TypeId>, name: NameId,
-    projection: TypeId, span: SourceSpan, depth: u64, budget: u64, visited: HashSet<TypeId>&) -> Result<TypeId, AnalysisError> {
-        if projection_active(ctx, base_value, trait_id, name) {
-            let message = cycle_message(ctx, name);
-            defer message.drop();
-            return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                Option<SourceSpan>.Some(span), message.as_str()));
-        }
-        ctx.projection_stack.push(ActiveProjection(base_value, trait_id, name));
-        defer ctx.projection_stack.pop();
-        let selected = select_projection_impl(ctx, base_value, trait_id, name, depth, budget, span)?;
+    projection: TypeId, span: SourceSpan, visited: HashSet<TypeId>&, query: QueryContext&) -> Result<TypeId, AnalysisError> {
+        let selected = select_projection_impl(ctx, base_value, trait_id, name, span, query)?;
         defer selected.drop();
         let output = match &selected.source {
             Impl(id=implementation) => {
@@ -194,137 +181,182 @@ fn normalize_projection(ctx: ResolutionContext&, base_value: TypeId, trait_id: O
             },
             Callable(output=value) => *value,
         };
-        let value = normalize_inner(ctx, output, span, depth + 1u64, budget, visited)?;
+        let value = normalize_inner(ctx, output, span, visited, query)?;
         ctx.types.bind_projection(projection, value);
         // Confirmation follows output caching because method contracts may consult sibling outputs.
         match &selected.source {
-            Impl(id=implementation) => validate_impl(ctx, *implementation, &selected.local)?,
+            Impl(id=implementation) => validate_impl(ctx, *implementation, &selected.local, query)?,
             Callable(..) => {},
         }
         Result<TypeId, AnalysisError>.Ok(value)
     }
 
-fn normalize_inner(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan, depth: u64, budget: u64, visited: HashSet<TypeId>&) -> Result<TypeId, AnalysisError> {
-    if depth >= budget {
-        return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-            Option<SourceSpan>.Some(span), "associated type projection depth limit exceeded"));
+fn projection_query_error(ctx: ResolutionContext&, query: QueryContext&, entry: QueryEntry,
+    span: SourceSpan, name: NameId) -> AnalysisError {
+        match entry {
+            Cycle => projection_cycle_error(ctx, query, span, name),
+            Exhausted => AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span),
+                "associated type projection depth limit exceeded"),
+            Entered => @panic("entered projection query has no error"),
+        }
     }
-    let data = *ctx.types.require(type_id);
-    match data {
-        Projection(base=base, name=name) => {
-            if let Some(value) = ctx.types.projection_value(type_id) {
-                return Result<TypeId, AnalysisError>.Ok(value);
-            }
-            let base_value = normalize_inner(ctx, base, span, depth + 1u64, budget, visited)?;
-            let projection = ctx.types.projection(base_value, Option<TypeId>.None, name);
-            if let Some(value) = ctx.types.projection_value(projection) {
-                return Result<TypeId, AnalysisError>.Ok(value);
-            }
-            if open_type(ctx, base_value) {
-                return Result<TypeId, AnalysisError>.Ok(projection);
-            }
-            normalize_projection(ctx, base_value, Option<TypeId>.None, name, projection, span, depth, budget, visited)
-        },
-        QualifiedProjection(base=base, trait_id=trait_id, name=name) => {
-            if let Some(value) = ctx.types.projection_value(type_id) {
-                return Result<TypeId, AnalysisError>.Ok(value);
-            }
-            let base_value = normalize_inner(ctx, base, span, depth + 1u64, budget, visited)?;
-            let trait_value = normalize_inner(ctx, trait_id, span, depth + 1u64, budget, visited)?;
-            let projection = ctx.types.projection(base_value, Option<TypeId>.Some(trait_value), name);
-            if let Some(value) = ctx.types.projection_value(projection) {
-                return Result<TypeId, AnalysisError>.Ok(value);
-            }
-            if open_type(ctx, base_value) || open_type(ctx, trait_value) {
-                return Result<TypeId, AnalysisError>.Ok(projection);
-            }
-            normalize_projection(ctx, base_value, Option<TypeId>.Some(trait_value), name, projection, span, depth, budget, visited)
-        },
-        Pointer(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.pointer(normalize_inner(ctx, inner, span, depth + 1u64, budget, visited)?)),
-        CPointer(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.c_pointer(normalize_inner(ctx, inner, span, depth + 1u64, budget, visited)?)),
-        Reference(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.reference(normalize_inner(ctx, inner, span, depth + 1u64, budget, visited)?)),
-        Slice(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.slice(normalize_inner(ctx, inner, span, depth + 1u64, budget, visited)?)),
-        TraitObject(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.trait_object(normalize_inner(ctx, inner, span, depth + 1u64, budget, visited)?)),
-        Array(element, length) => {
-            let element_value = normalize_inner(ctx, element, span, depth + 1u64, budget, visited)?;
-            let length_value = normalize_inner(ctx, length, span, depth + 1u64, budget, visited)?;
-            Result<TypeId, AnalysisError>.Ok(ctx.types.array(element_value, length_value))
-        },
-        Tuple(elements) => {
-            let values = normalize_list(ctx, &elements, span, depth, budget, visited)?;
-            defer values.drop();
-            Result<TypeId, AnalysisError>.Ok(ctx.types.tuple(&values))
-        },
-        FunctionPointer(parameters, result) => {
-            let values = normalize_list(ctx, &parameters, span, depth, budget, visited)?;
-            defer values.drop();
-            let result_value = normalize_inner(ctx, result, span, depth + 1u64, budget, visited)?;
-            Result<TypeId, AnalysisError>.Ok(ctx.types.function_pointer(&values, result_value))
-        },
-        BoundTrait(trait_id=trait_id, names=names, values=values, ..) => {
-            let trait_value = normalize_inner(ctx, trait_id, span, depth + 1u64, budget, visited)?;
-            let normalized = normalize_list(ctx, &values, span, depth, budget, visited)?;
-            defer normalized.drop();
-            Result<TypeId, AnalysisError>.Ok(ctx.types.bound_trait(trait_value, &names, &normalized))
-        },
-        Nominal(definition=definition, arguments=arguments, ..) => {
-            let values = normalize_list(ctx, &arguments, span, depth, budget, visited)?;
-            defer values.drop();
-            let instance = ctx.types.instance(definition, &values)?;
-            if !visited.insert(instance) {
-                return Result<TypeId, AnalysisError>.Ok(instance);
-            }
-            if !open_type(ctx, instance) {
-                let substitutions = store_substitutions(ctx.types, instance);
-                defer substitutions.drop();
-                match ctx.types.complete_definition(definition) {
-                    Struct(value) => {
-                        for field in value.fields {
-                            let field_type = substitute(ctx.types, field.type_id, &substitutions)?;
-                            let _ = normalize_inner(ctx, field_type, span, depth + 1u64, budget, visited)?;
-                        }
-                    },
-                    Enum(value) => {
-                        for variant in value.variants {
-                            match variant.payload {
-                                Some(payload) => {
-                                    let payload_type = substitute(ctx.types, payload, &substitutions)?;
-                                    let _ = normalize_inner(ctx, payload_type, span, depth + 1u64, budget, visited)?;
-                                },
-                                None => {},
-                            }
-                        }
-                    },
-                    Function(value) => {
-                        for parameter in value.parameters {
-                            let parameter_type = substitute(ctx.types, parameter.type_id, &substitutions)?;
-                            let _ = normalize_inner(ctx, parameter_type, span, depth + 1u64, budget, visited)?;
-                        }
-                        let result_type = substitute(ctx.types, value.result, &substitutions)?;
-                        let _ = normalize_inner(ctx, result_type, span, depth + 1u64, budget, visited)?;
-                    },
-                    Method(value) => {
-                        for parameter in value.parameters {
-                            let parameter_type = substitute(ctx.types, parameter.type_id, &substitutions)?;
-                            let _ = normalize_inner(ctx, parameter_type, span, depth + 1u64, budget, visited)?;
-                        }
-                        let result_type = substitute(ctx.types, value.result, &substitutions)?;
-                        let _ = normalize_inner(ctx, result_type, span, depth + 1u64, budget, visited)?;
-                    },
-                    Trait(..) => {},
+
+fn normalize_inner(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan,
+    visited: HashSet<TypeId>&, query: QueryContext&) -> Result<TypeId, AnalysisError> {
+        let data = *ctx.types.require(type_id);
+        match data {
+            Projection(base=base, name=name) => {
+                if let Some(value) = ctx.types.projection_value(type_id) {
+                    return Result<TypeId, AnalysisError>.Ok(value);
                 }
-            }
-            Result<TypeId, AnalysisError>.Ok(instance)
-        },
-        _ => Result<TypeId, AnalysisError>.Ok(type_id),
+                match enter_query(query, QueryKind.Projection(frame=ActiveProjection(base,
+                    Option<TypeId>.None, name))) {
+                        Entered => {},
+                        Cycle => return Result<TypeId, AnalysisError>.Err(projection_query_error(ctx, query,
+                            QueryEntry.Cycle, span, name)),
+                        Exhausted => return Result<TypeId, AnalysisError>.Err(projection_query_error(ctx, query,
+                            QueryEntry.Exhausted, span, name)),
+                    }
+                defer leave_query(query);
+                let base_value = normalize_inner(ctx, base, span, visited, query)?;
+                let projection = ctx.types.projection(base_value, Option<TypeId>.None, name);
+                match replace_query(query, QueryKind.Projection(frame=ActiveProjection(base_value,
+                    Option<TypeId>.None, name))) {
+                        Entered => {},
+                        Cycle => return Result<TypeId, AnalysisError>.Err(projection_query_error(ctx, query,
+                            QueryEntry.Cycle, span, name)),
+                        Exhausted => @panic("query replacement cannot exhaust the budget"),
+                    }
+                if let Some(value) = ctx.types.projection_value(projection) {
+                    return Result<TypeId, AnalysisError>.Ok(value);
+                }
+                if open_type(ctx, base_value) {
+                    return Result<TypeId, AnalysisError>.Ok(projection);
+                }
+                normalize_projection(ctx, base_value, Option<TypeId>.None, name, projection, span, visited, query)
+            },
+            QualifiedProjection(base=base, trait_id=trait_id, name=name) => {
+                if let Some(value) = ctx.types.projection_value(type_id) {
+                    return Result<TypeId, AnalysisError>.Ok(value);
+                }
+                match enter_query(query, QueryKind.Projection(frame=ActiveProjection(base,
+                    Option<TypeId>.Some(trait_id), name))) {
+                        Entered => {},
+                        Cycle => return Result<TypeId, AnalysisError>.Err(projection_query_error(ctx, query,
+                            QueryEntry.Cycle, span, name)),
+                        Exhausted => return Result<TypeId, AnalysisError>.Err(projection_query_error(ctx, query,
+                            QueryEntry.Exhausted, span, name)),
+                    }
+                defer leave_query(query);
+                let base_value = normalize_inner(ctx, base, span, visited, query)?;
+                let trait_value = normalize_inner(ctx, trait_id, span, visited, query)?;
+                let projection = ctx.types.projection(base_value, Option<TypeId>.Some(trait_value), name);
+                match replace_query(query, QueryKind.Projection(frame=ActiveProjection(base_value,
+                    Option<TypeId>.Some(trait_value), name))) {
+                        Entered => {},
+                        Cycle => return Result<TypeId, AnalysisError>.Err(projection_query_error(ctx, query,
+                            QueryEntry.Cycle, span, name)),
+                        Exhausted => @panic("query replacement cannot exhaust the budget"),
+                    }
+                if let Some(value) = ctx.types.projection_value(projection) {
+                    return Result<TypeId, AnalysisError>.Ok(value);
+                }
+                if open_type(ctx, base_value) || open_type(ctx, trait_value) {
+                    return Result<TypeId, AnalysisError>.Ok(projection);
+                }
+                normalize_projection(ctx, base_value, Option<TypeId>.Some(trait_value), name, projection, span, visited, query)
+            },
+            Pointer(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.pointer(normalize_inner(ctx, inner, span, visited, query)?)),
+            CPointer(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.c_pointer(normalize_inner(ctx, inner, span, visited, query)?)),
+            Reference(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.reference(normalize_inner(ctx, inner, span, visited, query)?)),
+            Slice(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.slice(normalize_inner(ctx, inner, span, visited, query)?)),
+            TraitObject(inner) => Result<TypeId, AnalysisError>.Ok(ctx.types.trait_object(normalize_inner(ctx, inner, span, visited, query)?)),
+            Array(element, length) => {
+                let element_value = normalize_inner(ctx, element, span, visited, query)?;
+                let length_value = normalize_inner(ctx, length, span, visited, query)?;
+                Result<TypeId, AnalysisError>.Ok(ctx.types.array(element_value, length_value))
+            },
+            Tuple(elements) => {
+                let values = normalize_list(ctx, &elements, span, visited, query)?;
+                defer values.drop();
+                Result<TypeId, AnalysisError>.Ok(ctx.types.tuple(&values))
+            },
+            FunctionPointer(parameters, result) => {
+                let values = normalize_list(ctx, &parameters, span, visited, query)?;
+                defer values.drop();
+                let result_value = normalize_inner(ctx, result, span, visited, query)?;
+                Result<TypeId, AnalysisError>.Ok(ctx.types.function_pointer(&values, result_value))
+            },
+            BoundTrait(trait_id=trait_id, names=names, values=values, ..) => {
+                let trait_value = normalize_inner(ctx, trait_id, span, visited, query)?;
+                let normalized = normalize_list(ctx, &values, span, visited, query)?;
+                defer normalized.drop();
+                Result<TypeId, AnalysisError>.Ok(ctx.types.bound_trait(trait_value, &names, &normalized))
+            },
+            Nominal(definition=definition, arguments=arguments, ..) => {
+                let values = normalize_list(ctx, &arguments, span, visited, query)?;
+                defer values.drop();
+                let instance = ctx.types.instance(definition, &values)?;
+                if !visited.insert(instance) {
+                    return Result<TypeId, AnalysisError>.Ok(instance);
+                }
+                if !open_type(ctx, instance) {
+                    let substitutions = store_substitutions(ctx.types, instance);
+                    defer substitutions.drop();
+                    match ctx.types.complete_definition(definition) {
+                        Struct(value) => {
+                            for field in value.fields {
+                                let field_type = substitute(ctx.types, field.type_id, &substitutions)?;
+                                let _ = normalize_inner(ctx, field_type, span, visited, query)?;
+                            }
+                        },
+                        Enum(value) => {
+                            for variant in value.variants {
+                                match variant.payload {
+                                    Some(payload) => {
+                                        let payload_type = substitute(ctx.types, payload, &substitutions)?;
+                                        let _ = normalize_inner(ctx, payload_type, span, visited, query)?;
+                                    },
+                                    None => {},
+                                }
+                            }
+                        },
+                        Function(value) => {
+                            for parameter in value.parameters {
+                                let parameter_type = substitute(ctx.types, parameter.type_id, &substitutions)?;
+                                let _ = normalize_inner(ctx, parameter_type, span, visited, query)?;
+                            }
+                            let result_type = substitute(ctx.types, value.result, &substitutions)?;
+                            let _ = normalize_inner(ctx, result_type, span, visited, query)?;
+                        },
+                        Method(value) => {
+                            for parameter in value.parameters {
+                                let parameter_type = substitute(ctx.types, parameter.type_id, &substitutions)?;
+                                let _ = normalize_inner(ctx, parameter_type, span, visited, query)?;
+                            }
+                            let result_type = substitute(ctx.types, value.result, &substitutions)?;
+                            let _ = normalize_inner(ctx, result_type, span, visited, query)?;
+                        },
+                        Trait(..) => {},
+                    }
+                }
+                Result<TypeId, AnalysisError>.Ok(instance)
+            },
+            _ => Result<TypeId, AnalysisError>.Ok(type_id),
+        }
     }
-}
+
+pub(package) fn normalize_with_query(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan,
+    query: QueryContext&) -> Result<TypeId, AnalysisError> {
+        let visited = HashSet<TypeId>.new();
+        defer visited.drop();
+        normalize_inner(ctx, type_id, span, &visited, query)
+    }
 
 pub fn normalize(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan) -> Result<TypeId, AnalysisError> {
-    let visited = HashSet<TypeId>.new();
-    defer visited.drop();
-    let budget = query_budget(ctx, type_id, type_id);
-    normalize_inner(ctx, type_id, span, 0u64, budget, &visited)
+    let query = new_query_context(query_budget(ctx, type_id, type_id));
+    defer query.drop();
+    normalize_with_query(ctx, type_id, span, &query)
 }
 
 // Closed declaration types register their resolved projections before layout and constants run.

@@ -95,7 +95,6 @@ pub struct ResolutionContext {
     pub constant_stack: Vec<SymbolId>,
     trait_associated_names: HashMap<DefId, Vec<NameId>>,
     pub current_traits: Vec<TypeId>,
-    pub projection_stack: Vec<ActiveProjection>,
     pub validation_stack: Vec<ImplId>,
     reporter: Option<DiagnosticReporter&>,
 }
@@ -170,7 +169,7 @@ impl ResolutionContext {
                 HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
                 HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, GenericDefault>.new(),
                 Vec<TypeId>.new(), Vec<SymbolId>.new(), Vec<SymbolId>.new(),
-                HashMap<DefId, Vec<NameId>>.new(), Vec<TypeId>.new(), Vec<ActiveProjection>.new(), Vec<ImplId>.new(), reporter)
+                HashMap<DefId, Vec<NameId>>.new(), Vec<TypeId>.new(), Vec<ImplId>.new(), reporter)
         }
 
     pub fn span(unit: UnitId, span: Span) -> SourceSpan {
@@ -345,7 +344,6 @@ impl Drop for ResolutionContext {
         self.constant_stack.drop();
         self.trait_associated_names.drop();
         self.current_traits.drop();
-        self.projection_stack.drop();
         self.validation_stack.drop();
 
         self.closure_captures.drop();

@@ -135,13 +135,13 @@ pub fn collect_trait_members(ctx: ResolutionContext&) -> Result<(), AnalysisErro
     while index < ctx.len() {
         let declaration = ctx.declaration(index);
         match &declaration.item.data {
-            TraitDef(items = items, ..) => {
+            TraitDef(items=items, ..) => {
                 let definition = *declaration.definition.unwrap();
                 let names = Vec<NameId>.new();
                 defer names.drop();
                 for member in *items {
                     match member {
-                        Associated(name = member_name, ..) => {
+                        Associated(name=member_name, ..) => {
                             names.push(ctx.names.intern(member_name.data.name.as_str()));
                         },
                         _ => {},
@@ -185,21 +185,21 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
     defer member_names.drop();
 
     let items = match &declaration.item.data {
-        TraitDef(items = values, ..) => values,
+        TraitDef(items=values, ..) => values,
         _ => @panic("invalid trait syntax"),
     };
 
     // Member names are collected before defaults and signatures so forward references work.
     for member in *items {
         match member {
-            Declaration(value = value, ..) => member_names.push(ctx.names.intern(value.data.name.data.name.as_str())),
-            Definition(value = value, ..) => member_names.push(ctx.names.intern(value.data.decl.data.name.data.name.as_str())),
+            Declaration(value=value, ..) => member_names.push(ctx.names.intern(value.data.name.data.name.as_str())),
+            Definition(value=value, ..) => member_names.push(ctx.names.intern(value.data.decl.data.name.data.name.as_str())),
             _ => {},
         }
     }
     for member in *items {
         match member {
-            Associated(name = member_name, ..) => {
+            Associated(name=member_name, ..) => {
                 let name = ctx.names.intern(member_name.data.name.as_str());
                 for previous in *associated_names {
                     if *previous == name {
@@ -230,7 +230,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
     let associated_position = 0u64;
     for member in *items {
         match member {
-            Associated(name = member_name, default_type = default_type, ..) => {
+            Associated(name=member_name, default_type=default_type, ..) => {
                 match default_type {
                     Some(syntax) => {
                         let value = resolve_type(ctx, declaration.unit, declaration.scope, *syntax)?;
@@ -247,8 +247,8 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
 
     for member in *items {
         let id = match member {
-            Declaration(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
-            Definition(value = value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
+            Declaration(value=value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, *value, Option<Block&>.None, true)?,
+            Definition(value=value, ..) => resolve_method(ctx, declaration.unit, declaration.scope, receiver, &generics, value.data.decl, Option<Block&>.Some(value.data.body), true)?,
             Associated(..) => { continue; },
             _ => { continue; },
         };
@@ -292,7 +292,7 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 
 fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<(), AnalysisError> {
     match &item.data {
-        Impl(generics = generics, target = target, trait_type = trait_type, items = items, bindings = bindings, conditions = conditions, ..) => {
+        Impl(generics=generics, target=target, trait_type=trait_type, items=items, bindings=bindings, conditions=conditions, ..) => {
             let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[unit.id]));
             let generic_ids = collect_generics(ctx, unit, scope, generics)?;
             let methods = HashMap<NameId, TypeId>.new();
@@ -403,7 +403,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 }
             }
             commit;
-            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, Vec<TypeId>.new(), Vec<u64>.new(), methods, associated));
+            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, Vec<TypeId>.new(), Vec<Vec<u64>>.new(), methods, associated));
         },
         _ => {},
     }
@@ -413,12 +413,12 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
 pub fn resolve_methods(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, receiver: TypeId,
     generic_ids: Vec<TypeId>&, items: MethodDef[], trait_member: bool,
     methods: HashMap<NameId, TypeId>&) -> Result<(), AnalysisError> {
-    for method in items {
-        let name = ctx.names.intern(method.data.decl.data.name.data.name.as_str());
-        if methods.contains(&name) {
-            return Result<(), AnalysisError>.Err(ctx.error(unit, method.span, DiagnosticCode.Duplicate, "duplicate impl method"));
+        for method in items {
+            let name = ctx.names.intern(method.data.decl.data.name.data.name.as_str());
+            if methods.contains(&name) {
+                return Result<(), AnalysisError>.Err(ctx.error(unit, method.span, DiagnosticCode.Duplicate, "duplicate impl method"));
+            }
+            methods.insert(name, resolve_method(ctx, unit, scope, receiver, generic_ids, method.data.decl, Option<Block&>.Some(method.data.body), trait_member)?);
         }
-        methods.insert(name, resolve_method(ctx, unit, scope, receiver, generic_ids, method.data.decl, Option<Block&>.Some(method.data.body), trait_member)?);
+        Result<(), AnalysisError>.Ok(())
     }
-    Result<(), AnalysisError>.Ok(())
-}

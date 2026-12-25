@@ -1,4 +1,4 @@
-from yianc.analysis.resolution.context import ResolutionContext;
+from yianc.analysis.resolution.context import ResolutionContext, ActiveProjection;
 from yianc.types.substitution import infer, substitute;
 from yianc.types.display import stored_type_text;
 from yianc.analysis.ty.display import type_text;
@@ -8,14 +8,138 @@ from yianc.analysis.ty.impl_registry import ImplRecord;
 from yianc.types.model import NominalKind;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
-from yianc.analysis.ty.projection import normalize, associated_output, open_type;
-from yianc.analysis.ty.impl_check import validate_impl;
+from yianc.analysis.ty.projection import normalize_with_query, associated_output, open_type;
+from yianc.analysis.ty.impl_check import validate_impl, condition_inputs_bound;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
 pub struct TraitQuery {
     pub target: TypeId,
     pub trait_id: TypeId,
+}
+
+pub(package) enum QueryKind {
+    Trait { query: TraitQuery },
+    Projection { frame: ActiveProjection },
+    Deref { target: TypeId, scope: u64 },
+}
+
+pub(package) enum QueryEntry {
+    Entered,
+    Cycle,
+    Exhausted,
+}
+
+pub(package) struct QueryContext {
+    limit: u64,
+    depth: u64,
+    next_deref_scope: u64,
+    active: Vec<QueryKind>,
+}
+
+impl Drop for QueryContext {
+    fn drop() {
+        self.active.drop();
+    }
+}
+
+fn same_query(left: QueryKind&, right: QueryKind&) -> bool {
+    match left {
+        Trait(query=left_query) => match right {
+            Trait(query=right_query) => left_query.target == right_query.target && left_query.trait_id == right_query.trait_id,
+            _ => false,
+        },
+        Projection(frame=left_frame) => match right {
+            Projection(frame=right_frame) => {
+                if left_frame.base != right_frame.base || left_frame.name != right_frame.name { return false; }
+                match &left_frame.trait_id {
+                    Some(value) => match &right_frame.trait_id { Some(other) => *value == *other, None => false },
+                    None => right_frame.trait_id.is_none(),
+                }
+            },
+            _ => false,
+        },
+        Deref(target=left_target, scope=left_scope) => match right {
+            Deref(target=right_target, scope=right_scope) => *left_target == *right_target && *left_scope == *right_scope,
+            _ => false,
+        },
+    }
+}
+
+pub(package) fn new_query_context(limit: u64) -> QueryContext {
+    QueryContext(limit, 0u64, 0u64, Vec<QueryKind>.new())
+}
+
+pub(package) fn new_deref_scope(query: QueryContext&) -> u64 {
+    let scope = query.next_deref_scope;
+    if scope == 0xFFFFFFFFFFFFFFFFu64 {
+        @panic("deref query scope exceeds the target range");
+    }
+    query.next_deref_scope += 1u64;
+    scope
+}
+
+pub(package) fn enter_query(query: QueryContext&, kind: QueryKind) -> QueryEntry {
+    for active in *query.active {
+        if same_query(active, &kind) {
+            return QueryEntry.Cycle;
+        }
+    }
+    if query.depth >= query.limit {
+        return QueryEntry.Exhausted;
+    }
+    query.active.push(kind);
+    query.depth += 1u64;
+    QueryEntry.Entered
+}
+
+pub(package) fn replace_query(query: QueryContext&, kind: QueryKind) -> QueryEntry {
+    if query.active.len() == 0u64 {
+        @panic("query context replacement requires an active query");
+    }
+    let last = query.active.len() - 1u64;
+    let index = 0u64;
+    while index < last {
+        if same_query(&query.active[index], &kind) {
+            return QueryEntry.Cycle;
+        }
+        index += 1u64;
+    }
+    query.active[last] = kind;
+    QueryEntry.Entered
+}
+
+pub(package) fn active_projection_frames(query: QueryContext&) -> Vec<ActiveProjection> {
+    let frames = Vec<ActiveProjection>.new();
+    for kind in *query.active {
+        match kind {
+            Projection(frame=value) => frames.push(ActiveProjection(value.base, value.trait_id, value.name)),
+            _ => {},
+        }
+    }
+    frames
+}
+
+pub(package) fn leave_query(query: QueryContext&) {
+    if query.depth == 0u64 || query.active.len() == 0u64 {
+        @panic("query context left without an active query");
+    }
+    let _ = query.active.pop();
+    query.depth -= 1u64;
+}
+
+pub(package) fn restore_query_depth(query: QueryContext&, depth: u64) {
+    if depth > query.depth {
+        @panic("query context cannot restore a future depth");
+    }
+    while query.depth > depth {
+        let _ = query.active.pop();
+        query.depth -= 1u64;
+    }
+}
+
+pub(package) fn query_depth(query: QueryContext&) -> u64 {
+    query.depth
 }
 
 pub enum TraitSource {
@@ -127,67 +251,68 @@ struct CallableInfo {
     output: TypeId,
 }
 
-fn callable_info(ctx: ResolutionContext&, target: TypeId, span: SourceSpan) -> Result<Option<CallableInfo>, AnalysisError> {
-    let raw = Vec<TypeId>.new();
-    defer raw.drop();
+fn callable_info(ctx: ResolutionContext&, target: TypeId, span: SourceSpan,
+    query: QueryContext&) -> Result<Option<CallableInfo>, AnalysisError> {
+        let raw = Vec<TypeId>.new();
+        defer raw.drop();
 
-    let result = match *ctx.types.require(target) {
-        FunctionPointer(parameters, result) => {
-            for parameter in *parameters {
-                raw.push(*parameter);
-            }
-            result
-        },
-        Closure(parameters=parameters, result=result, ..) => {
-            for parameter in *parameters {
-                raw.push(parameter.type_id);
-            }
-            result
-        },
-        Nominal(definition, _) => {
-            if !ctx.types.definition(definition).unwrap().is_complete() {
+        let result = match *ctx.types.require(target) {
+            FunctionPointer(parameters, result) => {
+                for parameter in *parameters {
+                    raw.push(*parameter);
+                }
+                result
+            },
+            Closure(parameters=parameters, result=result, ..) => {
+                for parameter in *parameters {
+                    raw.push(parameter.type_id);
+                }
+                result
+            },
+            Nominal(definition, _) => {
+                if !ctx.types.definition(definition).unwrap().is_complete() {
+                    return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
+                }
+                let kind = ctx.types.definition(definition).unwrap().header().kind;
+                if kind != NominalKind.Function && kind != NominalKind.Method {
+                    return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
+                }
+
+                let signature = callable_signature(ctx, target)?;
+                defer signature.drop();
+                for parameter in signature.parameters {
+                    raw.push(parameter.type_id);
+                }
+                signature.result
+            },
+            _ => return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None),
+        };
+
+        let normalized = Vec<TypeId>.new();
+        defer normalized.drop();
+        for parameter in *raw {
+            let value = normalize_with_query(ctx, *parameter, span, query)?;
+            if open_type(ctx, value) {
                 return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
             }
-            let kind = ctx.types.definition(definition).unwrap().header().kind;
-            if kind != NominalKind.Function && kind != NominalKind.Method {
-                return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
-            }
+            normalized.push(value);
+        }
 
-            let signature = callable_signature(ctx, target)?;
-            defer signature.drop();
-            for parameter in signature.parameters {
-                raw.push(parameter.type_id);
-            }
-            signature.result
-        },
-        _ => return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None),
-    };
-
-    let normalized = Vec<TypeId>.new();
-    defer normalized.drop();
-    for parameter in *raw {
-        let value = normalize(ctx, *parameter, span)?;
-        if open_type(ctx, value) {
+        let output = normalize_with_query(ctx, result, span, query)?;
+        if open_type(ctx, output) {
             return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
         }
-        normalized.push(value);
+
+        let args = ctx.types.tuple(&normalized);
+        Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.Some(CallableInfo(args, output)))
     }
 
-    let output = normalize(ctx, result, span)?;
-    if open_type(ctx, output) {
-        return Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.None);
-    }
-
-    let args = ctx.types.tuple(&normalized);
-    Result<Option<CallableInfo>, AnalysisError>.Ok(Option<CallableInfo>.Some(CallableInfo(args, output)))
-}
-
-// The registered type count bounds every graph of query and impl-pattern identities.
-// Active queries detect cycles; this finite budget also bounds growing inference branches.
+// The implementation registry is fixed before semantic checks begin. Its size bounds
+// all nested candidate obligations, even when normalization creates more TypeIds.
 pub fn query_budget(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> u64 {
     ctx.types.require(target);
     ctx.types.require(trait_id);
-    let count = ctx.types.len();
+    let count = ctx.impls.len();
     if count > (0xFFFFFFFFFFFFFFFFu64 - 1u64) / 2u64 {
         @panic("trait query budget exceeds the target range");
     }
@@ -212,27 +337,119 @@ pub fn trait_description(ctx: ResolutionContext&, trait_id: TypeId, target: Type
     message
 }
 
-pub fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashMap<TypeId, TypeId>&,
-    depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<TraitMatch, AnalysisError> {
-        let record = *ctx.impls.get(impl_id).unwrap();
+fn contains_condition_index(indices: Vec<u64>&, target: u64) -> bool {
+    for index in *indices {
+        if *index == target { return true; }
+    }
+    false
+}
 
-        let order_index = 0u64;
-        while order_index < record.condition_order.len() {
-            let condition = record.conditions[record.condition_order[order_index]];
-            let raw_target = substitute(ctx.types, condition.target, substitutions)?;
-            let target = normalize(ctx, raw_target, span)?;
-            let raw_required = substitute(ctx.types, condition.trait_id, substitutions)?;
-            let required = normalize(ctx, raw_required, span)?;
-            let outcome = solve_trait(ctx, target, required, substitutions, depth + 1u64, budget, active, span)?;
-            let satisfied = match &outcome {
-                Matched(..) => true,
-                _ => false,
-            };
-            if !satisfied {
-                return Result<TraitMatch, AnalysisError>.Ok(outcome);
+pub(package) fn conditions_with_query(ctx: ResolutionContext&, impl_id: ImplId,
+    substitutions: HashMap<TypeId, TypeId>&, inherited: Vec<TypeId>&,
+    span: SourceSpan, query: QueryContext&) -> Result<TraitMatch, AnalysisError> {
+        conditions_with_bindables(ctx, impl_id, substitutions, inherited, span, query)
+    }
+
+fn conditions_with_bindables(ctx: ResolutionContext&, impl_id: ImplId,
+    substitutions: HashMap<TypeId, TypeId>&, inherited: Vec<TypeId>&,
+    span: SourceSpan, query: QueryContext&) -> Result<TraitMatch, AnalysisError> {
+        let record = *ctx.impls.get(impl_id).unwrap();
+        let bindable = inherited.clone();
+        defer bindable.drop();
+        for generic in record.generics {
+            bindable.push(*generic);
+        }
+
+        for stage in record.condition_stages {
+            let pending = stage.clone();
+            defer pending.drop();
+            while pending.len() != 0u64 {
+                let frontier = Vec<u64>.new();
+                defer frontier.drop();
+                for condition_index in *pending {
+                    if condition_inputs_bound(ctx, impl_id, *condition_index, substitutions) {
+                        frontier.push(*condition_index);
+                    }
+                }
+                if frontier.len() == 0u64 {
+                    return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
+                }
+
+                let baseline = substitutions.clone();
+                defer baseline.drop();
+                let learned = HashMap<TypeId, TypeId>.new();
+                defer learned.drop();
+                let unmatched = false;
+                let recursion_unsatisfied = false;
+                let conflicting_bindings = false;
+                let causes = Vec<TraitQuery>.new();
+                defer causes.drop();
+
+                for condition_index in *frontier {
+                    let condition = record.conditions[*condition_index];
+                    let trial = baseline.clone();
+                    defer trial.drop();
+                    let raw_target = substitute(ctx.types, condition.target, &trial)?;
+                    let target = normalize_with_query(ctx, raw_target, span, query)?;
+                    let raw_required = substitute(ctx.types, condition.trait_id, &trial)?;
+                    let required = normalize_with_query(ctx, raw_required, span, query)?;
+                    let outcome = solve_trait(ctx, target, required, &trial, &bindable, span, query)?;
+                    match outcome {
+                        Matched(selection=selection) => {
+                            match selection {
+                                Some(value) => value.drop(),
+                                None => {},
+                            }
+                            for entry in trial.entries() {
+                                let unchanged = match baseline.get(entry[0]) {
+                                    Some(value) => *value == *entry[1],
+                                    None => false,
+                                };
+                                if !unchanged {
+                                    match learned.get(entry[0]) {
+                                        Some(value) => {
+                                            if *value != *entry[1] { conflicting_bindings = true; }
+                                        },
+                                        None => { learned.insert(*entry[0], *entry[1]); },
+                                    }
+                                }
+                            }
+                        },
+                        Unmatched => {
+                            unmatched = true;
+                        },
+                        Unsatisfied(causes=found) => {
+                            recursion_unsatisfied = true;
+                            for cause in *found {
+                                causes.push(*cause);
+                            }
+                            found.drop();
+                        },
+                    }
+                }
+
+                if unmatched || conflicting_bindings {
+                    return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
+                }
+                if recursion_unsatisfied {
+                    let saved = causes;
+                    causes = Vec<TraitQuery>.new();
+                    return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unsatisfied(causes=saved));
+                }
+
+                for entry in learned.entries() {
+                    substitutions.insert(*entry[0], *entry[1]);
+                }
+                let remaining = Vec<u64>.new();
+                defer remaining.drop();
+                for condition_index in *pending {
+                    if !contains_condition_index(&frontier, *condition_index) {
+                        remaining.push(*condition_index);
+                    }
+                }
+                pending.drop();
+                pending = remaining.clone();
             }
-            outcome.drop();
-            order_index += 1u64;
         }
 
         Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched(selection=Option<TraitSelection>.None))
@@ -240,23 +457,46 @@ pub fn conditions(ctx: ResolutionContext&, impl_id: ImplId, substitutions: HashM
 
 fn required_binding_output(ctx: ResolutionContext&, source: TraitSource&, local: HashMap<TypeId, TypeId>&,
     completed: TypeId, name: NameId) -> Result<Option<TypeId>, AnalysisError> {
-    match source {
-        Impl(id=implementation) => {
-            let record = *ctx.impls.get(*implementation).unwrap();
-            associated_output(ctx, record, local, completed, name)
-        },
-        Callable(output=value) => {
-            if ctx.names.text(name) == "Output" {
-                Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value))
-            } else {
-                Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
-            }
-        },
+        match source {
+            Impl(id=implementation) => {
+                let record = *ctx.impls.get(*implementation).unwrap();
+                associated_output(ctx, record, local, completed, name)
+            },
+            Callable(output=value) => {
+                if ctx.names.text(name) == "Output" {
+                    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*value))
+                } else {
+                    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+                }
+            },
+        }
     }
-}
+
+fn trait_query_bindables(ctx: ResolutionContext&, trait_type: TypeId,
+    outer_bindable: Vec<TypeId>&) -> Vec<TypeId> {
+        let bindable = Vec<TypeId>.new();
+        let base = ctx.types.base_trait(trait_type);
+        match ctx.types.require(base) {
+            Nominal(definition, arguments) => {
+                let record = ctx.types.definition(*definition).unwrap();
+                for index in 0u64..record.generic_count() {
+                    let generic = *record.generic(index).unwrap();
+                    if index < arguments.len() && arguments[index] == generic {
+                        bindable.push(generic);
+                    }
+                }
+            },
+            _ => {},
+        }
+        for generic in *outer_bindable {
+            bindable.push(*generic);
+        }
+        bindable
+    }
 
 fn check_required_bindings(ctx: ResolutionContext&, source: TraitSource&, local: HashMap<TypeId, TypeId>&,
-    completed: TypeId, required: TypeId, trial: HashMap<TypeId, TypeId>&, span: SourceSpan) -> Result<bool, AnalysisError> {
+    completed: TypeId, required: TypeId, trial: HashMap<TypeId, TypeId>&,
+    bindable: Vec<TypeId>&, span: SourceSpan, query: QueryContext&) -> Result<bool, AnalysisError> {
         match *ctx.types.require(required) {
             BoundTrait(names=names, values=values, ..) => {
                 let index = 0u64;
@@ -265,9 +505,9 @@ fn check_required_bindings(ctx: ResolutionContext&, source: TraitSource&, local:
                         Some(value) => value,
                         None => return Result<bool, AnalysisError>.Ok(false),
                     };
-                    let output_value = normalize(ctx, output, span)?;
-                    let expected_value = normalize(ctx, values[index], span)?;
-                    if !infer(ctx.types, expected_value, output_value, trial) {
+                    let output_value = normalize_with_query(ctx, output, span, query)?;
+                    let expected_value = normalize_with_query(ctx, values[index], span, query)?;
+                    if !infer(ctx.types, expected_value, output_value, trial, bindable) {
                         return Result<bool, AnalysisError>.Ok(false);
                     }
                     index += 1u64;
@@ -279,7 +519,8 @@ fn check_required_bindings(ctx: ResolutionContext&, source: TraitSource&, local:
     }
 
 fn collect_builtin_candidate(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>,
-    associated: Option<NameId>, outer: HashMap<TypeId, TypeId>&, span: SourceSpan)
+    associated: Option<NameId>, outer: HashMap<TypeId, TypeId>&,
+    outer_bindable: Vec<TypeId>&, span: SourceSpan, query: QueryContext&)
 -> Result<Option<ImplMatch>, AnalysisError> {
     let trait_owner = match required {
         Some(trait_id) => match trait_definition(ctx, trait_id) {
@@ -319,7 +560,7 @@ fn collect_builtin_candidate(ctx: ResolutionContext&, target: TypeId, required: 
         }
     }
 
-    let candidate = match callable_info(ctx, target, span)? {
+    let candidate = match callable_info(ctx, target, span, query)? {
         Some(value) => value,
         None => return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None),
     };
@@ -335,12 +576,15 @@ fn collect_builtin_candidate(ctx: ResolutionContext&, target: TypeId, required: 
 
     if let Some(trait_id) = required {
         let required_base = ctx.types.base_trait(trait_id);
-        if !infer(ctx.types, required_base, candidate_trait, &trial) {
+        let bindable = trait_query_bindables(ctx, required_base, outer_bindable);
+        defer bindable.drop();
+        if !infer(ctx.types, required_base, candidate_trait, &trial, &bindable) {
             return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
         }
-        if !check_required_bindings(ctx, &source, &local, candidate_trait, trait_id, &trial, span)? {
-            return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
-        }
+        if !check_required_bindings(ctx, &source, &local, candidate_trait, trait_id,
+            &trial, &bindable, span, query)? {
+                return Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.None);
+            }
     }
 
     Result<Option<ImplMatch>, AnalysisError>.Ok(Option<ImplMatch>.Some(
@@ -350,7 +594,8 @@ fn collect_builtin_candidate(ctx: ResolutionContext&, target: TypeId, required: 
 // Condition substitutions and candidate trait arguments normalize before matching so the
 // result does not depend on projection cache state.
 fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>, associated: Option<NameId>,
-    outer: HashMap<TypeId, TypeId>&, depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan)
+    outer: HashMap<TypeId, TypeId>&, outer_bindable: Vec<TypeId>&,
+    span: SourceSpan, query: QueryContext&)
 -> Result<CandidateSet, AnalysisError> {
     let result = CandidateSet(Vec<ImplMatch>.new(), 0u64, Vec<TraitQuery>.new());
     rollback result.drop();
@@ -378,7 +623,7 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
 
         let local = HashMap<TypeId, TypeId>.new();
         defer local.drop();
-        if !infer(ctx.types, record.target, target, &local) {
+        if !infer(ctx.types, record.target, target, &local, &record.generics) {
             continue;
         }
 
@@ -386,10 +631,12 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
         defer trial.drop();
         if let Some(trait_id) = required {
             let required_base = ctx.types.base_trait(trait_id);
+            let bindable = trait_query_bindables(ctx, required_base, outer_bindable);
+            defer bindable.drop();
             let resolved_raw = substitute(ctx.types, pattern, &local)?;
-            let resolved = normalize(ctx, resolved_raw, span)?;
-            if !infer(ctx.types, required_base, resolved, &trial) {
-                if !infer(ctx.types, pattern, required_base, &local) {
+            let resolved = normalize_with_query(ctx, resolved_raw, span, query)?;
+            if !infer(ctx.types, required_base, resolved, &trial, &bindable) {
+                if !infer(ctx.types, pattern, required_base, &local, &record.generics) {
                     continue;
                 }
             }
@@ -401,7 +648,7 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
             result.causes = Vec<TraitQuery>.new();
         }
 
-        let outcome = conditions(ctx, id, &local, depth, budget, active, span)?;
+        let outcome = conditions_with_bindables(ctx, id, &local, outer_bindable, span, query)?;
         let passed = match &outcome {
             Matched(..) => true,
             _ => false,
@@ -426,16 +673,19 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
         outcome.drop();
 
         let completed_raw = substitute(ctx.types, pattern, &local)?;
-        let completed = normalize(ctx, completed_raw, span)?;
+        let completed = normalize_with_query(ctx, completed_raw, span, query)?;
         let source = TraitSource.Impl(id=id);
         if let Some(trait_id) = required {
             let required_base = ctx.types.base_trait(trait_id);
-            if !infer(ctx.types, required_base, completed, &trial) {
+            let bindable = trait_query_bindables(ctx, required_base, outer_bindable);
+            defer bindable.drop();
+            if !infer(ctx.types, required_base, completed, &trial, &bindable) {
                 continue;
             }
-            if !check_required_bindings(ctx, &source, &local, completed, trait_id, &trial, span)? {
-                continue;
-            }
+            if !check_required_bindings(ctx, &source, &local, completed, trait_id,
+                &trial, &bindable, span, query)? {
+                    continue;
+                }
         } else {
             if open_type(ctx, completed) || open_type(ctx, target) {
                 continue;
@@ -445,9 +695,10 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
         result.candidates.push(ImplMatch(source, local.clone(), trial.clone(), completed));
     }
 
-    if let Some(candidate) = collect_builtin_candidate(ctx, target, required, associated, outer, span)? {
-        result.candidates.push(candidate);
-    }
+    if let Some(candidate) = collect_builtin_candidate(ctx, target, required, associated,
+        outer, outer_bindable, span, query)? {
+            result.candidates.push(candidate);
+        }
 
     result.related = related;
     commit;
@@ -456,37 +707,39 @@ fn collect_candidates(ctx: ResolutionContext&, target: TypeId, required: Option<
 
 // A final selection validates its concrete impl before the caller receives it.
 fn make_selection(ctx: ResolutionContext&, source: TraitSource, local: HashMap<TypeId, TypeId>&,
-    trait_type: TypeId) -> Result<TraitSelection, AnalysisError> {
+    trait_type: TypeId, query: QueryContext&) -> Result<TraitSelection, AnalysisError> {
         match &source {
-            Impl(id=value) => validate_impl(ctx, *value, local)?,
+            Impl(id=value) => validate_impl(ctx, *value, local, query)?,
             Callable(..) => {},
         }
         Result<TraitSelection, AnalysisError>.Ok(TraitSelection(source, local.clone(), trait_type))
     }
 
-// Cyclic or exhausted candidates fail locally, allowing other implementations to succeed.
 fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer: HashMap<TypeId, TypeId>&,
-    depth: u64, budget: u64, active: Vec<TraitQuery>&, span: SourceSpan) -> Result<TraitMatch, AnalysisError> {
-        if depth >= budget {
-            return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
-        }
-
+    outer_bindable: Vec<TypeId>&, span: SourceSpan, query: QueryContext&) -> Result<TraitMatch, AnalysisError> {
         let description = trait_description(ctx, trait_id, target);
         defer description.drop();
-        let normalized_target = normalize(ctx, target, span)?;
-        let normalized_trait = normalize(ctx, trait_id, span)?;
-
-        for query in *active {
-            if query.target == normalized_target && query.trait_id == normalized_trait {
-                return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched);
-            }
+        match enter_query(query, QueryKind.Trait(query=TraitQuery(target, trait_id))) {
+            Entered => {},
+            Cycle => return Result<TraitMatch, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                Option<SourceSpan>.Some(span), "trait query cycle detected")),
+            Exhausted => return Result<TraitMatch, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                Option<SourceSpan>.Some(span), "trait query expansion limit exceeded")),
         }
-        active.push(TraitQuery(normalized_target, normalized_trait));
-        defer active.pop();
+        defer leave_query(query);
+
+        let normalized_target = normalize_with_query(ctx, target, span, query)?;
+        let normalized_trait = normalize_with_query(ctx, trait_id, span, query)?;
+        match replace_query(query, QueryKind.Trait(query=TraitQuery(normalized_target, normalized_trait))) {
+            Entered => {},
+            Cycle => return Result<TraitMatch, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                Option<SourceSpan>.Some(span), "trait query cycle detected")),
+            Exhausted => @panic("query replacement cannot exhaust the budget"),
+        }
 
         let result = collect_candidates(ctx, normalized_target, Option<TypeId>.Some(normalized_trait),
-            Option<NameId>.None, outer, depth, budget, active, span)?;
-        rollback result.drop();
+            Option<NameId>.None, outer, outer_bindable, span, query)?;
+        defer result.drop();
 
         let selected = Option<u64>.None;
         let index = 0u64;
@@ -506,12 +759,10 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
         match selected {
             Some(index) => {
                 let chosen = result.candidates[index];
-                let selection = make_selection(ctx, chosen.source, &chosen.local, chosen.trait_type)?;
+                let selection = make_selection(ctx, chosen.source, &chosen.local, chosen.trait_type, query)?;
                 for entry in chosen.query.entries() {
                     outer.insert(*entry[0], *entry[1]);
                 }
-                commit;
-                result.drop();
                 Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Matched(selection=
                     Option<TraitSelection>.Some(selection)))
             },
@@ -521,44 +772,47 @@ fn solve_trait(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, outer:
                 !open_type(ctx, normalized_target) && !open_type(ctx, normalized_trait);
                 if unsatisfied {
                     causes.push(TraitQuery(normalized_target, normalized_trait));
-                    commit;
-                    result.drop();
                     return Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unsatisfied(causes=causes));
                 }
                 causes.drop();
-                commit;
-                result.drop();
                 Result<TraitMatch, AnalysisError>.Ok(TraitMatch.Unmatched)
             },
         }
     }
 
 pub fn implements(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId, span: SourceSpan) -> Result<bool, AnalysisError> {
-    let substitutions = HashMap<TypeId, TypeId>.new();
-    defer substitutions.drop();
-    let active = Vec<TraitQuery>.new();
-    defer active.drop();
     let budget = query_budget(ctx, target, trait_id);
-    let outcome = solve_trait(ctx, target, trait_id, &substitutions, 0, budget, &active, span)?;
-    rollback outcome.drop();
-    let matched = match &outcome {
-        Matched(..) => true,
-        _ => false,
-    };
-    commit;
-    outcome.drop();
-    Result<bool, AnalysisError>.Ok(matched)
+    let query = new_query_context(budget);
+    defer query.drop();
+    implements_with_query(ctx, target, trait_id, span, &query)
 }
 
-pub fn select_projection_impl(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>, name: NameId,
-    depth: u64, budget: u64, span: SourceSpan) -> Result<TraitSelection, AnalysisError> {
+pub(package) fn implements_with_query(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId,
+    span: SourceSpan, query: QueryContext&) -> Result<bool, AnalysisError> {
+        let substitutions = HashMap<TypeId, TypeId>.new();
+        defer substitutions.drop();
+        let bindable = Vec<TypeId>.new();
+        defer bindable.drop();
+        let outcome = solve_trait(ctx, target, trait_id, &substitutions, &bindable, span, query)?;
+        rollback outcome.drop();
+        let matched = match &outcome {
+            Matched(..) => true,
+            _ => false,
+        };
+        commit;
+        outcome.drop();
+        Result<bool, AnalysisError>.Ok(matched)
+    }
+
+pub(package) fn select_projection_impl(ctx: ResolutionContext&, target: TypeId, required: Option<TypeId>, name: NameId,
+    span: SourceSpan, query: QueryContext&) -> Result<TraitSelection, AnalysisError> {
         let outer = HashMap<TypeId, TypeId>.new();
         defer outer.drop();
-        let active = Vec<TraitQuery>.new();
-        defer active.drop();
+        let bindable = Vec<TypeId>.new();
+        defer bindable.drop();
         let result = collect_candidates(ctx, target, required, Option<NameId>.Some(name),
-            &outer, depth + 1u64, budget, &active, span)?;
-        rollback result.drop();
+            &outer, &bindable, span, query)?;
+        defer result.drop();
         let count = result.candidates.len();
         if count > 1u64 {
             let target_name = type_text(ctx, target);
@@ -594,7 +848,5 @@ pub fn select_projection_impl(ctx: ResolutionContext&, target: TypeId, required:
 
         let chosen = result.candidates[0];
         let selection = TraitSelection(chosen.source, chosen.local.clone(), chosen.trait_type);
-        commit;
-        result.drop();
         Result<TraitSelection, AnalysisError>.Ok(selection)
     }

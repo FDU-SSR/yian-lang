@@ -4,6 +4,7 @@ from yianc.analysis.lowering.match_support import MatchBuilder;
 from yianc.analysis.hir.node import HirKind, Block as HirBlock, If as HirIf, Let as HirLet, Unary as HirUnary, Builtin as HirBuiltin, MatchArmOrigin;
 from yianc.analysis.symbol.model import SymbolKind;
 from yianc.analysis.ty.relations import default_type;
+from yianc.types.substitution import has_generic;
 from yianc.analysis.ty.validation import validate_value;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.node import Expr, ExprData, Block, Pattern, Condition, ElifBranch, Argument, ArgumentData, Identifier, TypeSyntax;
@@ -16,7 +17,7 @@ from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_T
 impl ExprChecker {
     pub fn expect_optional(value: HirId, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         match expected {
-            Some(target) if target != TypeId(ERROR_TYPE_ID) => self.coerce(value, target),
+            Some(target) if target != TypeId(ERROR_TYPE_ID) && !has_generic(self.ctx.types, target) => self.coerce(value, target),
             _ => Result<HirId, AnalysisError>.Ok(value),
         }
     }
@@ -118,75 +119,75 @@ impl ExprChecker {
 
     fn elif_fallback(span: Span, condition: Condition&, body: Block&, branches: ElifBranch[],
         no: Option<Block&>, expected: Option<TypeId>, index: u64) -> Result<HirId, AnalysisError> {
-        let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
-        defer self.scope = previous;
-        let nested = self.lower_if_chain(span, condition, body, branches, no, expected, index)?;
-        let wrapped = self.expect_optional(nested, expected)?;
-        let statements = Vec<HirId>.new();
-        statements.push(wrapped);
-        let result = self.type_of(wrapped);
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
-    }
+            let previous = self.scope;
+            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+            defer self.scope = previous;
+            let nested = self.lower_if_chain(span, condition, body, branches, no, expected, index)?;
+            let wrapped = self.expect_optional(nested, expected)?;
+            let statements = Vec<HirId>.new();
+            statements.push(wrapped);
+            let result = self.type_of(wrapped);
+            Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
+        }
 
     fn lower_if_chain(span: Span, condition: Condition&, yes: Block&, branches: ElifBranch[],
         no: Option<Block&>, expected: Option<TypeId>, index: u64) -> Result<HirId, AnalysisError> {
-        let has_fallback = index < branches.len() || no.is_some();
+            let has_fallback = index < branches.len() || no.is_some();
 
-        match condition {
-            Condition.Expression(value = value, ..) => {
-                let cond = self.expression_expected(*value, TypeId(BOOL_TYPE_ID))?;
-                let branch_expected = if has_fallback { expected } else { Option<TypeId>.None };
-                let then_id = self.block_expected(yes, branch_expected)?;
-                let otherwise = if index < branches.len() {
-                    let branch = branches[index];
-                    Option<HirId>.Some(self.elif_fallback(branch.data.body.span, &branch.data.condition, branch.data.body,
-                        branches, no, expected, index + 1)?)
-                } elif no.is_some() {
-                    Option<HirId>.Some(self.block_expected(*no.unwrap(), expected)?)
-                } else {
-                    Option<HirId>.None
-                };
-                self.branch(span, cond, then_id, otherwise, branch_expected)
-            },
-            Condition.Let(value = value, ..) => {
-                let (target, target_type) = self.match_target(value.data.value)?;
-                let builder = MatchBuilder.begin(self, span, target, target_type, expected);
-                let previous = self.scope;
-                defer self.scope = previous;
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
-                let user_pattern = self.test_pattern(value.data.pattern, target_type)?;
-                let user_body = self.block_expected(yes, expected)?;
-                builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<HirId>.None, user_body)?;
+            match condition {
+                Condition.Expression(value=value, ..) => {
+                    let cond = self.expression_expected(*value, TypeId(BOOL_TYPE_ID))?;
+                    let branch_expected = if has_fallback { expected } else { Option<TypeId>.None };
+                    let then_id = self.block_expected(yes, branch_expected)?;
+                    let otherwise = if index < branches.len() {
+                        let branch = branches[index];
+                        Option<HirId>.Some(self.elif_fallback(branch.data.body.span, &branch.data.condition, branch.data.body,
+                            branches, no, expected, index + 1)?)
+                    } elif no.is_some() {
+                        Option<HirId>.Some(self.block_expected(*no.unwrap(), expected)?)
+                    } else {
+                        Option<HirId>.None
+                    };
+                    self.branch(span, cond, then_id, otherwise, branch_expected)
+                },
+                Condition.Let(value=value, ..) => {
+                    let (target, target_type) = self.match_target(value.data.value)?;
+                    let builder = MatchBuilder.begin(self, span, target, target_type, expected);
+                    let previous = self.scope;
+                    defer self.scope = previous;
+                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+                    let user_pattern = self.test_pattern(value.data.pattern, target_type)?;
+                    let user_body = self.block_expected(yes, expected)?;
+                    builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<HirId>.None, user_body)?;
 
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
-                let fallback_span = if index < branches.len() {
-                    branches[index].data.body.span
-                } elif no.is_some() {
-                    no.unwrap().span
-                } else {
-                    span
-                };
-                let wildcard = self.root_wildcard(fallback_span, target_type);
-                let fallback = if index < branches.len() {
-                    let branch = branches[index];
-                    self.elif_fallback(branch.data.body.span, &branch.data.condition, branch.data.body,
-                        branches, no, expected, index + 1)?
-                } elif no.is_some() {
-                    self.block_expected(*no.unwrap(), expected)?
-                } else {
-                    self.empty_hir_block(span)
-                };
-                builder.arm(MatchArmOrigin.Synthetic, fallback_span, wildcard, Option<HirId>.None, fallback)?;
-                builder.finish()
-            },
+                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+                    let fallback_span = if index < branches.len() {
+                        branches[index].data.body.span
+                    } elif no.is_some() {
+                        no.unwrap().span
+                    } else {
+                        span
+                    };
+                    let wildcard = self.root_wildcard(fallback_span, target_type);
+                    let fallback = if index < branches.len() {
+                        let branch = branches[index];
+                        self.elif_fallback(branch.data.body.span, &branch.data.condition, branch.data.body,
+                            branches, no, expected, index + 1)?
+                    } elif no.is_some() {
+                        self.block_expected(*no.unwrap(), expected)?
+                    } else {
+                        self.empty_hir_block(span)
+                    };
+                    builder.arm(MatchArmOrigin.Synthetic, fallback_span, wildcard, Option<HirId>.None, fallback)?;
+                    builder.finish()
+                },
+            }
         }
-    }
 
     pub fn lower_if_expr(span: Span, condition: Condition&, then_branch: Block&, elif_branches: ElifBranch[],
         else_branch: Option<Block&>, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
-        self.lower_if_chain(span, condition, then_branch, elif_branches, else_branch, expected, 0u64)
-    }
+            self.lower_if_chain(span, condition, then_branch, elif_branches, else_branch, expected, 0u64)
+        }
 
     pub fn lower_while(span: Span, condition: Condition&, body: Block&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         self.loops.push(LoopContext.new(true, expected));
@@ -206,7 +207,7 @@ impl ExprChecker {
         let statements = Vec<HirId>.new();
 
         match condition {
-            Condition.Expression(value = value, ..) => {
+            Condition.Expression(value=value, ..) => {
                 let cond = self.expression_expected(*value, TypeId(BOOL_TYPE_ID))?;
                 let negated = self.node(value.span, TypeId(BOOL_TYPE_ID), false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
                 let break_block = self.synthetic_break_block(span)?;
@@ -217,7 +218,7 @@ impl ExprChecker {
                 };
                 statements.push(source_body);
             },
-            Condition.Let(value = value, ..) => {
+            Condition.Let(value=value, ..) => {
                 let (target, target_type) = self.match_target(value.data.value)?;
                 let builder = MatchBuilder.begin(self, value.span, target, target_type, Option<TypeId>.None);
                 let scope_before_arms = self.scope;
@@ -247,10 +248,11 @@ impl ExprChecker {
         let empty_generics_slice: TypeSyntax[] = empty_generics.as_slice();
         let empty_args = Vec<SourceArgument>.new();
         defer empty_args.drop();
-        let init = match self.method_arguments(iterable.span, Option<Span>.None, iterable, "into_iter", empty_generics_slice, &empty_args) {
-            Ok(value) => value,
-            Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, iterable.span))),
-        };
+        let init = match self.method_arguments(iterable.span, Option<Span>.None, iterable, "into_iter", empty_generics_slice, &empty_args,
+            Option<TypeId>.None) {
+                Ok(value) => value,
+                Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, iterable.span))),
+            };
         let init_type = default_type(self.ctx, self.type_of(init));
         let converted = self.coerce(init, init_type)?;
         let iterator_symbol = self.bind("%iter", init_type, span, SymbolKind.Variable, true)?;
@@ -284,10 +286,11 @@ impl ExprChecker {
         let empty_args = Vec<SourceArgument>.new();
         defer empty_args.drop();
         let receiver = self.node(span, iterator_type, true, HirKind.Var(iterator_symbol));
-        let next = match self.method_receiver(span, Option<Span>.None, receiver, false, "next", empty_generics_slice, &empty_args) {
-            Ok(value) => value,
-            Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span))),
-        };
+        let next = match self.method_receiver(span, Option<Span>.None, receiver, false, "next", empty_generics_slice, &empty_args,
+            Option<TypeId>.None) {
+                Ok(value) => value,
+                Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span))),
+            };
         let (target, target_type) = self.match_target_hir(span, next)?;
         let builder = MatchBuilder.begin(self, span, target, target_type, Option<TypeId>.None);
         let scope_before_arms = self.scope;

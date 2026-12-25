@@ -1,13 +1,10 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
-from yianc.analysis.resolution.types import fill_defaults;
 from yianc.analysis.ty.aggregate import payload_fields;
-from yianc.analysis.ty.arguments import infer_arguments;
-from yianc.analysis.ty.coercion import ArgumentConstraint, collect_argument;
+from yianc.analysis.ty.arguments import infer_input, finish_numeric_inputs;
 from std.core.convert import From;
 from yianc.types.substitution import substitute, has_generic;
 from yianc.analysis.ty.callable import instance_substitutions;
-from yianc.analysis.ty.projection import normalize;
 from yianc.analysis.ty.display import type_text;
 from yianc.types.model import StructField, AccessMode, EnumVariant;
 from yianc.analysis.hir.node import HirKind, StructConstruct, VariantConstruct, FieldAccess, TupleAccess, Unary;
@@ -22,193 +19,48 @@ from std.core.iter import Iterator, IntoIterator;
 impl ExprChecker {
     pub fn construct(span: Span, type_id: TypeId, args: Argument[],
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
-        let arguments = borrow_arguments(args);
-        defer arguments.drop();
-        self.construct_arguments(span, type_id, &arguments, name_span)
-    }
+            let arguments = borrow_arguments(args);
+            defer arguments.drop();
+            self.construct_arguments(span, type_id, &arguments, name_span)
+        }
 
     pub fn construct_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&,
         name_span: Option<Span>) -> Result<HirId, AnalysisError> {
-        if args.len() != 0 {
-            let named = args[0].name.is_some();
+            if args.len() != 0 {
+                let named = args[0].name.is_some();
 
-            for arg in *args {
-                if arg.name.is_some() != named {
-                    return Result<HirId, AnalysisError>.Err(self.error(span, "named and positional arguments cannot be mixed"));
-                }
-            }
-        }
-
-        let definition = match self.ctx.types.require(type_id) {
-            Nominal(value, _) => *value,
-            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "constructor requires an aggregate type")),
-        };
-        let body = match self.ctx.types.complete_definition(definition) {
-            Struct(value) => value,
-            _ => return Result<HirId, AnalysisError>.Err(self.error(span, "type cannot be constructed directly")),
-        };
-
-        if args.len() != body.fields.len() {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "constructor field count mismatch"));
-        }
-
-        let values = Vec<(NameId, HirId)>.new();
-        let constraints = Vec<ArgumentConstraint>.new();
-        defer constraints.drop();
-        let field_spans = Vec<Option<SourceSpan>>.new();
-        let substitutions = instance_substitutions(self.ctx, type_id);
-        defer substitutions.drop();
-        rollback {
-            values.drop();
-            field_spans.drop();
-        };
-        let index = 0u64;
-
-        while index < args.len() {
-            let field_index = index;
-
-            match &args[index].name {
-                Some(name) => {
-                    let requested = self.ctx.names.intern(name.data.name.as_str());
-                    let found = false;
-
-                    for candidate in body.fields {
-                        if candidate.name == requested {
-                            field_index = candidate.index;
-                            found = true;
-                        }
+                for arg in *args {
+                    if arg.name.is_some() != named {
+                        return Result<HirId, AnalysisError>.Err(self.error(span, "named and positional arguments cannot be mixed"));
                     }
-
-                    if !found {
-                        return Result<HirId, AnalysisError>.Err(self.error(args[index].span, "constructor field does not exist"));
-                    }
-                },
-                None => {},
-            }
-
-            let field = body.fields[field_index];
-
-            for previous in values {
-                if previous[0] == field.name {
-                    return Result<HirId, AnalysisError>.Err(self.error(args[index].span, "duplicate constructor field"));
                 }
             }
 
-            self.check_field_access(type_id, field, span)?;
-            let expected = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
-            let value = if has_generic(self.ctx.types, expected) {
-                self.expression_argument(args[index].value)?
-            } else {
-                self.expression_expected(args[index].value, expected)?
+            let definition = match self.ctx.types.require(type_id) {
+                Nominal(value, _) => *value,
+                _ => return Result<HirId, AnalysisError>.Err(self.error(span, "constructor requires an aggregate type")),
+            };
+            let body = match self.ctx.types.complete_definition(definition) {
+                Struct(value) => value,
+                _ => return Result<HirId, AnalysisError>.Err(self.error(span, "type cannot be constructed directly")),
             };
 
-            if has_generic(self.ctx.types, expected) {
-                collect_argument(self.ctx, value, expected, &constraints)?;
-            }
-
-            values.push((field.name, value));
-            field_spans.push(match &args[index].name {
-                Some(name) => Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)),
-                None => Option<SourceSpan>.None,
-            });
-            index += 1;
-        }
-
-        infer_arguments(self.ctx, &constraints, &substitutions, self.ctx.span(self.unit, span), true)?;
-        let arguments = Vec<TypeId>.new();
-        defer arguments.drop();
-        let header = *self.ctx.types.definition(definition).unwrap();
-        let parameters = Vec<TypeId>.new();
-        defer parameters.drop();
-        index = 0;
-
-        while index < header.generic_count() {
-            parameters.push(*header.generic(index).unwrap());
-            index += 1;
-        }
-
-        fill_defaults(self.ctx, &parameters, &substitutions, self.ctx.span(self.unit, span))?;
-        index = 0;
-
-        while index < parameters.len() {
-            match substitutions.get(&parameters[index]) {
-                Some(value) => arguments.push(*value),
-                None => return Result<HirId, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
-            }
-
-            index += 1;
-        }
-
-        let instance = normalize(self.ctx, self.ctx.types.instance(definition, &arguments)?, self.ctx.span(self.unit, span))?;
-        index = 0;
-
-        while index < values.len() {
-            for field in body.fields {
-                if field.name == values[index][0] {
-                    let field_type = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
-                    values[index][1] = self.coerce(values[index][1], field_type)?;
-                }
-            }
-
-            index += 1;
-        }
-
-        commit;
-        let owned_name = match name_span {
-            Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)),
-            None => Option<SourceSpan>.None,
-        };
-        Result<HirId, AnalysisError>.Ok(self.node(span, instance, false,
-            HirKind.StructConstruct(StructConstruct(instance, values, owned_name, field_spans))))
-    }
-
-    pub fn variant(span: Span, name_span: Option<Span>, type_id: TypeId, name: NameId,
-        args: Argument[]) -> Result<Option<HirId>, AnalysisError> {
-        let arguments = borrow_arguments(args);
-        defer arguments.drop();
-        self.variant_arguments(span, name_span, type_id, name, &arguments)
-    }
-
-    pub fn variant_arguments(span: Span, name_span: Option<Span>, type_id: TypeId, name: NameId,
-        args: Vec<SourceArgument>&) -> Result<Option<HirId>, AnalysisError> {
-        let error_span = match name_span { Some(value) => value, None => span };
-        if args.len() != 0 {
-            let named = args[0].name.is_some();
-
-            for arg in *args {
-                if arg.name.is_some() != named {
-                    return Result<Option<HirId>, AnalysisError>.Err(self.error(arg.span, "variant arguments cannot mix named and positional fields"));
-                }
-            }
-        }
-
-        let definition = match self.ctx.types.require(type_id) {
-            Nominal(value, _) => *value,
-            _ => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
-        };
-        let body = match self.ctx.types.complete_definition(definition) {
-            Enum(value) => value,
-            _ => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
-        };
-
-        for variant in body.variants {
-            if variant.name != name {
-                continue;
-            }
-
-            let substitutions = instance_substitutions(self.ctx, type_id);
-            defer substitutions.drop();
-            let expected = payload_fields(self.ctx, variant.payload);
-            defer expected.drop();
-
-            if expected.len() != args.len() {
-                return Result<Option<HirId>, AnalysisError>.Err(self.error(error_span, "enum variant argument count mismatch"));
+            if args.len() != body.fields.len() {
+                return Result<HirId, AnalysisError>.Err(self.error(span, "constructor field count mismatch"));
             }
 
             let values = Vec<(NameId, HirId)>.new();
-            let constraints = Vec<ArgumentConstraint>.new();
-            defer constraints.drop();
+            let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+            defer numeric.drop();
             let field_spans = Vec<Option<SourceSpan>>.new();
+            let substitutions = instance_substitutions(self.ctx, type_id);
+            defer substitutions.drop();
+            let header = *self.ctx.types.definition(definition).unwrap();
+            let parameters = Vec<TypeId>.new();
+            defer parameters.drop();
+            for generic_index in 0u64..header.generic_count() {
+                parameters.push(*header.generic(generic_index).unwrap());
+            }
             rollback {
                 values.drop();
                 field_spans.drop();
@@ -216,102 +68,239 @@ impl ExprChecker {
             let index = 0u64;
 
             while index < args.len() {
-                let field = index;
+                let field_index = index;
 
                 match &args[index].name {
                     Some(name) => {
                         let requested = self.ctx.names.intern(name.data.name.as_str());
                         let found = false;
 
-                        for candidate in expected {
+                        for candidate in body.fields {
                             if candidate.name == requested {
-                                field = candidate.index;
+                                field_index = candidate.index;
                                 found = true;
                             }
                         }
 
                         if !found {
-                            return Result<Option<HirId>, AnalysisError>.Err(self.error(args[index].span, "enum payload field does not exist"));
+                            return Result<HirId, AnalysisError>.Err(self.error(args[index].span, "constructor field does not exist"));
                         }
                     },
                     None => {},
                 }
 
+                let field = body.fields[field_index];
+
                 for previous in values {
-                    if previous[0] == expected[field].name {
-                        return Result<Option<HirId>, AnalysisError>.Err(self.error(args[index].span, "duplicate enum payload field"));
+                    if previous[0] == field.name {
+                        return Result<HirId, AnalysisError>.Err(self.error(args[index].span, "duplicate constructor field"));
                     }
                 }
 
-                let target = normalize(self.ctx, substitute(self.ctx.types, expected[field].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
-                let value = if has_generic(self.ctx.types, target) {
-                    let value = self.expression_argument(args[index].value)?;
-                    collect_argument(self.ctx, value, target, &constraints)?;
+                self.check_field_access(type_id, field, span)?;
+                let expected = self.normalize_type(substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, args[index].span))?;
+                let value = if has_generic(self.ctx.types, expected) {
+                    let value = self.expression_expected(args[index].value, expected)?;
+                    infer_input(self.ctx, value, expected, &substitutions, &numeric,
+                        &parameters, self.ctx.span(self.unit, args[index].span), true, self.active_query())?;
                     value
                 } else {
-                    self.expression_expected(args[index].value, target)?
+                    self.expression_expected(args[index].value, expected)?
                 };
 
-                let name = expected[field].name;
-                values.push((name, value));
+                values.push((field.name, value));
                 field_spans.push(match &args[index].name {
-                    Some(field_name) => Option<SourceSpan>.Some(self.ctx.span(self.unit, field_name.span)),
+                    Some(name) => Option<SourceSpan>.Some(self.ctx.span(self.unit, name.span)),
                     None => Option<SourceSpan>.None,
                 });
                 index += 1;
             }
 
-            infer_arguments(self.ctx, &constraints, &substitutions, self.ctx.span(self.unit, span), true)?;
+            finish_numeric_inputs(self.ctx, &numeric, &substitutions, &parameters,
+                self.ctx.span(self.unit, span), true, self.active_query())?;
             let arguments = Vec<TypeId>.new();
             defer arguments.drop();
-            let header = *self.ctx.types.definition(definition).unwrap();
-            let parameters = Vec<TypeId>.new();
-            defer parameters.drop();
-            index = 0;
-
-            while index < header.generic_count() {
-                parameters.push(*header.generic(index).unwrap());
-                index += 1;
-            }
-
-            fill_defaults(self.ctx, &parameters, &substitutions, self.ctx.span(self.unit, span))?;
-            index = 0;
+            index = 0u64;
 
             while index < parameters.len() {
                 match substitutions.get(&parameters[index]) {
                     Some(value) => arguments.push(*value),
-                    None => return Result<Option<HirId>, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
+                    None => return Result<HirId, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
                 }
 
                 index += 1;
             }
 
-            let instance = normalize(self.ctx, self.ctx.types.instance(definition, &arguments)?, self.ctx.span(self.unit, span))?;
+            let instance = self.normalize_type(self.ctx.types.instance(definition, &arguments)?, self.ctx.span(self.unit, span))?;
             index = 0;
 
             while index < values.len() {
-                for field in expected {
+                for field in body.fields {
                     if field.name == values[index][0] {
-                        values[index][1] = self.coerce(values[index][1], normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?)?;
+                        let field_type = self.normalize_type(substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
+                        values[index][1] = self.coerce(values[index][1], field_type)?;
                     }
                 }
 
                 index += 1;
             }
 
-            let payload = match &variant.payload {
-                Some(payload) => Option<TypeId>.Some(normalize(self.ctx, substitute(self.ctx.types, *payload, &substitutions)?, self.ctx.span(self.unit, span))?), None => Option<TypeId>.None
-            };
-            let concrete_variant = EnumVariant(variant.name, payload, variant.discriminant, variant.span);
             commit;
-            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(span, instance, false,
-                HirKind.VariantConstruct(VariantConstruct(instance, concrete_variant,
-                    Option<Vec<(NameId, HirId)>>.Some(values),
-                    match name_span { Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)), None => Option<SourceSpan>.None }, field_spans)))));
+            let owned_name = match name_span {
+                Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)),
+                None => Option<SourceSpan>.None,
+            };
+            Result<HirId, AnalysisError>.Ok(self.node(span, instance, false,
+                HirKind.StructConstruct(StructConstruct(instance, values, owned_name, field_spans))))
         }
 
-        Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None)
-    }
+    pub fn variant(span: Span, name_span: Option<Span>, type_id: TypeId, name: NameId,
+        args: Argument[]) -> Result<Option<HirId>, AnalysisError> {
+            let arguments = borrow_arguments(args);
+            defer arguments.drop();
+            self.variant_arguments(span, name_span, type_id, name, &arguments)
+        }
+
+    fn variant_arguments(span: Span, name_span: Option<Span>, type_id: TypeId, name: NameId,
+        args: Vec<SourceArgument>&) -> Result<Option<HirId>, AnalysisError> {
+            let error_span = match name_span { Some(value) => value, None => span };
+            if args.len() != 0 {
+                let named = args[0].name.is_some();
+
+                for arg in *args {
+                    if arg.name.is_some() != named {
+                        return Result<Option<HirId>, AnalysisError>.Err(self.error(arg.span, "variant arguments cannot mix named and positional fields"));
+                    }
+                }
+            }
+
+            let definition = match self.ctx.types.require(type_id) {
+                Nominal(value, _) => *value,
+                _ => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
+            };
+            let body = match self.ctx.types.complete_definition(definition) {
+                Enum(value) => value,
+                _ => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
+            };
+
+            for variant in body.variants {
+                if variant.name != name {
+                    continue;
+                }
+
+                let substitutions = instance_substitutions(self.ctx, type_id);
+                defer substitutions.drop();
+                let header = *self.ctx.types.definition(definition).unwrap();
+                let parameters = Vec<TypeId>.new();
+                defer parameters.drop();
+                for generic_index in 0u64..header.generic_count() {
+                    parameters.push(*header.generic(generic_index).unwrap());
+                }
+                let expected = payload_fields(self.ctx, variant.payload);
+                defer expected.drop();
+
+                if expected.len() != args.len() {
+                    return Result<Option<HirId>, AnalysisError>.Err(self.error(error_span, "enum variant argument count mismatch"));
+                }
+
+                let values = Vec<(NameId, HirId)>.new();
+                let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+                defer numeric.drop();
+                let field_spans = Vec<Option<SourceSpan>>.new();
+                rollback {
+                    values.drop();
+                    field_spans.drop();
+                };
+                let index = 0u64;
+
+                while index < args.len() {
+                    let field = index;
+
+                    match &args[index].name {
+                        Some(name) => {
+                            let requested = self.ctx.names.intern(name.data.name.as_str());
+                            let found = false;
+
+                            for candidate in expected {
+                                if candidate.name == requested {
+                                    field = candidate.index;
+                                    found = true;
+                                }
+                            }
+
+                            if !found {
+                                return Result<Option<HirId>, AnalysisError>.Err(self.error(args[index].span, "enum payload field does not exist"));
+                            }
+                        },
+                        None => {},
+                    }
+
+                    for previous in values {
+                        if previous[0] == expected[field].name {
+                            return Result<Option<HirId>, AnalysisError>.Err(self.error(args[index].span, "duplicate enum payload field"));
+                        }
+                    }
+
+                    let target = self.normalize_type(substitute(self.ctx.types, expected[field].type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
+                    let value = if has_generic(self.ctx.types, target) {
+                        let value = self.expression_expected(args[index].value, target)?;
+                        infer_input(self.ctx, value, target, &substitutions, &numeric,
+                            &parameters, self.ctx.span(self.unit, args[index].span), true, self.active_query())?;
+                        value
+                    } else {
+                        self.expression_expected(args[index].value, target)?
+                    };
+
+                    let name = expected[field].name;
+                    values.push((name, value));
+                    field_spans.push(match &args[index].name {
+                        Some(field_name) => Option<SourceSpan>.Some(self.ctx.span(self.unit, field_name.span)),
+                        None => Option<SourceSpan>.None,
+                    });
+                    index += 1;
+                }
+
+                finish_numeric_inputs(self.ctx, &numeric, &substitutions, &parameters,
+                    self.ctx.span(self.unit, span), true, self.active_query())?;
+                let arguments = Vec<TypeId>.new();
+                defer arguments.drop();
+                index = 0u64;
+
+                while index < parameters.len() {
+                    match substitutions.get(&parameters[index]) {
+                        Some(value) => arguments.push(*value),
+                        None => return Result<Option<HirId>, AnalysisError>.Err(self.unbound_arguments(span, type_id)),
+                    }
+
+                    index += 1;
+                }
+
+                let instance = self.normalize_type(self.ctx.types.instance(definition, &arguments)?, self.ctx.span(self.unit, span))?;
+                index = 0;
+
+                while index < values.len() {
+                    for field in expected {
+                        if field.name == values[index][0] {
+                            values[index][1] = self.coerce(values[index][1], self.normalize_type(substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?)?;
+                        }
+                    }
+
+                    index += 1;
+                }
+
+                let payload = match &variant.payload {
+                    Some(payload) => Option<TypeId>.Some(self.normalize_type(substitute(self.ctx.types, *payload, &substitutions)?, self.ctx.span(self.unit, span))?), None => Option<TypeId>.None
+                };
+                let concrete_variant = EnumVariant(variant.name, payload, variant.discriminant, variant.span);
+                commit;
+                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(span, instance, false,
+                    HirKind.VariantConstruct(VariantConstruct(instance, concrete_variant,
+                    Option<Vec<(NameId, HirId)>>.Some(values),
+                    match name_span { Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)), None => Option<SourceSpan>.None }, field_spans)))));
+            }
+
+            Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None)
+        }
 
     pub fn field(span: Span, name_span: Option<Span>, receiver: HirId, name: str) -> Result<HirId, AnalysisError> {
         let error_span = match name_span { Some(value) => value, None => span };
@@ -348,7 +337,7 @@ impl ExprChecker {
                         for field in body.fields {
                             if field.name == interned {
                                 self.check_field_access(type_id, *field, error_span)?;
-                                let field_type = normalize(self.ctx, substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
+                                let field_type = self.normalize_type(substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
 
                                 let copy = StructField(field.name, field_type, field.access, field.index, field.span);
                                 return Result<HirId, AnalysisError>.Ok(self.node(span, field_type, self.ctx.hir.require(value).is_place, HirKind.FieldAccess(FieldAccess(value, copy, match name_span { Some(target) => Option<SourceSpan>.Some(self.ctx.span(self.unit, target)), None => Option<SourceSpan>.None }))));

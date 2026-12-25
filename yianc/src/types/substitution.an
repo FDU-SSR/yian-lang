@@ -154,98 +154,239 @@ pub fn materialize(store: TypeSpace&, type_id: TypeId) -> Result<TypeId, Analysi
     }
 }
 
-pub fn infer(store: TypeSpace&, pattern: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
-    if pattern == actual {
-        return true;
+// One-way matching commits only the listed declaration variables after the full structure matches.
+pub fn infer(store: TypeSpace&, pattern: TypeId, actual: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+        let trial = substitutions.clone();
+        defer trial.drop();
+        if !infer_inner(store, pattern, actual, &trial, bindable) {
+            return false;
+        }
+        for entry in trial.entries() {
+            substitutions.insert(*entry[0], *entry[1]);
+        }
+        true
     }
 
-    let expected = *store.get(pattern).unwrap();
-    let provided = *store.get(actual).unwrap();
-
-    match expected {
-        Generic(_) => {
-            match substitutions.get(&pattern) {
-                Some(previous) => return *previous == actual,
-                None => {
-                    substitutions.insert(pattern, actual);
-                    return true;
-                },
-            }
-        },
-        ConstGeneric(_, _) => {
-            match substitutions.get(&pattern) {
-                Some(previous) => return *previous == actual,
-                None => {
-                    substitutions.insert(pattern, actual);
-                    return true;
-                },
-            }
-        },
-        SelfType(_) => {
-            match substitutions.get(&pattern) {
-                Some(previous) => return *previous == actual,
-                None => {
-                    substitutions.insert(pattern, actual);
-                    return true;
-                },
-            }
-        },
-        Pointer(inner) => match provided {
-            Pointer(value) => infer(store, *inner, *value, substitutions), _ => false
-        },
-        CPointer(inner) => match provided {
-            CPointer(value) => infer(store, *inner, *value, substitutions), _ => false
-        },
-        Reference(inner) => match provided {
-            Reference(value) => infer(store, *inner, *value, substitutions), _ => false
-        },
-        Slice(inner) => match provided {
-            Slice(value) => infer(store, *inner, *value, substitutions), _ => false
-        },
-        TraitObject(inner) => match provided {
-            TraitObject(value) => infer(store, *inner, *value, substitutions), _ => false
-        },
-        Array(inner, length) => match provided {
-            Array(value, count) => infer(store, *inner, *value, substitutions) && infer(store, *length, *count, substitutions),
-            _ => false,
-        },
-        Tuple(elements) => match provided {
-            Tuple(values) => infer_list(store, elements, values, substitutions), _ => false
-        },
-        Nominal(definition, arguments) => match provided {
-            Nominal(other, values) => *definition == *other && infer_list(store, arguments, values, substitutions),
-            _ => false,
-        },
-        FunctionPointer(parameters, result) => match provided {
-            FunctionPointer(values, output) => infer_list(store, parameters, values, substitutions) && infer(store, *result, *output, substitutions),
-            _ => false,
-        },
-        Projection(base=base, name=name, ..) => match provided {
-            Projection(base=other_base, name=other_name, ..) => *name == *other_name && infer(store, *base, *other_base, substitutions),
-            _ => false,
-        },
-        QualifiedProjection(base=base, trait_id=trait_id, name=name, ..) => match provided {
-            QualifiedProjection(base=other_base, trait_id=other_trait, name=other_name, ..) =>
-            *name == *other_name && infer(store, *base, *other_base, substitutions) && infer(store, *trait_id, *other_trait, substitutions),
-            _ => false,
-        },
-        BoundTrait(trait_id=trait_id, names=names, values=values, ..) => match provided {
-            BoundTrait(trait_id=other_trait, names=other_names, values=other_values, ..) =>
-            infer_bound_trait(store, names, values, other_names, other_values, substitutions) && infer(store, *trait_id, *other_trait, substitutions),
-            _ => false,
-        },
-        _ => false,
+fn can_bind(bindable: Vec<TypeId>&, variable: TypeId) -> bool {
+    for value in *bindable {
+        if *value == variable {
+            return true;
+        }
     }
+    false
 }
 
-fn infer_bound_trait(store: TypeSpace&, patterns: Vec<NameId>&, values: Vec<TypeId>&,
-    other_names: Vec<NameId>&, other_values: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&) -> bool {
+fn bind_type(store: TypeSpace&, pattern: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
+    if let Some(previous) = substitutions.get(&pattern) {
+        return follow_substitution(substitutions, *previous) == follow_substitution(substitutions, actual);
+    }
+
+    match *store.get(actual).unwrap() {
+        Never | Error | IntLiteral | FloatLiteral | ConstGeneric(..) | LiteralValue(..) | ConstUnary(..) | ConstBinary(..) => return false,
+        _ => {},
+    }
+    if contains_variable(store, actual, pattern, substitutions) {
+        return false;
+    }
+    substitutions.insert(pattern, actual);
+    true
+}
+
+fn bind_constant(store: TypeSpace&, pattern: TypeId, value_type: TypeId, actual: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&) -> bool {
+        if let Some(previous) = substitutions.get(&pattern) {
+            return follow_substitution(substitutions, *previous) == follow_substitution(substitutions, actual);
+        }
+
+        let matches_kind = match *store.get(actual).unwrap() {
+            ConstGeneric(_, actual_type) | LiteralValue(_, _, actual_type) => *actual_type == value_type,
+            _ => false,
+        };
+        if !matches_kind || contains_variable(store, actual, pattern, substitutions) {
+            return false;
+        }
+        substitutions.insert(pattern, actual);
+        true
+    }
+
+fn contains_variable(store: TypeSpace&, value_in: TypeId, variable: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&) -> bool {
+        let value = follow_substitution(substitutions, value_in);
+        if value == variable {
+            return true;
+        }
+
+        match *store.get(value).unwrap() {
+            LiteralValue(_, _, value_type) => contains_variable(store, value_type, variable, substitutions),
+            ConstUnary(_, operand) => contains_variable(store, operand, variable, substitutions),
+            ConstBinary(_, left, right) => contains_variable(store, left, variable, substitutions) ||
+            contains_variable(store, right, variable, substitutions),
+            Pointer(inner) | CPointer(inner) | Reference(inner) | Slice(inner) | TraitObject(inner) =>
+            contains_variable(store, inner, variable, substitutions),
+            Array(element, length) => contains_variable(store, element, variable, substitutions) ||
+            contains_variable(store, length, variable, substitutions),
+            Tuple(elements) => {
+                for element in *elements {
+                    if contains_variable(store, *element, variable, substitutions) {
+                        return true;
+                    }
+                }
+                false
+            },
+            FunctionPointer(parameters, result) => {
+                for parameter in *parameters {
+                    if contains_variable(store, *parameter, variable, substitutions) {
+                        return true;
+                    }
+                }
+                contains_variable(store, *result, variable, substitutions)
+            },
+            Nominal(_, arguments) => {
+                for argument in *arguments {
+                    if contains_variable(store, *argument, variable, substitutions) {
+                        return true;
+                    }
+                }
+                false
+            },
+            Closure(captures, parameters, result, _, environment, call_method) => {
+                for capture in *captures {
+                    if contains_variable(store, capture.type_id, variable, substitutions) {
+                        return true;
+                    }
+                }
+                for parameter in *parameters {
+                    if contains_variable(store, parameter.type_id, variable, substitutions) {
+                        return true;
+                    }
+                }
+                if contains_variable(store, *result, variable, substitutions) {
+                    return true;
+                }
+                match environment {
+                    Some(value) => if contains_variable(store, *value, variable, substitutions) { return true; },
+                    None => {},
+                }
+                match call_method {
+                    Some(value) => contains_variable(store, *value, variable, substitutions),
+                    None => false,
+                }
+            },
+            Projection(base, _) => contains_variable(store, base, variable, substitutions),
+            QualifiedProjection(base, trait_id, _) => contains_variable(store, base, variable, substitutions) ||
+            contains_variable(store, trait_id, variable, substitutions),
+            BoundTrait(trait_id, _, values) => {
+                if contains_variable(store, trait_id, variable, substitutions) {
+                    return true;
+                }
+                for value in *values {
+                    if contains_variable(store, *value, variable, substitutions) {
+                        return true;
+                    }
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+
+fn infer_inner(store: TypeSpace&, pattern_in: TypeId, actual_in: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+        let pattern = follow_substitution(substitutions, pattern_in);
+        let actual = follow_substitution(substitutions, actual_in);
+        if has_empty_array_element(store, actual) {
+            return false;
+        }
+        if pattern == actual {
+            return true;
+        }
+
+        let expected = *store.get(pattern).unwrap();
+        let provided = *store.get(actual).unwrap();
+
+        match expected {
+            Generic(_) => {
+                if !can_bind(bindable, pattern) {
+                    return false;
+                }
+                return bind_type(store, pattern, actual, substitutions);
+            },
+            ConstGeneric(_, value_type) => {
+                if !can_bind(bindable, pattern) {
+                    return false;
+                }
+                return bind_constant(store, pattern, *value_type, actual, substitutions);
+            },
+            SelfType(_) => {
+                if !can_bind(bindable, pattern) {
+                    return false;
+                }
+                return bind_type(store, pattern, actual, substitutions);
+            },
+            Pointer(inner) => match provided {
+                Pointer(value) => infer_inner(store, *inner, *value, substitutions, bindable), _ => false
+            },
+            CPointer(inner) => match provided {
+                CPointer(value) => infer_inner(store, *inner, *value, substitutions, bindable), _ => false
+            },
+            Reference(inner) => match provided {
+                Reference(value) => infer_inner(store, *inner, *value, substitutions, bindable), _ => false
+            },
+            Slice(inner) => match provided {
+                Slice(value) => infer_inner(store, *inner, *value, substitutions, bindable), _ => false
+            },
+            TraitObject(inner) => match provided {
+                TraitObject(value) => infer_inner(store, *inner, *value, substitutions, bindable), _ => false
+            },
+            Array(inner, length) => match provided {
+                Array(value, count) => infer_inner(store, *inner, *value, substitutions, bindable) &&
+                infer_inner(store, *length, *count, substitutions, bindable),
+                _ => false,
+            },
+            Tuple(elements) => match provided {
+                Tuple(values) => infer_inner_list(store, elements, values, substitutions, bindable), _ => false
+            },
+            Nominal(definition, arguments) => match provided {
+                Nominal(other, values) => *definition == *other && infer_inner_list(store, arguments, values, substitutions, bindable),
+                _ => false,
+            },
+            FunctionPointer(parameters, result) => match provided {
+                FunctionPointer(values, output) => infer_inner_list(store, parameters, values, substitutions, bindable) &&
+                infer_inner(store, *result, *output, substitutions, bindable),
+                _ => false,
+            },
+            Projection(base=base, name=name, ..) => match provided {
+                Projection(base=other_base, name=other_name, ..) => *name == *other_name &&
+                infer_inner(store, *base, *other_base, substitutions, bindable),
+                _ => false,
+            },
+            QualifiedProjection(base=base, trait_id=trait_id, name=name, ..) => match provided {
+                QualifiedProjection(base=other_base, trait_id=other_trait, name=other_name, ..) =>
+                *name == *other_name && infer_inner(store, *base, *other_base, substitutions, bindable) &&
+                infer_inner(store, *trait_id, *other_trait, substitutions, bindable),
+                _ => false,
+            },
+            BoundTrait(trait_id=trait_id, names=names, values=values, ..) => match provided {
+                BoundTrait(trait_id=other_trait, names=other_names, values=other_values, ..) =>
+                infer_inner_bound_trait(store, names, values, other_names, other_values, substitutions, bindable) &&
+                infer_inner(store, *trait_id, *other_trait, substitutions, bindable),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+fn infer_inner_bound_trait(store: TypeSpace&, patterns: Vec<NameId>&, values: Vec<TypeId>&,
+    other_names: Vec<NameId>&, other_values: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&,
+    bindable: Vec<TypeId>&) -> bool {
         if patterns.len() != other_names.len() || patterns.len() != other_values.len() {
             return false;
         }
         let index = 0u64;
         while index < patterns.len() {
-            if patterns[index] != other_names[index] || !infer(store, values[index], other_values[index], substitutions) {
+            if patterns[index] != other_names[index] ||
+            !infer_inner(store, values[index], other_values[index], substitutions, bindable) {
                 return false;
             }
             index += 1;
@@ -253,22 +394,97 @@ fn infer_bound_trait(store: TypeSpace&, patterns: Vec<NameId>&, values: Vec<Type
         true
     }
 
-fn infer_list(store: TypeSpace&, patterns: Vec<TypeId>&, values: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&) -> bool {
-    if patterns.len() != values.len() {
-        return false;
-    }
-
-    let index = 0u64;
-
-    while index < patterns.len() {
-        if !infer(store, patterns[index], values[index], substitutions) {
+fn infer_inner_list(store: TypeSpace&, patterns: Vec<TypeId>&, values: Vec<TypeId>&,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+        if patterns.len() != values.len() {
             return false;
         }
 
-        index += 1;
+        let index = 0u64;
+
+        while index < patterns.len() {
+            if !infer_inner(store, patterns[index], values[index], substitutions, bindable) {
+                return false;
+            }
+
+            index += 1;
+        }
+
+        true
     }
 
-    true
+pub(package) fn has_empty_array_element(store: TypeSpace&, type_id: TypeId) -> bool {
+    match *store.get(type_id).unwrap() {
+        EmptyArrayElement => true,
+        LiteralValue(_, _, value_type) | ConstGeneric(_, value_type) => has_empty_array_element(store, *value_type),
+        ConstUnary(_, operand) => has_empty_array_element(store, *operand),
+        ConstBinary(_, left, right) => has_empty_array_element(store, *left) || has_empty_array_element(store, *right),
+        Pointer(inner) | CPointer(inner) | Reference(inner) | Slice(inner) | TraitObject(inner) => has_empty_array_element(store, *inner),
+        Array(element, count) => has_empty_array_element(store, *element) || has_empty_array_element(store, *count),
+        Tuple(elements) => {
+            for element in *elements {
+                if has_empty_array_element(store, *element) {
+                    return true;
+                }
+            }
+            false
+        },
+        FunctionPointer(parameters, result) => {
+            for parameter in *parameters {
+                if has_empty_array_element(store, *parameter) {
+                    return true;
+                }
+            }
+            has_empty_array_element(store, *result)
+        },
+        Nominal(_, arguments) => {
+            for argument in *arguments {
+                if has_empty_array_element(store, *argument) {
+                    return true;
+                }
+            }
+            false
+        },
+        Closure(captures, parameters, result, _, environment, call_method) => {
+            for capture in *captures {
+                if has_empty_array_element(store, capture.type_id) {
+                    return true;
+                }
+            }
+            for parameter in *parameters {
+                if has_empty_array_element(store, parameter.type_id) {
+                    return true;
+                }
+            }
+            if has_empty_array_element(store, *result) {
+                return true;
+            }
+            if let Some(value) = environment {
+                if has_empty_array_element(store, *value) {
+                    return true;
+                }
+            }
+            if let Some(value) = call_method {
+                return has_empty_array_element(store, *value);
+            }
+            false
+        },
+        Projection(base, _) => has_empty_array_element(store, *base),
+        QualifiedProjection(base, trait_id, _) => has_empty_array_element(store, *base) ||
+            has_empty_array_element(store, *trait_id),
+        BoundTrait(trait_id, _, values) => {
+            if has_empty_array_element(store, *trait_id) {
+                return true;
+            }
+            for value in *values {
+                if has_empty_array_element(store, *value) {
+                    return true;
+                }
+            }
+            false
+        },
+        _ => false,
+    }
 }
 
 pub fn has_generic(store: TypeSpace&, type_id: TypeId) -> bool {

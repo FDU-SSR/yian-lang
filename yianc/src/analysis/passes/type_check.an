@@ -12,7 +12,7 @@ from yianc.frontend.ast.atoms import AttrKind;
 from yianc.common.ids import TypeId, SymbolId, NameId, UnitId, DefId, ScopeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
-from yianc.analysis.ty.validation import validate_concrete_value;
+from yianc.analysis.ty.validation import validate_concrete_value, validate_value;
 from yianc.config import OutputKind;
 from yianc.package.model import PackageKind;
 from std.core.fs import append;
@@ -245,6 +245,7 @@ fn check_one(ctx: ResolutionContext&, type_id: TypeId, entry: Option<TypeId>) ->
             return Result<AnalyzedProcedure, AnalysisError>.Err(error);
         },
     };
+    validate_value(ctx, checker.type_of(root), location)?;
     root = checker.coerce(root, callable.result)?;
     commit;
     Result<AnalyzedProcedure, AnalysisError>.Ok(AnalyzedProcedure(procedure.definition, type_id, parameters, root, procedure.unit, captures))

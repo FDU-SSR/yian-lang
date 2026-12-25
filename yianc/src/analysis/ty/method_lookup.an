@@ -1,16 +1,20 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.substitution import infer, substitute, has_generic;
 from yianc.types.callable import store_signature;
-from yianc.types.space import TypeSpace, UNIT_TYPE_ID;
+from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_TYPE_ID;
 from yianc.types.model import Parameter, AccessMode;
 from yianc.analysis.ty.display import type_text;
-from yianc.common.ids import TypeId, NameId, ImplId, HirId;
+from yianc.common.ids import TypeId, NameId, ImplId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
-from yianc.analysis.ty.arguments import CallArguments, match_parameters;
-from yianc.analysis.ty.trait_solver import conditions, query_budget, trait_description, TraitMatch, TraitQuery;
+from yianc.analysis.ty.arguments import match_types_with_query;
+from yianc.analysis.ty.trait_solver import conditions_with_query, query_budget, new_query_context,
+enter_query, restore_query_depth, new_deref_scope, trait_description, implements_with_query,
+query_depth, QueryContext, QueryKind, TraitMatch, TraitQuery;
 from yianc.analysis.ty.impl_check import validate_impl;
-from yianc.analysis.ty.projection import normalize;
+from yianc.analysis.ty.projection import normalize_with_query;
+from yianc.analysis.ty.relations import compatible;
+from yianc.analysis.ty.trait_object import object_methods;
 from std.collections.hash_map import HashMap;
 from std.collections.hash_set import HashSet;
 from std.core.iter import Iterator, IntoIterator;
@@ -21,6 +25,34 @@ struct MethodCandidate {
     implementation: ImplId,
     local: HashMap<TypeId, TypeId>,
     rank: u32,
+    prepared_method: Option<TypeId>,
+}
+
+enum MethodInputs {
+    Unspecified,
+    Types { values: Vec<TypeId>& },
+    Checked { checker: MethodInputCheck& },
+}
+
+pub(package) enum MethodInputResult {
+    Matched,
+    Rejected,
+    Incomplete { problem: AnalysisError },
+}
+
+impl Drop for MethodInputResult {
+    fn drop() {
+        match &self {
+            Incomplete(problem=problem) => problem.drop(),
+            _ => {},
+        }
+    }
+}
+
+pub(package) trait MethodInputCheck {
+    fn check(method: TypeId, substitutions: HashMap<TypeId, TypeId>&,
+        allow_deref: bool, query: QueryContext&) -> Result<MethodInputResult, AnalysisError>;
+    fn candidate_complete(prepared_method: TypeId, selected_method: TypeId) -> Result<(), AnalysisError>;
 }
 
 impl Drop for MethodCandidate {
@@ -31,45 +63,45 @@ impl Drop for MethodCandidate {
 
 // Ranking happens after collection so declaration order cannot turn a lower-priority
 // ambiguity into an error before an inherent or explicit implementation is seen.
-fn select_candidate(ctx: ResolutionContext&, candidates: Vec<MethodCandidate>&, span: Option<SourceSpan>, description: str)
--> Result<Option<TypeId>, AnalysisError> {
-    let selected = Option<TypeId>.None;
-    let selected_rank = 0u32;
-    for candidate in *candidates {
-        let dominated = false;
-        for other in *candidates {
-            if other.rank > candidate.rank {
-                dominated = true;
-                break;
-            }
-        }
-        if dominated {
-            continue;
-        }
-
-        match selected {
-            Some(method) => {
-                if method != candidate.method {
-                    return Result<Option<TypeId>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type, span, "Ambiguous implementation of ", description, ""));
-                }
-            },
-            None => {
-                selected = Option<TypeId>.Some(candidate.method);
-                selected_rank = candidate.rank;
-            },
-        }
-    }
-
-    if let Some(method) = selected {
+fn select_candidate(ctx: ResolutionContext&, candidates: Vec<MethodCandidate>&, span: Option<SourceSpan>, description: str,
+    query: QueryContext&) -> Result<Option<TypeId>, AnalysisError> {
+        let selected = Option<TypeId>.None;
+        let selected_rank = 0u32;
         for candidate in *candidates {
-            if candidate.method == method && candidate.rank == selected_rank {
-                validate_impl(ctx, candidate.implementation, &candidate.local)?;
-                break;
+            let dominated = false;
+            for other in *candidates {
+                if other.rank > candidate.rank {
+                    dominated = true;
+                    break;
+                }
+            }
+            if dominated {
+                continue;
+            }
+
+            match selected {
+                Some(method) => {
+                    if method != candidate.method {
+                        return Result<Option<TypeId>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type, span, "Ambiguous implementation of ", description, ""));
+                    }
+                },
+                None => {
+                    selected = Option<TypeId>.Some(candidate.method);
+                    selected_rank = candidate.rank;
+                },
             }
         }
+
+        if let Some(method) = selected {
+            for candidate in *candidates {
+                if candidate.method == method && candidate.rank == selected_rank {
+                    validate_impl(ctx, candidate.implementation, &candidate.local, query)?;
+                    break;
+                }
+            }
+        }
+        Result<Option<TypeId>, AnalysisError>.Ok(selected)
     }
-    Result<Option<TypeId>, AnalysisError>.Ok(selected)
-}
 
 // Each candidate owns independent inference state. Inherent methods precede trait methods.
 pub fn lookup_method(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>, span: SourceSpan) -> Result<TypeId, AnalysisError> {
@@ -77,29 +109,68 @@ pub fn lookup_method(ctx: ResolutionContext&, target: TypeId, name: NameId, requ
 }
 
 pub fn lookup_method_args(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>, arguments: Option<Vec<TypeId>&>, span: SourceSpan) -> Result<TypeId, AnalysisError> {
-    let inputs = match arguments {
-        Some(types) => CallArguments.Types(types),
-        None => CallArguments.Unspecified,
-    };
-    lookup_method_candidates(ctx, target, name, required, inputs, Option<Vec<TypeId>&>.None, span, true)
+    let query_trait = match required { Some(value) => value, None => TypeId(UNIT_TYPE_ID) };
+    let query = new_query_context(query_budget(ctx, target, query_trait));
+    defer query.drop();
+    lookup_method_args_with_query(ctx, target, name, required, arguments, span, &query)
 }
+
+pub(package) fn lookup_method_args_with_query(ctx: ResolutionContext&, target: TypeId, name: NameId,
+    required: Option<TypeId>, arguments: Option<Vec<TypeId>&>, span: SourceSpan,
+    query: QueryContext&) -> Result<TypeId, AnalysisError> {
+        let inputs = match arguments {
+            Some(types) => MethodInputs.Types(types),
+            None => MethodInputs.Unspecified,
+        };
+        lookup_method_candidates(ctx, target, name, required, inputs, Option<Vec<TypeId>&>.None, span,
+            true, Option<TypeId>.None, query)
+    }
+
+fn result_matches(ctx: ResolutionContext&, actual: TypeId, expected: TypeId,
+    span: SourceSpan, query: QueryContext&) -> Result<bool, AnalysisError> {
+        // Open outer results are inferred by the caller and cannot filter method results.
+        if actual == expected || actual == TypeId(NEVER_TYPE_ID) || actual == TypeId(ERROR_TYPE_ID) ||
+        expected == TypeId(ERROR_TYPE_ID) || has_generic(ctx.types, expected) {
+            return Result<bool, AnalysisError>.Ok(true);
+        }
+
+        if let TraitObject(trait_id) = ctx.types.require(expected) {
+            let methods = object_methods(ctx, *trait_id)?;
+            defer methods.drop();
+            let concrete = match ctx.types.require(actual) {
+                Pointer(inner) | Reference(inner) => *inner,
+                _ => return Result<bool, AnalysisError>.Ok(false),
+            };
+            return implements_with_query(ctx, concrete, *trait_id, span, query);
+        }
+
+        if compatible(ctx, actual, expected) {
+            return Result<bool, AnalysisError>.Ok(true);
+        }
+
+        match contextual_deref_path_with_query(ctx, actual, expected, span, query)? {
+            Some(path) => {
+                path.drop();
+                Result<bool, AnalysisError>.Ok(true)
+            },
+            None => Result<bool, AnalysisError>.Ok(false),
+        }
+    }
 
 // Explicit method arguments constrain each isolated candidate before value arguments and bounds.
 fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
-    arguments: CallArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
-    candidates: Vec<MethodCandidate>&, allow_deref: bool) -> Result<(Option<AccessMode>, Vec<TraitQuery>), AnalysisError> {
+    arguments: MethodInputs, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
+    candidates: Vec<MethodCandidate>&, allow_deref: bool, expected: Option<TypeId>, priority: u32,
+    query: QueryContext&) -> Result<(Option<AccessMode>, Vec<TraitQuery>, Option<AnalysisError>), AnalysisError> {
         let hidden = Option<AccessMode>.None;
         let reason = Vec<TraitQuery>.new();
         defer reason.drop();
+        let incomplete = Option<AnalysisError>.None;
+        defer if let Some(problem) = &incomplete { problem.drop(); };
         let related = 0u64;
         let index = 0u64;
-        let active = Vec<TraitQuery>.new();
-        defer active.drop();
-        let query_trait = match required {
-            Some(value) => value, None => TypeId(UNIT_TYPE_ID)
-        };
-        let budget = query_budget(ctx, target, query_trait);
-
+        let inherited = Vec<TypeId>.new();
+        defer inherited.drop();
         while index < ctx.impls.len() {
             let id = ImplId(index);
             let record = *ctx.impls.get(id).unwrap();
@@ -110,10 +181,15 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
                     continue;
                 },
             };
+            let candidate_priority = if record.trait_id.is_none() { 2u32 } else { 1u32 };
+            if candidate_priority != priority {
+                index += 1;
+                continue;
+            }
             let substitutions = HashMap<TypeId, TypeId>.new();
             defer substitutions.drop();
 
-            if !infer(ctx.types, record.target, target, &substitutions) {
+            if !infer(ctx.types, record.target, target, &substitutions, &record.generics) {
                 index += 1;
                 continue;
             }
@@ -122,7 +198,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
             match required {
                 Some(trait_id) => match &record.trait_id {
                     Some(pattern) => {
-                        if !match_trait(ctx, *pattern, trait_id, &substitutions) {
+                        if !match_trait(ctx, *pattern, trait_id, &substitutions, &record.generics) {
                             index += 1;
                             continue;
                         }
@@ -156,10 +232,18 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
                                 index += 1;
                                 continue;
                             }
+                            if values.len() < count {
+                                if visible && incomplete.is_none() {
+                                    let instance = substitute(ctx.types, method, &substitutions)?;
+                                    incomplete = Option<AnalysisError>.Some(unbound_method_arguments(ctx, instance, span));
+                                }
+                                index += 1;
+                                continue;
+                            }
 
                             let position = 0u64;
                             while position < values.len() {
-                                substitutions.insert(*header.generic(header.generic_count() - values.len() + position).unwrap(), values[position]);
+                                substitutions.insert(*header.generic(body.inherited_generics + position).unwrap(), values[position]);
                                 position += 1;
                             }
                         },
@@ -178,6 +262,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
 
                         position += 1;
                     }
+
                 },
                 _ => {},
             }
@@ -185,7 +270,7 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
             match required {
                 Some(trait_id) => match &record.trait_id {
                     Some(pattern) => {
-                        if !match_trait(ctx, *pattern, trait_id, &substitutions) {
+                        if !match_trait(ctx, *pattern, trait_id, &substitutions, &record.generics) {
                             index += 1;
                             continue;
                         }
@@ -198,17 +283,35 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
                 None => {},
             }
 
-            if !match_arguments(ctx, method, arguments, &substitutions, span, allow_deref)? {
-                index += 1;
-                continue;
+            match match_arguments(ctx, method, arguments, &substitutions, span, allow_deref, query)? {
+                Matched => {},
+                Rejected => {
+                    index += 1;
+                    continue;
+                },
+                Incomplete(problem=problem) => {
+                    if visible && incomplete.is_none() {
+                        incomplete = Option<AnalysisError>.Some(problem);
+                    } else {
+                        problem.drop();
+                    }
+                    index += 1;
+                    continue;
+                },
             }
+
+            let prepared_method = match arguments {
+                Checked(..) => Option<TypeId>.Some(normalize_with_query(ctx,
+                    substitute(ctx.types, method, &substitutions)?, span, query)?),
+                _ => Option<TypeId>.None,
+            };
 
             related += 1u64;
             if related == 2u64 {
                 reason.drop();
                 reason = Vec<TraitQuery>.new();
             }
-            let outcome = conditions(ctx, id, &substitutions, 0, budget, &active, span)?;
+            let outcome = conditions_with_query(ctx, id, &substitutions, &inherited, span, query)?;
             let passed = match &outcome {
                 Matched(..) => true,
                 _ => false,
@@ -233,57 +336,82 @@ fn collect_methods(ctx: ResolutionContext&, target: TypeId, name: NameId, requir
             }
             outcome.drop();
 
-            let candidate = normalize(ctx, substitute(ctx.types, method, &substitutions)?, span)?;
-            let rank = if record.trait_id.is_none() { 2u32 } else { 1u32 };
+            let candidate = normalize_with_query(ctx, substitute(ctx.types, method, &substitutions)?, span, query)?;
+            if let Some(result_type) = expected {
+                let callable = store_signature(ctx.types, candidate)?;
+                defer callable.drop();
+                if !result_matches(ctx, callable.result, result_type, span, query)? {
+                    index += 1;
+                    continue;
+                }
+            }
             if !visible {
                 if hidden.is_none() { hidden = Option<AccessMode>.Some(access); }
                 index += 1;
                 continue;
             }
-            candidates.push(MethodCandidate(candidate, id, substitutions.clone(), rank));
+            candidates.push(MethodCandidate(candidate, id, substitutions.clone(), candidate_priority,
+                prepared_method));
             index += 1;
         }
 
         let causes = reason;
         reason = Vec<TraitQuery>.new();
-        Result<(Option<AccessMode>, Vec<TraitQuery>), AnalysisError>.Ok((hidden, causes))
+        let saved_incomplete = incomplete;
+        incomplete = Option<AnalysisError>.None;
+        Result<(Option<AccessMode>, Vec<TraitQuery>, Option<AnalysisError>), AnalysisError>.Ok(
+            (hidden, causes, saved_incomplete))
     }
 
-pub fn lookup_method_with_generics(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
-    arguments: Vec<HirId>&, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
-        lookup_method_candidates(ctx, target, name, required, CallArguments.Expressions(arguments), explicit, span, allow_deref)
-    }
-
-fn append_failure_causes(ctx: ResolutionContext&, message: String&, causes: Vec<TraitQuery>&) {
-    let index = causes.len();
-    while index > 0u64 {
-        index -= 1u64;
-        let cause = causes[index];
-        let target_name = type_text(ctx, cause.target);
-        defer target_name.drop();
-        let trait_name = type_text(ctx, cause.trait_id);
-        defer trait_name.drop();
-        message.push_str(" because '");
-        message.push_str(target_name.as_str());
-        message.push_str("' does not implement '");
-        message.push_str(trait_name.as_str());
-        message.push_str("'");
-    }
+pub enum DerefStep {
+    Load { target: TypeId },
+    Call { method: TypeId },
 }
 
-fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
-    arguments: CallArguments, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool) -> Result<TypeId, AnalysisError> {
-        let candidates = Vec<MethodCandidate>.new();
-        defer candidates.drop();
-        let (hidden, causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, false)?;
-        defer causes.drop();
-        if allow_deref && candidates.is_empty() && !(arguments matches CallArguments.Unspecified) {
-            let (converted_hidden, converted_causes) = collect_methods(ctx, target, name, required, arguments, explicit, span, &candidates, true)?;
-            if hidden.is_none() { hidden = converted_hidden; }
-            causes.drop();
-            causes = converted_causes;
-        }
+fn method_description(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>) -> String {
+    let description = String.new();
+    match required {
+        Some(trait_id) => {
+            let trait_name = trait_description(ctx, trait_id, target);
+            defer trait_name.drop();
+            description.push_str(trait_name.as_str());
+        },
+        None => {
+            let target_name = type_text(ctx, target);
+            defer target_name.drop();
+            description.push_str("method '");
+            description.push_str(ctx.names.text(name));
+            description.push_str("' on ");
+            description.push_str(target_name.as_str());
+        },
+    }
+    description
+}
 
+fn dynamic_object_method(ctx: ResolutionContext&, target: TypeId, name: NameId) -> Result<Option<TypeId>, AnalysisError> {
+    let trait_id = match ctx.types.require(target) {
+        TraitObject(value) => *value,
+        _ => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None),
+    };
+    let methods = object_methods(ctx, trait_id)?;
+    defer methods.drop();
+    for method in methods {
+        let definition = match ctx.types.require(*method) {
+            Nominal(id, _) => *id,
+            _ => @panic("dynamic slot is not nominal"),
+        };
+        if ctx.types.definition(definition).unwrap().header().name == name {
+            return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(*method));
+        }
+    }
+    Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
+}
+
+fn method_lookup_failure(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
+    span: SourceSpan, hidden: Option<AccessMode>, causes: Vec<TraitQuery>,
+    incomplete: Option<AnalysisError>) -> AnalysisError {
+        defer causes.drop();
+        defer if let Some(problem) = &incomplete { problem.drop(); };
         let description = String.new();
         defer description.drop();
         let target_name = type_text(ctx, target);
@@ -302,189 +430,658 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameI
             },
         }
 
-        match select_candidate(ctx, &candidates, Option<SourceSpan>.Some(span), description.as_str())? {
-            Some(value) => Result<TypeId, AnalysisError>.Ok(value),
-            None => {
-                if required.is_none() {
-                    if let Some(access) = hidden {
-                        let message = String.new();
-                        defer message.drop();
-                        message.push_str(description.as_str());
-                        if access == AccessMode.Package {
-                            message.push_str(" is only visible within its defining package");
-                        } else {
-                            message.push_str(" is private to its defining module");
-                        }
-                        return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Access,
-                            Option<SourceSpan>.Some(span), message.as_str()));
-                    }
+        if required.is_none() {
+            if let Some(access) = hidden {
+                let message = String.new();
+                defer message.drop();
+                message.push_str(description.as_str());
+                if access == AccessMode.Package {
+                    message.push_str(" is only visible within its defining package");
+                } else {
+                    message.push_str(" is private to its defining module");
                 }
-                if required.is_some() {
-                    let message = String.from("No matching implementation of ");
+                return AnalysisError.user(DiagnosticCode.Access, Option<SourceSpan>.Some(span), message.as_str());
+            }
+        }
+        if causes.len() == 0u64 {
+            if let Some(problem) = incomplete {
+                incomplete = Option<AnalysisError>.None;
+                problem.kind = AnalysisErrorKind.NoCandidate;
+                return problem;
+            }
+        }
+        if required.is_some() {
+            let message = String.from("No matching implementation of ");
+            defer message.drop();
+            message.push_str(description.as_str());
+            message.push_str(" for '");
+            message.push_str(ctx.names.text(name));
+            message.push_str("'");
+            append_failure_causes(ctx, &message, &causes);
+            let problem = AnalysisError.named(DiagnosticCode.Type, Option<SourceSpan>.Some(span), "", message.as_str(), "");
+            problem.kind = AnalysisErrorKind.NoCandidate;
+            return problem;
+        }
+
+        let message = String.from("Unknown method call '");
+        defer message.drop();
+        message.push_str(ctx.names.text(name));
+        message.push_str("' on ");
+        message.push_str(target_name.as_str());
+        append_failure_causes(ctx, &message, &causes);
+        let problem = AnalysisError.user(DiagnosticCode.NoSuchMethod, Option<SourceSpan>.Some(span), message.as_str());
+        problem.kind = AnalysisErrorKind.NoCandidate;
+        problem
+    }
+
+pub(package) fn lookup_method_checked(ctx: ResolutionContext&, target: TypeId, name: NameId,
+    required: Option<TypeId>, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
+    allow_receiver_deref: bool, expected: Option<TypeId>, checker: MethodInputCheck&,
+    query: Option<QueryContext&>)
+-> Result<(TypeId, Vec<DerefStep>), AnalysisError> {
+    let steps = Vec<DerefStep>.new();
+    rollback steps.drop();
+    let method = match query {
+        Some(active) => select_method_path(ctx, target, name, required, explicit, span,
+            allow_receiver_deref, expected, checker, &steps, active)?,
+        None => {
+            let query_trait = match required { Some(value) => value, None => TypeId(UNIT_TYPE_ID) };
+            let active = new_query_context(query_budget(ctx, target, query_trait));
+            defer active.drop();
+            select_method_path(ctx, target, name, required, explicit, span,
+                allow_receiver_deref, expected, checker, &steps, &active)?
+        },
+    };
+    commit;
+    Result<(TypeId, Vec<DerefStep>), AnalysisError>.Ok((method, steps))
+}
+
+fn select_method_path(ctx: ResolutionContext&, target: TypeId, name: NameId,
+    required: Option<TypeId>, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
+    allow_receiver_deref: bool, expected: Option<TypeId>, checker: MethodInputCheck&, steps: Vec<DerefStep>&,
+    query: QueryContext&)
+-> Result<TypeId, AnalysisError> {
+    let base_depth = query_depth(query);
+    defer restore_query_depth(query, base_depth);
+    let inputs = MethodInputs.Checked(checker);
+    let deref_scope = new_deref_scope(query);
+    let receiver_chain = Vec<(TypeId, u64)>.new();
+    defer receiver_chain.drop();
+    let visited = HashSet<TypeId>.new();
+    defer visited.drop();
+    let candidates = Vec<MethodCandidate>.new();
+    defer candidates.drop();
+    let root_hidden = Option<AccessMode>.None;
+    let root_causes = Vec<TraitQuery>.new();
+    defer root_causes.drop();
+    let root_incomplete = Option<AnalysisError>.None;
+    defer if let Some(problem) = &root_incomplete { problem.drop(); };
+    let failure_target = target;
+    let failure_details = false;
+    let current = target;
+    let is_root = true;
+
+    while true {
+        if !visited.insert(current) {
+            return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
+        }
+        receiver_chain.push((current, steps.len()));
+
+        if required.is_none() {
+            match dynamic_object_method(ctx, current, name)? {
+                Some(method) => {
+                    return Result<TypeId, AnalysisError>.Ok(method);
+                },
+                None => {},
+            }
+        }
+
+        let description = method_description(ctx, current, name, required);
+        defer description.drop();
+        let (method, hidden, causes, incomplete) = collect_method_round(ctx, current, name, required,
+            inputs, explicit, span, &candidates, false, expected, description.as_str(), query)?;
+        if let Some(selected) = method {
+            causes.drop();
+            if let Some(problem) = incomplete { problem.drop(); }
+            return Result<TypeId, AnalysisError>.Ok(selected);
+        }
+        if is_root {
+            root_hidden = hidden;
+            root_causes = causes;
+            root_incomplete = incomplete;
+            failure_target = current;
+            failure_details = root_hidden.is_some() || root_causes.len() != 0u64 || root_incomplete.is_some();
+            is_root = false;
+        } else {
+            if !failure_details && (hidden.is_some() || causes.len() != 0u64 || incomplete.is_some()) {
+                root_hidden = hidden;
+                root_causes = causes;
+                root_incomplete = incomplete;
+                failure_target = current;
+                failure_details = true;
+            } else {
+                causes.drop();
+                if let Some(problem) = incomplete { problem.drop(); }
+            }
+        }
+
+        if !allow_receiver_deref {
+            break;
+        }
+        match ctx.types.require(current) {
+            Reference(inner) | Pointer(inner) => {
+                if visited.contains(inner) {
+                    return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
+                }
+                match enter_query(query, QueryKind.Deref(target=*inner, scope=deref_scope)) {
+                    Entered => {},
+                    Cycle => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected")),
+                    Exhausted => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference expansion limit exceeded")),
+                }
+                current = *inner;
+                steps.push(DerefStep.Load(current));
+            },
+            _ => {
+                if ctx.intrinsic("Deref").is_none() {
+                    break;
+                }
+                let method = match deref_method_with_query(ctx, current, span, query)? {
+                    Some(value) => value,
+                    None => { break; },
+                };
+                let deref_signature = store_signature(ctx.types, method)?;
+                defer deref_signature.drop();
+                if visited.contains(&deref_signature.result) {
+                    return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
+                }
+                match enter_query(query, QueryKind.Deref(target=deref_signature.result, scope=deref_scope)) {
+                    Entered => {},
+                    Cycle => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected")),
+                    Exhausted => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(
+                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference expansion limit exceeded")),
+                }
+                current = deref_signature.result;
+                steps.push(DerefStep.Call(method));
+            },
+        }
+    }
+
+    let receiver_index = 0u64;
+    while receiver_index < receiver_chain.len() {
+        let receiver = receiver_chain[receiver_index];
+        restore_query_depth(query, base_depth);
+        let prefix = 1u64;
+        while prefix <= receiver_index {
+            match enter_query(query, QueryKind.Deref(target=receiver_chain[prefix][0], scope=deref_scope)) {
+                Entered => {},
+                Cycle => @panic("stored receiver path repeats a dereference target"),
+                Exhausted => @panic("stored receiver path exceeds its original query budget"),
+            }
+            prefix += 1u64;
+        }
+        let description = method_description(ctx, receiver[0], name, required);
+        defer description.drop();
+        let (method, hidden, causes, incomplete) = collect_method_round(ctx, receiver[0], name, required,
+            inputs, explicit, span, &candidates, true, expected, description.as_str(), query)?;
+        if let Some(selected) = method {
+            causes.drop();
+            if let Some(problem) = incomplete { problem.drop(); }
+            steps.truncate(receiver[1]);
+            return Result<TypeId, AnalysisError>.Ok(selected);
+        }
+        let has_details = hidden.is_some() || causes.len() != 0u64 || incomplete.is_some();
+        if receiver[1] == 0u64 {
+            if failure_target != target && has_details {
+                root_causes.drop();
+                if let Some(problem) = root_incomplete {
+                    root_incomplete = Option<AnalysisError>.None;
+                    problem.drop();
+                }
+                root_hidden = hidden;
+                root_causes = causes;
+                root_incomplete = incomplete;
+                failure_target = target;
+                failure_details = true;
+            } else {
+                if root_hidden.is_none() { root_hidden = hidden; }
+                if root_causes.len() == 0u64 { root_causes = causes; } else { causes.drop(); }
+                if root_incomplete.is_none() {
+                    root_incomplete = incomplete;
+                } else {
+                    if let Some(problem) = incomplete { problem.drop(); }
+                }
+                if has_details {
+                    failure_target = target;
+                    failure_details = true;
+                }
+            }
+        } else {
+            if !failure_details && has_details {
+                root_hidden = hidden;
+                root_causes = causes;
+                root_incomplete = incomplete;
+                failure_target = receiver[0];
+                failure_details = true;
+            } else {
+                causes.drop();
+                if let Some(problem) = incomplete { problem.drop(); }
+            }
+        }
+        receiver_index += 1u64;
+    }
+
+    let problem = method_lookup_failure(ctx, failure_target, name, required, span,
+        root_hidden, root_causes, root_incomplete);
+    root_causes = Vec<TraitQuery>.new();
+    root_incomplete = Option<AnalysisError>.None;
+    Result<TypeId, AnalysisError>.Err(problem)
+}
+
+fn append_failure_causes(ctx: ResolutionContext&, message: String&, causes: Vec<TraitQuery>&) {
+    let index = causes.len();
+    while index > 0u64 {
+        index -= 1u64;
+        let cause = causes[index];
+        let target_name = type_text(ctx, cause.target);
+        defer target_name.drop();
+        let trait_name = type_text(ctx, cause.trait_id);
+        defer trait_name.drop();
+        message.push_str(" because '");
+        message.push_str(target_name.as_str());
+        message.push_str("' does not implement '");
+        message.push_str(trait_name.as_str());
+        message.push_str("'");
+    }
+}
+
+fn collect_method_round(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
+    arguments: MethodInputs, explicit: Option<Vec<TypeId>&>, span: SourceSpan,
+    candidates: Vec<MethodCandidate>&, allow_deref: bool, expected: Option<TypeId>, description: str,
+    query: QueryContext&)
+-> Result<(Option<TypeId>, Option<AccessMode>, Vec<TraitQuery>, Option<AnalysisError>), AnalysisError> {
+    let hidden = Option<AccessMode>.None;
+    let causes = Vec<TraitQuery>.new();
+    defer causes.drop();
+    let incomplete = Option<AnalysisError>.None;
+    defer if let Some(problem) = &incomplete { problem.drop(); };
+    let priority = 2u32;
+    while priority > 0u32 {
+        candidates.clear();
+        let (group_hidden, group_causes, group_incomplete) = collect_methods(ctx, target, name, required, arguments,
+            explicit, span, candidates, allow_deref, expected, priority, query)?;
+        if hidden.is_none() { hidden = group_hidden; }
+        if causes.len() == 0u64 { causes = group_causes; } else { group_causes.drop(); }
+        match select_candidate(ctx, candidates, Option<SourceSpan>.Some(span), description, query)? {
+            Some(method) => {
+                match arguments {
+                    Checked(checker) => {
+                        for candidate in *candidates {
+                            if candidate.method == method {
+                                if let Some(prepared_method) = candidate.prepared_method {
+                                    checker.candidate_complete(prepared_method, method)?;
+                                }
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+                if let Some(problem) = group_incomplete { problem.drop(); }
+                if let Some(problem) = incomplete { problem.drop(); }
+                incomplete = Option<AnalysisError>.None;
+                let saved_causes = causes;
+                causes = Vec<TraitQuery>.new();
+                return Result<(Option<TypeId>, Option<AccessMode>, Vec<TraitQuery>, Option<AnalysisError>), AnalysisError>.Ok(
+                    (Option<TypeId>.Some(method), hidden, saved_causes, Option<AnalysisError>.None));
+            },
+            None => {
+                if let Some(problem) = group_incomplete {
+                    if incomplete.is_none() { incomplete = Option<AnalysisError>.Some(problem); } else { problem.drop(); }
+                }
+                priority -= 1u32;
+            },
+        }
+    }
+    let saved_causes = causes;
+    causes = Vec<TraitQuery>.new();
+    let saved_incomplete = incomplete;
+    incomplete = Option<AnalysisError>.None;
+    Result<(Option<TypeId>, Option<AccessMode>, Vec<TraitQuery>, Option<AnalysisError>), AnalysisError>.Ok(
+        (Option<TypeId>.None, hidden, saved_causes, saved_incomplete))
+}
+
+fn lookup_method_candidates(ctx: ResolutionContext&, target: TypeId, name: NameId, required: Option<TypeId>,
+    arguments: MethodInputs, explicit: Option<Vec<TypeId>&>, span: SourceSpan, allow_deref: bool,
+    expected: Option<TypeId>, query: QueryContext&) -> Result<TypeId, AnalysisError> {
+        let description = String.new();
+        defer description.drop();
+        let target_name = type_text(ctx, target);
+        defer target_name.drop();
+        match required {
+            Some(trait_id) => {
+                let trait_name = trait_description(ctx, trait_id, target);
+                defer trait_name.drop();
+                description.push_str(trait_name.as_str());
+            },
+            None => {
+                description.push_str("method '");
+                description.push_str(ctx.names.text(name));
+                description.push_str("' on ");
+                description.push_str(target_name.as_str());
+            },
+        }
+        let candidates = Vec<MethodCandidate>.new();
+        defer candidates.drop();
+        let (direct, hidden, causes, incomplete) = collect_method_round(ctx, target, name, required, arguments,
+            explicit, span, &candidates, false, expected, description.as_str(), query)?;
+        defer causes.drop();
+        defer if let Some(problem) = &incomplete { problem.drop(); };
+        if let Some(method) = direct {
+            return Result<TypeId, AnalysisError>.Ok(method);
+        }
+        if allow_deref && !(arguments matches MethodInputs.Unspecified) {
+            let (converted, converted_hidden, converted_causes, converted_incomplete) = collect_method_round(ctx, target, name,
+                required, arguments, explicit, span, &candidates, true, expected, description.as_str(), query)?;
+            if let Some(method) = converted {
+                if let Some(problem) = converted_incomplete { problem.drop(); }
+                return Result<TypeId, AnalysisError>.Ok(method);
+            }
+            if hidden.is_none() { hidden = converted_hidden; }
+            if causes.len() == 0u64 { causes = converted_causes; } else { converted_causes.drop(); }
+            if let Some(problem) = converted_incomplete {
+                if incomplete.is_none() { incomplete = Option<AnalysisError>.Some(problem); } else { problem.drop(); }
+            }
+        }
+
+        {
+            if required.is_none() {
+                if let Some(access) = hidden {
+                    let message = String.new();
                     defer message.drop();
                     message.push_str(description.as_str());
-                    message.push_str(" for '");
-                    message.push_str(ctx.names.text(name));
-                    message.push_str("'");
-                    append_failure_causes(ctx, &message, &causes);
-                    let problem = AnalysisError.named(DiagnosticCode.Type,
-                        Option<SourceSpan>.Some(span), "", message.as_str(), "");
+                    if access == AccessMode.Package {
+                        message.push_str(" is only visible within its defining package");
+                    } else {
+                        message.push_str(" is private to its defining module");
+                    }
+                    return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Access,
+                        Option<SourceSpan>.Some(span), message.as_str()));
+                }
+            }
+            if causes.len() == 0u64 {
+                if let Some(problem) = incomplete {
+                    incomplete = Option<AnalysisError>.None;
                     problem.kind = AnalysisErrorKind.NoCandidate;
                     return Result<TypeId, AnalysisError>.Err(problem);
                 }
-
-                let message = String.from("Unknown method call '");
+            }
+            if required.is_some() {
+                let message = String.from("No matching implementation of ");
                 defer message.drop();
+                message.push_str(description.as_str());
+                message.push_str(" for '");
                 message.push_str(ctx.names.text(name));
-                message.push_str("' on ");
-                message.push_str(target_name.as_str());
+                message.push_str("'");
                 append_failure_causes(ctx, &message, &causes);
-                let problem = AnalysisError.user(DiagnosticCode.NoSuchMethod, Option<SourceSpan>.Some(span), message.as_str());
+                let problem = AnalysisError.named(DiagnosticCode.Type,
+                    Option<SourceSpan>.Some(span), "", message.as_str(), "");
                 problem.kind = AnalysisErrorKind.NoCandidate;
-                Result<TypeId, AnalysisError>.Err(problem)
-            },
+                return Result<TypeId, AnalysisError>.Err(problem);
+            }
+
+            let message = String.from("Unknown method call '");
+            defer message.drop();
+            message.push_str(ctx.names.text(name));
+            message.push_str("' on ");
+            message.push_str(target_name.as_str());
+            append_failure_causes(ctx, &message, &causes);
+            let problem = AnalysisError.user(DiagnosticCode.NoSuchMethod, Option<SourceSpan>.Some(span), message.as_str());
+            problem.kind = AnalysisErrorKind.NoCandidate;
+            Result<TypeId, AnalysisError>.Err(problem)
         }
     }
 
-pub enum DerefStep {
-    Load { target: TypeId },
-    Call { method: TypeId },
+pub fn deref_method(ctx: ResolutionContext&, target: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
+    match ctx.intrinsic("Deref") {
+        Some(trait_id) => {
+            let query = new_query_context(query_budget(ctx, target, trait_id));
+            defer query.drop();
+            deref_method_with_query(ctx, target, span, &query)
+        },
+        None => Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None),
+    }
 }
 
-pub fn deref_method(ctx: ResolutionContext&, target: TypeId, span: SourceSpan) -> Result<Option<TypeId>, AnalysisError> {
-    let trait_id = ctx.intrinsic("Deref");
-    if trait_id.is_none() {
-        return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
+pub(package) fn deref_method_with_query(ctx: ResolutionContext&, target: TypeId, span: SourceSpan,
+    query: QueryContext&) -> Result<Option<TypeId>, AnalysisError> {
+        let trait_id = match ctx.intrinsic("Deref") {
+            Some(value) => value,
+            None => return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None),
+        };
+        let name = ctx.names.intern("deref");
+        let candidates = Vec<MethodCandidate>.new();
+        defer candidates.drop();
+        let (_, _, incomplete) = collect_methods(ctx, target, name, Option<TypeId>.Some(trait_id),
+            MethodInputs.Unspecified, Option<Vec<TypeId>&>.None, span, &candidates, false,
+            Option<TypeId>.None, 1u32, query)?;
+        if let Some(problem) = incomplete { problem.drop(); }
+        match select_candidate(ctx, &candidates, Option<SourceSpan>.Some(span), "Deref", query)? {
+            Some(method) => Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(method)),
+            None => Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None),
+        }
     }
-    let name = ctx.names.intern("deref");
-    match lookup_method(ctx, target, name, trait_id, span) {
-        Ok(method) => Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.Some(method)),
-        Err(problem) => {
-            if problem.kind != AnalysisErrorKind.NoCandidate {
-                return Result<Option<TypeId>, AnalysisError>.Err(problem);
-            }
-            problem.drop();
-            Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None)
-        },
-    }
-}
 
 // The caller owns the returned path. Each step consumes the previous expression once.
 pub fn contextual_deref_path(ctx: ResolutionContext&, actual: TypeId, expected: TypeId, span: SourceSpan) -> Result<Option<Vec<DerefStep>>, AnalysisError> {
-    match ctx.types.require(actual) {
-        Reference(_) | Pointer(_) => {},
-        _ => return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None),
-    }
-    if has_generic(ctx.types, expected) {
-        return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
-    }
-
-    let deref = ctx.intrinsic("Deref");
-    let remaining = query_budget(ctx, actual, expected);
-    let current = actual;
-    let visited = HashSet<TypeId>.new();
-    defer visited.drop();
-    let path = Vec<DerefStep>.new();
-    rollback path.drop();
-    let candidates = Vec<MethodCandidate>.new();
-    defer candidates.drop();
-
-    while current != expected {
-        if visited.contains(&current) {
-            return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
-        }
-        visited.insert(current);
-        match ctx.types.require(current) {
-            Reference(inner) | Pointer(inner) => {
-                current = *inner;
-                path.push(DerefStep.Load(current));
-            },
-            _ => {
-                if deref.is_none() {
-                    return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
-                }
-                if remaining == 0 {
-                    return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "Deref coercion expansion limit exceeded"));
-                }
-                remaining -= 1;
-                candidates.clear();
-                let name = ctx.names.intern("deref");
-                collect_methods(ctx, current, name, deref, CallArguments.Unspecified,
-                    Option<Vec<TypeId>&>.None, span, &candidates, false)?;
-                if candidates.is_empty() {
-                    return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
-                }
-                if candidates.len() > 1 {
-                    @panic("multiple applicable Deref implementations during coercion");
-                }
-                let method = match select_candidate(ctx, &candidates, Option<SourceSpan>.Some(span), "Deref")? {
-                    Some(value) => value,
-                    None => @panic("Deref selection returned no candidate"),
-                };
-                let signature = store_signature(ctx.types, method)?;
-                defer signature.drop();
-                path.push(DerefStep.Call(method));
-                current = signature.result;
-            },
-        }
-    }
-
-    commit;
-    Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.Some(path))
+    let query = new_query_context(query_budget(ctx, actual, expected));
+    defer query.drop();
+    contextual_deref_path_with_query(ctx, actual, expected, span, &query)
 }
 
-fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: CallArguments,
-    substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan, allow_deref: bool) -> Result<bool, AnalysisError> {
-        let count = match &arguments {
-            Types(values) => values.len(),
-            Expressions(values) => values.len(),
-            Unspecified => return Result<bool, AnalysisError>.Ok(true),
-        };
-        let definition = match ctx.types.require(method) {
-            Nominal(id, _) => *id, _ => return Result<bool, AnalysisError>.Ok(false)
-        };
-        let parameters: Vec<Parameter>& = match ctx.types.complete_definition(definition) {
-            Method(value) => &value.parameters, _ => return Result<bool, AnalysisError>.Ok(false)
-        };
-
-        if parameters.len() != count {
-            return Result<bool, AnalysisError>.Ok(false);
+pub(package) fn contextual_deref_path_with_query(ctx: ResolutionContext&, actual: TypeId, expected: TypeId,
+    span: SourceSpan, query: QueryContext&) -> Result<Option<Vec<DerefStep>>, AnalysisError> {
+        match ctx.types.require(actual) {
+            Reference(_) | Pointer(_) => {},
+            _ => return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None),
+        }
+        if has_generic(ctx.types, expected) {
+            return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
         }
 
-        let mismatch = match_parameters(ctx, parameters, arguments, substitutions, span, allow_deref)?;
-        Result<bool, AnalysisError>.Ok(mismatch.is_none())
+        let deref = ctx.intrinsic("Deref");
+        let base_depth = query_depth(query);
+        defer restore_query_depth(query, base_depth);
+        let deref_scope = new_deref_scope(query);
+        let current = actual;
+        let visited = HashSet<TypeId>.new();
+        defer visited.drop();
+        let path = Vec<DerefStep>.new();
+        rollback path.drop();
+        let candidates = Vec<MethodCandidate>.new();
+        defer candidates.drop();
+
+        while current != expected {
+            if visited.contains(&current) {
+                return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                    Option<SourceSpan>.Some(span), "Deref coercion cycle detected"));
+            }
+            visited.insert(current);
+            match ctx.types.require(current) {
+                Reference(inner) | Pointer(inner) => {
+                    if visited.contains(inner) {
+                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected"));
+                    }
+                    match enter_query(query, QueryKind.Deref(target=*inner, scope=deref_scope)) {
+                        Entered => {},
+                        Cycle => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected")),
+                        Exhausted => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Deref coercion expansion limit exceeded")),
+                    }
+                    current = *inner;
+                    path.push(DerefStep.Load(current));
+                },
+                _ => {
+                    if deref.is_none() {
+                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
+                    }
+                    candidates.clear();
+                    let name = ctx.names.intern("deref");
+                    let (_, _, incomplete) = collect_methods(ctx, current, name, deref, MethodInputs.Unspecified,
+                        Option<Vec<TypeId>&>.None, span, &candidates, false, Option<TypeId>.None, 1u32, query)?;
+                    if let Some(problem) = incomplete { problem.drop(); }
+                    if candidates.is_empty() {
+                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
+                    }
+                    let method = match select_candidate(ctx, &candidates, Option<SourceSpan>.Some(span), "Deref", query)? {
+                        Some(value) => value,
+                        None => @panic("Deref selection returned no candidate"),
+                    };
+                    let signature = store_signature(ctx.types, method)?;
+                    defer signature.drop();
+                    if visited.contains(&signature.result) {
+                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected"));
+                    }
+                    match enter_query(query, QueryKind.Deref(target=signature.result, scope=deref_scope)) {
+                        Entered => {},
+                        Cycle => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected")),
+                        Exhausted => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
+                            Option<SourceSpan>.Some(span), "Deref coercion expansion limit exceeded")),
+                    }
+                    path.push(DerefStep.Call(method));
+                    current = signature.result;
+                },
+            }
+        }
+        commit;
+        return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.Some(path));
     }
 
-// Omitted trait arguments are query variables, not bindings shared by competing impls.
-fn match_trait(ctx: ResolutionContext&, pattern: TypeId, required: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
-    let store = ctx.types;
-    let required = ctx.types.base_trait(required);
-    match *store.get(pattern).unwrap() {
-        Nominal(definition, arguments) => match *store.get(required).unwrap() {
-            Nominal(other, requested) => {
-                if *definition != *other || arguments.len() != requested.len() {
-                    return false;
+fn match_arguments(ctx: ResolutionContext&, method: TypeId, arguments: MethodInputs,
+    substitutions: HashMap<TypeId, TypeId>&, span: SourceSpan, allow_deref: bool,
+    query: QueryContext&) -> Result<MethodInputResult, AnalysisError> {
+        let count = match &arguments {
+            Types(values) => values.len(),
+            Checked(..) => 0u64,
+            Unspecified => return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Matched),
+        };
+        let definition = match ctx.types.require(method) {
+            Nominal(id, _) => *id, _ => return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Rejected)
+        };
+        let body = match ctx.types.complete_definition(definition) {
+            Method(value) => value,
+            _ => return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Rejected),
+        };
+        let parameters: Vec<Parameter>& = &body.parameters;
+        let header = *ctx.types.definition(definition).unwrap();
+        let bindable = Vec<TypeId>.new();
+        defer bindable.drop();
+        for index in body.inherited_generics..header.generic_count() {
+            bindable.push(*header.generic(index).unwrap());
+        }
+
+        if !(arguments matches MethodInputs.Checked(..)) && parameters.len() != count {
+            return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Rejected);
+        }
+
+        match arguments {
+            Types(values) => {
+                if !match_types_with_query(ctx, parameters, values, substitutions, &bindable, span, allow_deref, query)? {
+                    return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Rejected);
                 }
+                if has_unbound_method_arguments(ctx, method, substitutions) {
+                    return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Rejected);
+                }
+                Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Matched)
+            },
+            Checked(checker) => checker.check(method, substitutions, allow_deref, query),
+            Unspecified => Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Matched),
+        }
+    }
 
-                let index = 0u64;
+fn has_unbound_method_arguments(ctx: ResolutionContext&, method: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&) -> bool {
+        let definition = match ctx.types.require(method) {
+            Nominal(value, _) => *value,
+            _ => return false,
+        };
+        let header = *ctx.types.definition(definition).unwrap();
+        let inherited = match ctx.types.complete_definition(definition) {
+            Method(value) => value.inherited_generics,
+            _ => return false,
+        };
+        for index in inherited..header.generic_count() {
+            if !substitutions.contains(header.generic(index).unwrap()) {
+                return true;
+            }
+        }
+        false
+    }
 
-                while index < arguments.len() {
-                    let wildcard = match *store.get(requested[index]).unwrap() {
-                        Generic(_) => true, ConstGeneric(_, _) => true, _ => false
-                    };
+fn unbound_method_arguments(ctx: ResolutionContext&, method: TypeId, span: SourceSpan) -> AnalysisError {
+    let name = type_text(ctx, method);
+    defer name.drop();
+    let message = String.from("cannot infer generic type '");
+    defer message.drop();
+    message.push_str(name.as_str());
+    message.push_str("' from the call arguments");
+    AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span), message.as_str())
+}
 
-                    if !wildcard && !infer(store, arguments[index], requested[index], substitutions) {
+// Omitted trait arguments are query variables, not bindings shared by competing impls.
+fn match_trait(ctx: ResolutionContext&, pattern: TypeId, required: TypeId,
+    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+        let store = ctx.types;
+        let required = ctx.types.base_trait(required);
+        match *store.get(pattern).unwrap() {
+            Nominal(definition, arguments) => match *store.get(required).unwrap() {
+                Nominal(other, requested) => {
+                    if *definition != *other || arguments.len() != requested.len() {
                         return false;
                     }
 
-                    index += 1;
-                }
+                    let query_bindable = Vec<TypeId>.new();
+                    defer query_bindable.drop();
+                    let definition = store.definition(*other).unwrap();
+                    for generic_index in 0u64..definition.generic_count() {
+                        let generic = *definition.generic(generic_index).unwrap();
+                        if generic_index < requested.len() && requested[generic_index] == generic {
+                            query_bindable.push(generic);
+                        }
+                    }
 
-                true
+                    let index = 0u64;
+
+                    while index < arguments.len() {
+                        let wildcard = false;
+                        let query_index = 0u64;
+                        while query_index < query_bindable.len() {
+                            if query_bindable[query_index] == requested[index] {
+                                wildcard = true;
+                                break;
+                            }
+                            query_index += 1;
+                        }
+
+                        if !wildcard && !infer(store, arguments[index], requested[index], substitutions, bindable) {
+                            return false;
+                        }
+
+                        index += 1;
+                    }
+
+                    true
+                },
+                _ => false,
             },
             _ => false,
-        },
-        _ => false,
+        }
     }
-}

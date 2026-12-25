@@ -1,0 +1,19 @@
+fn same<T>(left: T, right: T) -> T {
+    left
+}
+
+fn main() {
+    let row: u64[0] = [];
+
+    let left_empty = [[], row];
+    let left_empty_type_check: u64[0][2] = left_empty;
+
+    let right_empty = [row, []];
+    let right_empty_type_check: u64[0][2] = right_empty;
+
+    let branch_empty = if true { [] } else { row };
+    let branch_empty_type_check: u64[0] = branch_empty;
+
+    let generic_empty = same([], row);
+    let generic_empty_type_check: u64[0] = generic_empty;
+}

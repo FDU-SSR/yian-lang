@@ -49,6 +49,7 @@ fn encode_type(output: String&, types: TypeSpace&, units: UnitTable&, info: Sour
         Str => output.push_str("str;"),
         IntLiteral => output.push_str("int-literal;"),
         FloatLiteral => output.push_str("float-literal;"),
+        EmptyArrayElement => output.push_str("empty-array-element;"),
         Integer(bits, signed) => {
             output.push_str("int;");
             push_number(output, u64(*bits));

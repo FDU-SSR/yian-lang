@@ -14,6 +14,7 @@ pub enum TypeKey {
     Str,
     IntLiteral,
     FloatLiteral,
+    EmptyArrayElement,
     Integer {
         bits: u32,
         signed: bool
@@ -108,6 +109,9 @@ impl Hash<Murmur3Hasher> for TypeKey {
             },
             FloatLiteral => {
                 7u32.hash(hasher);
+            },
+            EmptyArrayElement => {
+                27u32.hash(hasher);
             },
             Integer(bits, signed) => {
                 8u32.hash(hasher);

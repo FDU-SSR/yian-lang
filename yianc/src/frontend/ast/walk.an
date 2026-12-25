@@ -90,7 +90,7 @@ pub trait Walk {
             return Result<(), E>.Ok(());
         }
 
-        $(self.$field.try_walk<E>(visitor)?;)*
+        $(self.$field.try_walk<V, E>(visitor)?;)*
         comptime if @implements<V, TryVisit<Self, E>>() {
             TryVisit<Self, E>.leave<V>(visitor, self)?;
         } else {}
@@ -112,7 +112,7 @@ pub trait Walk {
         match self {
             $(
                 $variant($($fresh(value)),*) => {
-                    $((*$fresh(value)).try_walk<E>(visitor)?;)*
+                    $((*$fresh(value)).try_walk<V, E>(visitor)?;)*
                 },
             )*
         }
@@ -196,7 +196,7 @@ impl<T> Walk for Option<T> {
 
     fn try_walk<V, E>(visitor: V&) -> Result<(), E> {
         match self {
-            Some(value) => { value.try_walk<E>(visitor)?; },
+            Some(value) => { value.try_walk<V, E>(visitor)?; },
             None => {},
         }
 
@@ -210,7 +210,7 @@ impl<T> Walk for T[] {
     }
 
     fn try_walk<V, E>(visitor: V&) -> Result<(), E> {
-        for value in *self { value.try_walk<E>(visitor)?; }
+        for value in *self { value.try_walk<V, E>(visitor)?; }
         Result<(), E>.Ok(())
     }
 }

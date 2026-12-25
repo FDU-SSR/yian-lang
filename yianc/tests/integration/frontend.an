@@ -177,33 +177,33 @@ fn edge_contracts(names: TextPool&) {
 
     let try_walker = TryTrace(trace=String.new(), prune=false);
     defer try_walker.trace.drop();
-    match root.try_walk<str>(&try_walker) {
+    match root.try_walk<TryTrace, str>(&try_walker) {
         Ok(_) => {},
         Err(_) => @panic("fallible traversal accepted no error"),
     };
     assert try_walker.trace.as_str() == "++same-+same--": "fallible enter/leave matches ordinary traversal";
     try_walker.trace.clear();
     try_walker.prune = true;
-    match root.try_walk<str>(&try_walker) {
+    match root.try_walk<TryTrace, str>(&try_walker) {
         Ok(_) => {},
         Err(_) => @panic("fallible skip accepted error"),
     };
     assert try_walker.trace.as_str() == "+": "fallible skip suppresses children and leave";
-    match root.try_walk<str>(&silent) {
+    match root.try_walk<Silent, str>(&silent) {
         Ok(_) => {},
         Err(_) => @panic("visitor without hooks failed"),
     };
 
     let fail = FailBoth(trace=String.new(), identifiers=0u64);
     defer fail.trace.drop();
-    match root.try_walk<str>(&fail) {
+    match root.try_walk<FailBoth, str>(&fail) {
         Ok(_) => @panic("first error accepted"),
         Err(message) => assert message == "second identifier": "string error selected",
     };
     assert fail.trace.as_str() == "EEIieEI": "first error suppresses siblings and leaves";
     fail.trace.clear();
     fail.identifiers = 0u64;
-    match root.try_walk<MyErr>(&fail) {
+    match root.try_walk<FailBoth, MyErr>(&fail) {
         Ok(_) => @panic("custom error accepted"),
         Err(problem) => {
             assert problem.stage == 9u64: "custom error selected by explicit error type";

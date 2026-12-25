@@ -14,7 +14,6 @@ from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind;
 from yianc.analysis.ty.relations import compatible, default_type;
 from yianc.analysis.ty.validation import contains_ffi, validate_value;
-from yianc.analysis.ty.projection import normalize;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
@@ -24,33 +23,41 @@ from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, STR_TY
 impl ExprChecker {
     pub fn condition(condition: Condition&) -> Result<HirId, AnalysisError> {
         match condition {
-            Expression(value = value, ..) => {
+            Expression(value=value, ..) => {
                 self.expression_expected(*value, TypeId(BOOL_TYPE_ID))
             },
-            Let(value = value, ..) => @panic("pattern conditions must be desugared before lowering"),
+            Let(value=value, ..) => @panic("pattern conditions must be desugared before lowering"),
         }
     }
 
     pub fn expression(expr: Expr&) -> Result<HirId, AnalysisError> {
-        self.expression_with_context(expr, Option<TypeId>.None)
+        self.synthesize_expression(expr)
     }
 
     pub fn expression_expected(expr: Expr&, expected: TypeId) -> Result<HirId, AnalysisError> {
-        self.expression_with_context(expr, Option<TypeId>.Some(expected))
+        self.check_expression(expr, expected)
     }
 
-    // Call arguments can postpone joining incompatible branches until a parameter type is known.
-    pub fn expression_argument(expr: Expr&) -> Result<HirId, AnalysisError> {
-        self.expression_with_context(expr, Option<TypeId>.Some(TypeId(ERROR_TYPE_ID)))
+    pub(package) fn expression_candidate(expr: Expr&, expected: TypeId) -> Result<HirId, AnalysisError> {
+        self.lower_expression_at(expr, Option<TypeId>.Some(expected))
     }
 
-    fn expression_with_context(expr: Expr&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    fn synthesize_expression(expr: Expr&) -> Result<HirId, AnalysisError> {
+        self.lower_expression_at(expr, Option<TypeId>.None)
+    }
+
+    fn check_expression(expr: Expr&, expected: TypeId) -> Result<HirId, AnalysisError> {
+        let value = self.lower_expression_at(expr, Option<TypeId>.Some(expected))?;
+        if expected == TypeId(ERROR_TYPE_ID) || has_generic(self.ctx.types, expected) {
+            return Result<HirId, AnalysisError>.Ok(value);
+        }
+        self.coerce(value, expected)
+    }
+
+    fn lower_expression_at(expr: Expr&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let result = self.lower_expression(expr, expected);
         match result {
-            Ok(value) => match expected {
-                Some(target) if target != TypeId(ERROR_TYPE_ID) => self.coerce(value, target),
-                _ => Result<HirId, AnalysisError>.Ok(value),
-            },
+            Ok(value) => Result<HirId, AnalysisError>.Ok(value),
             Err(problem) => Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, expr.span))),
         }
     }
@@ -59,17 +66,17 @@ impl ExprChecker {
         let span = expr.span;
 
         match &expr.data {
-            Literal(literal = value, ..) => self.literal(span, value),
-            Tuple(elements = elements, ..) => self.tuple(span, elements, expected),
-            Array(elements = elements, ..) => self.array(span, elements, expected),
-            ArrayRepeat(element = element, count = count, ..) => self.repeated_array(span, *element, *count, expected),
-            ClosureExpr(captures = captures, params = parameters, return_type = result, body = body, ..) => self.closure(span, captures, parameters, result, *body),
-            Identifier(name = name, ..) => self.identifier(span, name.data.name.as_str(), name.data.synthetic),
-            TypeItem(name = name, generics = generics, ..) => {
+            Literal(literal=value, ..) => self.literal(span, value),
+            Tuple(elements=elements, ..) => self.tuple(span, elements, expected),
+            Array(elements=elements, ..) => self.array(span, elements, expected),
+            ArrayRepeat(element=element, count=count, ..) => self.repeated_array(span, *element, *count, expected),
+            ClosureExpr(captures=captures, params=parameters, return_type=result, body=body, ..) => self.closure(span, captures, parameters, result, *body),
+            Identifier(name=name, ..) => self.identifier(span, name.data.name.as_str(), name.data.synthetic),
+            TypeItem(name=name, generics=generics, ..) => {
                 if !self.ffi_allowed {
                     for argument in *generics {
                         match argument {
-                            Type(value = value, ..) => {
+                            Type(value=value, ..) => {
                                 if self.ffi_syntax(*value)? {
                                     return Result<HirId, AnalysisError>.Err(self.error(span, "C ABI type argument requires an ffi function"));
                                 }
@@ -99,20 +106,20 @@ impl ExprChecker {
                 }
 
                 let type_id = apply_arguments(self.ctx, self.unit, self.scope, symbol, generics, span)?;
-                let type_id = normalize(self.ctx, type_id, self.ctx.span(self.unit, span))?;
+                let type_id = self.normalize_type(type_id, self.ctx.span(self.unit, span))?;
                 self.type_item_node(span, type_id)
             },
-            CompileConfig(name = name, ..) => {
+            CompileConfig(name=name, ..) => {
                 if name.as_str() != "IS_RAW_MODE" {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "unknown compile-time configuration"));
                 }
 
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(self.ctx.raw_pointers)))
             },
-            FormatTemplate(parts = parts, ..) => lower_format(self, span, FormatDestination.OwnedString, parts),
-            Block(block = value, ..) => self.block_expected(*value, expected),
-            Semi(expr = value, ..) => self.discard(span, *value),
-            VarDecl(name = name, var_type = syntax, init_expr = init, ..) => {
+            FormatTemplate(parts=parts, ..) => lower_format(self, span, FormatDestination.OwnedString, parts),
+            Block(block=value, ..) => self.block_expected(*value, expected),
+            Semi(expr=value, ..) => self.discard(span, *value),
+            VarDecl(name=name, var_type=syntax, init_expr=init, ..) => {
                 let annotation = self.local_type(*syntax)?;
                 let value = match init {
                     Some(value) => Option<HirId>.Some(if annotation == TypeId(ERROR_TYPE_ID) {
@@ -157,15 +164,15 @@ impl ExprChecker {
 
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Let(HirLet(converted, Option<SymbolId>.Some(symbol)))))
             },
-            Unary(op = op, operand = operand, ..) => self.unary(span, *op, *operand),
-            Binary(op = op, left = left, right = right, ..) => self.binary(span, *op, *left, *right),
-            Call(callee = callee, args = args, ..) => self.call(span, *callee, args),
-            FieldAccess(receiver = receiver, field_name = name, ..) => {
+            Unary(op=op, operand=operand, ..) => self.unary(span, *op, *operand),
+            Binary(op=op, left=left, right=right, ..) => self.binary(span, *op, *left, *right),
+            Call(callee=callee, args=args, ..) => self.call(span, *callee, args),
+            FieldAccess(receiver=receiver, field_name=name, ..) => {
                 let value = self.expression(*receiver)?;
                 self.field(span, if name.data.synthetic { Option<Span>.None } else { Option<Span>.Some(name.span) }, value, name.data.name.as_str())
             },
-            PatternLet(binding = binding, ..) => self.pattern_binding(*binding),
-            Match(expr = value, arms = arms, ..) => {
+            PatternLet(binding=binding, ..) => self.pattern_binding(*binding),
+            Match(expr=value, arms=arms, ..) => {
                 let (target, target_type) = self.match_target(*value)?;
                 let builder = MatchBuilder.begin(self, span, target, target_type, expected);
                 let previous = self.scope;
@@ -184,10 +191,15 @@ impl ExprChecker {
 
                 builder.finish()
             },
-            MethodCall(receiver = receiver, method_name = method_name, generics = generics, args = args, ..) => self.method(
-                span, if method_name.data.synthetic { Option<Span>.None } else { Option<Span>.Some(method_name.span) },
-                *receiver, method_name.data.name.as_str(), generics, args),
-            Return(expr = value, ..) => {
+            MethodCall(receiver=receiver, method_name=method_name, generics=generics, args=args, ..) => {
+                let result_expected = match expected {
+                    Some(value) if value != TypeId(ERROR_TYPE_ID) => Option<TypeId>.Some(value),
+                    _ => Option<TypeId>.None,
+                };
+                self.method(span, if method_name.data.synthetic { Option<Span>.None } else { Option<Span>.Some(method_name.span) },
+                    *receiver, method_name.data.name.as_str(), generics, args, result_expected)
+            },
+            Return(expr=value, ..) => {
                 if self.defer_loop_base.is_some() {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "'return' is not allowed inside a deferred action"));
                 }
@@ -199,6 +211,7 @@ impl ExprChecker {
                         // A unit function returns an operand only when it is the unit value or diverges.
                         if return_type == TypeId(UNIT_TYPE_ID) {
                             let operand = self.expression(*value)?;
+                            validate_value(self.ctx, self.type_of(operand), self.ctx.span(self.unit, value.span))?;
                             let kind = self.type_of(operand);
                             if kind != return_type && kind != TypeId(NEVER_TYPE_ID) {
                                 return Result<HirId, AnalysisError>.Err(self.error(value.span, "function returning '()' cannot return a value"));
@@ -206,7 +219,9 @@ impl ExprChecker {
 
                             Option<HirId>.Some(operand)
                         } else {
-                            Option<HirId>.Some(self.expression_expected(*value, return_type)?)
+                            let operand = self.expression_expected(*value, return_type)?;
+                            validate_value(self.ctx, self.type_of(operand), self.ctx.span(self.unit, value.span))?;
+                            Option<HirId>.Some(operand)
                         }
                     },
                     None => {
@@ -219,10 +234,10 @@ impl ExprChecker {
                 };
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Return(result)))
             },
-            If(condition = condition, then_branch = then_branch, elif_branches = elif_branches, else_branch = else_branch, ..) => {
+            If(condition=condition, then_branch=then_branch, elif_branches=elif_branches, else_branch=else_branch, ..) => {
                 self.lower_if_expr(span, condition, *then_branch, elif_branches, *else_branch, expected)
             },
-            ComptimeIf(condition = condition, then_branch = then_branch, else_branch = else_branch, ..) => {
+            ComptimeIf(condition=condition, then_branch=then_branch, else_branch=else_branch, ..) => {
                 let boolean_condition = self.expression_expected(*condition, TypeId(BOOL_TYPE_ID))?;
                 let constant = match self.ctx.evaluator.evaluate(boolean_condition) {
                     Ok(value) => value,
@@ -232,8 +247,8 @@ impl ExprChecker {
                             let message = String.from("comptime if condition is not compile-time evaluable: ");
                             defer message.drop();
                             message.push_str(if problem.message.as_str() == "expression is not compile-time evaluable" {
-                                    "condition depends on runtime state or has side effects"
-                                } else { problem.message.as_str() });
+                                "condition depends on runtime state or has side effects"
+                            } else { problem.message.as_str() });
                             return Result<HirId, AnalysisError>.Err(problem.with_message(message.as_str()));
                         }
                         if problem.code != DiagnosticCode.Constant {
@@ -260,7 +275,7 @@ impl ExprChecker {
                     _ => Result<HirId, AnalysisError>.Err(self.error(span, "compile-time condition requires a boolean")),
                 }
             },
-            Loop(body = body, ..) => {
+            Loop(body=body, ..) => {
                 self.loops.push(LoopContext.new(true, expected));
                 defer {
                     let frame = *self.loops.pop().unwrap();
@@ -270,10 +285,10 @@ impl ExprChecker {
                 let result = self.loop_result(span)?;
                 Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Loop(body)))
             },
-            While(condition = condition, body = body, ..) => {
+            While(condition=condition, body=body, ..) => {
                 self.lower_while(span, condition, *body, expected)
             },
-            Break(expr = value, ..) => {
+            Break(expr=value, ..) => {
                 if self.at_defer_loop_base() {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "'break' requires a loop inside the deferred action"));
                 }
@@ -289,7 +304,10 @@ impl ExprChecker {
                 }
 
                 let lowered = match value {
-                    Some(expr) => Option<HirId>.Some(self.expression_with_context(*expr, self.loops[frame].expected())?),
+                    Some(expr) => match self.loops[frame].expected() {
+                        Some(expected) => Option<HirId>.Some(self.expression_expected(*expr, expected)?),
+                        None => Option<HirId>.Some(self.expression(*expr)?),
+                    },
                     None => Option<HirId>.None,
                 };
                 let id = self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Break(lowered));
@@ -307,7 +325,7 @@ impl ExprChecker {
 
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Continue))
             },
-            Defer(action = action, ..) => {
+            Defer(action=action, ..) => {
                 if self.defer_loop_base.is_some() {
                     return Result<HirId, AnalysisError>.Err(self.error(span, "nested defer is not allowed inside a deferred action"));
                 }
@@ -317,20 +335,20 @@ impl ExprChecker {
                 let action = self.expression(*action)?;
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Defer(action)))
             },
-            Assert(condition = condition, message = message, ..) => {
+            Assert(condition=condition, message=message, ..) => {
                 self.lower_assert(span, *condition, *message)
             },
-            Builtin(kind = kind, type_args = type_args, args = args, ..) => {
+            Builtin(kind=kind, type_args=type_args, args=args, ..) => {
                 self.builtin(span, *kind, type_args, args)
             },
-            DynValue(value = value, ..) => {
+            DynValue(value=value, ..) => {
                 let lowered = self.expression(*value)?;
                 let type_id = default_type(self.ctx, self.type_of(lowered));
                 lowered = self.coerce(lowered, type_id)?;
                 Result<HirId, AnalysisError>.Ok(self.node(span, self.ctx.types.pointer(type_id), false, HirKind.DynValue(lowered)))
             },
-            DynBuffer(size = size, element = element, ..) => self.dynamic_buffer(span, *size, *element),
-            Delete(target = target, ..) => {
+            DynBuffer(size=size, element=element, ..) => self.dynamic_buffer(span, *size, *element),
+            Delete(target=target, ..) => {
                 let value = self.expression(*target)?;
                 let allowed = match self.ctx.types.require(self.type_of(value)) {
                     Pointer(_) => true, Slice(_) => true, Reference(_) => true, _ => false
@@ -342,9 +360,9 @@ impl ExprChecker {
 
                 Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Delete(value)))
             },
-            For(pattern = pattern, iterable = iterable, body = body, ..) => self.lower_for(span, *pattern, *iterable, *body, expected),
-            Matches(value = value, pattern = pattern, ..) => self.lower_matches(span, *value, *pattern, expected),
-            TryExpr(operand = operand, ..) => self.propagation(span, *operand, expected),
+            For(pattern=pattern, iterable=iterable, body=body, ..) => self.lower_for(span, *pattern, *iterable, *body, expected),
+            Matches(value=value, pattern=pattern, ..) => self.lower_matches(span, *value, *pattern, expected),
+            TryExpr(operand=operand, ..) => self.propagation(span, *operand, expected),
             Rollback(..) => @panic("rollback must be desugared before lowering"),
             Commit(..) => @panic("commit must be desugared before lowering"),
         }

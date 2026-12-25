@@ -7,9 +7,10 @@ from yianc.common.ids import TypeId, HirId;
 from yianc.frontend.ast.node import Expr;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.analysis.ty.relations import default_type, common_target;
+from yianc.analysis.ty.relations import default_type, unify;
+from yianc.types.substitution import has_generic;
+from yianc.types.space import EMPTY_ARRAY_ELEMENT_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, U64_TYPE_ID;
 from std.core.iter import Iterator, IntoIterator;
-from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, U64_TYPE_ID;
 
 impl ExprChecker {
     pub fn dynamic_buffer(span: Span, size: Expr&, element: Expr&) -> Result<HirId, AnalysisError> {
@@ -48,11 +49,7 @@ impl ExprChecker {
             let element = &elements[index];
             let value = match targets {
                 Some(fields) => self.expression_expected(element, (*fields)[index])?,
-                None => if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
-                    self.expression_argument(element)?
-                } else {
-                    self.expression(element)?
-                },
+                None => self.expression(element)?,
             };
             let type_id = self.type_of(value);
             values.push(value);
@@ -72,33 +69,65 @@ impl ExprChecker {
 
     pub fn array(span: Span, elements: Expr[], expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         if elements.len() == 0 {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "empty array literal has no element type"));
+            let element = match expected {
+                Some(type_id) => match self.ctx.types.require(type_id) {
+                    Array(value, _) => Option<TypeId>.Some(*value),
+                    Pointer(value) => Option<TypeId>.Some(*value),
+                    _ => Option<TypeId>.None,
+                },
+                None => Option<TypeId>.None,
+            };
+            if let Some(element_type) = element {
+                let values = Vec<HirId>.new();
+                let length = self.ctx.types.literal(0u64, false, TypeId(U64_TYPE_ID));
+                let type_id = self.ctx.types.array(element_type, length);
+                return Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false,
+                    HirKind.Array(HirArray(element_type, values))));
+            }
+            if let Some(type_id) = expected {
+                if type_id == TypeId(ERROR_TYPE_ID) {
+                    let values = Vec<HirId>.new();
+                    return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(ERROR_TYPE_ID), false,
+                        HirKind.Array(HirArray(TypeId(ERROR_TYPE_ID), values))));
+                }
+            }
+            let values = Vec<HirId>.new();
+            let element_type = TypeId(EMPTY_ARRAY_ELEMENT_TYPE_ID);
+            let length = self.ctx.types.literal(0u64, false, TypeId(U64_TYPE_ID));
+            let type_id = self.ctx.types.array(element_type, length);
+            return Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false,
+                HirKind.Array(HirArray(element_type, values))));
         }
 
         let values = Vec<HirId>.new();
         rollback values.drop();
         let target = self.array_element_context(expected);
         let element_type = match target { Some(value) => value, None => TypeId(NEVER_TYPE_ID) };
-        let pending = expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID);
+        let open_pattern = target.is_some() && has_generic(self.ctx.types, *target.unwrap());
 
         for element in elements {
             let value = match target {
                 Some(type_id) => self.expression_expected(element, type_id)?,
-                None => if pending { self.expression_argument(element)? } else { self.expression(element)? },
+                None => self.expression(element)?,
             };
             let type_id = self.type_of(value);
 
-            if pending && (element_type == TypeId(ERROR_TYPE_ID) || type_id == TypeId(ERROR_TYPE_ID)) {
-                element_type = TypeId(ERROR_TYPE_ID);
-            } elif element_type == TypeId(NEVER_TYPE_ID) {
-                element_type = type_id;
-            } elif !common_target(self.ctx, type_id, element_type) {
-                if common_target(self.ctx, element_type, type_id) {
-                    element_type = type_id;
-                } elif pending {
+            if open_pattern {
+                if element_type == TypeId(ERROR_TYPE_ID) || type_id == TypeId(ERROR_TYPE_ID) {
                     element_type = TypeId(ERROR_TYPE_ID);
-                } else {
-                    return Result<HirId, AnalysisError>.Err(self.error(element.span, "array elements have incompatible types"));
+                }
+            } elif element_type == TypeId(ERROR_TYPE_ID) || type_id == TypeId(ERROR_TYPE_ID) {
+                element_type = TypeId(ERROR_TYPE_ID);
+            } else {
+                match unify(self.ctx, element_type, type_id) {
+                    Some(common) => element_type = common,
+                    None => {
+                        if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
+                            element_type = TypeId(ERROR_TYPE_ID);
+                        } else {
+                            return Result<HirId, AnalysisError>.Err(self.error(element.span, "array elements have incompatible types"));
+                        }
+                    },
                 }
             }
 
@@ -107,13 +136,28 @@ impl ExprChecker {
 
         let index = 0u64;
 
-        while element_type != TypeId(ERROR_TYPE_ID) && index < values.len() {
-            values[index] = self.coerce(values[index], element_type)?;
-            index += 1;
+        if !open_pattern && element_type != TypeId(ERROR_TYPE_ID) {
+            while index < values.len() {
+                values[index] = self.coerce_direct(values[index], element_type)?;
+                index += 1;
+            }
         }
 
         let length = self.ctx.types.literal(values.len(), false, TypeId(U64_TYPE_ID));
-        let type_id = if element_type == TypeId(ERROR_TYPE_ID) { element_type } else { self.ctx.types.array(element_type, length) };
+        let array_pattern = match expected {
+            Some(type_id) => match self.ctx.types.require(type_id) {
+                Array(_, _) => true,
+                _ => false,
+            },
+            None => false,
+        };
+        let type_id = if open_pattern && array_pattern {
+            *expected.unwrap()
+        } elif element_type == TypeId(ERROR_TYPE_ID) {
+            element_type
+        } else {
+            self.ctx.types.array(element_type, length)
+        };
         commit;
         Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Array(HirArray(element_type, values))))
     }
@@ -121,11 +165,7 @@ impl ExprChecker {
     pub fn repeated_array(span: Span, element: Expr&, count: Expr&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
         let value = match self.array_element_context(expected) {
             Some(target) => self.expression_expected(element, target)?,
-            None => if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
-                self.expression_argument(element)?
-            } else {
-                self.expression(element)?
-            },
+            None => self.expression(element)?,
         };
         let element_type = self.type_of(value);
         let count_id = self.expression(count)?;
@@ -148,8 +188,9 @@ impl ExprChecker {
 
     fn array_element_context(expected: Option<TypeId>) -> Option<TypeId> {
         if let Some(type_id) = expected {
-            if let Array(element, _) = self.ctx.types.require(type_id) {
-                return Option<TypeId>.Some(*element);
+            match self.ctx.types.require(type_id) {
+                Array(element, _) | Pointer(element) => return Option<TypeId>.Some(*element),
+                _ => {},
             }
         }
         Option<TypeId>.None

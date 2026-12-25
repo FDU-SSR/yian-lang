@@ -1,5 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.session.output import AnalyzedProcedure;
+from yianc.analysis.ty.validation import validate_value;
+from yianc.types.substitution import has_empty_array_element;
 from yianc.analysis.hir.node import HirNode, HirKind;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
@@ -38,6 +40,10 @@ struct TypeFinalizer {
 
 impl HirVisitor for TypeFinalizer {
     fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+        if has_empty_array_element(self.ctx.types, node.type_id) {
+            validate_value(self.ctx, node.type_id, node.span)?;
+        }
+
         let integer_literal = match &node.kind {
             IntLiteral(_) => true,
             _ => false,

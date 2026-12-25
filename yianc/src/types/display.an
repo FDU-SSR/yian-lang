@@ -76,6 +76,7 @@ fn append(types: TypeSpace&, names: TextPool&, id: TypeId, text: String&, depth:
             }
         },
         Generic(name) => text.push_str(names.text(*name)),
+        EmptyArrayElement => text.push_str("_"),
         ConstGeneric(name, _) => text.push_str(names.text(*name)),
         LiteralValue(bits, negative, _) => {
             if *negative {
@@ -88,10 +89,10 @@ fn append(types: TypeSpace&, names: TextPool&, id: TypeId, text: String&, depth:
         },
         Integer(bits, signed) => {
             text.push_str(if *signed {
-                    "i"
-                } else {
-                    "u"
-                });
+                "i"
+            } else {
+                "u"
+            });
             let number = u64(*bits).to_string_radix(10);
             defer number.drop();
             text.push_str(number.as_str());

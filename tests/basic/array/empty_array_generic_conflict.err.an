@@ -1,0 +1,7 @@
+fn same<T>(left: T, right: T) -> T {
+    left
+}
+
+fn main() {
+    same([], 1u64);
+}

@@ -90,7 +90,7 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: Un
 }
 
 pub fn resolve_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, item: Item&) -> Result<(), AnalysisError> {
-    if let Import(paths = paths, target = target, alias = alias, ..) = &item.data {
+    if let Import(paths=paths, target=target, alias=alias, ..) = &item.data {
         let destination = target_unit(ctx, unit, *paths, item.span)?;
         let name = target.data.name.as_str();
         let alias_name = match alias {
@@ -182,7 +182,7 @@ impl TryVisit<Expr, Span> for TryFinder {
 // The first source-order '?' (child before parent) owns dependency and visibility diagnostics.
 pub fn validate_propagation_imports(ctx: ResolutionContext&, unit: UnitId, root: Program&) -> Result<(), AnalysisError> {
     let finder = TryFinder();
-    let span = match root.try_walk<Span>(&finder) {
+    let span = match root.try_walk<TryFinder, Span>(&finder) {
         Ok(_) => return Result<(), AnalysisError>.Ok(()),
         Err(value) => value,
     };
@@ -232,7 +232,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 
             for item in record.tree.root.data.items {
                 match &item.data {
-                    Import(target = target, alias = alias, ..) => {
+                    Import(target=target, alias=alias, ..) => {
                         let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
                         if binding == entry[1] { explicit = true; }
                     },
@@ -256,7 +256,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
             if redundant {
                 for item in record.tree.root.data.items {
                     match &item.data {
-                        Import(target = target, alias = alias, ..) => {
+                        Import(target=target, alias=alias, ..) => {
                             let binding = match alias { Some(value) => value.data.name.as_str(), None => target.data.name.as_str() };
                             if binding == entry[1] {
                                 let message = String.from("unnecessary import of '");

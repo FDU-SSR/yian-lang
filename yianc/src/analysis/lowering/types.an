@@ -6,7 +6,6 @@ from yianc.common.ids import TypeId;
 from yianc.frontend.ast.node import TypeSyntax;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.validation import contains_ffi;
-from yianc.analysis.ty.projection import normalize;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
@@ -14,7 +13,7 @@ impl ExprChecker {
     // Explicit C syntax and aliases exposing C types require an FFI function.
     pub fn local_type(syntax: TypeSyntax&) -> Result<TypeId, AnalysisError> {
         let type_id = resolve_type(self.ctx, self.unit, self.scope, syntax)?;
-        let type_id = normalize(self.ctx, type_id, self.ctx.span(self.unit, syntax.span))?;
+        let type_id = self.normalize_type(type_id, self.ctx.span(self.unit, syntax.span))?;
         if has_generic(self.ctx.types, type_id) {
             return Result<TypeId, AnalysisError>.Err(self.error(syntax.span, "type requires concrete generic arguments"));
         }
@@ -28,15 +27,15 @@ impl ExprChecker {
     pub fn ffi_syntax(syntax: TypeSyntax&) -> Result<bool, AnalysisError> {
         match &syntax.data {
             CScalarType(..) | CPtrType(..) => Result<bool, AnalysisError>.Ok(true),
-            PointerType(pointee_type = inner, ..) | RefType(pointee_type = inner, ..) | SliceType(element_type = inner, ..) => self.ffi_syntax(inner),
-            ArrayType(element_type = inner, ..) => self.ffi_syntax(inner),
-            TupleType(element_types = elements, ..) => {
+            PointerType(pointee_type=inner, ..) | RefType(pointee_type=inner, ..) | SliceType(element_type=inner, ..) => self.ffi_syntax(inner),
+            ArrayType(element_type=inner, ..) => self.ffi_syntax(inner),
+            TupleType(element_types=elements, ..) => {
                 for element in *elements {
                     if self.ffi_syntax(element)? { return Result<bool, AnalysisError>.Ok(true); }
                 }
                 Result<bool, AnalysisError>.Ok(false)
             },
-            FunctionType(param_types = parameters, return_type = result, ..) => {
+            FunctionType(param_types=parameters, return_type=result, ..) => {
                 for parameter in *parameters {
                     if self.ffi_syntax(parameter)? { return Result<bool, AnalysisError>.Ok(true); }
                 }
@@ -45,7 +44,7 @@ impl ExprChecker {
                     None => Result<bool, AnalysisError>.Ok(false),
                 }
             },
-            NamedType(name = name, ..) => {
+            NamedType(name=name, ..) => {
                 let interned = self.ctx.names.intern(name.data.name.as_str());
                 match self.ctx.lookup(self.unit, self.scope, interned, syntax.span)? {
                     Some(symbol) => {
@@ -59,11 +58,11 @@ impl ExprChecker {
                 }
                 Result<bool, AnalysisError>.Ok(false)
             },
-            InstanceType(base = base, generic_args = arguments, ..) => {
+            InstanceType(base=base, generic_args=arguments, ..) => {
                 if self.ffi_syntax(base)? { return Result<bool, AnalysisError>.Ok(true); }
                 for argument in *arguments {
                     match argument {
-                        Type(value = value, ..) => { if self.ffi_syntax(value)? { return Result<bool, AnalysisError>.Ok(true); } },
+                        Type(value=value, ..) => { if self.ffi_syntax(value)? { return Result<bool, AnalysisError>.Ok(true); } },
                         Constant(..) | Binding(..) => {},
                     }
                 }

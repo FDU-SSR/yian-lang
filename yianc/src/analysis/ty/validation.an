@@ -2,7 +2,7 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.space import TypeSpace;
 from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.types.substitution import substitute, materialize;
-from yianc.types.substitution import has_generic;
+from yianc.types.substitution import has_empty_array_element, has_generic;
 from std.collections.hash_set import HashSet;
 from yianc.types.model import NominalKind, Parameter, AccessMode;
 from yianc.analysis.ty.trait_object import object_methods;
@@ -172,6 +172,10 @@ pub fn c_abi_type(store: TypeSpace&, type_id: TypeId, result: bool, incomplete: 
 }
 
 pub fn validate_value(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan) -> Result<(), AnalysisError> {
+    if has_empty_array_element(ctx.types, type_id) {
+        return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Inference,
+            Option<SourceSpan>.Some(span), "empty array literal has no element type"));
+    }
     let visited = HashSet<TypeId>.new();
     defer visited.drop();
     validate_inner(ctx, type_id, span, &visited)

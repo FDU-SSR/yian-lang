@@ -70,7 +70,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         None => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
     };
     let members = match &origin.item.data {
-        TraitDef(items = values, ..) => values,
+        TraitDef(items=values, ..) => values,
         _ => return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Type, "derive annotation names a non-trait declaration")),
     };
     let id = *origin.definition.unwrap();
@@ -157,7 +157,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         resolve_import(ctx, unit, imports, item)?;
     }
     let items = match &generated_impl.data {
-        Impl(items = methods, ..) => methods,
+        Impl(items=methods, ..) => methods,
         _ => @panic("invalid generated methods"),
     };
     let generics = match ctx.types.require(receiver) {
@@ -177,7 +177,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
             _ => @panic("invalid derived method"),
         }
     }
-    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<TypeId>.Some(trait_id), Vec<ImplCondition>.new(), Vec<TypeId>.new(), Vec<u64>.new(), methods, HashMap<NameId, TypeId>.new()));
+    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<TypeId>.Some(trait_id), Vec<ImplCondition>.new(), Vec<TypeId>.new(), Vec<Vec<u64>>.new(), methods, HashMap<NameId, TypeId>.new()));
     commit;
     Result<(), AnalysisError>.Ok(())
 }
@@ -186,8 +186,8 @@ pub fn resolve_derives(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     for index in 0u64..ctx.len() {
         let target = ctx.declaration(index);
         let specs = match &target.item.data {
-            StructDef(derives = values, ..) => values,
-            EnumDef(derives = values, ..) => {
+            StructDef(derives=values, ..) => values,
+            EnumDef(derives=values, ..) => {
                 if let Err(problem) = validate_tags(target.unit, target.item) {
                     return Result<(), AnalysisError>.Err(diagnostic(problem));
                 }

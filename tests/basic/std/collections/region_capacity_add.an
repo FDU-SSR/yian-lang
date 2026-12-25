@@ -3,15 +3,20 @@
 
 from std.collections.region import Region;
 
+struct CapacityContext { calls: u64&, }
+
+fn capacity_initializer(context: CapacityContext&, index: u64) -> u64 {
+    *context.calls += 1u64;
+    @eprint("initializer must not run before the capacity check\n");
+    index
+}
+
 fn main() {
     let region = Region.new();
     let anchor = region.alloc(1u64);
     assert *anchor == 1u64: "anchor";
     let calls = 0u64;
-    let values = region.alloc_slice_with<u64>(0x1FFF_FFFF_FFFF_FFFFu64, |counter = &calls| (index: u64) -> u64 {
-        *counter += 1u64;
-        @eprint("initializer must not run before the capacity check\n");
-        index
-    });
+    let context = CapacityContext(calls=&calls);
+    let values = region.alloc_slice_with(0x1FFF_FFFF_FFFF_FFFFu64, &context, &capacity_initializer);
     assert values.len() == 0u64: "unreachable";
 }

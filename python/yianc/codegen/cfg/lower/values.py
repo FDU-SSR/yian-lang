@@ -78,6 +78,8 @@ class ValueLowerer:
         # temporary's address.
         if isinstance(expr, HIR.SliceAccess):
             return self.resolve_slice_access_addr(expr, fat=True)
+        if isinstance(expr, HIR.Ty) and isinstance(self.__state.session.type_ctx[expr.type_id], Type.FunctionType):
+            return self.__state.build_func_ptr(expr.type_id)
         if isinstance(expr, HIR.Closure):
             value = self.__resolver.resolve_val(expr)
             return self.build_alloca(value, fat=True)

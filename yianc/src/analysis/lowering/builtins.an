@@ -9,7 +9,7 @@ from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_value;
 from yianc.analysis.ty.relations import default_type, is_u64_range;
-from yianc.analysis.ty.trait_solver import implements;
+from yianc.analysis.ty.trait_solver import implements, implements_with_query;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From;
 from std.core.fmt import ToString;
@@ -91,7 +91,7 @@ impl ExprChecker {
             let trait_type = resolve_trait_use(self.ctx, self.unit, self.scope, &type_args[1], target)?;
             let is_trait = match self.ctx.types.require(trait_type) {
                 Nominal(definition, _) => self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait,
-                BoundTrait(trait_id = base, ..) => match self.ctx.types.require(base) {
+                BoundTrait(trait_id=base, ..) => match self.ctx.types.require(base) {
                     Nominal(definition, _) => self.ctx.types.definition(*definition).unwrap().header().kind == NominalKind.Trait,
                     _ => false,
                 },
@@ -101,7 +101,11 @@ impl ExprChecker {
                 return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, type_args[1].span, DiagnosticCode.Type,
                     "'@implements' second type argument must be a trait"));
             }
-            let present = implements(self.ctx, target, trait_type, self.ctx.span(self.unit, span))?;
+            let source_span = self.ctx.span(self.unit, span);
+            let present = match self.active_query() {
+                Some(query) => implements_with_query(self.ctx, target, trait_type, source_span, query)?,
+                None => implements(self.ctx, target, trait_type, source_span)?,
+            };
             return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(present)));
         }
 
@@ -132,6 +136,13 @@ impl ExprChecker {
             types.push(type_id);
         }
 
+        let byte = self.ctx.types.primitive(TypeData.Integer(8, false));
+        let bytes = self.ctx.types.slice(byte);
+        let pointer = self.ctx.types.pointer(byte);
+        let c_pointer = self.ctx.types.c_pointer(byte);
+        let integer = TypeId(I32_TYPE_ID);
+        let unsigned = TypeId(U64_TYPE_ID);
+
         for index in 0u64..args.len() {
             let arg = &args[index];
             if arg.data.name.is_some() {
@@ -139,15 +150,18 @@ impl ExprChecker {
             }
 
             let contextual = match &kind {
-                Alloc | Realloc | StrFromParts | StrGetPtr | StrGetLen | ArgBytes => true,
-                MemCopy => index == 2,
-                SliceFromParts => index == 1,
-                _ => false,
+                Alloc => Option<TypeId>.Some(unsigned),
+                Realloc => Option<TypeId>.Some(if index == 0 { self.ctx.types.pointer(types[0]) } else { unsigned }),
+                StrFromParts => Option<TypeId>.Some(if index == 0 { pointer } else { unsigned }),
+                StrGetPtr | StrGetLen => Option<TypeId>.Some(TypeId(STR_TYPE_ID)),
+                ArgBytes => Option<TypeId>.Some(unsigned),
+                MemCopy if index == 2 => Option<TypeId>.Some(unsigned),
+                SliceFromParts if index == 1 => Option<TypeId>.Some(unsigned),
+                _ => Option<TypeId>.None,
             };
-            let value = if contextual {
-                self.expression_argument(arg.data.value)?
-            } else {
-                self.expression(arg.data.value)?
+            let value = match contextual {
+                Some(expected) => self.expression_expected(arg.data.value, expected)?,
+                None => self.expression(arg.data.value)?,
             };
             values.push(value);
         }
@@ -173,12 +187,6 @@ impl ExprChecker {
             values.clear();
         }
 
-        let byte = self.ctx.types.primitive(TypeData.Integer(8, false));
-        let bytes = self.ctx.types.slice(byte);
-        let pointer = self.ctx.types.pointer(byte);
-        let c_pointer = self.ctx.types.c_pointer(byte);
-        let integer = TypeId(I32_TYPE_ID);
-        let unsigned = TypeId(U64_TYPE_ID);
         let result = match &kind {
             SizeOf => unsigned,
             AlignOf => unsigned,
@@ -211,8 +219,8 @@ impl ExprChecker {
             },
             RuntimeFail => {
                 let code = match &args[0].data.value.data {
-                    Literal(literal = literal, ..) => match literal {
-                        StringLiteral(value = value, ..) => value.data.value.as_str(), _ => ""
+                    Literal(literal=literal, ..) => match literal {
+                        StringLiteral(value=value, ..) => value.data.value.as_str(), _ => ""
                     },
                     _ => "",
                 };
