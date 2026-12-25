@@ -1,5 +1,5 @@
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
-from yianc.codegen.cfg.fields import VisitCfgId, CfgPayload;
+from yianc.codegen.cfg.fields import CfgIdVisitor;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Operation, ValueKind, Terminator, Instruction,
     SafetyCheck, OperationGuard, LiveProof, SafetyStage;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
@@ -53,35 +53,29 @@ struct InlineRemap {
     scopes: Vec<ScopeId>&,
 }
 
-impl VisitCfgId<ValueId> for InlineRemap {
-    fn visit(id: ValueId&) {
+impl CfgIdVisitor for InlineRemap {
+    fn value(id: ValueId&) {
         match self.values.get(id) {
             Some(value) => { *id = *value; },
             None => @panic("inlined operand has no remapped value"),
         }
     }
-}
 
-impl VisitCfgId<BlockId> for InlineRemap {
-    fn visit(id: BlockId&) {
+    fn block(id: BlockId&) {
         match self.blocks.as_slice().get(id.index) {
             Some(value) => { *id = *value; },
             None => @panic("inlined Phi successor is outside the callee"),
         }
     }
-}
 
-impl VisitCfgId<LocalId> for InlineRemap {
-    fn visit(id: LocalId&) {
+    fn local(id: LocalId&) {
         match self.locals.get(id) {
             Some(value) => { *id = *value; },
             None => @panic("inlined operand has no remapped local"),
         }
     }
-}
 
-impl VisitCfgId<ScopeId> for InlineRemap {
-    fn visit(id: ScopeId&) {
+    fn scope(id: ScopeId&) {
         match self.scopes.as_slice().get(id.index) {
             Some(value) => { *id = *value; },
             None => @panic("inlined scope is outside the callee"),
@@ -343,7 +337,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
             if !instruction.checks.is_empty() || !instruction.guards.is_empty() || !instruction.live_proofs.is_empty() {
                 @panic("inline callee is not a neutral CFG");
             }
-            let operation = instruction.operation.copy_payload();
+            let operation = instruction.operation.clone();
             operation.visit_ids(&remap);
             let result = match instruction.result {
                 Some(value) => Option<ValueId>.Some(remap_value(&value_map, value)),
@@ -370,7 +364,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
             },
             _ => {
                 let original = callee_block.terminator.unwrap();
-                let copied = original.copy_payload();
+                let copied = original.clone();
                 copied.visit_ids(&remap);
                 function.terminate(mapped_block, copied);
             },

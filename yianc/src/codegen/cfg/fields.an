@@ -1,137 +1,25 @@
 from yianc.codegen.cfg.ids import ValueId, BlockId, LocalId, ScopeId;
-from yianc.common.ids import TypeId;
-from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
-from yianc.frontend.ast.atoms import BuiltinKind;
 
-// A visitor receives only the CFG ID categories it explicitly implements.
-pub trait VisitCfgId<T> {
-    fn visit(id: T&);
+// Payload owners select callbacks by field role; visitors implement the roles they consume.
+pub trait CfgIdVisitor {
+    fn value(id: ValueId&) {}
+    fn block(id: BlockId&) {}
+    fn local(id: LocalId&) {}
+    fn scope(id: ScopeId&) {}
 }
 
-// Traversal, copy, and cleanup follow one payload declaration in field order.
-pub trait CfgPayload {
-    fn visit_ids<V>(visitor: V&) {}
-    fn copy_payload() -> Self { *self }
-    fn drop_payload() {}
-
-    derive struct fn visit_ids<V>(visitor: V&) {
-        $(self.$field.visit_ids(visitor);)*
-    }
-
-    derive enum fn visit_ids<V>(visitor: V&) {
-        match self {
-            $(
-                $variant($($fresh(value)),*) => {
-                    $((*$fresh(value)).visit_ids(visitor);)*
-                },
-            )*
-        }
-    }
-
-    derive struct fn copy_payload() -> Self {
-        Self($(self.$field.copy_payload()),*)
-    }
-
-    derive enum fn copy_payload() -> Self {
-        match self {
-            $($variant($($fresh(value)),*) => Self.$variant($((*$fresh(value)).copy_payload()),*)),*
-        }
-    }
-
-    derive struct fn drop_payload() {
-        $(self.$field.drop_payload();)*
-    }
-
-    derive enum fn drop_payload() {
-        match self {
-            $($variant($($fresh(value)),*) => { $((*$fresh(value)).drop_payload();)* },)*
-        }
-    }
+pub(package) fn visit_value_id<V>(visitor: V&, id: ValueId&) {
+    comptime if @implements<V, CfgIdVisitor>() { visitor.value(id); } else {}
 }
 
-impl CfgPayload for ValueId {
-    fn visit_ids<V>(visitor: V&) {
-        comptime if @implements<V, VisitCfgId<Self>>() { VisitCfgId<Self>.visit<V>(visitor, self); } else {}
-    }
+pub(package) fn visit_block_id<V>(visitor: V&, id: BlockId&) {
+    comptime if @implements<V, CfgIdVisitor>() { visitor.block(id); } else {}
 }
 
-impl CfgPayload for BlockId {
-    fn visit_ids<V>(visitor: V&) {
-        comptime if @implements<V, VisitCfgId<Self>>() { VisitCfgId<Self>.visit<V>(visitor, self); } else {}
-    }
+pub(package) fn visit_local_id<V>(visitor: V&, id: LocalId&) {
+    comptime if @implements<V, CfgIdVisitor>() { visitor.local(id); } else {}
 }
 
-impl CfgPayload for LocalId {
-    fn visit_ids<V>(visitor: V&) {
-        comptime if @implements<V, VisitCfgId<Self>>() { VisitCfgId<Self>.visit<V>(visitor, self); } else {}
-    }
-}
-
-impl CfgPayload for ScopeId {
-    fn visit_ids<V>(visitor: V&) {
-        comptime if @implements<V, VisitCfgId<Self>>() { VisitCfgId<Self>.visit<V>(visitor, self); } else {}
-    }
-}
-
-// Scalar and tag leaves carry no nested payload.
-impl CfgPayload for TypeId {}
-
-impl CfgPayload for bool {}
-
-impl CfgPayload for u64 {}
-
-impl CfgPayload for BinaryOperator {}
-
-impl CfgPayload for UnaryOperator {}
-
-impl CfgPayload for BuiltinKind {}
-
-impl<T> CfgPayload for Vec<T> if T: CfgPayload {
-    fn visit_ids<V>(visitor: V&) {
-        for value in *self { value.visit_ids(visitor); }
-    }
-
-    fn copy_payload() -> Self {
-        let result = Vec<T>.with_capacity(self.len());
-        for value in *self { result.push(value.copy_payload()); }
-        result
-    }
-
-    fn drop_payload() {
-        for value in *self { value.drop_payload(); }
-        self.drop();
-    }
-}
-
-impl<T> CfgPayload for Option<T> if T: CfgPayload {
-    fn visit_ids<V>(visitor: V&) {
-        if let Some(value) = self { value.visit_ids(visitor); }
-    }
-
-    fn copy_payload() -> Self {
-        match self {
-            Some(value) => Option<T>.Some(value.copy_payload()),
-            None => Option<T>.None,
-        }
-    }
-
-    fn drop_payload() {
-        if let Some(value) = self { value.drop_payload(); }
-    }
-}
-
-impl<A, B> CfgPayload for (A, B) if A: CfgPayload, B: CfgPayload {
-    fn visit_ids<V>(visitor: V&) {
-        (*self)[0].visit_ids(visitor);
-        (*self)[1].visit_ids(visitor);
-    }
-
-    fn copy_payload() -> Self {
-        ((*self)[0].copy_payload(), (*self)[1].copy_payload())
-    }
-
-    fn drop_payload() {
-        (*self)[0].drop_payload();
-        (*self)[1].drop_payload();
-    }
+pub(package) fn visit_scope_id<V>(visitor: V&, id: ScopeId&) {
+    comptime if @implements<V, CfgIdVisitor>() { visitor.scope(id); } else {}
 }

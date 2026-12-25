@@ -3,7 +3,7 @@ from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Position, Span;
 from yianc.frontend.ast.operator import BinaryOperator;
 from yianc.frontend.ast.atoms import BuiltinKind;
-from yianc.codegen.cfg.fields import CfgPayload, VisitCfgId;
+from yianc.codegen.cfg.fields import CfgIdVisitor;
 from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import Operation, Terminator, IndexBounds, Instruction, SafetyCheck,
 OperationGuard, LiveProof;
@@ -15,33 +15,20 @@ const SCOPE_OFFSET: u64 = 400;
 
 struct OffsetRemap {}
 
-impl VisitCfgId<ValueId> for OffsetRemap {
-    fn visit(id: ValueId&) { *id = ValueId(id.index + VALUE_OFFSET); }
-}
-
-impl VisitCfgId<BlockId> for OffsetRemap {
-    fn visit(id: BlockId&) { *id = BlockId(id.index + BLOCK_OFFSET); }
-}
-
-impl VisitCfgId<LocalId> for OffsetRemap {
-    fn visit(id: LocalId&) { *id = LocalId(id.index + LOCAL_OFFSET); }
-}
-
-impl VisitCfgId<ScopeId> for OffsetRemap {
-    fn visit(id: ScopeId&) { *id = ScopeId(id.index + SCOPE_OFFSET); }
+impl CfgIdVisitor for OffsetRemap {
+    fn value(id: ValueId&) { *id = ValueId(id.index + VALUE_OFFSET); }
+    fn block(id: BlockId&) { *id = BlockId(id.index + BLOCK_OFFSET); }
+    fn local(id: LocalId&) { *id = LocalId(id.index + LOCAL_OFFSET); }
+    fn scope(id: ScopeId&) { *id = ScopeId(id.index + SCOPE_OFFSET); }
 }
 
 struct ValueCollector { indices: Vec<u64> }
 
-impl VisitCfgId<ValueId> for ValueCollector {
-    fn visit(id: ValueId&) { self.indices.push(id.index); }
-}
+impl CfgIdVisitor for ValueCollector { fn value(id: ValueId&) { self.indices.push(id.index); } }
 
 struct BlockCollector { indices: Vec<u64> }
 
-impl VisitCfgId<BlockId> for BlockCollector {
-    fn visit(id: BlockId&) { self.indices.push(id.index); }
-}
+impl CfgIdVisitor for BlockCollector { fn block(id: BlockId&) { self.indices.push(id.index); } }
 
 fn operand_indices(operation: Operation&) -> Vec<u64> {
     let result = Vec<u64>.new();
@@ -208,7 +195,7 @@ fn check_copies() {
     incoming.push((ValueId(1), BlockId(3)));
     incoming.push((ValueId(4), BlockId(2)));
     let phi = Operation.Phi(incoming);
-    let phi_copy = phi.copy_payload();
+    let phi_copy = phi.clone();
     phi_copy.visit_ids(&OffsetRemap());
     let copied_phi = operand_indices(&phi_copy);
     defer copied_phi.drop();
@@ -233,7 +220,7 @@ fn check_copies() {
 
     let bounds = IndexBounds.Array(ValueId(5));
     let index = Operation.IndexAddress(ValueId(3), TypeId(9), ValueId(4), bounds);
-    let index_copy = index.copy_payload();
+    let index_copy = index.clone();
     index_copy.visit_ids(&OffsetRemap());
     let copied_index = operand_indices(&index_copy);
     defer copied_index.drop();
@@ -260,7 +247,7 @@ fn check_copies() {
 
     let slice_bounds = IndexBounds.Slice(ValueId(6));
     let slice_index = Operation.IndexAddress(ValueId(2), TypeId(2), ValueId(2), slice_bounds);
-    let slice_copy = slice_index.copy_payload();
+    let slice_copy = slice_index.clone();
     slice_copy.visit_ids(&OffsetRemap());
     let copied_slice = operand_indices(&slice_copy);
     defer copied_slice.drop();
@@ -278,7 +265,7 @@ fn check_copies() {
     args.push(ValueId(6));
     args.push(ValueId(7));
     let builtin = Operation.Builtin(BuiltinKind.Alloc, type_args, args);
-    let builtin_copy = builtin.copy_payload();
+    let builtin_copy = builtin.clone();
     builtin_copy.visit_ids(&OffsetRemap());
     let copied_args = operand_indices(&builtin_copy);
     defer copied_args.drop();
@@ -304,7 +291,7 @@ fn check_copies() {
     builtin.drop();
 
     let store = Operation.Store(LocalId(3), ValueId(3));
-    let store_copy = store.copy_payload();
+    let store_copy = store.clone();
     store_copy.visit_ids(&OffsetRemap());
     let copied_store = operand_indices(&store_copy);
     defer copied_store.drop();
@@ -332,7 +319,7 @@ fn check_copies() {
     store.drop();
 
     let scoped = Operation.ScopeEnter(ScopeId(8));
-    let scope_copy = scoped.copy_payload();
+    let scope_copy = scoped.clone();
     scope_copy.visit_ids(&OffsetRemap());
     match &scope_copy {
         ScopeEnter(scope=scope, ..) => { assert scope.index == 408u64: "copied scope ID is remapped"; },
@@ -346,7 +333,7 @@ fn check_copies() {
     scoped.drop();
 
     let construct = Operation.EnumConstruct(2u64, Option<ValueId>.Some(ValueId(7)));
-    let construct_copy = construct.copy_payload();
+    let construct_copy = construct.clone();
     construct_copy.visit_ids(&OffsetRemap());
     let copied_construct = operand_indices(&construct_copy);
     defer copied_construct.drop();
@@ -370,7 +357,7 @@ fn check_copies() {
     construct.drop();
 
     let none_construct = Operation.EnumConstruct(3u64, Option<ValueId>.None);
-    let none_copy = none_construct.copy_payload();
+    let none_copy = none_construct.clone();
     none_copy.visit_ids(&OffsetRemap());
     let copied_none = operand_indices(&none_copy);
     defer copied_none.drop();
@@ -389,7 +376,7 @@ fn check_copies() {
     none_construct.drop();
 
     let branch = Terminator.Branch(ValueId(1), BlockId(2), BlockId(3));
-    let branch_copy = branch.copy_payload();
+    let branch_copy = branch.clone();
     branch_copy.visit_ids(&OffsetRemap());
     let copied_values = ValueCollector(Vec<u64>.new());
     branch_copy.visit_ids(&copied_values);
@@ -417,7 +404,7 @@ fn check_copies() {
     branch.drop();
 
     let returned = Terminator.Return(Option<ValueId>.Some(ValueId(4)));
-    let return_copy = returned.copy_payload();
+    let return_copy = returned.clone();
     return_copy.visit_ids(&OffsetRemap());
     let copied_return = ValueCollector(Vec<u64>.new());
     return_copy.visit_ids(&copied_return);
@@ -433,7 +420,7 @@ fn check_copies() {
     returned.drop();
 
     let empty_return = Terminator.Return(Option<ValueId>.None);
-    let empty_copy = empty_return.copy_payload();
+    let empty_copy = empty_return.clone();
     empty_copy.visit_ids(&OffsetRemap());
     let copied_empty = ValueCollector(Vec<u64>.new());
     empty_copy.visit_ids(&copied_empty);

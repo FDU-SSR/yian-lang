@@ -1,5 +1,6 @@
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
-from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, OperationGuard, LiveProof, CheckLocation, SafetyStage, GuardKind, GuardSite;
+from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, OperationGuard, LiveProof,
+CheckLocation, SafetyStage, GuardKind, GuardSite;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation;
 from yianc.common.ids import TypeId;
 from json.write import JsonWriter, SerializeObject, SerializeValue;

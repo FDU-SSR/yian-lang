@@ -1,6 +1,7 @@
 from std.core.ops import PartialEq;
 from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
-from yianc.codegen.cfg.fields import VisitCfgId, CfgPayload;
+from yianc.codegen.cfg.fields import CfgIdVisitor, visit_value_id, visit_block_id,
+    visit_local_id, visit_scope_id;
 from yianc.codegen.representation import TypeRepresentation;
 from yianc.common.ids import TypeId, NameId;
 from yianc.common.location import SourceSpan;
@@ -66,8 +67,7 @@ pub enum SafetyStage {
     Optimized,
 }
 
-derive(CfgPayload)
-derive(SerializeValue)
+derive(Clone, Drop, SerializeValue)
 pub enum IndexBounds {
     Array { length: ValueId },
     Slice { length: ValueId },
@@ -77,10 +77,15 @@ impl IndexBounds {
     pub fn limit() -> ValueId {
         match self { Array(length = length, ..) | Slice(length = length, ..) => *length, }
     }
+
+    pub fn visit_ids<V>(visitor: V&) {
+        match self {
+            Array(length = length, ..) | Slice(length = length, ..) => visit_value_id(visitor, length),
+        }
+    }
 }
 
-derive(CfgPayload)
-derive(SerializeValue)
+derive(Clone, Drop, SerializeValue)
 pub enum Operation {
     Load { local: LocalId },
     Store { local: LocalId, value: ValueId },
@@ -118,19 +123,98 @@ pub enum Operation {
     SafetyPoint,
 }
 
-impl Drop for Operation {
-    fn drop() {
-        self.drop_payload();
+struct OperandVisitor<F> { callback: F }
+
+impl<F> CfgIdVisitor for OperandVisitor<F> {
+    fn value(id: ValueId&) { (self.callback)(*id); }
+}
+
+fn visit_value_list<V>(visitor: V&, values: Vec<ValueId>&) {
+    for value in *values { visit_value_id(visitor, value); }
+}
+
+fn visit_optional_value<V>(visitor: V&, value: Option<ValueId>&) {
+    if let Some(id) = value { visit_value_id(visitor, id); }
+}
+
+fn visit_phi_incoming<V>(visitor: V&, incoming: Vec<(ValueId, BlockId)>&) {
+    for edge_index in 0u64..incoming.len() {
+        visit_value_id(visitor, &incoming[edge_index][0]);
+        visit_block_id(visitor, &incoming[edge_index][1]);
     }
 }
 
-struct OperandVisitor<F> { callback: F }
-
-impl<F> VisitCfgId<ValueId> for OperandVisitor<F> {
-    fn visit(id: ValueId&) { (self.callback)(*id); }
-}
-
 impl Operation {
+    pub fn visit_ids<V>(visitor: V&) {
+        match self {
+            Load(local = local, ..) => visit_local_id(visitor, local),
+            Store(local = local, value = value, ..) => {
+                visit_local_id(visitor, local);
+                visit_value_id(visitor, value);
+            },
+            Binary(left = left, right = right, ..) => {
+                visit_value_id(visitor, left);
+                visit_value_id(visitor, right);
+            },
+            Unary(value = value, ..) | Cast(value = value, ..) |
+                EnumTag(value = value, ..) | EnumPayload(value = value, ..) |
+                Delete(value = value, ..) | Repeat(element = value, ..) => visit_value_id(visitor, value),
+            Call(args = args, ..) | Aggregate(fields = args, ..) => visit_value_list(visitor, args),
+            Phi(incoming = incoming, ..) => visit_phi_incoming(visitor, incoming),
+            Address(local = local, ..) => visit_local_id(visitor, local),
+            Read(address = address, ..) => visit_value_id(visitor, address),
+            Write(address = address, value = value, ..) => {
+                visit_value_id(visitor, address);
+                visit_value_id(visitor, value);
+            },
+            Extract(aggregate = aggregate, ..) => visit_value_id(visitor, aggregate),
+            FieldAddress(address = address, ..) => visit_value_id(visitor, address),
+            Builtin(args = args, ..) => visit_value_list(visitor, args),
+            EnumConstruct(payload = payload, ..) => visit_optional_value(visitor, payload),
+            EnumPayloadAddress(address = address, ..) | EnumTagAt(address = address, ..) => {
+                visit_value_id(visitor, address);
+            },
+            EnumInitAt(address = address, fields = fields, ..) => {
+                visit_value_id(visitor, address);
+                visit_value_list(visitor, fields);
+            },
+            EnumFieldAt(address = address, ..) => visit_value_id(visitor, address),
+            EnumCopyAt(destination = destination, source = source, ..) => {
+                visit_value_id(visitor, destination);
+                visit_value_id(visitor, source);
+            },
+            PointerOffset(pointer = pointer, index = index, ..) => {
+                visit_value_id(visitor, pointer);
+                visit_value_id(visitor, index);
+            },
+            PointerDifference(left = left, right = right, ..) => {
+                visit_value_id(visitor, left);
+                visit_value_id(visitor, right);
+            },
+            IndexAddress(address = address, index = index, bounds = bounds, ..) => {
+                visit_value_id(visitor, address);
+                visit_value_id(visitor, index);
+                bounds.visit_ids(visitor);
+            },
+            Invoke(callable = callable, args = args, ..) => {
+                visit_value_id(visitor, callable);
+                visit_value_list(visitor, args);
+            },
+            Fill(destination = destination, element = element, count = count, ..) => {
+                visit_value_id(visitor, destination);
+                visit_value_id(visitor, element);
+                visit_value_id(visitor, count);
+            },
+            TraitObject(source = source, ..) => visit_value_id(visitor, source),
+            DynamicCall(receiver = receiver, args = args, ..) => {
+                visit_value_id(visitor, receiver);
+                visit_value_list(visitor, args);
+            },
+            ScopeEnter(scope = scope, ..) | ScopeExit(scope = scope, ..) => visit_scope_id(visitor, scope),
+            SafetyPoint => {},
+        }
+    }
+
     pub fn for_each_operand<F>(visit: F) {
         self.visit_ids(&OperandVisitor(callback=visit));
     }
@@ -226,8 +310,7 @@ impl Drop for Instruction {
     }
 }
 
-derive(CfgPayload)
-derive(SerializeValue)
+derive(Clone, Drop, SerializeValue)
 pub enum Terminator {
     Return { value: Option<ValueId> },
     Jump { destination: BlockId },
@@ -242,19 +325,26 @@ pub struct BasicBlock {
 
 struct SuccessorVisitor<F> { callback: F }
 
-impl<F> VisitCfgId<BlockId> for SuccessorVisitor<F> {
-    fn visit(id: BlockId&) { (self.callback)(*id); }
+impl<F> CfgIdVisitor for SuccessorVisitor<F> {
+    fn block(id: BlockId&) { (self.callback)(*id); }
 }
 
 impl Terminator {
+    pub fn visit_ids<V>(visitor: V&) {
+        match self {
+            Return(value = value, ..) => visit_optional_value(visitor, value),
+            Jump(destination = destination, ..) => visit_block_id(visitor, destination),
+            Branch(condition = condition, yes = yes, no = no, ..) => {
+                visit_value_id(visitor, condition);
+                visit_block_id(visitor, yes);
+                visit_block_id(visitor, no);
+            },
+            Unreachable => {},
+        }
+    }
+
     pub fn for_each_successor<F>(visit: F) {
         self.visit_ids(&SuccessorVisitor(callback=visit));
-    }
-}
-
-impl Drop for Terminator {
-    fn drop() {
-        self.drop_payload();
     }
 }
 
