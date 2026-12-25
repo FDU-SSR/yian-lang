@@ -4,7 +4,6 @@ from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.types.substitution import substitute, materialize;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.ty.trait_object import object_methods;
-from yianc.common.ids import TypeId, DefId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.analysis.ty.validation import validate_unsized;
@@ -13,22 +12,22 @@ from std.core.iter import Iterator, IntoIterator;
 
 enum StorageVisit {
     Enter {
-        type_id: TypeId
+        type_id: u64
     },
     LeaveType {
-        type_id: TypeId
+        type_id: u64
     },
     LeaveDefinition {
-        definition: DefId
+        definition: u64
     },
     LeavePath,
 }
 
 // References and pointers terminate the by-value graph; nominal identities detect recursive storage.
-fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<TypeId>&, active_definitions: HashSet<DefId>&, expand: bool, location: SourceSpan) -> Result<(), AnalysisError> {
+fn check_value(ctx: ResolutionContext&, type_id: u64, active_types: HashSet<u64>&, active_definitions: HashSet<u64>&, expand: bool, location: SourceSpan) -> Result<(), AnalysisError> {
     let pending = Vec<StorageVisit>.new();
     defer pending.drop();
-    let path = Vec<TypeId>.new();
+    let path = Vec<u64>.new();
     defer path.drop();
     pending.push(StorageVisit.Enter(type_id));
 
@@ -141,9 +140,9 @@ fn check_value(ctx: ResolutionContext&, type_id: TypeId, active_types: HashSet<T
 }
 
 pub fn finalize_types(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
-    let active_types = HashSet<TypeId>.new();
+    let active_types = HashSet<u64>.new();
     defer active_types.drop();
-    let active_definitions = HashSet<DefId>.new();
+    let active_definitions = HashSet<u64>.new();
     defer active_definitions.drop();
     let index = 0u64;
 
@@ -159,7 +158,7 @@ pub fn finalize_types(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     validate_unsized(ctx)?;
     let count = ctx.types.len();
     for type_index in 0u64..count {
-        match ctx.types.require(TypeId(type_index)) {
+        match ctx.types.require(type_index) {
             TraitObject(trait_id) => {
                 let methods = object_methods(ctx, *trait_id)?;
                 methods.drop();

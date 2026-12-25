@@ -1,4 +1,3 @@
-from yianc.common.ids import TypeId, DefId, NameId, UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.types.c_scalar import CScalarKind;
@@ -43,42 +42,42 @@ impl Drop for ProcedureSymbol {
 }
 
 pub struct StructField {
-    pub name: NameId,
-    pub type_id: TypeId,
+    pub name: u64,
+    pub type_id: u64,
     pub access: AccessMode,
     pub index: u64,
     pub span: Option<SourceSpan>
 }
 
 pub struct EnumVariant {
-    pub name: NameId,
-    pub payload: Option<TypeId>,
+    pub name: u64,
+    pub payload: Option<u64>,
     pub discriminant: u64,
     pub span: Option<SourceSpan>
 }
 
 pub struct Parameter {
-    pub name: NameId,
-    pub type_id: TypeId,
+    pub name: u64,
+    pub type_id: u64,
     pub span: Option<SourceSpan>
 }
 
 pub struct CapturedVar {
-    pub name: NameId,
-    pub type_id: TypeId
+    pub name: u64,
+    pub type_id: u64
 }
 
 // Definitions own their generic list and exactly one completed payload.
 pub struct DefinitionHeader {
     pub kind: NominalKind,
-    pub name: NameId,
+    pub name: u64,
     pub span: SourceSpan,
-    pub unit: UnitId,
+    pub unit: u64,
 }
 
 pub struct AggregateDefinition {
     pub fields: Vec<StructField>,
-    pub methods: HashMap<NameId, TypeId>,
+    pub methods: HashMap<u64, u64>,
 }
 
 impl Drop for AggregateDefinition {
@@ -90,7 +89,7 @@ impl Drop for AggregateDefinition {
 
 pub struct EnumDefinition {
     pub variants: Vec<EnumVariant>,
-    pub methods: HashMap<NameId, TypeId>,
+    pub methods: HashMap<u64, u64>,
 }
 
 impl Drop for EnumDefinition {
@@ -102,8 +101,8 @@ impl Drop for EnumDefinition {
 
 pub struct CallableDefinition {
     pub parameters: Vec<Parameter>,
-    pub result: TypeId,
-    pub receiver: Option<TypeId>,
+    pub result: u64,
+    pub receiver: Option<u64>,
     pub is_static: bool,
     pub is_header: bool,
     pub is_ffi: bool,
@@ -121,9 +120,9 @@ impl Drop for CallableDefinition {
 }
 
 pub struct AssociatedType {
-    pub name: NameId,
+    pub name: u64,
     pub span: SourceSpan,
-    pub default_type: Option<TypeId>
+    pub default_type: Option<u64>
 }
 
 pub enum DefinitionBody {
@@ -134,7 +133,7 @@ pub enum DefinitionBody {
         value: EnumDefinition
     },
     Trait {
-        methods: HashMap<NameId, TypeId>,
+        methods: HashMap<u64, u64>,
         associated: Vec<AssociatedType>
     },
     Function {
@@ -180,12 +179,12 @@ enum DefinitionStatus {
 
 pub struct TypeDefinition {
     header: DefinitionHeader,
-    generics: Vec<TypeId>,
+    generics: Vec<u64>,
     status: DefinitionStatus,
 }
 
 impl TypeDefinition {
-    static pub fn new(header: DefinitionHeader, generics: Vec<TypeId>) -> Self {
+    static pub fn new(header: DefinitionHeader, generics: Vec<u64>) -> Self {
         Self(header, generics, DefinitionStatus.Declared)
     }
 
@@ -197,10 +196,10 @@ impl TypeDefinition {
         self.generics.len()
     }
 
-    pub fn generic(index: u64) -> Option<TypeId> {
+    pub fn generic(index: u64) -> Option<u64> {
         match self.generics.as_slice().get(index) {
-            Some(id) => Option<TypeId>.Some(*id),
-            None => Option<TypeId>.None,
+            Some(id) => Option<u64>.Some(*id),
+            None => Option<u64>.None,
         }
     }
 
@@ -263,75 +262,75 @@ pub enum TypeData {
         bits: u32
     },
     Generic {
-        name: NameId
+        name: u64
     }, SelfType {
-        trait_id: TypeId
+        trait_id: u64
     },
     ConstGeneric {
-        name: NameId,
-        value_type: TypeId
+        name: u64,
+        value_type: u64
     },
     LiteralValue {
         bits: u64,
         negative: bool,
-        value_type: TypeId
+        value_type: u64
     },
     ConstUnary {
-        op: UnaryOperator, operand: TypeId
+        op: UnaryOperator, operand: u64
     },
     ConstBinary {
-        op: BinaryOperator, left: TypeId, right: TypeId
+        op: BinaryOperator, left: u64, right: u64
     },
     Pointer {
-        pointee: TypeId
+        pointee: u64
     }, CPointer {
-        pointee: TypeId
+        pointee: u64
     }, Reference {
-        pointee: TypeId
+        pointee: u64
     },
     TraitObject {
-        trait_id: TypeId
+        trait_id: u64
     }, Slice {
-        element: TypeId
+        element: u64
     }, Array {
-        element: TypeId,
-        length: TypeId
+        element: u64,
+        length: u64
     },
     Tuple {
-        elements: Vec<TypeId>
+        elements: Vec<u64>
     }, FunctionPointer {
-        parameters: Vec<TypeId>,
-        result: TypeId
+        parameters: Vec<u64>,
+        result: u64
     },
     Opaque {
-        name: NameId,
+        name: u64,
         span: SourceSpan
     },
     Nominal {
-        definition: DefId,
-        arguments: Vec<TypeId>
+        definition: u64,
+        arguments: Vec<u64>
     },
     Closure {
         captures: Vec<CapturedVar>,
         parameters: Vec<Parameter>,
-        result: TypeId,
+        result: u64,
         span: SourceSpan,
-        environment: Option<TypeId>,
-        call_method: Option<TypeId>
+        environment: Option<u64>,
+        call_method: Option<u64>
     },
     Projection {
-        base: TypeId,
-        name: NameId
+        base: u64,
+        name: u64
     },
     QualifiedProjection {
-        base: TypeId,
-        trait_id: TypeId,
-        name: NameId
+        base: u64,
+        trait_id: u64,
+        name: u64
     },
     BoundTrait {
-        trait_id: TypeId,
-        names: Vec<NameId>,
-        values: Vec<TypeId>
+        trait_id: u64,
+        names: Vec<u64>,
+        values: Vec<u64>
     },
 }
 

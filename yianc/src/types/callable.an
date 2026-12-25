@@ -1,16 +1,15 @@
 from yianc.types.model import Parameter;
 from yianc.types.space import TypeSpace;
 from yianc.types.substitution import substitute, materialize;
-from yianc.common.ids import TypeId, DefId;
 from yianc.diagnostics.model import AnalysisError;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
 pub struct CallableSignature {
-    pub definition: DefId,
+    pub definition: u64,
     pub parameters: Vec<Parameter>,
-    pub result: TypeId,
-    pub receiver: Option<TypeId>,
+    pub result: u64,
+    pub receiver: Option<u64>,
     pub is_static: bool,
     pub is_header: bool,
     pub is_ffi: bool,
@@ -23,8 +22,8 @@ impl Drop for CallableSignature {
 }
 
 // This query borrows only session-owned records and remains valid after resolution ends.
-pub fn store_substitutions(store: TypeSpace&, type_id: TypeId) -> HashMap<TypeId, TypeId> {
-    let map = HashMap<TypeId, TypeId>.new();
+pub fn store_substitutions(store: TypeSpace&, type_id: u64) -> HashMap<u64, u64> {
+    let map = HashMap<u64, u64>.new();
 
     match store.require(type_id) {
         Nominal(id, arguments) => {
@@ -48,7 +47,7 @@ pub fn store_substitutions(store: TypeSpace&, type_id: TypeId) -> HashMap<TypeId
 }
 
 // The returned parameter list belongs to the caller; identities belong to the type space.
-pub fn store_signature(store: TypeSpace&, type_id: TypeId) -> Result<CallableSignature, AnalysisError> {
+pub fn store_signature(store: TypeSpace&, type_id: u64) -> Result<CallableSignature, AnalysisError> {
     let substitutions = store_substitutions(store, type_id);
     defer substitutions.drop();
     let id = match store.require(type_id) {
@@ -69,8 +68,8 @@ pub fn store_signature(store: TypeSpace&, type_id: TypeId) -> Result<CallableSig
 
     let result = materialize(store, substitute(store, body.result, &substitutions)?)?;
     let receiver = match &body.receiver {
-        Some(value) => Option<TypeId>.Some(materialize(store, substitute(store, *value, &substitutions)?)?),
-        None => Option<TypeId>.None,
+        Some(value) => Option<u64>.Some(materialize(store, substitute(store, *value, &substitutions)?)?),
+        None => Option<u64>.None,
     };
 
     commit;

@@ -1,4 +1,3 @@
-from yianc.codegen.cfg.ids import BlockId;
 from yianc.codegen.cfg.model import CfgFunction;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
@@ -7,7 +6,7 @@ from std.core.ops import Index;
 pub struct Dominance {
     reachable: Vec<bool>,
     rank: Vec<u64>,
-    parents: Vec<Option<BlockId>>,
+    parents: Vec<Option<u64>>,
 }
 
 impl Drop for Dominance {
@@ -19,19 +18,19 @@ impl Drop for Dominance {
 }
 
 impl Dominance {
-    fn parent(id: BlockId) -> BlockId {
-        match self.parents[id.index] {
+    fn parent(id: u64) -> u64 {
+        match self.parents[id] {
             Some(value) => value,
             None => @panic("reachable CFG block has no dominator"),
         }
     }
 
-    pub fn dominates(origin: BlockId, block: BlockId) -> bool {
-        if origin.index >= self.rank.len() || block.index >= self.rank.len() {
+    pub fn dominates(origin: u64, block: u64) -> bool {
+        if origin >= self.rank.len() || block >= self.rank.len() {
             @panic("invalid dominance query block");
         }
         if origin == block { return true; }
-        if !self.reachable[block.index] || !self.reachable[origin.index] {
+        if !self.reachable[block] || !self.reachable[origin] {
             return false;
         }
 
@@ -39,7 +38,7 @@ impl Dominance {
         while current != origin {
             let parent = self.parent(current);
             if parent == current { return false; }
-            if self.rank[parent.index] >= self.rank[current.index] {
+            if self.rank[parent] >= self.rank[current] {
                 @panic("cyclic CFG dominator tree");
             }
             current = parent;
@@ -48,13 +47,13 @@ impl Dominance {
     }
 
     // Every step moves toward the entry in reverse postorder.
-    fn meet(first: BlockId, second: BlockId) -> BlockId {
+    fn meet(first: u64, second: u64) -> u64 {
         let left = first;
         let right = second;
         while left != right {
-            if self.rank[left.index] > self.rank[right.index] {
+            if self.rank[left] > self.rank[right] {
                 left = self.parent(left);
-            } elif self.rank[right.index] > self.rank[left.index] {
+            } elif self.rank[right] > self.rank[left] {
                 right = self.parent(right);
             } else {
                 @panic("inconsistent CFG traversal ranks");
@@ -64,37 +63,37 @@ impl Dominance {
     }
 }
 
-pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&) -> Dominance {
+pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<u64>>&) -> Dominance {
     let count = function.block_count();
     if count == 0u64 || predecessors.len() != count {
         @panic("invalid CFG predecessor table");
     }
-    let facts = Dominance(Vec<bool>.new(), Vec<u64>.new(), Vec<Option<BlockId>>.new());
+    let facts = Dominance(Vec<bool>.new(), Vec<u64>.new(), Vec<Option<u64>>.new());
     for index in 0u64..count {
         facts.reachable.push(false);
         facts.rank.push(0u64);
-        facts.parents.push(Option<BlockId>.None);
+        facts.parents.push(Option<u64>.None);
         for predecessor in predecessors[index] { function.block(*predecessor); }
     }
 
-    let postorder = Vec<BlockId>.new();
+    let postorder = Vec<u64>.new();
     defer postorder.drop();
-    let pending = Vec<(BlockId, bool)>.new();
+    let pending = Vec<(u64, bool)>.new();
     defer pending.drop();
-    pending.push((BlockId(0u64), false));
+    pending.push((0u64, false));
     while !pending.is_empty() {
         let item = *pending.pop().unwrap();
         let id = item[0];
         if item[1] { postorder.push(id); continue; }
-        if facts.reachable[id.index] { continue; }
-        facts.reachable[id.index] = true;
+        if facts.reachable[id] { continue; }
+        facts.reachable[id] = true;
         pending.push((id, true));
         let terminator = match &function.block(id).terminator {
             Some(value) => value,
             None => @panic("CFG block has no terminator"),
         };
         let segment_start = pending.len();
-        terminator.for_each_successor(|pending_in = &pending| (destination: BlockId) -> () {
+        terminator.for_each_successor(|pending_in = &pending| (destination: u64) -> () {
             pending_in.push((destination, false));
         });
         let left = segment_start;
@@ -109,9 +108,9 @@ pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&) -> D
         }
     }
     for index in 0u64..postorder.len() {
-        facts.rank[postorder[postorder.len() - index - 1u64].index] = index;
+        facts.rank[postorder[postorder.len() - index - 1u64]] = index;
     }
-    facts.parents[0] = Option<BlockId>.Some(BlockId(0u64));
+    facts.parents[0] = Option<u64>.Some(0u64);
 
     // Predecessor intersections converge monotonically, including loop backedges.
     let changed = true;
@@ -119,23 +118,23 @@ pub fn dominators(function: CfgFunction&, predecessors: Vec<Vec<BlockId>>&) -> D
         changed = false;
         for position in 1u64..postorder.len() {
             let block = postorder[postorder.len() - position - 1u64];
-            let parent = Option<BlockId>.None;
-            for predecessor in predecessors[block.index] {
-                if facts.parents[predecessor.index].is_none() { continue; }
+            let parent = Option<u64>.None;
+            for predecessor in predecessors[block] {
+                if facts.parents[*predecessor].is_none() { continue; }
                 parent = match parent {
-                    Some(current) => Option<BlockId>.Some(facts.meet(current, *predecessor)),
-                    None => Option<BlockId>.Some(*predecessor),
+                    Some(current) => Option<u64>.Some(facts.meet(current, *predecessor)),
+                    None => Option<u64>.Some(*predecessor),
                 };
             }
             let different = match parent {
-                Some(value) => match facts.parents[block.index] {
+                Some(value) => match facts.parents[block] {
                     Some(previous) => value != previous,
                     None => true,
                 },
-                None => facts.parents[block.index].is_some(),
+                None => facts.parents[block].is_some(),
             };
             if different {
-                facts.parents[block.index] = parent;
+                facts.parents[block] = parent;
                 changed = true;
             }
         }

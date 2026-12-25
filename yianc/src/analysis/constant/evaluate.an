@@ -1,4 +1,3 @@
-from yianc.common.ids import TypeId, HirId;
 from yianc.common.location import SourceSpan;
 from yianc.analysis.constant.floating import round_float, float_binary, integer_float, float_integer, is_nan;
 from yianc.common.integer import checked_cast_integer, checked_untyped, integer_unary, integer_binary, compare;
@@ -15,7 +14,7 @@ from std.core.ops import Index;
 
 pub struct TypedConstant {
     pub value: ConstValue,
-    pub type_id: TypeId
+    pub type_id: u64
 }
 
 impl Drop for TypedConstant {
@@ -35,7 +34,7 @@ impl ConstantEvaluator {
     }
 
     // Dispatch determines evaluation order; arithmetic helpers never walk HIR.
-    pub fn evaluate(id: HirId) -> Result<TypedConstant, AnalysisError> {
+    pub fn evaluate(id: u64) -> Result<TypedConstant, AnalysisError> {
         let node = self.hir.require(id);
         let location = node.span;
         let type_id = node.type_id;
@@ -101,7 +100,7 @@ impl ConstantEvaluator {
         Result<ConstValue, AnalysisError>.Ok(ConstValue.Array(elements))
     }
 
-    fn repeat_value(value: HirArrayRepeat&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    fn repeat_value(value: HirArrayRepeat&, type_id: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         let element_value = self.evaluate(value.element)?.value;
         rollback element_value.drop();
         let length_type = match self.types.require(type_id) {
@@ -148,7 +147,7 @@ impl ConstantEvaluator {
         }
     }
 
-    fn array_length(length_type: TypeId, location: SourceSpan) -> Result<u64, AnalysisError> {
+    fn array_length(length_type: u64, location: SourceSpan) -> Result<u64, AnalysisError> {
         let literal = self.types.require(length_type);
 
         match literal {
@@ -165,7 +164,7 @@ impl ConstantEvaluator {
         }
     }
 
-    fn type_literal(type_id: TypeId, location: SourceSpan) -> Result<TypedConstant, AnalysisError> {
+    fn type_literal(type_id: u64, location: SourceSpan) -> Result<TypedConstant, AnalysisError> {
         match self.types.require(type_id) {
             LiteralValue(bits, negative, value_type) => {
                 let literal_type = self.types.require(*value_type);
@@ -180,7 +179,7 @@ impl ConstantEvaluator {
         }
     }
 
-    fn layout_value(builtin: Builtin&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    fn layout_value(builtin: Builtin&, type_id: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         if builtin.type_args.len() != 1 {
             return Result<ConstValue, AnalysisError>.Err(failed(ConstEvalError.NotConstant, location));
         }
@@ -194,7 +193,7 @@ impl ConstantEvaluator {
     }
 
     // Arithmetic entry points consume numeric payloads on both success and failure.
-    pub fn unary(op: UnaryOperator, operand: ConstValue, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    pub fn unary(op: UnaryOperator, operand: ConstValue, type_id: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         defer operand.drop();
         let value = match &operand {
             Integer(integer) => {
@@ -225,7 +224,7 @@ impl ConstantEvaluator {
         Result<ConstValue, AnalysisError>.Ok(value)
     }
 
-    fn evaluate_binary(binary: Binary&, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    fn evaluate_binary(binary: Binary&, type_id: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         let left = self.evaluate(binary.left)?.value;
         rollback left.drop();
 
@@ -252,7 +251,7 @@ impl ConstantEvaluator {
     }
 
     // Do not evaluate the right operand until the left operand requires it.
-    fn logical(op: BinaryOperator, left: ConstValue, right: HirId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    fn logical(op: BinaryOperator, left: ConstValue, right: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         defer left.drop();
         let boolean = match &left {
             Bool(value) => *value,
@@ -271,7 +270,7 @@ impl ConstantEvaluator {
         }
     }
 
-    fn float_width(type_id: TypeId) -> u32 {
+    fn float_width(type_id: u64) -> u32 {
         let ty = self.types.require(type_id);
 
         match ty {
@@ -282,7 +281,7 @@ impl ConstantEvaluator {
     }
 
     // Conversion transfers ownership; the result never aliases an input's arbitrary-precision digits.
-    pub fn convert(value: ConstValue, target: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    pub fn convert(value: ConstValue, target: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         defer value.drop();
         let ty = self.types.require(target);
         let integer_target = match ty {
@@ -372,7 +371,7 @@ impl ConstantEvaluator {
         }
     }
 
-    pub fn binary(op: BinaryOperator, left: ConstValue, right: ConstValue, type_id: TypeId, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
+    pub fn binary(op: BinaryOperator, left: ConstValue, right: ConstValue, type_id: u64, location: SourceSpan) -> Result<ConstValue, AnalysisError> {
         defer left.drop();
         defer right.drop();
         let ordered = op == BinaryOperator.Eq || op == BinaryOperator.Neq || op == BinaryOperator.Lt || op == BinaryOperator.Gt || op == BinaryOperator.Leq || op == BinaryOperator.Geq;

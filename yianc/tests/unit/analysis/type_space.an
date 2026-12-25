@@ -2,7 +2,6 @@ from yianc.common.text_pool import TextPool;
 from yianc.types.model import DefinitionHeader, NominalKind, TypeData;
 from yianc.types.c_scalar import CScalarKind;
 from yianc.types.space import TypeSpace, UNIT_TYPE_ID;
-from yianc.common.ids import UnitId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Position, Span;
 from std.core.ops import Index;
@@ -18,33 +17,33 @@ fn main() {
     let another_generic = types.generic(generic_name);
     assert generic != another_generic: "generic binders have distinct declaration identities";
 
-    let span = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
+    let span = SourceSpan(0u64, Span(Position(0u64, 0u64), Position(0u64, 0u64)));
     let box_name = names.intern("Box");
-    let first_generics = Vec<TypeId>.new();
+    let first_generics = Vec<u64>.new();
     first_generics.push(generic);
     let first_definition = types.register(
-        DefinitionHeader(NominalKind.Struct, box_name, span, UnitId(0u64)),
+        DefinitionHeader(NominalKind.Struct, box_name, span, 0u64),
         first_generics,
     );
 
     let other_generic = types.generic(generic_name);
-    let second_generics = Vec<TypeId>.new();
+    let second_generics = Vec<u64>.new();
     second_generics.push(other_generic);
     let second_definition = types.register(
-        DefinitionHeader(NominalKind.Struct, box_name, span, UnitId(0u64)),
+        DefinitionHeader(NominalKind.Struct, box_name, span, 0u64),
         second_generics,
     );
     assert first_definition != second_definition: "same-spelled nominal declarations stay distinct";
 
-    let arguments: Vec<TypeId> = Vec<TypeId>.new(); defer arguments.drop();
+    let arguments: Vec<u64> = Vec<u64>.new(); defer arguments.drop();
     arguments.push(i32_type);
     let first_instance = *types.instance(first_definition, &arguments).unwrap();
     let second_instance = *types.instance(second_definition, &arguments).unwrap();
-    assert first_instance != second_instance: "nominal instance identity includes its DefId";
+    assert first_instance != second_instance: "nominal instance identity includes its u64";
     assert *types.instance(first_definition, &arguments).unwrap() == first_instance:
     "repeated nominal instantiation is interned";
 
-    let mutable_instance_arguments: Vec<TypeId> = Vec<TypeId>.new(); defer mutable_instance_arguments.drop();
+    let mutable_instance_arguments: Vec<u64> = Vec<u64>.new(); defer mutable_instance_arguments.drop();
     mutable_instance_arguments.push(i32_type);
     let copied_instance = *types.instance(first_definition, &mutable_instance_arguments).unwrap();
     mutable_instance_arguments[0u64] = u64_type;
@@ -55,10 +54,10 @@ fn main() {
     }
     assert copied_instance == first_instance: "mutating the caller's key does not change interned identity";
 
-    let structural_arguments: Vec<TypeId> = Vec<TypeId>.new(); defer structural_arguments.drop();
+    let structural_arguments: Vec<u64> = Vec<u64>.new(); defer structural_arguments.drop();
     structural_arguments.push(i32_type);
     let tuple = types.tuple(&structural_arguments);
-    let unit_type = TypeId(UNIT_TYPE_ID);
+    let unit_type = UNIT_TYPE_ID;
     let function = types.function_pointer(&structural_arguments, unit_type);
     structural_arguments[0u64] = u64_type;
     match types.get(tuple).unwrap() {
@@ -72,14 +71,14 @@ fn main() {
     }
 
     let before_reuse = types.len();
-    let same_tuple_args: Vec<TypeId> = Vec<TypeId>.new(); defer same_tuple_args.drop();
+    let same_tuple_args: Vec<u64> = Vec<u64>.new(); defer same_tuple_args.drop();
     same_tuple_args.push(i32_type);
-    let same_function_args: Vec<TypeId> = Vec<TypeId>.new(); defer same_function_args.drop();
+    let same_function_args: Vec<u64> = Vec<u64>.new(); defer same_function_args.drop();
     same_function_args.push(i32_type);
-    assert types.tuple(&same_tuple_args) == tuple: "equal tuple keys reuse one TypeId";
+    assert types.tuple(&same_tuple_args) == tuple: "equal tuple keys reuse one u64";
     assert types.function_pointer(&same_function_args, unit_type) == function:
-    "equal function-pointer keys reuse one TypeId";
-    let changed_arguments: Vec<TypeId> = Vec<TypeId>.new(); defer changed_arguments.drop();
+    "equal function-pointer keys reuse one u64";
+    let changed_arguments: Vec<u64> = Vec<u64>.new(); defer changed_arguments.drop();
     changed_arguments.push(u64_type);
     assert *types.instance(first_definition, &changed_arguments).unwrap() != first_instance:
     "a different nominal argument creates a different instance";

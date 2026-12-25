@@ -1,4 +1,3 @@
-from yianc.common.ids import UnitId;
 from yianc.frontend.source import SourceFile;
 from yianc.frontend.ast.arena import AstTree;
 from std.core.iter import Iterator, IntoIterator;
@@ -14,7 +13,7 @@ impl Drop for UnitData {
     fn drop() { self.tree.drop(); }
 }
 
-// UnitId is the storage key; the frontend appends every completed unit once, in input order.
+// u64 is the storage key; the frontend appends every completed unit once, in input order.
 pub struct UnitTable {
     units: Vec<UnitData>,
 }
@@ -25,31 +24,31 @@ impl UnitTable {
     }
 
     // The next index must equal the ID; only the frontend builds the table.
-    pub fn add(id: UnitId, source: SourceFile, tree: AstTree) {
+    pub fn add(id: u64, source: SourceFile, tree: AstTree) {
         self.push_unit(id, source, tree);
     }
 
-    fn push_unit(id: UnitId, source: SourceFile, tree: AstTree) {
-        if id.id != self.units.len() { @panic("invalid unit table order"); }
+    fn push_unit(id: u64, source: SourceFile, tree: AstTree) {
+        if id != self.units.len() { @panic("invalid unit table order"); }
         self.units.push(UnitData(source=source, tree=tree));
     }
 
-    pub fn get(id: UnitId) -> Option<UnitData&> {
-        self.units.as_slice().get(id.id)
+    pub fn get(id: u64) -> Option<UnitData&> {
+        self.units.as_slice().get(id)
     }
 
-    pub fn file(unit: UnitId) -> SourceFile& {
+    pub fn file(unit: u64) -> SourceFile& {
         return &self[unit].source;
     }
 
     pub fn len() -> u64 { self.units.len() }
 }
 
-impl Index<UnitId> for UnitTable {
+impl Index<u64> for UnitTable {
     typedef Target = UnitData&;
-    fn index(id: UnitId&) -> UnitData& {
-        if id.id >= self.units.len() { @panic("invalid source unit ID"); }
-        return &self.units[id.id];
+    fn index(id: u64&) -> UnitData& {
+        if *id >= self.units.len() { @panic("invalid source unit ID"); }
+        return &self.units[*id];
     }
 }
 

@@ -1,6 +1,5 @@
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import Position, SourceTable, Span, collect_sources;
-from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.diagnostics.render import render;
@@ -35,9 +34,9 @@ fn main() {
     };
     defer sources.drop();
     assert sources.len() == 3u64: "duplicate canonical inputs share one unit";
-    let z_unit = UnitId(2u64);
+    let z_unit = 2u64;
     assert sources.file(z_unit).text() == z_source: "source table preserves file bytes";
-    assert sources.file(UnitId(0u64)).text().contains("中😀"): "UTF-8 source";
+    assert sources.file(0u64).text().contains("中😀"): "UTF-8 source";
     write_string(Path.new("/tmp/yian-bootstrap-sources/z.an"), "changed").unwrap();
     assert sources.file(z_unit).text() == z_source:
     "the table retains the first read of a source";

@@ -1,10 +1,8 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.fields import CfgIdVisitor;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Operation, ValueKind, Terminator, Instruction,
     SafetyCheck, OperationGuard, LiveProof, SafetyStage;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.types import BackendTypes;
-from yianc.common.ids import TypeId;
 from yianc.common.location import SourceSpan;
 from std.collections.hash_map import HashMap;
 from std.collections.hash_set import HashSet;
@@ -20,12 +18,12 @@ const TARGET_LIMIT: u64 = 16u64;
 fn instruction_count(function: CfgFunction&) -> u64 {
     let total = 0u64;
     for block_index in 0u64..function.block_count() {
-        total += function.block(BlockId(block_index)).instructions.len();
+        total += function.block(block_index).instructions.len();
     }
     total
 }
 
-fn scope_depth(function: CfgFunction&, scope: ScopeId) -> u64 {
+fn scope_depth(function: CfgFunction&, scope: u64) -> u64 {
     let depth = 0u64;
     let current = scope;
     while true {
@@ -39,7 +37,7 @@ fn scope_depth(function: CfgFunction&, scope: ScopeId) -> u64 {
     depth
 }
 
-fn remap_value(values: HashMap<ValueId, ValueId>&, id: ValueId) -> ValueId {
+fn remap_value(values: HashMap<u64, u64>&, id: u64) -> u64 {
     match values.get(&id) {
         Some(value) => *value,
         None => @panic("inlined operand has no remapped value"),
@@ -47,36 +45,36 @@ fn remap_value(values: HashMap<ValueId, ValueId>&, id: ValueId) -> ValueId {
 }
 
 struct InlineRemap {
-    values: HashMap<ValueId, ValueId>&,
-    blocks: Vec<BlockId>&,
-    locals: HashMap<LocalId, LocalId>&,
-    scopes: Vec<ScopeId>&,
+    values: HashMap<u64, u64>&,
+    blocks: Vec<u64>&,
+    locals: HashMap<u64, u64>&,
+    scopes: Vec<u64>&,
 }
 
 impl CfgIdVisitor for InlineRemap {
-    fn value(id: ValueId&) {
+    fn value(id: u64&) {
         match self.values.get(id) {
             Some(value) => { *id = *value; },
             None => @panic("inlined operand has no remapped value"),
         }
     }
 
-    fn block(id: BlockId&) {
-        match self.blocks.as_slice().get(id.index) {
+    fn block(id: u64&) {
+        match self.blocks.as_slice().get(*id) {
             Some(value) => { *id = *value; },
             None => @panic("inlined Phi successor is outside the callee"),
         }
     }
 
-    fn local(id: LocalId&) {
+    fn local(id: u64&) {
         match self.locals.get(id) {
             Some(value) => { *id = *value; },
             None => @panic("inlined operand has no remapped local"),
         }
     }
 
-    fn scope(id: ScopeId&) {
-        match self.scopes.as_slice().get(id.index) {
+    fn scope(id: u64&) {
+        match self.scopes.as_slice().get(*id) {
             Some(value) => { *id = *value; },
             None => @panic("inlined scope is outside the callee"),
         }
@@ -84,43 +82,43 @@ impl CfgIdVisitor for InlineRemap {
 }
 
 // A known Invoke target is one Function value reached through casts or same-target Phis only.
-fn resolve_invoke(function: CfgFunction&, id: ValueId, depth: u64) -> Option<TypeId> {
-    if depth > TARGET_LIMIT { return Option<TypeId>.None; }
+fn resolve_invoke(function: CfgFunction&, id: u64, depth: u64) -> Option<u64> {
+    if depth > TARGET_LIMIT { return Option<u64>.None; }
     let value = function.value(id);
     match &value.kind {
-        Function(callable) => Option<TypeId>.Some(*callable),
+        Function(callable) => Option<u64>.Some(*callable),
         Temporary(block, position) => {
             let operation = match function.block(*block).instructions.as_slice().get(*position) {
                 Some(instruction) => &instruction.operation,
-                None => return Option<TypeId>.None,
+                None => return Option<u64>.None,
             };
             match &*operation {
                 Cast(value = inner, ..) => resolve_invoke(function, *inner, depth + 1u64),
                 Phi(incoming = incoming, ..) => {
-                    if incoming.is_empty() { return Option<TypeId>.None; }
+                    if incoming.is_empty() { return Option<u64>.None; }
                     let first = match resolve_invoke(function, incoming[0][0], depth + 1u64) {
                         Some(value) => value,
-                        None => return Option<TypeId>.None,
+                        None => return Option<u64>.None,
                     };
                     for edge in *incoming {
                         match resolve_invoke(function, edge[0], depth + 1u64) {
-                            Some(value) => { if value != first { return Option<TypeId>.None; } },
-                            None => return Option<TypeId>.None,
+                            Some(value) => { if value != first { return Option<u64>.None; } },
+                            None => return Option<u64>.None,
                         }
                     }
-                    Option<TypeId>.Some(first)
+                    Option<u64>.Some(first)
                 },
-                _ => Option<TypeId>.None,
+                _ => Option<u64>.None,
             }
         },
-        _ => Option<TypeId>.None,
+        _ => Option<u64>.None,
     }
 }
 
-fn call_targets(function: CfgFunction&) -> Vec<TypeId> {
-    let targets = Vec<TypeId>.new();
+fn call_targets(function: CfgFunction&) -> Vec<u64> {
+    let targets = Vec<u64>.new();
     for block_index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(block_index)).instructions {
+        for instruction in function.block(block_index).instructions {
             match &instruction.operation {
                 Call(callable = callable, ..) => targets.push(*callable),
                 Invoke(callable = callable, ..) => {
@@ -136,10 +134,10 @@ fn call_targets(function: CfgFunction&) -> Vec<TypeId> {
     targets
 }
 
-fn reachable_from(module: CfgModule&, start: TypeId, target: TypeId) -> bool {
-    let pending = Vec<TypeId>.new();
+fn reachable_from(module: CfgModule&, start: u64, target: u64) -> bool {
+    let pending = Vec<u64>.new();
     defer pending.drop();
-    let seen = HashSet<TypeId>.new();
+    let seen = HashSet<u64>.new();
     defer seen.drop();
     pending.push(start);
     while !pending.is_empty() {
@@ -159,9 +157,9 @@ fn reachable_from(module: CfgModule&, start: TypeId, target: TypeId) -> bool {
 }
 
 // Splitting moves the outgoing edges to the continuation; successor Phis must follow that edge.
-fn retarget_successor_phis(function: CfgFunction&, from: BlockId, to: BlockId) {
+fn retarget_successor_phis(function: CfgFunction&, from: u64, to: u64) {
     for block_index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(block_index)).instructions {
+        for instruction in function.block(block_index).instructions {
             match &instruction.operation {
                 Phi(incoming = incoming, ..) => {
                     for edge_index in 0u64..incoming.len() {
@@ -189,8 +187,8 @@ fn copy_value_kind(kind: ValueKind&) -> ValueKind {
     }
 }
 
-fn eligible_callee(module: CfgModule&, types: BackendTypes&, caller: CfgFunction&, callable: TypeId,
-    args: Vec<ValueId>&, invoke: bool) -> bool {
+fn eligible_callee(module: CfgModule&, types: BackendTypes&, caller: CfgFunction&, callable: u64,
+    args: Vec<u64>&, invoke: bool) -> bool {
     if callable == caller.callable { return false; }
     match &module.entry { Some(value) => { if *value == callable { return false; } }, None => {}, }
     let callee = match module.find(callable) {
@@ -214,7 +212,7 @@ fn eligible_callee(module: CfgModule&, types: BackendTypes&, caller: CfgFunction
     }
     let returns = 0u64;
     for block_index in 0u64..callee.block_count() {
-        match &callee.block(BlockId(block_index)).terminator {
+        match &callee.block(block_index).terminator {
             Some(terminator) => match terminator {
                 Return(value = value, ..) => {
                     returns += 1u64;
@@ -233,9 +231,9 @@ fn eligible_callee(module: CfgModule&, types: BackendTypes&, caller: CfgFunction
 }
 
 // The call site becomes prefix + cloned callee + continuation; every identity is remapped.
-fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&, block_id: BlockId,
-    call_index: u64, call_span: SourceSpan, callable: TypeId, args: Vec<ValueId>&, call_result: Option<ValueId>,
-    invoke: bool, block_scopes: Vec<ScopeId>&, caller_base: u64, caller_added: u64, module_base: u64,
+fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&, block_id: u64,
+    call_index: u64, call_span: SourceSpan, callable: u64, args: Vec<u64>&, call_result: Option<u64>,
+    invoke: bool, block_scopes: Vec<u64>&, caller_base: u64, caller_added: u64, module_base: u64,
     module_added: u64) -> Option<u64> {
     let callee = match module.find(callable) {
         Some(value) => value,
@@ -248,7 +246,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
     if (module_added + cost) * 4u64 > module_base {
         return Option<u64>.None;
     }
-    let parent_scope = match block_scopes.as_slice().get(block_id.index) {
+    let parent_scope = match block_scopes.as_slice().get(block_id) {
         Some(value) => *value,
         None => @panic("inline block has no logical scope"),
     };
@@ -261,7 +259,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
     }
     let returns = 0u64;
     for block_index in 0u64..callee.block_count() {
-        match &callee.block(BlockId(block_index)).terminator {
+        match &callee.block(block_index).terminator {
             Some(Return(..)) => { returns += 1u64; },
             Some(_) => {},
             None => @panic("inline callee block has no terminator"),
@@ -270,24 +268,24 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
     if returns == 0u64 { return Option<u64>.None; }
 
     // Scopes: the callee root becomes a child of the call site's logical scope.
-    let new_root = function.add_scope(Option<ScopeId>.Some(parent_scope), callee.callable);
-    let scope_map = Vec<ScopeId>.new();
+    let new_root = function.add_scope(Option<u64>.Some(parent_scope), callee.callable);
+    let scope_map = Vec<u64>.new();
     defer scope_map.drop();
     scope_map.push(new_root);
     for index in 1u64..callee.scopes.len() {
-        let record = callee.scope(ScopeId(index));
+        let record = callee.scope(index);
         let parent = match record.parent {
-            Some(value) => match scope_map.as_slice().get(value.index) {
-                Some(mapped) => Option<ScopeId>.Some(*mapped),
+            Some(value) => match scope_map.as_slice().get(value) {
+                Some(mapped) => Option<u64>.Some(*mapped),
                 None => @panic("inline callee scope parent is invalid"),
             },
-            None => Option<ScopeId>.Some(new_root),
+            None => Option<u64>.Some(new_root),
         };
         let mapped = function.add_scope(parent, record.callable);
         scope_map.push(mapped);
     }
 
-    let block_map = Vec<BlockId>.new();
+    let block_map = Vec<u64>.new();
     defer block_map.drop();
     for index in 0u64..callee.block_count() {
         let mapped = function.add_block();
@@ -295,32 +293,32 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
         block_map.push(mapped);
     }
 
-    let local_map = HashMap<LocalId, LocalId>.new();
+    let local_map = HashMap<u64, u64>.new();
     defer local_map.drop();
     for index in 0u64..callee.local_count() {
-        let record = callee.local(LocalId(index));
-        let scope = match scope_map.as_slice().get(record.scope.index) {
+        let record = callee.local(index);
+        let scope = match scope_map.as_slice().get(record.scope) {
             Some(value) => *value,
             None => @panic("inline local scope is invalid"),
         };
-        local_map.insert(LocalId(index), function.add_scoped_local(record.type_id, scope));
+        local_map.insert(index, function.add_scoped_local(record.type_id, scope));
     }
 
     // Values exist before any instruction so forward Phi edges can be remapped.
-    let value_map = HashMap<ValueId, ValueId>.new();
+    let value_map = HashMap<u64, u64>.new();
     defer value_map.drop();
     for index in 0u64..callee.value_count() {
-        let record = callee.value(ValueId(index));
+        let record = callee.value(index);
         match &record.kind {
             Parameter(argument) => {
                 if *argument >= args.len() {
                     @panic("inline parameter index is outside the call arguments");
                 }
-                value_map.insert(ValueId(index), args[*argument]);
+                value_map.insert(index, args[*argument]);
             },
             _ => {
                 let kind = copy_value_kind(&record.kind);
-                value_map.insert(ValueId(index), function.add_value(record.type_id, kind));
+                value_map.insert(index, function.add_value(record.type_id, kind));
             },
         }
     }
@@ -329,9 +327,9 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
     let continuation = function.add_block();
     block_scopes.push(parent_scope);
     let phi_count = if types.is_zst(callee.result_type) { 0u64 } else { 1u64 };
-    let return_values = Vec<(ValueId, BlockId)>.new();
+    let return_values = Vec<(u64, u64)>.new();
     for index in 0u64..callee.block_count() {
-        let callee_block = callee.block(BlockId(index));
+        let callee_block = callee.block(index);
         let mapped_block = block_map[index];
         for instruction in callee_block.instructions {
             if !instruction.checks.is_empty() || !instruction.guards.is_empty() || !instruction.live_proofs.is_empty() {
@@ -340,8 +338,8 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
             let operation = instruction.operation.clone();
             operation.visit_ids(&remap);
             let result = match instruction.result {
-                Some(value) => Option<ValueId>.Some(remap_value(&value_map, value)),
-                None => Option<ValueId>.None,
+                Some(value) => Option<u64>.Some(remap_value(&value_map, value)),
+                None => Option<u64>.None,
             };
             let position = function.block(mapped_block).instructions.len();
             if function.block(mapped_block).terminator.is_some() {
@@ -402,7 +400,7 @@ fn inline_call(module: CfgModule&, types: BackendTypes&, function: CfgFunction&,
                     @panic("inline callee has no return value");
                 }
                 function.block(continuation).instructions.insert(0u64,
-                    Instruction(call_span, Option<ValueId>.Some(value), Operation.Phi(return_values),
+                    Instruction(call_span, Option<u64>.Some(value), Operation.Phi(return_values),
                         Vec<SafetyCheck>.new(), Vec<OperationGuard>.new(), Vec<LiveProof>.new()));
                 function.value(value).kind = ValueKind.Temporary(continuation, 0u64);
             } else {
@@ -436,7 +434,7 @@ pub fn inline_cfg(module: CfgModule&, types: BackendTypes&, options: CfgPassOpti
     defer added.drop();
     let module_base = 0u64;
     for index in 0u64..module.len() {
-        let function = *module.function(FunctionId(index)).unwrap();
+        let function = *module.function(index).unwrap();
         base.push(instruction_count(function));
         added.push(0u64);
         module_base += base[index];
@@ -444,21 +442,21 @@ pub fn inline_cfg(module: CfgModule&, types: BackendTypes&, options: CfgPassOpti
     let module_added = 0u64;
 
     for function_index in 0u64..module.len() {
-        let function = *module.function(FunctionId(function_index)).unwrap();
-        let block_scopes = Vec<ScopeId>.new();
+        let function = *module.function(function_index).unwrap();
+        let block_scopes = Vec<u64>.new();
         defer block_scopes.drop();
-        for index in 0u64..function.block_count() { block_scopes.push(ScopeId(0u64)); }
+        for index in 0u64..function.block_count() { block_scopes.push(0u64); }
         let block_index = 0u64;
         while block_index < function.block_count() {
             let instruction_index = 0u64;
             let inlined = false;
-            while instruction_index < function.block(BlockId(block_index)).instructions.len() {
-                let callable = TypeId(0u64);
+            while instruction_index < function.block(block_index).instructions.len() {
+                let callable = 0u64;
                 let matched = false;
                 let invoke = false;
-                let call_span = function.block(BlockId(block_index)).instructions[instruction_index].span;
-                let args = Vec<ValueId>.new();
-                match &function.block(BlockId(block_index)).instructions[instruction_index].operation {
+                let call_span = function.block(block_index).instructions[instruction_index].span;
+                let args = Vec<u64>.new();
+                match &function.block(block_index).instructions[instruction_index].operation {
                     Call(callable = target, args = values, ..) => {
                         callable = *target;
                         invoke = false;
@@ -480,8 +478,8 @@ pub fn inline_cfg(module: CfgModule&, types: BackendTypes&, options: CfgPassOpti
                     instruction_index += 1u64;
                     continue;
                 }
-                let call_result = function.block(BlockId(block_index)).instructions[instruction_index].result;
-                let outcome = inline_call(module, types, function, BlockId(block_index), instruction_index,
+                let call_result = function.block(block_index).instructions[instruction_index].result;
+                let outcome = inline_call(module, types, function, block_index, instruction_index,
                     call_span, callable, &args, call_result, invoke, &block_scopes, base[function_index],
                     added[function_index], module_base, module_added);
                 match outcome {

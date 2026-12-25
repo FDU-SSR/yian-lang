@@ -2,7 +2,6 @@ from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.resolution.types import resolve_type, resolve_alias;
 from yianc.types.substitution import has_generic;
 from yianc.analysis.symbol.model import SymbolKind;
-from yianc.common.ids import TypeId;
 from yianc.frontend.ast.node import TypeSyntax;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.analysis.ty.validation import contains_ffi;
@@ -11,17 +10,17 @@ from std.core.iter import Iterator, IntoIterator;
 impl ExprChecker {
     // Concrete generic bindings retain the permissions of their declaration.
     // Explicit C syntax and aliases exposing C types require an FFI function.
-    pub fn local_type(syntax: TypeSyntax&) -> Result<TypeId, AnalysisError> {
+    pub fn local_type(syntax: TypeSyntax&) -> Result<u64, AnalysisError> {
         let type_id = resolve_type(self.ctx, self.unit, self.scope, syntax)?;
         let type_id = self.normalize_type(type_id, self.ctx.span(self.unit, syntax.span))?;
         if has_generic(self.ctx.types, type_id) {
-            return Result<TypeId, AnalysisError>.Err(self.error(syntax.span, "type requires concrete generic arguments"));
+            return Result<u64, AnalysisError>.Err(self.error(syntax.span, "type requires concrete generic arguments"));
         }
 
         if !self.ffi_allowed && self.ffi_syntax(syntax)? {
-            return Result<TypeId, AnalysisError>.Err(self.error(syntax.span, "C ABI types require an ffi fn"));
+            return Result<u64, AnalysisError>.Err(self.error(syntax.span, "C ABI types require an ffi fn"));
         }
-        Result<TypeId, AnalysisError>.Ok(type_id)
+        Result<u64, AnalysisError>.Ok(type_id)
     }
 
     pub fn ffi_syntax(syntax: TypeSyntax&) -> Result<bool, AnalysisError> {

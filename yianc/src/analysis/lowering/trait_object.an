@@ -4,7 +4,6 @@ from yianc.analysis.ty.trait_object import object_methods;
 from yianc.analysis.ty.callable import signature, schedule;
 from yianc.analysis.ty.display import type_text;
 from yianc.analysis.hir.node import HirKind, TraitObjectCoerce, TraitObjectMethodCall;
-from yianc.common.ids import TypeId, HirId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
@@ -13,12 +12,12 @@ from yianc.analysis.ty.trait_solver import implements, implements_with_query;
 from std.core.iter import Iterator, IntoIterator;
 
 impl ExprChecker {
-    pub fn make_trait_object(id: HirId, expected: TypeId, trait_id: TypeId) -> Result<HirId, AnalysisError> {
+    pub fn make_trait_object(id: u64, expected: u64, trait_id: u64) -> Result<u64, AnalysisError> {
         let node = self.ctx.hir.require(id);
         let concrete = match self.ctx.types.require(node.type_id) {
             Pointer(inner) => *inner,
             Reference(inner) => *inner,
-            _ => return Result<HirId, AnalysisError>.Err(self.error(node.span.span, "trait object requires a concrete pointer or reference")),
+            _ => return Result<u64, AnalysisError>.Err(self.error(node.span.span, "trait object requires a concrete pointer or reference")),
         };
 
         let required = object_methods(self.ctx, trait_id)?;
@@ -39,10 +38,10 @@ impl ExprChecker {
             message.push_str("' does not implement '");
             message.push_str(trait_name.as_str());
             message.push_str("'");
-            return Result<HirId, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
+            return Result<u64, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
         }
 
-        let implementations = Vec<TypeId>.new();
+        let implementations = Vec<u64>.new();
         rollback implementations.drop();
 
         for method in required {
@@ -52,8 +51,8 @@ impl ExprChecker {
             let name = self.ctx.types.definition(definition).unwrap().header().name;
             let implementation = match self.active_query() {
                 Some(query) => lookup_method_args_with_query(self.ctx, concrete, name,
-                    Option<TypeId>.Some(trait_id), Option<Vec<TypeId>&>.None, node.span, query)?,
-                None => lookup_method(self.ctx, concrete, name, Option<TypeId>.Some(trait_id), node.span)?,
+                    Option<u64>.Some(trait_id), Option<Vec<u64>&>.None, node.span, query)?,
+                None => lookup_method(self.ctx, concrete, name, Option<u64>.Some(trait_id), node.span)?,
             };
             let callable = signature(self.ctx, implementation)?;
             defer callable.drop();
@@ -66,11 +65,11 @@ impl ExprChecker {
         }
 
         commit;
-        Result<HirId, AnalysisError>.Ok(self.node(node.span.span, expected, false, HirKind.TraitObjectCoerce(TraitObjectCoerce(id, concrete, trait_id, implementations))))
+        Result<u64, AnalysisError>.Ok(self.node(node.span.span, expected, false, HirKind.TraitObjectCoerce(TraitObjectCoerce(id, concrete, trait_id, implementations))))
     }
 
-    pub(package) fn dynamic_method_arguments(span: Span, name_span: Option<Span>, receiver: HirId,
-        trait_id: TypeId, name: NameId, values: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
+    pub(package) fn dynamic_method_arguments(span: Span, name_span: Option<Span>, receiver: u64,
+        trait_id: u64, name: u64, values: Vec<SourceArgument>&) -> Result<u64, AnalysisError> {
             let methods = object_methods(self.ctx, trait_id)?;
             defer methods.drop();
             let slot = 0u64;
@@ -85,16 +84,16 @@ impl ExprChecker {
                     defer callable.drop();
 
                     if values.len() != callable.parameters.len() {
-                        return Result<HirId, AnalysisError>.Err(self.error(span, "dynamic method argument count mismatch"));
+                        return Result<u64, AnalysisError>.Err(self.error(span, "dynamic method argument count mismatch"));
                     }
 
-                    let args = Vec<HirId>.new();
+                    let args = Vec<u64>.new();
                     rollback args.drop();
                     let index = 0u64;
 
                     while index < values.len() {
                         if values[index].name.is_some() {
-                            return Result<HirId, AnalysisError>.Err(self.error(values[index].span,
+                            return Result<u64, AnalysisError>.Err(self.error(values[index].span,
                                 "method arguments cannot be named"));
                         }
                         args.push(self.expression_expected(values[index].value, callable.parameters[index].type_id)?);
@@ -102,12 +101,12 @@ impl ExprChecker {
                     }
 
                     commit;
-                    return Result<HirId, AnalysisError>.Ok(self.node(span, callable.result, false, HirKind.TraitObjectMethodCall(TraitObjectMethodCall(receiver, trait_id, *method, slot, args, match name_span { Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)), None => Option<SourceSpan>.None }))));
+                    return Result<u64, AnalysisError>.Ok(self.node(span, callable.result, false, HirKind.TraitObjectMethodCall(TraitObjectMethodCall(receiver, trait_id, *method, slot, args, match name_span { Some(value) => Option<SourceSpan>.Some(self.ctx.span(self.unit, value)), None => Option<SourceSpan>.None }))));
                 }
 
                 slot += 1;
             }
 
-            Result<HirId, AnalysisError>.Err(self.error(span, "trait object method does not exist"))
+            Result<u64, AnalysisError>.Err(self.error(span, "trait object method does not exist"))
         }
 }

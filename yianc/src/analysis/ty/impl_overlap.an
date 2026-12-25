@@ -3,7 +3,6 @@ from yianc.analysis.ty.impl_registry import ImplRecord;
 from yianc.analysis.ty.trait_solver import trait_definition, query_budget;
 from yianc.analysis.ty.projection import associated_output;
 from yianc.types.substitution import substitute, apply_state, follow_substitution;
-from yianc.common.ids import TypeId, NameId, DefId, ImplId;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.common.location import SourceSpan;
 from yianc.types.display import stored_type_text;
@@ -19,12 +18,12 @@ enum ProbeResult {
 }
 
 struct OverlapRequirement {
-    target: TypeId,
-    trait_id: TypeId,
+    target: u64,
+    trait_id: u64,
 }
 
 struct Canonical {
-    vars: HashMap<TypeId, u64>,
+    vars: HashMap<u64, u64>,
     next: u64,
     text: String,
 }
@@ -42,7 +41,7 @@ fn append_number(text: String&, value: u64) {
     text.push_str(digits.as_str());
 }
 
-fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
+fn canonical_type(ctx: ResolutionContext&, id: u64, state: Canonical&) {
     match *ctx.types.require(id) {
         Generic(_) => {
             match state.vars.get(&id) {
@@ -149,7 +148,7 @@ fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
         },
         Nominal(definition, arguments) => {
             state.text.push_str("N");
-            append_number(&state.text, definition.index);
+            append_number(&state.text, definition);
             state.text.push('<');
             for argument in *arguments {
                 canonical_type(ctx, *argument, state);
@@ -161,7 +160,7 @@ fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
             state.text.push_str("P");
             canonical_type(ctx, base, state);
             state.text.push('.');
-            append_number(&state.text, name.index);
+            append_number(&state.text, name);
         },
         QualifiedProjection(base, trait_id, name) => {
             state.text.push_str("Q");
@@ -169,14 +168,14 @@ fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
             state.text.push(':');
             canonical_type(ctx, trait_id, state);
             state.text.push('.');
-            append_number(&state.text, name.index);
+            append_number(&state.text, name);
         },
         BoundTrait(trait_id, names, values) => {
             state.text.push_str("B");
             canonical_type(ctx, trait_id, state);
             state.text.push('[');
             for name in *names {
-                append_number(&state.text, name.index);
+                append_number(&state.text, *name);
                 state.text.push(';');
             }
             for value in *values {
@@ -198,14 +197,14 @@ fn canonical_type(ctx: ResolutionContext&, id: TypeId, state: Canonical&) {
         },
         Opaque(name, _) => {
             state.text.push_str("opaque");
-            append_number(&state.text, name.index);
+            append_number(&state.text, name);
         },
         Closure(_, _, _, _, _, _) => state.text.push_str("closure"),
     }
 }
 
-fn requirement_signature(ctx: ResolutionContext&, target: TypeId, trait_id: TypeId) -> String {
-    let state = Canonical(HashMap<TypeId, u64>.new(), 0u64, String.new());
+fn requirement_signature(ctx: ResolutionContext&, target: u64, trait_id: u64) -> String {
+    let state = Canonical(HashMap<u64, u64>.new(), 0u64, String.new());
     defer state.drop();
     canonical_type(ctx, target, &state);
     state.text.push('|');
@@ -213,8 +212,8 @@ fn requirement_signature(ctx: ResolutionContext&, target: TypeId, trait_id: Type
     String.from(state.text.as_str())
 }
 
-fn fresh_generics(ctx: ResolutionContext&, generics: Vec<TypeId>) -> HashMap<TypeId, TypeId> {
-    let map = HashMap<TypeId, TypeId>.new();
+fn fresh_generics(ctx: ResolutionContext&, generics: Vec<u64>) -> HashMap<u64, u64> {
+    let map = HashMap<u64, u64>.new();
     for generic in generics {
         match *ctx.types.require(generic) {
             Generic(name) => {
@@ -231,14 +230,14 @@ fn fresh_generics(ctx: ResolutionContext&, generics: Vec<TypeId>) -> HashMap<Typ
     map
 }
 
-fn constant_kind(ctx: ResolutionContext&, id: TypeId) -> bool {
+fn constant_kind(ctx: ResolutionContext&, id: u64) -> bool {
     match *ctx.types.require(id) {
         LiteralValue(_, _, _) | ConstGeneric(_, _) | ConstUnary(_, _) | ConstBinary(_, _, _) => true,
         _ => false,
     }
 }
 
-fn occurs(ctx: ResolutionContext&, state: HashMap<TypeId, TypeId>&, id_in: TypeId, variable: TypeId) -> bool {
+fn occurs(ctx: ResolutionContext&, state: HashMap<u64, u64>&, id_in: u64, variable: u64) -> bool {
     let id = follow_substitution(state, id_in);
     if id == variable {
         return true;
@@ -298,7 +297,7 @@ fn occurs(ctx: ResolutionContext&, state: HashMap<TypeId, TypeId>&, id_in: TypeI
     }
 }
 
-fn unify_list(ctx: ResolutionContext&, left: Vec<TypeId>&, right: Vec<TypeId>&, state: HashMap<TypeId, TypeId>&) -> bool {
+fn unify_list(ctx: ResolutionContext&, left: Vec<u64>&, right: Vec<u64>&, state: HashMap<u64, u64>&) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -312,7 +311,7 @@ fn unify_list(ctx: ResolutionContext&, left: Vec<TypeId>&, right: Vec<TypeId>&, 
     true
 }
 
-fn bind_variable(ctx: ResolutionContext&, state: HashMap<TypeId, TypeId>&, variable: TypeId, value_in: TypeId, constant: bool) -> bool {
+fn bind_variable(ctx: ResolutionContext&, state: HashMap<u64, u64>&, variable: u64, value_in: u64, constant: bool) -> bool {
     let value = follow_substitution(state, value_in);
     if value == variable {
         return true;
@@ -328,7 +327,7 @@ fn bind_variable(ctx: ResolutionContext&, state: HashMap<TypeId, TypeId>&, varia
 }
 
 // Structural unification with a shared symmetric substitution. Unknown comparisons stay unifiable.
-fn unify(ctx: ResolutionContext&, left_in: TypeId, right_in: TypeId, state: HashMap<TypeId, TypeId>&) -> bool {
+fn unify(ctx: ResolutionContext&, left_in: u64, right_in: u64, state: HashMap<u64, u64>&) -> bool {
     let left = follow_substitution(state, left_in);
     let right = follow_substitution(state, right_in);
     if left == right {
@@ -439,15 +438,15 @@ fn unify(ctx: ResolutionContext&, left_in: TypeId, right_in: TypeId, state: Hash
     }
 }
 
-fn is_variable(ctx: ResolutionContext&, type_id: TypeId) -> bool {
+fn is_variable(ctx: ResolutionContext&, type_id: u64) -> bool {
     match *ctx.types.require(type_id) {
         Generic(_) | ConstGeneric(_, _) | SelfType(_) => true,
         _ => false,
     }
 }
 
-fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<TypeId, TypeId>,
-    active: Vec<String>, fresh_vars: HashSet<TypeId>, depth: u64, budget: u64) -> Result<ProbeResult, AnalysisError> {
+fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<u64, u64>,
+    active: Vec<String>, fresh_vars: HashSet<u64>, depth: u64, budget: u64) -> Result<ProbeResult, AnalysisError> {
         defer requirements.drop();
         defer state.drop();
         defer active.drop();
@@ -481,7 +480,7 @@ fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirem
         let any_unknown = false;
         let index = 0u64;
         while index < ctx.impls.len() {
-            let id = ImplId(index);
+            let id = index;
             let record = *ctx.impls.get(id).unwrap();
             let pattern = match &record.trait_id {
                 Some(value) => *value,
@@ -524,7 +523,7 @@ fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirem
             match *ctx.types.require(trait_type) {
                 BoundTrait(names=names, values=values, ..) => {
                     let completed = apply_state(ctx.types, &branch_state, candidate_pattern)?;
-                    let local = HashMap<TypeId, TypeId>.new();
+                    let local = HashMap<u64, u64>.new();
                     defer local.drop();
                     for generic in record.generics {
                         match rename.get(&generic) {
@@ -606,9 +605,9 @@ fn probe_requirements(ctx: ResolutionContext&, requirements: Vec<OverlapRequirem
         Result<ProbeResult, AnalysisError>.Ok(ProbeResult.Disjoint)
     }
 
-fn probe_conditions(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<TypeId, TypeId>) -> Result<ProbeResult, AnalysisError> {
+fn probe_conditions(ctx: ResolutionContext&, requirements: Vec<OverlapRequirement>, state: HashMap<u64, u64>) -> Result<ProbeResult, AnalysisError> {
     let active = Vec<String>.new();
-    let fresh = HashSet<TypeId>.new();
+    let fresh = HashSet<u64>.new();
     let first = requirements[0];
     let budget = query_budget(ctx, first.target, first.trait_id);
     probe_requirements(ctx, requirements, state, active, fresh, 0u64, budget)
@@ -643,7 +642,7 @@ fn conflict_error(ctx: ResolutionContext&, later: ImplRecord&, earlier: ImplReco
 pub fn check_overlaps(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
     while index < ctx.impls.len() {
-        let later = *ctx.impls.get(ImplId(index)).unwrap();
+        let later = *ctx.impls.get(index).unwrap();
         match &later.trait_id {
             Some(later_trait) => {
                 let later_def = match trait_definition(ctx, *later_trait) {
@@ -652,7 +651,7 @@ pub fn check_overlaps(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                 };
                 let previous = 0u64;
                 while previous < index {
-                    let earlier = *ctx.impls.get(ImplId(previous)).unwrap();
+                    let earlier = *ctx.impls.get(previous).unwrap();
                     match &earlier.trait_id {
                         Some(earlier_trait) => {
                             let earlier_def = match trait_definition(ctx, *earlier_trait) {
@@ -660,7 +659,7 @@ pub fn check_overlaps(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                                 None => { previous += 1; continue; },
                             };
                             if earlier_def == later_def {
-                                let state = HashMap<TypeId, TypeId>.new();
+                                let state = HashMap<u64, u64>.new();
                                 defer state.drop();
                                 let targets_overlap = unify(ctx, earlier.target, later.target, &state);
                                 let traits_overlap = if targets_overlap {

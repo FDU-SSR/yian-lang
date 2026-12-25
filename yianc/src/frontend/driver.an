@@ -1,4 +1,3 @@
-from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.session import Session;
 from yianc.frontend.ast.arena import AstTree;
@@ -51,7 +50,7 @@ impl FrontendDriver {
                 path.push_str(module.source.as_str());
                 let file = SourceFile.new(Path.new(path.as_str()), "", names);
                 let id = self.sources.add(file);
-                if id.id != units.len() { @panic("artifact unit order is invalid"); }
+                if id != units.len() { @panic("artifact unit order is invalid"); }
                 let tree = match decode_module(library.module_tree(module), names) {
                     Ok(value) => value,
                     Err(problem) => {
@@ -86,7 +85,7 @@ impl FrontendDriver {
         let scanned = Vec<Vec<Token>>.with_capacity(count);
         defer scanned.drop();
         for i in 0u64..count {
-            let file = self.sources.file(UnitId(i));
+            let file = self.sources.file(i);
             let result = Lexer.new(file.text(), names).run();
             match result {
                 Ok(tokens) => {
@@ -95,7 +94,7 @@ impl FrontendDriver {
                 },
                 Err(problem) => {
                     defer problem.drop();
-                    let source = SourceSpan(UnitId(i), problem.span());
+                    let source = SourceSpan(i, problem.span());
                     let diagnostic = LexDiagnostic(lex_code(problem.message()), source, String.from(problem.message()));
                     return Result<UnitTable, FrontendStageError>.Err(FrontendStageError.Lex(diagnostic));
                 },
@@ -116,7 +115,7 @@ impl FrontendDriver {
         let units = UnitTable.new();
         rollback units.drop();
         for i in 0u64..count {
-            let id = UnitId(i);
+            let id = i;
             let file = self.sources.file(id);
             let source_path = file.path();
             let result = parse_source(scanned[i], names, file.text(), source_path.as_str());
@@ -133,7 +132,7 @@ impl FrontendDriver {
         self.append_artifacts(&units)?;
 
         for i in 0u64..count {
-            let id = UnitId(i);
+            let id = i;
             let result = validate_propagation(units[id].tree.root);
             match result {
                 Ok(_) => {},

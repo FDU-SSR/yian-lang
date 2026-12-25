@@ -4,7 +4,6 @@ from yianc.types.callable import CallableSignature, store_signature;
 from yianc.types.properties import store_is_zst;
 from yianc.types.queries import struct_fields, enum_variants;
 from yianc.types.layout import TypeSizeProvider;
-from yianc.common.ids import TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation, classify_representation;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
@@ -16,32 +15,29 @@ from std.collections.hash_set import HashSet;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 
-pub struct BackendTypeId {
-    pub index: u64,
-}
 
 struct BackendType {
-    semantic: TypeId,
+    semantic: u64,
     native: IrType,
 }
 
 // Query results own their buffers. Arena addresses remain valid while other concrete types are queried.
 struct QueryCache<T> {
     records: Arena<T>,
-    index: HashMap<TypeId, u64>,
+    index: HashMap<u64, u64>,
 }
 
 impl<T> QueryCache<T> {
-    static fn new() -> Self { Self(Arena<T>.new(), HashMap<TypeId, u64>.new()) }
+    static fn new() -> Self { Self(Arena<T>.new(), HashMap<u64, u64>.new()) }
 
-    fn get(type_id: TypeId) -> Option<T&> {
+    fn get(type_id: u64) -> Option<T&> {
         match self.index.get(&type_id) {
             Some(index) => self.records.get(*index),
             None => Option<T&>.None,
         }
     }
 
-    fn insert(type_id: TypeId, value: T) -> T& {
+    fn insert(type_id: u64, value: T) -> T& {
         let index = self.records.len();
         let record = self.records.alloc(value);
         self.index.insert(type_id, index);
@@ -62,16 +58,16 @@ pub struct BackendTypes {
     module: Module&,
     raw: bool,
     records: Arena<BackendType>,
-    index: HashMap<TypeId, BackendTypeId>,
-    active: HashSet<TypeId>,
-    closure_calls: HashMap<TypeId, TypeId>,
+    index: HashMap<u64, u64>,
+    active: HashSet<u64>,
+    closure_calls: HashMap<u64, u64>,
     scanned_types: u64,
-    zst_cache: HashMap<TypeId, bool>,
+    zst_cache: HashMap<u64, bool>,
     cache_zst: bool,
     fields: QueryCache<Vec<StructField>>,
     variants: QueryCache<Vec<EnumVariant>>,
     signatures: QueryCache<CallableSignature>,
-    representations: HashMap<TypeId, PointerRepresentation>,
+    representations: HashMap<u64, PointerRepresentation>,
     representations_bound: bool,
 }
 
@@ -84,24 +80,24 @@ impl BackendTypes {
 
     static pub fn new(store: TypeSpace&, module: Module&, raw: bool) -> Self {
         Self(store, module, raw, Arena<BackendType>.new(),
-            HashMap<TypeId, BackendTypeId>.new(), HashSet<TypeId>.new(), HashMap<TypeId, TypeId>.new(), 0u64,
-            HashMap<TypeId, bool>.new(), false, QueryCache<Vec<StructField>>.new(),
+            HashMap<u64, u64>.new(), HashSet<u64>.new(), HashMap<u64, u64>.new(), 0u64,
+            HashMap<u64, bool>.new(), false, QueryCache<Vec<StructField>>.new(),
             QueryCache<Vec<EnumVariant>>.new(), QueryCache<CallableSignature>.new(),
-            HashMap<TypeId, PointerRepresentation>.new(), false)
+            HashMap<u64, PointerRepresentation>.new(), false)
     }
 
     pub fn semantic_store() -> TypeSpace& {
         self.store
     }
 
-    pub fn is_zst(type_id: TypeId) -> bool {
+    pub fn is_zst(type_id: u64) -> bool {
         match self.try_is_zst(type_id) {
             Ok(value) => value,
             Err(problem) => @panic(problem.message.as_str()),
         }
     }
 
-    fn try_is_zst(type_id: TypeId) -> Result<bool, AnalysisError> {
+    fn try_is_zst(type_id: u64) -> Result<bool, AnalysisError> {
         if self.cache_zst {
             match self.zst_cache.get(&type_id) {
                 Some(value) => return Result<bool, AnalysisError>.Ok(*value),
@@ -138,7 +134,7 @@ impl BackendTypes {
     pub fn representation_bound() -> bool { self.representations_bound }
 
     // Consumers query the bound table only; a missing record is an internal error, never a fallback.
-    pub fn representation(type_id: TypeId) -> PointerRepresentation {
+    pub fn representation(type_id: u64) -> PointerRepresentation {
         if !self.representations_bound {
             @panic("backend representations are not bound");
         }
@@ -149,14 +145,14 @@ impl BackendTypes {
     }
 
     // Definition queries reject incomplete bodies. Completed bodies are immutable; callers borrow cache-owned buffers.
-    pub fn fields_of(type_id: TypeId) -> Vec<StructField>& {
+    pub fn fields_of(type_id: u64) -> Vec<StructField>& {
         match self.try_fields_of(type_id) {
             Ok(value) => value,
             Err(problem) => @panic(problem.message.as_str()),
         }
     }
 
-    fn try_fields_of(type_id: TypeId) -> Result<Vec<StructField>&, AnalysisError> {
+    fn try_fields_of(type_id: u64) -> Result<Vec<StructField>&, AnalysisError> {
         match self.fields.get(type_id) {
             Some(value) => return Result<Vec<StructField>&, AnalysisError>.Ok(value),
             None => {},
@@ -165,14 +161,14 @@ impl BackendTypes {
         Result<Vec<StructField>&, AnalysisError>.Ok(self.fields.insert(type_id, value))
     }
 
-    pub fn variants_of(type_id: TypeId) -> Vec<EnumVariant>& {
+    pub fn variants_of(type_id: u64) -> Vec<EnumVariant>& {
         match self.try_variants_of(type_id) {
             Ok(value) => value,
             Err(problem) => @panic(problem.message.as_str()),
         }
     }
 
-    fn try_variants_of(type_id: TypeId) -> Result<Vec<EnumVariant>&, AnalysisError> {
+    fn try_variants_of(type_id: u64) -> Result<Vec<EnumVariant>&, AnalysisError> {
         match self.variants.get(type_id) {
             Some(value) => return Result<Vec<EnumVariant>&, AnalysisError>.Ok(value),
             None => {},
@@ -181,7 +177,7 @@ impl BackendTypes {
         Result<Vec<EnumVariant>&, AnalysisError>.Ok(self.variants.insert(type_id, value))
     }
 
-    pub fn signature(type_id: TypeId) -> CallableSignature& {
+    pub fn signature(type_id: u64) -> CallableSignature& {
         match self.signatures.get(type_id) {
             Some(value) => return value,
             None => {},
@@ -193,9 +189,9 @@ impl BackendTypes {
         self.signatures.insert(type_id, value)
     }
 
-    pub fn closure_environment(callable: TypeId) -> Option<TypeId> {
+    pub fn closure_environment(callable: u64) -> Option<u64> {
         while self.scanned_types < self.store.len() {
-            let id = TypeId(self.scanned_types);
+            let id = self.scanned_types;
             self.scanned_types += 1u64;
             match self.store.get(id).unwrap() {
                 Closure(_, _, _, _, environment, call) => match (environment, call) {
@@ -206,27 +202,27 @@ impl BackendTypes {
             }
         }
         match self.closure_calls.get(&callable) {
-            Some(value) => Option<TypeId>.Some(*value),
-            None => Option<TypeId>.None,
+            Some(value) => Option<u64>.Some(*value),
+            None => Option<u64>.None,
         }
     }
 
-    pub fn get(id: BackendTypeId) -> Option<IrType> {
-        match self.records.get(id.index) {
+    pub fn get(id: u64) -> Option<IrType> {
+        match self.records.get(id) {
             Some(value) => Option<IrType>.Some(value.native),
             None => Option<IrType>.None,
         }
     }
 
     // Only completed mappings enter the public index. Failed LLVM placeholders stay module-owned.
-    pub fn lower(type_id: TypeId) -> Result<BackendTypeId, AnalysisError> {
+    pub fn lower(type_id: u64) -> Result<u64, AnalysisError> {
         match self.index.get(&type_id) {
-            Some(value) => return Result<BackendTypeId, AnalysisError>.Ok(*value),
+            Some(value) => return Result<u64, AnalysisError>.Ok(*value),
             None => {},
         }
 
         if !self.active.insert(type_id) {
-            return Result<BackendTypeId, AnalysisError>.Err(unavailable("recursive by-value backend type"));
+            return Result<u64, AnalysisError>.Err(unavailable("recursive by-value backend type"));
         }
         defer self.active.remove(&type_id);
 
@@ -235,20 +231,20 @@ impl BackendTypes {
         } else {
             self.map_value(type_id)?
         };
-        let id = BackendTypeId(self.records.len());
+        let id = self.records.len();
         self.records.alloc(BackendType(type_id, native));
         self.index.insert(type_id, id);
-        Result<BackendTypeId, AnalysisError>.Ok(id)
+        Result<u64, AnalysisError>.Ok(id)
     }
 
-    pub fn value_type(type_id: TypeId) -> IrType {
+    pub fn value_type(type_id: u64) -> IrType {
         match self.try_value_type(type_id) {
             Ok(value) => value,
             Err(problem) => @panic(problem.message.as_str()),
         }
     }
 
-    fn try_value_type(type_id: TypeId) -> Result<IrType, AnalysisError> {
+    fn try_value_type(type_id: u64) -> Result<IrType, AnalysisError> {
         let id = self.lower(type_id)?;
         Result<IrType, AnalysisError>.Ok(*self.get(id).unwrap())
     }
@@ -305,7 +301,7 @@ impl BackendTypes {
         self.module.struct_type(fields.as_slice(), false)
     }
 
-    fn map_value(type_id: TypeId) -> Result<IrType, AnalysisError> {
+    fn map_value(type_id: u64) -> Result<IrType, AnalysisError> {
         let value = match self.store.require(type_id) {
             Bool => self.module.int_type(1u32),
             Char => self.module.int_type(32u32),
@@ -367,10 +363,10 @@ impl BackendTypes {
         Result<IrType, AnalysisError>.Ok(value)
     }
 
-    fn named_type(type_id: TypeId) -> IrType {
+    fn named_type(type_id: u64) -> IrType {
         let name = String.from("yian.type.");
         defer name.drop();
-        let number = type_id.index.to_string();
+        let number = type_id.to_string();
         defer number.drop();
         name.push_str(number.as_str());
         self.module.named_struct_type(name.as_str())
@@ -402,7 +398,7 @@ impl BackendTypes {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn structure(type_id: TypeId) -> Result<IrType, AnalysisError> {
+    fn structure(type_id: u64) -> Result<IrType, AnalysisError> {
         let native = self.named_type(type_id);
         let members = self.try_fields_of(type_id)?;
 
@@ -418,28 +414,28 @@ impl BackendTypes {
     }
 
     // Only the two-variant, one-pointer-field shape has a null niche.
-    pub fn niche_payload(type_id: TypeId) -> Option<TypeId> {
+    pub fn niche_payload(type_id: u64) -> Option<u64> {
         match self.try_niche_payload(type_id) {
             Ok(value) => value,
             Err(problem) => @panic(problem.message.as_str()),
         }
     }
 
-    fn try_niche_payload(type_id: TypeId) -> Result<Option<TypeId>, AnalysisError> {
+    fn try_niche_payload(type_id: u64) -> Result<Option<u64>, AnalysisError> {
         let variants = self.try_variants_of(type_id)?;
 
         if variants.len() != 2 {
-            return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
+            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None);
         }
-        let payload = Option<TypeId>.None;
+        let payload = Option<u64>.None;
         let has_unit = false;
         for variant in variants {
             match variant.payload {
                 Some(value) => {
                     if payload.is_some() {
-                        return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
+                        return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None);
                     }
-                    payload = Option<TypeId>.Some(value);
+                    payload = Option<u64>.Some(value);
                 },
                 None => {
                     has_unit = true;
@@ -447,12 +443,12 @@ impl BackendTypes {
             }
         }
         if !has_unit || payload.is_none() {
-            return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
+            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None);
         }
         let fields = self.try_fields_of(*payload.unwrap())?;
 
         if fields.len() != 1 || self.try_is_zst(fields[0].type_id)? {
-            return Result<Option<TypeId>, AnalysisError>.Ok(Option<TypeId>.None);
+            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None);
         }
         let candidate = fields[0].type_id;
         let allowed = match self.store.require(candidate) {
@@ -460,14 +456,14 @@ impl BackendTypes {
             Slice(element) => !self.try_is_zst(*element)?,
             _ => false,
         };
-        Result<Option<TypeId>, AnalysisError>.Ok(if allowed {
-                Option<TypeId>.Some(candidate)
+        Result<Option<u64>, AnalysisError>.Ok(if allowed {
+                Option<u64>.Some(candidate)
             } else {
-                Option<TypeId>.None
+                Option<u64>.None
             })
     }
 
-    fn enumeration(type_id: TypeId) -> Result<IrType, AnalysisError> {
+    fn enumeration(type_id: u64) -> Result<IrType, AnalysisError> {
         match self.try_niche_payload(type_id)? {
             Some(value) => return self.try_value_type(value),
             None => {},
@@ -500,7 +496,7 @@ impl BackendTypes {
     }
 
     // Signature filtering and call argument filtering must share the same ZST decisions.
-    pub fn function_type(type_id: TypeId) -> IrType {
+    pub fn function_type(type_id: u64) -> IrType {
         match self.store.require(type_id) {
             FunctionPointer(arguments, result) => {
                 let native = Vec<IrType>.new();
@@ -542,7 +538,7 @@ impl BackendTypes {
         self.module.function_type(result, parameters.as_slice())
     }
 
-    pub fn dynamic_signature(object_type: TypeId, method: TypeId) -> IrType {
+    pub fn dynamic_signature(object_type: u64, method: u64) -> IrType {
         let signature = self.signature(method);
 
         let parameters = Vec<IrType>.new();
@@ -557,12 +553,12 @@ impl BackendTypes {
 }
 
 impl TypeSizeProvider for BackendTypes {
-    fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+    fn size_of(type_id: u64) -> Result<u64, AnalysisError> {
         let ty = self.try_value_type(type_id)?;
         Result<u64, AnalysisError>.Ok(self.module.abi_size(ty))
     }
 
-    fn align_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+    fn align_of(type_id: u64) -> Result<u64, AnalysisError> {
         let ty = self.try_value_type(type_id)?;
         Result<u64, AnalysisError>.Ok(u64(self.module.abi_alignment(ty)))
     }

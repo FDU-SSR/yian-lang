@@ -4,7 +4,6 @@ from yianc.analysis.hir.node import HirNode, HirKind, Block as HirBlock, Let as 
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
-from yianc.common.ids import HirId, PatternId, UnitId, SymbolId, TypeId, DefId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
@@ -19,14 +18,14 @@ fn invalid(span: SourceSpan, message: str) -> ! {
 
 // Collection is read-only; normalization edits edges only after the walk completes.
 struct AddressUseCollector {
-    uses: Vec<HirId>,
-    active: HashSet<HirId>,
-    active_patterns: HashSet<PatternId>,
+    uses: Vec<u64>,
+    active: HashSet<u64>,
+    active_patterns: HashSet<u64>,
 }
 
 impl AddressUseCollector {
     static fn new() -> Self {
-        Self(Vec<HirId>.new(), HashSet<HirId>.new(), HashSet<PatternId>.new())
+        Self(Vec<u64>.new(), HashSet<u64>.new(), HashSet<u64>.new())
     }
 }
 
@@ -39,14 +38,14 @@ impl Drop for AddressUseCollector {
 }
 
 impl HirVisitor for AddressUseCollector {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: u64, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         if !self.active.insert(id) {
             invalid(node.span, "HIR address normalization found an expression cycle");
         }
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+    fn leave_expr(id: u64, node: HirNode&) -> Result<(), AnalysisError> {
         self.active.remove(&id);
         let uses_address = match &node.kind {
             Unary(value) => value.op == UnaryOperator.AddrOf,
@@ -59,33 +58,33 @@ impl HirVisitor for AddressUseCollector {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: u64, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         if !self.active_patterns.insert(id) {
             invalid(node.span, "HIR address normalization found a pattern cycle");
         }
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
+    fn leave_pattern(id: u64, node: PatternNode&) -> Result<(), AnalysisError> {
         self.active_patterns.remove(&id);
         Result<(), AnalysisError>.Ok(())
     }
 }
 
-fn spill(ctx: ResolutionContext&, unit: UnitId, value: HirId, type_id: TypeId, span: SourceSpan) -> HirId {
+fn spill(ctx: ResolutionContext&, unit: u64, value: u64, type_id: u64, span: SourceSpan) -> u64 {
     let name = ctx.names.intern("%address_temp");
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Variable, type_id, unit,
-        Option<SourceSpan>.Some(span), AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
-    let init = ctx.hir.add(HirNode(span, TypeId(UNIT_TYPE_ID), false,
-        HirKind.Let(HirLet(Option<HirId>.Some(value), Option<SymbolId>.Some(symbol)))));
+        Option<SourceSpan>.Some(span), AccessMode.Private, false, false, Option<u64>.None, Option<u64>.None));
+    let init = ctx.hir.add(HirNode(span, UNIT_TYPE_ID, false,
+        HirKind.Let(HirLet(Option<u64>.Some(value), Option<u64>.Some(symbol)))));
     let variable = ctx.hir.add(HirNode(span, type_id, true, HirKind.Var(symbol)));
-    let statements = Vec<HirId>.new();
+    let statements = Vec<u64>.new();
     statements.push(init);
     statements.push(variable);
     ctx.hir.add(HirNode(span, type_id, true, HirKind.Block(HirBlock(statements))))
 }
 
-fn ensure_place(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> HirId {
+fn ensure_place(ctx: ResolutionContext&, unit: u64, id: u64) -> u64 {
     let node = ctx.hir.require(id);
     let type_id = node.type_id;
     let span = node.span;
@@ -143,13 +142,13 @@ fn ensure_place(ctx: ResolutionContext&, unit: UnitId, id: HirId) -> HirId {
     }
 }
 
-fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) {
+fn normalize_use(ctx: ResolutionContext&, unit: u64, id: u64) {
     let node = ctx.hir.require(id);
     let span = node.span;
     let type_id = node.type_id;
     let address_operand = match &node.kind {
-        Unary(value) if value.op == UnaryOperator.AddrOf => Option<HirId>.Some(value.operand),
-        _ => Option<HirId>.None,
+        Unary(value) if value.op == UnaryOperator.AddrOf => Option<u64>.Some(value.operand),
+        _ => Option<u64>.None,
     };
     match address_operand {
         Some(operand) => {
@@ -169,7 +168,7 @@ fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) {
         None => {},
     }
 
-    let array_access = match &node.kind { ArrayAccess(value) => Option<HirId>.Some(value.array), _ => Option<HirId>.None };
+    let array_access = match &node.kind { ArrayAccess(value) => Option<u64>.Some(value.array), _ => Option<u64>.None };
     match array_access {
         Some(_) => { ensure_place(ctx, unit, id); return; },
         None => {},
@@ -184,7 +183,7 @@ fn normalize_use(ctx: ResolutionContext&, unit: UnitId, id: HirId) {
         return;
     }
 
-    let callable = match &node.kind { Invoke(value) => Option<HirId>.Some(value.callable), _ => Option<HirId>.None };
+    let callable = match &node.kind { Invoke(value) => Option<u64>.Some(value.callable), _ => Option<u64>.None };
     match callable {
         Some(callable) => {
             let callable_type = ctx.hir.require(callable).type_id;

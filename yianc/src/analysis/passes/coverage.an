@@ -6,7 +6,6 @@ from yianc.analysis.constant.value import ConstValue;
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
 from yianc.analysis.session.output import AnalyzedProcedure;
-from yianc.common.ids import PatternId, TypeId, HirId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
 from yianc.analysis.hir.node import MatchArmOrigin;
@@ -18,7 +17,7 @@ from std.collections.hash_set import HashSet;
 from yianc.frontend.text import is_printable;
 from yianc.types.space import CHAR_TYPE_ID;
 
-typedef Cell = Option<PatternId>;
+typedef Cell = Option<u64>;
 
 struct Row {
     cells: Vec<Cell>,
@@ -54,7 +53,7 @@ enum ConstructorKind {
 
 struct Constructor {
     kind: ConstructorKind,
-    fields: Vec<TypeId>,
+    fields: Vec<u64>,
 }
 
 impl Drop for Constructor {
@@ -74,7 +73,7 @@ struct CoverageChecker {
 impl CoverageChecker {
     // Reachability checks with no covering rows only need to know whether a value can exist.
     // Recursive type cycles are treated as potentially inhabited to keep this conservative.
-    fn potentially_inhabited(type_id: TypeId, seen: HashSet<TypeId>&) -> Result<bool, AnalysisError> {
+    fn potentially_inhabited(type_id: u64, seen: HashSet<u64>&) -> Result<bool, AnalysisError> {
         if seen.contains(&type_id) {
             return Result<bool, AnalysisError>.Ok(true);
         }
@@ -151,7 +150,7 @@ impl CoverageChecker {
         }
     }
 
-    fn irrefutable(id: PatternId) -> Result<bool, AnalysisError> {
+    fn irrefutable(id: u64) -> Result<bool, AnalysisError> {
         let rows = Vec<Row>.new();
         defer rows.drop();
         let cells = Vec<Cell>.new();
@@ -163,13 +162,13 @@ impl CoverageChecker {
         let wildcard = Row(query);
         defer wildcard.drop();
 
-        let types = Vec<TypeId>.new();
+        let types = Vec<u64>.new();
         defer types.drop();
         types.push(self.ctx.hir.require_pattern(id).type_id);
         Result<bool, AnalysisError>.Ok(!self.useful(&rows, &wildcard, &types)?)
     }
 
-    fn opaque(id: PatternId) -> bool {
+    fn opaque(id: u64) -> bool {
         match &self.ctx.hir.require_pattern(id).kind {
             LiteralPattern(value) => value.condition.is_some(),
             BindPattern(value) => self.opaque(value.inner),
@@ -250,7 +249,7 @@ impl CoverageChecker {
         result
     }
 
-    fn scalar_interval(cell: Cell, type_id: TypeId) -> Option<Interval> {
+    fn scalar_interval(cell: Cell, type_id: u64) -> Option<Interval> {
         let cell = self.peel(cell);
 
         if cell.is_none() {
@@ -278,15 +277,15 @@ impl CoverageChecker {
         }
     }
 
-    fn constructors(type_id: TypeId, matrix: Vec<Row>&, query: Cell) -> Result<Vec<Constructor>, AnalysisError> {
+    fn constructors(type_id: u64, matrix: Vec<Row>&, query: Cell) -> Result<Vec<Constructor>, AnalysisError> {
         let result = Vec<Constructor>.new();
         rollback result.drop();
 
         match self.ctx.types.require(type_id) {
             Reference(inner) => return self.constructors(*inner, matrix, query),
             Bool => {
-                result.push(Constructor(ConstructorKind.Boolean(false), Vec<TypeId>.new()));
-                result.push(Constructor(ConstructorKind.Boolean(true), Vec<TypeId>.new()));
+                result.push(Constructor(ConstructorKind.Boolean(false), Vec<u64>.new()));
+                result.push(Constructor(ConstructorKind.Boolean(true), Vec<u64>.new()));
             },
             Nominal(definition, _) => {
                 let substitutions = instance_substitutions(self.ctx, type_id);
@@ -295,7 +294,7 @@ impl CoverageChecker {
                 match self.ctx.types.complete_definition(*definition) {
                     Enum(body) => {
                         for variant in body.variants {
-                            let fields = Vec<TypeId>.new();
+                            let fields = Vec<u64>.new();
                             rollback fields.drop();
                             let descriptors = payload_fields(self.ctx, variant.payload);
                             defer descriptors.drop();
@@ -308,7 +307,7 @@ impl CoverageChecker {
                         }
                     },
                     Struct(body) => {
-                        let fields = Vec<TypeId>.new();
+                        let fields = Vec<u64>.new();
                         rollback fields.drop();
 
                         for field in body.fields {
@@ -318,7 +317,7 @@ impl CoverageChecker {
                         result.push(Constructor(ConstructorKind.Structure, fields.take()));
                     },
                     _ => {
-                        result.push(Constructor(ConstructorKind.Other, Vec<TypeId>.new()));
+                        result.push(Constructor(ConstructorKind.Other, Vec<u64>.new()));
                     },
                 }
             },
@@ -368,8 +367,8 @@ impl CoverageChecker {
 
                 match query {
                     Some(id) => match &self.ctx.hir.require_pattern(id).kind {
-                        LiteralPattern(value) => result.push(Constructor(ConstructorKind.Literal(value.value), Vec<TypeId>.new())),
-                        _ => result.push(Constructor(ConstructorKind.Other, Vec<TypeId>.new())),
+                        LiteralPattern(value) => result.push(Constructor(ConstructorKind.Literal(value.value), Vec<u64>.new())),
+                        _ => result.push(Constructor(ConstructorKind.Other, Vec<u64>.new())),
                     },
                     None => {
                         for row in *matrix {
@@ -378,7 +377,7 @@ impl CoverageChecker {
                             match cell {
                                 Some(id) => match &self.ctx.hir.require_pattern(id).kind {
                                     LiteralPattern(value) => {
-                                        result.push(Constructor(ConstructorKind.Literal(value.value), Vec<TypeId>.new()));
+                                        result.push(Constructor(ConstructorKind.Literal(value.value), Vec<u64>.new()));
                                     },
                                     _ => {},
                                 },
@@ -386,7 +385,7 @@ impl CoverageChecker {
                             }
                         }
 
-                        result.push(Constructor(ConstructorKind.Other, Vec<TypeId>.new()));
+                        result.push(Constructor(ConstructorKind.Other, Vec<u64>.new()));
                     },
                 }
             },
@@ -431,7 +430,7 @@ impl CoverageChecker {
         shape
     }
 
-    fn sequence_constructor(length: u64, prefix: u64, suffix: u64, element: TypeId, result: Vec<Constructor>&) {
+    fn sequence_constructor(length: u64, prefix: u64, suffix: u64, element: u64, result: Vec<Constructor>&) {
         let before = if prefix < length {
             prefix
         } else {
@@ -442,7 +441,7 @@ impl CoverageChecker {
         } else {
             length - before
         };
-        let fields = Vec<TypeId>.new();
+        let fields = Vec<u64>.new();
         let index = 0u64;
 
         while index < before + after {
@@ -453,7 +452,7 @@ impl CoverageChecker {
         result.push(Constructor(ConstructorKind.Sequence(length, before, after), fields));
     }
 
-    fn scalar_constructors(type_id: TypeId, matrix: Vec<Row>&, query: Cell, result: Vec<Constructor>&) {
+    fn scalar_constructors(type_id: u64, matrix: Vec<Row>&, query: Cell, result: Vec<Constructor>&) {
         let domain = match self.ctx.types.require(type_id) {
             Integer(bits, _) => scalar_domain(*bits),
             CScalar(kind) => scalar_domain(kind.bits()),
@@ -462,7 +461,7 @@ impl CoverageChecker {
         };
         let cuts = Vec<Boundary>.new();
         defer cuts.drop();
-        let character = type_id == TypeId(CHAR_TYPE_ID);
+        let character = type_id == CHAR_TYPE_ID;
 
         if character {
             cuts.push(Boundary.Finite(0xD800));
@@ -492,12 +491,12 @@ impl CoverageChecker {
 
         for interval in intervals {
             if !character || interval.low.less(Boundary.Finite(0xD800)) || !interval.low.less(Boundary.Finite(0xE000)) {
-                result.push(Constructor(ConstructorKind.Scalar(*interval), Vec<TypeId>.new()));
+                result.push(Constructor(ConstructorKind.Scalar(*interval), Vec<u64>.new()));
             }
         }
     }
 
-    fn specialize(cell: Cell, type_id: TypeId, constructor: Constructor&) -> Option<Row> {
+    fn specialize(cell: Cell, type_id: u64, constructor: Constructor&) -> Option<Row> {
         let cell = self.peel(cell);
         let fields = Vec<Cell>.new();
         rollback fields.drop();
@@ -614,21 +613,21 @@ impl CoverageChecker {
     }
 
     // Constructor specialization keeps columns correlated, including nested tuple and enum payloads.
-    fn useful(matrix: Vec<Row>&, query: Row&, types: Vec<TypeId>&) -> Result<bool, AnalysisError> {
-        let seen = HashSet<TypeId>.new();
+    fn useful(matrix: Vec<Row>&, query: Row&, types: Vec<u64>&) -> Result<bool, AnalysisError> {
+        let seen = HashSet<u64>.new();
         defer seen.drop();
         self.useful_core(matrix, query, types, Option<Vec<String>&>.None, &seen)
     }
 
     // Witness buffers receive owned strings only on success. Boolean queries use the same algorithm.
-    fn useful_core(matrix: Vec<Row>&, query: Row&, types: Vec<TypeId>&, witness: Option<Vec<String>&>, seen: HashSet<TypeId>&) -> Result<bool, AnalysisError> {
+    fn useful_core(matrix: Vec<Row>&, query: Row&, types: Vec<u64>&, witness: Option<Vec<String>&>, seen: HashSet<u64>&) -> Result<bool, AnalysisError> {
         if types.len() == 0 {
             return Result<bool, AnalysisError>.Ok(matrix.len() == 0);
         }
 
         let head = self.peel(query.cells[0]);
         if matrix.is_empty() && head.is_none() && witness.is_none() {
-            let inhabitable = HashSet<TypeId>.new();
+            let inhabitable = HashSet<u64>.new();
             defer inhabitable.drop();
             return self.potentially_inhabited(types[0], &inhabitable);
         }
@@ -684,7 +683,7 @@ impl CoverageChecker {
                     _ => {},
                 }
 
-                let suffix = Vec<TypeId>.new();
+                let suffix = Vec<u64>.new();
                 defer suffix.drop();
                 let cells = Vec<Cell>.new();
                 defer cells.drop();
@@ -853,7 +852,7 @@ impl CoverageChecker {
         Result<bool, AnalysisError>.Ok(false)
     }
 
-    fn constructor_label(type_id: TypeId, constructor: Constructor&, children: Vec<String>&) -> String {
+    fn constructor_label(type_id: u64, constructor: Constructor&, children: Vec<String>&) -> String {
         match self.ctx.types.require(type_id) {
             Reference(inner) => {
                 let label = self.constructor_label(*inner, constructor, children);
@@ -898,7 +897,7 @@ impl CoverageChecker {
             },
             Scalar(interval) => {
                 let key = match interval.low { Finite(value) => value, _ => @panic("scalar witness has no finite lower bound"), };
-                if type_id == TypeId(CHAR_TYPE_ID) {
+                if type_id == CHAR_TYPE_ID {
                     return character_label(key);
                 }
                 let bits = 64u32;
@@ -972,7 +971,7 @@ fn equal_constant(left: ConstValue&, right: ConstValue&) -> bool {
 }
 
 impl HirVisitor for CoverageChecker {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: u64, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
             Match(value) => {
                 let guarded = false;
@@ -993,7 +992,7 @@ impl HirVisitor for CoverageChecker {
 
                 let rows = Vec<Row>.new();
                 defer rows.drop();
-                let types = Vec<TypeId>.new();
+                let types = Vec<u64>.new();
                 defer types.drop();
                 types.push(self.ctx.hir.require(value.value).type_id);
                 let side_effect_seen = false;
@@ -1061,7 +1060,7 @@ impl HirVisitor for CoverageChecker {
 
                 let witnesses = Vec<String>.new();
                 defer witnesses.drop();
-                let seen = HashSet<TypeId>.new();
+                let seen = HashSet<u64>.new();
                 defer seen.drop();
                 if self.useful_core(&rows, &wildcard, &types, Option<Vec<String>&>.Some(&witnesses), &seen)? {
                     return Result<WalkControl, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Coverage,
@@ -1083,7 +1082,7 @@ impl HirVisitor for CoverageChecker {
                     query.push(Cell.None);
                     let wildcard = Row(query);
                     defer wildcard.drop();
-                    let types = Vec<TypeId>.new();
+                    let types = Vec<u64>.new();
                     defer types.drop();
                     types.push(self.ctx.hir.require(value.value).type_id);
 

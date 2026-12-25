@@ -1,5 +1,4 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.common.ids import UnitId, ScopeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Identifier, Item, Program, Expr, ExprData;
 from yianc.frontend.ast.walk import TryVisit, Walk;
@@ -8,9 +7,9 @@ from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
 
 // Package visibility and entry restrictions apply before a module can export names.
-fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Identifier[], span: Span) -> Result<UnitId, AnalysisError> {
+fn target_unit(ctx: ResolutionContext&, unit: u64, paths: Identifier[], span: Span) -> Result<u64, AnalysisError> {
     if paths.len() == 0 {
-        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Undefined, "empty import path"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Undefined, "empty import path"));
     }
 
     let source = *ctx.units.file(unit);
@@ -18,13 +17,13 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Identifier[], span:
     let info = ctx.source_info;
     let spec = match info.package(first) {
         Some(value) => value,
-        None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
+        None => return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
     };
     if !info.imports_allowed(source.path().as_str(), first) {
-        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
     }
     if paths.len() < 2u64 {
-        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotModule, "import names a package rather than a module"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotModule, "import names a package rather than a module"));
     }
 
     let relative = String.new();
@@ -39,23 +38,23 @@ fn target_unit(ctx: ResolutionContext&, unit: UnitId, paths: Identifier[], span:
     let found = match ctx.find_module(spec, relative.as_str()) {
         Some(value) => value,
         None => {
-            return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist"));
+            return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist"));
         },
     };
     let (filename, selected) = found;
     defer filename.drop();
     if ctx.source_info.is_entry(filename.as_str()) {
-        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
     }
     match selected {
-        Some(value) => Result<UnitId, AnalysisError>.Ok(value),
-        None => Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
+        Some(value) => Result<u64, AnalysisError>.Ok(value),
+        None => Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
     }
 }
 
-fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: UnitId, name: str, alias: str, span: Span) -> Result<bool, AnalysisError> {
+fn bind_import(ctx: ResolutionContext&, unit: u64, scope: u64, target: u64, name: str, alias: str, span: Span) -> Result<bool, AnalysisError> {
     let name_id = ctx.names.intern(name);
-    let symbol = match ctx.symbols.lookup(ctx.scopes[target.id], name_id) {
+    let symbol = match ctx.symbols.lookup(ctx.scopes[target], name_id) {
         Some(value) => value,
         None => return Result<bool, AnalysisError>.Ok(false),
     };
@@ -70,7 +69,7 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: Un
     }
 
     let alias_id = ctx.names.intern(alias);
-    if record.ffi_only && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
+    if record.ffi_only && !ctx.permissions.get(unit).unwrap().allows_ffi {
         return Result<bool, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
     }
 
@@ -89,7 +88,7 @@ fn bind_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, target: Un
     Result<bool, AnalysisError>.Ok(true)
 }
 
-pub fn resolve_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, item: Item&) -> Result<(), AnalysisError> {
+pub fn resolve_import(ctx: ResolutionContext&, unit: u64, scope: u64, item: Item&) -> Result<(), AnalysisError> {
     if let Import(paths=paths, target=target, alias=alias, ..) = &item.data {
         let destination = target_unit(ctx, unit, *paths, item.span)?;
         let name = target.data.name.as_str();
@@ -108,12 +107,12 @@ pub fn resolve_import(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, ite
 pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
     while index < ctx.units.len() {
-        let unit = UnitId(index);
+        let unit = index;
         let record = *ctx.units.get(unit).unwrap();
         let root = record.tree.root;
         validate_propagation_imports(ctx, unit, root)?;
         for item in root.data.items {
-            resolve_import(ctx, unit, ctx.scopes[unit.id], item)?;
+            resolve_import(ctx, unit, ctx.scopes[unit], item)?;
         }
         index += 1;
     }
@@ -122,34 +121,34 @@ pub fn resolve_imports(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 }
 
 // Propagation reads std.core.try by definition identity; validate the import boundary the old synthetic imports enforced.
-fn std_try_unit(ctx: ResolutionContext&, unit: UnitId, span: Span) -> Result<UnitId, AnalysisError> {
+fn std_try_unit(ctx: ResolutionContext&, unit: u64, span: Span) -> Result<u64, AnalysisError> {
     let source = *ctx.units.file(unit);
     let info = ctx.source_info;
     let spec = match info.package("std") {
         Some(value) => value,
-        None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
+        None => return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.UnknownPackage, "unknown package in import")),
     };
     if !info.imports_allowed(source.path().as_str(), "std") {
-        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.NotDependency, "imported package is not a dependency"));
     }
     let found = match ctx.find_module(spec, "core/try") {
         Some(value) => value,
-        None => return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist")),
+        None => return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module does not exist")),
     };
     let (filename, selected) = found;
     defer filename.drop();
     if info.is_entry(filename.as_str()) {
-        return Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportEntry, "package entry module cannot be imported"));
     }
     match selected {
-        Some(value) => Result<UnitId, AnalysisError>.Ok(value),
-        None => Result<UnitId, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
+        Some(value) => Result<u64, AnalysisError>.Ok(value),
+        None => Result<u64, AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.ImportNotFound, "imported module is absent from compilation inputs")),
     }
 }
 
-fn check_std_try_symbol(ctx: ResolutionContext&, unit: UnitId, target: UnitId, name: str, span: Span) -> Result<(), AnalysisError> {
+fn check_std_try_symbol(ctx: ResolutionContext&, unit: u64, target: u64, name: str, span: Span) -> Result<(), AnalysisError> {
     let name_id = ctx.names.intern(name);
-    let symbol = match ctx.symbols.lookup(ctx.scopes[target.id], name_id) {
+    let symbol = match ctx.symbols.lookup(ctx.scopes[target], name_id) {
         Some(value) => value,
         None => return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.ImportNotFound,
             Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' is not found in the imported unit")),
@@ -163,7 +162,7 @@ fn check_std_try_symbol(ctx: ResolutionContext&, unit: UnitId, target: UnitId, n
         return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
             Option<SourceSpan>.Some(ctx.span(unit, span)), "Symbol '", name, "' exists in the imported unit but is not declared 'pub'"));
     }
-    if record.ffi_only && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
+    if record.ffi_only && !ctx.permissions.get(unit).unwrap().allows_ffi {
         return Result<(), AnalysisError>.Err(ctx.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
     }
     Result<(), AnalysisError>.Ok(())
@@ -180,7 +179,7 @@ impl TryVisit<Expr, Span> for TryFinder {
 }
 
 // The first source-order '?' (child before parent) owns dependency and visibility diagnostics.
-pub fn validate_propagation_imports(ctx: ResolutionContext&, unit: UnitId, root: Program&) -> Result<(), AnalysisError> {
+pub fn validate_propagation_imports(ctx: ResolutionContext&, unit: u64, root: Program&) -> Result<(), AnalysisError> {
     let finder = TryFinder();
     let span = match root.try_walk<TryFinder, Span>(&finder) {
         Ok(_) => return Result<(), AnalysisError>.Ok(()),
@@ -207,7 +206,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
 
     while index < ctx.units.len() {
-        let unit = UnitId(index);
+        let unit = index;
         let record = *ctx.units.get(unit).unwrap();
         let path = ctx.units.file(unit).path().as_str();
         let provided = match ctx.source_info.owner(path) {
@@ -241,8 +240,8 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
             }
 
             let name = ctx.names.intern(entry[1]);
-            let provided_symbol = ctx.symbols.lookup(ctx.scopes[found.id], name);
-            let bound = ctx.symbols.lookup(ctx.scopes[unit.id], name);
+            let provided_symbol = ctx.symbols.lookup(ctx.scopes[found], name);
+            let bound = ctx.symbols.lookup(ctx.scopes[unit], name);
             let redundant = false;
 
             match &provided_symbol {
@@ -272,7 +271,7 @@ fn inject_prelude(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
             }
 
             if !explicit && bound.is_none() {
-                if !bind_import(ctx, unit, ctx.scopes[unit.id], found, entry[1], entry[1], record.tree.root.span)? {
+                if !bind_import(ctx, unit, ctx.scopes[unit], found, entry[1], entry[1], record.tree.root.span)? {
                     return Result<(), AnalysisError>.Err(ctx.error(unit, record.tree.root.span, DiagnosticCode.Undefined, "prelude symbol is missing"));
                 }
             }

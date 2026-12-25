@@ -1,4 +1,3 @@
-from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.common.text_pool import CText, TextPool;
 from yianc.diagnostics.model import DiagnosticCode;
@@ -28,8 +27,8 @@ struct ExpandState { variant: Option<u64>, field: Option<u64> }
 struct Expansion {
     tokens: Vec<Token>,
     shape: ShapeInfo,
-    unit: UnitId,
-    def_unit: UnitId,
+    unit: u64,
+    def_unit: u64,
     recipe_span: Span,
     method: CText,
 }
@@ -37,16 +36,16 @@ impl Drop for Expansion {
     fn drop() { self.tokens.drop(); }
 }
 
-fn failure(unit: UnitId, span: Span, message: str) -> DeriveDiagnostic {
+fn failure(unit: u64, span: Span, message: str) -> DeriveDiagnostic {
     DeriveDiagnostic(code=DiagnosticCode.Type, source=SourceSpan(unit, span), message=String.from(message))
 }
 
 // Recipe structure errors reuse the parse code; type-level derivation errors keep the type code.
-fn syntax_failure(unit: UnitId, span: Span, message: str) -> DeriveDiagnostic {
+fn syntax_failure(unit: u64, span: Span, message: str) -> DeriveDiagnostic {
     DeriveDiagnostic(code=DiagnosticCode.Syntax, source=SourceSpan(unit, span), message=String.from(message))
 }
 
-fn lexical_failure(unit: UnitId, span: Span, message: str) -> DeriveDiagnostic {
+fn lexical_failure(unit: u64, span: Span, message: str) -> DeriveDiagnostic {
     DeriveDiagnostic(code=DiagnosticCode.Lexical, source=SourceSpan(unit, span), message=String.from(message))
 }
 
@@ -297,7 +296,7 @@ fn expand_sequence(exp: Expansion&, out: Vec<Token>&, names: TextPool&, start: u
     Result<(), DeriveDiagnostic>.Ok(())
 }
 
-fn repetition_count(shape: ShapeInfo&, state: ExpandState, span: Span, unit: UnitId) -> Result<u64, DeriveDiagnostic> {
+fn repetition_count(shape: ShapeInfo&, state: ExpandState, span: Span, unit: u64) -> Result<u64, DeriveDiagnostic> {
     if !shape.is_enum {
         if state.field.is_some() {
             return Result<u64, DeriveDiagnostic>.Err(syntax_failure(unit, span, "unsupported repetition depth"));
@@ -443,7 +442,7 @@ fn recipe_tokens(value: DerivationData&, names: TextPool&, anchor: Span) -> Resu
     Result<Vec<Token>, String>.Ok(tokens)
 }
 
-pub fn validate_tags(unit: UnitId, item: Item&) -> Result<(), DeriveDiagnostic> {
+pub fn validate_tags(unit: u64, item: Item&) -> Result<(), DeriveDiagnostic> {
     match &item.data {
         EnumDef(variants = variants, ..) => {
             let explicit = false;
@@ -485,8 +484,8 @@ pub fn field_type_name(names: TextPool&, variant: Option<u64>, index: u64) -> CT
     names.intern_text(name.as_str())
 }
 
-pub fn expand_methods(names: TextPool&, unit: UnitId, item: Item&, spec: DeriveSpec&,
-    origin: UnitId, members: TraitMember[], source_path: str) -> Result<AstTree, DeriveDiagnostic> {
+pub fn expand_methods(names: TextPool&, unit: u64, item: Item&, spec: DeriveSpec&,
+    origin: u64, members: TraitMember[], source_path: str) -> Result<AstTree, DeriveDiagnostic> {
     let shape = shape_of(item);
     let out = Vec<Token>.new();
     defer out.drop();

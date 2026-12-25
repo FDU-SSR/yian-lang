@@ -1,4 +1,3 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Operation, ValueKind, Terminator, Instruction, OperationGuard, GuardKind, GuardSite;
 from yianc.codegen.types import BackendTypes;
 from yianc.codegen.llvm.scalar import binary, unary, cast;
@@ -7,7 +6,6 @@ from yianc.common.text_pool import TextPool;
 from yianc.types.model import NominalKind, ProcedureLinkage;
 from yianc.codegen.llvm.dynamic import ThunkKey;
 from yianc.codegen.llvm.lifetimes import LifetimePlan, Marker, build as build_lifetime_plan;
-from yianc.common.ids import TypeId, NameId;
 from llvm.object import Module, Function, Builder, Global;
 from llvm.ir import IrValue, IrBlock, IrType;
 from yianc.frontend.ast.atoms import BuiltinKind;
@@ -23,20 +21,20 @@ pub struct LlvmLowering {
     pub names: TextPool&,
     pub types: BackendTypes&,
     pub module: Module&,
-    functions: HashMap<TypeId, Function>,
-    externs: HashMap<NameId, TypeId>,
+    functions: HashMap<u64, Function>,
+    externs: HashMap<u64, u64>,
     runtime: HashMap<str, Function>,
     globals: HashMap<str, Global>,
     pub thunks: HashMap<ThunkKey, Function>,
     lifetime_start: Option<IrValue>,
     lifetime_end: Option<IrValue>,
-    entry: Option<TypeId>,
+    entry: Option<u64>,
 }
 
 impl LlvmLowering {
-    static pub fn new(names: TextPool&, types: BackendTypes&, module: Module&, entry: Option<TypeId>) -> Self {
-        Self(names, types, module, HashMap<TypeId, Function>.new(),
-            HashMap<NameId, TypeId>.new(), HashMap<str, Function>.new(), HashMap<str, Global>.new(),
+    static pub fn new(names: TextPool&, types: BackendTypes&, module: Module&, entry: Option<u64>) -> Self {
+        Self(names, types, module, HashMap<u64, Function>.new(),
+            HashMap<u64, u64>.new(), HashMap<str, Function>.new(), HashMap<str, Global>.new(),
             HashMap<ThunkKey, Function>.new(), Option<IrValue>.None, Option<IrValue>.None, entry)
     }
 
@@ -96,7 +94,7 @@ impl LlvmLowering {
         global
     }
 
-    pub fn declare(type_id: TypeId) -> Function {
+    pub fn declare(type_id: u64) -> Function {
         match self.functions.get(&type_id) {
             Some(value) => return *value,
             None => {},
@@ -139,7 +137,7 @@ impl LlvmLowering {
                 name.push_str(symbol.unwrap().name.as_str());
             } else {
                 name.push_str("yian.fn.");
-                let number = type_id.index.to_string();
+                let number = type_id.to_string();
                 defer number.drop();
                 name.push_str(number.as_str());
             }
@@ -164,7 +162,7 @@ impl LlvmLowering {
         function
     }
 
-    fn check_extern(left: TypeId, right: TypeId) {
+    fn check_extern(left: u64, right: u64) {
         let first = self.types.signature(left);
 
         let second = self.types.signature(right);
@@ -184,16 +182,16 @@ impl LlvmLowering {
     pub fn lower(cfg: CfgModule&) {
         // Every referenced callable has an LLVM declaration before any body is generated.
         for index in 0u64..cfg.len() {
-            let function = *cfg.function(FunctionId(index)).unwrap();
+            let function = *cfg.function(index).unwrap();
             self.declare(function.callable);
             for value_index in 0u64..function.value_count() {
-                match &function.value(ValueId(value_index)).kind {
+                match &function.value(value_index).kind {
                     Function(callable) => { self.declare(*callable); },
                     _ => {},
                 }
             }
             for block_index in 0u64..function.block_count() {
-                for instruction in function.block(BlockId(block_index)).instructions {
+                for instruction in function.block(block_index).instructions {
                     match &instruction.operation {
                         Call(callable = callable, ..) => { self.declare(*callable); },
                         _ => {},
@@ -202,7 +200,7 @@ impl LlvmLowering {
             }
         }
         for index in 0u64..cfg.len() {
-            let function = *cfg.function(FunctionId(index)).unwrap();
+            let function = *cfg.function(index).unwrap();
             let body = FunctionLowering.new(self, function);
             defer body.drop();
             body.lower();
@@ -233,8 +231,8 @@ pub struct FunctionLowering {
     exits: Vec<IrBlock>,
     values: Vec<Option<IrValue>>,
     locals: Vec<IrValue>,
-    pub enum_slots: HashMap<ValueId, IrValue>,
-    pub array_slots: HashMap<ValueId, IrValue>,
+    pub enum_slots: HashMap<u64, IrValue>,
+    pub array_slots: HashMap<u64, IrValue>,
     pub frames: Vec<Option<IrValue>>,
     guards: Vec<OperationGuard>,
     guard_position: u64,
@@ -245,7 +243,7 @@ impl FunctionLowering {
     static fn new(owner: LlvmLowering&, cfg: CfgFunction&) -> Self {
         let plan = build_lifetime_plan(cfg, owner.types);
         let body = Self(owner, cfg, owner.module.builder(), owner.declare(cfg.callable),
-            Vec<IrBlock>.new(), Vec<IrBlock>.new(), Vec<Option<IrValue>>.new(), Vec<IrValue>.new(), HashMap<ValueId, IrValue>.new(), HashMap<ValueId, IrValue>.new(),
+            Vec<IrBlock>.new(), Vec<IrBlock>.new(), Vec<Option<IrValue>>.new(), Vec<IrValue>.new(), HashMap<u64, IrValue>.new(), HashMap<u64, IrValue>.new(),
             Vec<Option<IrValue>>.new(), Vec<OperationGuard>.new(), 0u64, plan);
         for index in 0u64..cfg.block_count() {
             let name = index.to_string();
@@ -257,7 +255,7 @@ impl FunctionLowering {
         body.builder.position_at_end(body.blocks[0]);
         // Enum byte reinterpretation uses entry-block spills, including inside loops.
         for index in 0u64..cfg.value_count() {
-            let id = ValueId(index);
+            let id = index;
             let type_id = cfg.value(id).type_id;
             let enumeration = match owner.types.semantic_store().require(type_id) {
                 Nominal(definition, _) => owner.types.semantic_store().definition(*definition).unwrap().header().kind == NominalKind.Enum,
@@ -269,8 +267,8 @@ impl FunctionLowering {
             }
         }
         for index in 0u64..cfg.local_count() {
-            let local = cfg.local(LocalId(index));
-            let pointer = if owner.types.is_zst(local.type_id) || !plan.used_local(LocalId(index)) {
+            let local = cfg.local(index);
+            let pointer = if owner.types.is_zst(local.type_id) || !plan.used_local(index) {
                 owner.module.const_null(owner.module.pointer_type(0u32))
             } else {
                 body.builder.alloca(owner.types.value_type(local.type_id), "")
@@ -278,7 +276,7 @@ impl FunctionLowering {
             body.locals.push(pointer);
         }
         for index in 0u64..cfg.block_count() {
-            for instruction in cfg.block(BlockId(index)).instructions {
+            for instruction in cfg.block(index).instructions {
                 match &instruction.operation {
                     Repeat(..) => {
                         let id = *instruction.result.unwrap();
@@ -305,13 +303,13 @@ impl FunctionLowering {
             None => {
                 if !owner.types.raw_pointers() {
                     for index in 0u64..cfg.block_count() {
-                        for instruction in cfg.block(BlockId(index)).instructions {
+                        for instruction in cfg.block(index).instructions {
                             match &instruction.operation {
                                 Address(local = local, ..) => {
                                     if !owner.types.is_zst(cfg.local(*local).type_id) {
                                         let scope = cfg.local(*local).scope;
                                         cfg.scope(scope);
-                                        locked[scope.index] = true;
+                                        locked[scope] = true;
                                     }
                                 },
                                 _ => {},
@@ -342,7 +340,7 @@ impl FunctionLowering {
             }
         }
         for index in 0u64..cfg.value_count() {
-            let record = cfg.value(ValueId(index));
+            let record = cfg.value(index);
             let native = owner.types.value_type(record.type_id);
             let value = match &record.kind {
                 Integer(bits) => Option<IrValue>.Some(owner.module.const_int(native, *bits)),
@@ -359,12 +357,12 @@ impl FunctionLowering {
         // Phi identities exist before any backedge or forward incoming value is emitted.
         for index in 0u64..cfg.block_count() {
             body.builder.position_at_end(body.blocks[index]);
-            for instruction in cfg.block(BlockId(index)).instructions {
+            for instruction in cfg.block(index).instructions {
                 match &instruction.operation {
                     Phi(..) => {
                         let id = *instruction.result.unwrap();
                         let ty = owner.types.value_type(cfg.value(id).type_id);
-                        body.values[id.index] = Option<IrValue>.Some(body.builder.phi(ty, ""));
+                        body.values[id] = Option<IrValue>.Some(body.builder.phi(ty, ""));
                     },
                     _ => {},
                 }
@@ -400,14 +398,14 @@ impl FunctionLowering {
         self.guards.clear();
     }
 
-    pub fn get(id: ValueId) -> IrValue {
-        match self.values[id.index] {
+    pub fn get(id: u64) -> IrValue {
+        match self.values[id] {
             Some(value) => value,
             None => @panic("LLVM operand has no generated value"),
         }
     }
 
-    fn string_value(type_id: TypeId, name: NameId) -> IrValue {
+    fn string_value(type_id: u64, name: u64) -> IrValue {
         let text = self.owner.names.text(name);
         let array = self.owner.module.array_type(self.owner.module.int_type(8u32), text.as_slice().len() + 1);
         let global = self.owner.module.add_global("", array);
@@ -421,14 +419,14 @@ impl FunctionLowering {
         self.begin_guards(&instruction.guards);
         for check in instruction.checks { self.safety_check(check); }
         let result = match instruction.result {
-            Some(id) => Option<TypeId>.Some(self.cfg.value(id).type_id),
-            None => Option<TypeId>.None,
+            Some(id) => Option<u64>.Some(self.cfg.value(id).type_id),
+            None => Option<u64>.None,
         };
         let types = self.owner.types;
         let module = self.owner.module;
         let value = match &instruction.operation {
             Store(local = local, value = operand, ..) => {
-                if !types.is_zst(self.cfg.local(*local).type_id) { self.builder.store(self.get(*operand), self.locals[local.index]); }
+                if !types.is_zst(self.cfg.local(*local).type_id) { self.builder.store(self.get(*operand), self.locals[local]); }
                 Option<IrValue>.None
             },
             Write(address = address, value = operand, ..) => {
@@ -473,10 +471,10 @@ impl FunctionLowering {
                 let native = types.value_type(type_id);
                 let zst = types.is_zst(type_id);
                 let generated = match &instruction.operation {
-                    Load(local = local, ..) => if zst { module.const_null(native) } else { self.builder.load(native, self.locals[local.index], "") },
+                    Load(local = local, ..) => if zst { module.const_null(native) } else { self.builder.load(native, self.locals[local], "") },
                     Address(local = local, ..) => if zst { module.const_null(native) } else {
                         let word = self.frame_lock(self.cfg.local(*local).scope);
-                        self.make_place_pointer(type_id, self.locals[local.index], word)
+                        self.make_place_pointer(type_id, self.locals[local], word)
                     },
                     Read(address = address, ..) => if zst { module.const_null(native) } else {
                         let pointer = self.memory_address(self.cfg.value(*address).type_id, self.get(*address));
@@ -559,14 +557,14 @@ impl FunctionLowering {
             },
         };
         match instruction.result {
-            Some(id) => { self.values[id.index] = value; },
+            Some(id) => { self.values[id] = value; },
             None => {},
         }
         self.finish_guards();
     }
 
     fn value_slot(value: u64) -> Option<IrValue> {
-        let id = ValueId(value);
+        let id = value;
         match self.enum_slots.get(&id) {
             Some(pointer) => return Option<IrValue>.Some(*pointer),
             None => {},
@@ -595,7 +593,7 @@ impl FunctionLowering {
     }
 
     // Emit all markers at one position; `starts` selects start or end markers.
-    fn emit_markers(block: BlockId, cursor: u64, position: u64, starts: bool) -> u64 {
+    fn emit_markers(block: u64, cursor: u64, position: u64, starts: bool) -> u64 {
         let markers = self.plan.markers(block);
         let index = cursor;
         while index < markers.len() {
@@ -610,18 +608,18 @@ impl FunctionLowering {
     }
 
     fn lower() {
-        let pending = Vec<BlockId>.new();
+        let pending = Vec<u64>.new();
         defer pending.drop();
-        let visited = HashSet<BlockId>.new();
+        let visited = HashSet<u64>.new();
         defer visited.drop();
         // Reachable blocks follow their dominators. Orphan blocks follow after the entry graph.
         for index in 0u64..self.cfg.block_count() {
-            pending.push(BlockId(index));
+            pending.push(index);
             while !pending.is_empty() {
                 let id = *pending.pop().unwrap();
                 if !visited.insert(id) { continue; }
                 let block = self.cfg.block(id);
-                self.builder.position_at_end(self.blocks[id.index]);
+                self.builder.position_at_end(self.blocks[id]);
                 let cursor = 0u64;
                 let instruction_index = 0u64;
                 while instruction_index < block.instructions.len() {
@@ -635,9 +633,9 @@ impl FunctionLowering {
                 cursor = self.emit_markers(id, cursor, exit, true);
                 if cursor != self.plan.markers(id).len() {
                     let marker = &self.plan.markers(id)[cursor];
-                    @panic(f"unplaced lifetime marker at block {id.index} position {marker.position}");
+                    @panic(f"unplaced lifetime marker at block {id} position {marker.position}");
                 }
-                self.exits[id.index] = self.builder.insertion_block();
+                self.exits[id] = self.builder.insertion_block();
                 match &*block.terminator.unwrap() {
                     Return(value = value, ..) => {
                         match value {
@@ -646,11 +644,11 @@ impl FunctionLowering {
                         }
                     },
                     Jump(destination = destination, ..) => {
-                        self.builder.br(self.blocks[destination.index]);
+                        self.builder.br(self.blocks[*destination]);
                         pending.push(*destination);
                     },
                     Branch(condition = condition, yes = yes, no = no, ..) => {
-                        self.builder.cond_br(self.get(*condition), self.blocks[yes.index], self.blocks[no.index]);
+                        self.builder.cond_br(self.get(*condition), self.blocks[*yes], self.blocks[*no]);
                         pending.push(*no);
                         pending.push(*yes);
                     },
@@ -659,7 +657,7 @@ impl FunctionLowering {
             }
         }
         for index in 0u64..self.cfg.block_count() {
-            for instruction in self.cfg.block(BlockId(index)).instructions {
+            for instruction in self.cfg.block(index).instructions {
                 match &instruction.operation {
                     Phi(incoming = incoming, ..) => {
                         let values = Vec<IrValue>.new();
@@ -668,7 +666,7 @@ impl FunctionLowering {
                         defer blocks.drop();
                         for edge in *incoming {
                             values.push(self.get(edge[0]));
-                            blocks.push(self.exits[edge[1].index]);
+                            blocks.push(self.exits[edge[1]]);
                         }
                         self.builder.add_incoming(self.get(*instruction.result.unwrap()), values.as_slice(), blocks.as_slice());
                     },

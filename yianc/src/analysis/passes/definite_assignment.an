@@ -4,7 +4,6 @@ from yianc.analysis.ty.callable import instance_substitutions;
 from yianc.types.substitution import substitute, materialize;
 from yianc.analysis.session.output import AnalyzedProcedure;
 from yianc.analysis.hir.node import HirKind;
-from yianc.common.ids import SymbolId, HirId, PatternId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.operator import BinaryOperator;
 from yianc.frontend.ast.atoms import BuiltinKind;
@@ -65,15 +64,15 @@ impl Drop for LoopFrame {
 
 struct AssignmentChecker {
     ctx: ResolutionContext&,
-    deferred: Vec<HirId>,
+    deferred: Vec<u64>,
     loops: Vec<LoopFrame>,
     places: Arena<Place>,
-    roots: HashMap<SymbolId, u64>,
+    roots: HashMap<u64, u64>,
     children: HashMap<FieldKey, u64>,
 }
 
 struct Place {
-    parent: Option<u64>, type_id: TypeId
+    parent: Option<u64>, type_id: u64
 }
 
 derive(PartialEq, Hash<Murmur3Hasher>)
@@ -95,7 +94,7 @@ impl Drop for AssignmentChecker {
 }
 
 impl AssignmentChecker {
-    fn root(symbol: SymbolId) -> u64 {
+    fn root(symbol: u64) -> u64 {
         match self.roots.get(&symbol) {
             Some(value) => return *value, None => {}
         }
@@ -106,7 +105,7 @@ impl AssignmentChecker {
         id
     }
 
-    fn child(parent: u64, index: u64, type_id: TypeId) -> u64 {
+    fn child(parent: u64, index: u64, type_id: u64) -> u64 {
         let key = FieldKey(parent, index);
 
         match self.children.get(&key) {
@@ -175,7 +174,7 @@ impl AssignmentChecker {
     }
 
     // Local member places do not read their aggregate until the selected value is used.
-    fn place(id: HirId, state: FlowState&) -> Result<Option<u64>, AnalysisError> {
+    fn place(id: u64, state: FlowState&) -> Result<Option<u64>, AnalysisError> {
         let node = self.ctx.hir.require(id);
 
         match &node.kind {
@@ -195,7 +194,7 @@ impl AssignmentChecker {
         }
     }
 
-    fn read_place(id: HirId, state: FlowState&) -> Result<(), AnalysisError> {
+    fn read_place(id: u64, state: FlowState&) -> Result<(), AnalysisError> {
         match self.place(id, state)? {
             Some(place) => {
                 if !self.assigned(place, state)? {
@@ -208,7 +207,7 @@ impl AssignmentChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn bind_pattern(id: PatternId, state: FlowState&) -> Result<(), AnalysisError> {
+    fn bind_pattern(id: u64, state: FlowState&) -> Result<(), AnalysisError> {
         let pattern = self.ctx.hir.require_pattern(id);
 
         match &pattern.kind {
@@ -268,7 +267,7 @@ impl AssignmentChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn uninitialized(id: HirId) -> AnalysisError {
+    fn uninitialized(id: u64) -> AnalysisError {
         let original = self.ctx.hir.require(id);
         let current = id;
         loop {
@@ -301,7 +300,7 @@ impl AssignmentChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn optional(value: Option<HirId>&, state: FlowState&) -> Result<(), AnalysisError> {
+    fn optional(value: Option<u64>&, state: FlowState&) -> Result<(), AnalysisError> {
         match value {
             Some(id) => {
                 self.visit(*id, state)?;
@@ -312,7 +311,7 @@ impl AssignmentChecker {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn visit(id: HirId, state: FlowState&) -> Result<(), AnalysisError> {
+    fn visit(id: u64, state: FlowState&) -> Result<(), AnalysisError> {
         if !state.reachable {
             return Result<(), AnalysisError>.Ok(());
         }
@@ -595,7 +594,7 @@ impl AssignmentChecker {
 }
 
 pub fn check_assignment(ctx: ResolutionContext&, procedure: AnalyzedProcedure&) -> Result<(), AnalysisError> {
-    let checker = AssignmentChecker(ctx, Vec<HirId>.new(), Vec<LoopFrame>.new(), Arena<Place>.new(), HashMap<SymbolId, u64>.new(), HashMap<FieldKey, u64>.new());
+    let checker = AssignmentChecker(ctx, Vec<u64>.new(), Vec<LoopFrame>.new(), Arena<Place>.new(), HashMap<u64, u64>.new(), HashMap<FieldKey, u64>.new());
     defer checker.drop();
     let state = FlowState.new();
     defer state.drop();

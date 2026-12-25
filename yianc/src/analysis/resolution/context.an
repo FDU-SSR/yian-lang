@@ -1,6 +1,5 @@
 from yianc.frontend.ast.arena import AstTree;
 from std.core.ops import PartialEq;
-from yianc.common.ids import UnitId, TypeId, ScopeId, SymbolId, DefId, HirId, NameId, ImplId;
 from yianc.common.location import SourceSpan;
 from yianc.common.text_pool import TextPool;
 from yianc.analysis.permissions import SourcePermissions;
@@ -38,17 +37,17 @@ pub enum DeclarationState {
 // Syntax references belong to the frontend table; this record owns no AST resources.
 pub struct Declaration {
     pub item: Item&,
-    pub unit: UnitId,
-    pub scope: ScopeId,
-    pub symbol: SymbolId,
-    pub definition: Option<DefId>,
+    pub unit: u64,
+    pub scope: u64,
+    pub symbol: u64,
+    pub definition: Option<u64>,
     pub state: DeclarationState,
 }
 
 pub enum DefaultState {
     Pending,
     Resolving,
-    Resolved { value: TypeId },
+    Resolved { value: u64 },
 }
 
 pub struct GenericDefault {
@@ -60,9 +59,9 @@ pub struct GenericDefault {
 
 // Active projection frames detect cycles across nested normalization and condition queries.
 pub struct ActiveProjection {
-    pub base: TypeId,
-    pub trait_id: Option<TypeId>,
-    pub name: NameId,
+    pub base: u64,
+    pub trait_id: Option<u64>,
+    pub name: u64,
 }
 
 // The context borrows shared compilation tables and driver-owned semantic registries.
@@ -80,28 +79,28 @@ pub struct ResolutionContext {
     pub raw_pointers: bool,
     // Set once a program entry is selected; library-only builds have no entry.
     pub program: bool,
-    pub scopes: Vec<ScopeId>,
+    pub scopes: Vec<u64>,
     declarations: Arena<Declaration>,
-    declarations_by_symbol: HashMap<SymbolId, Declaration&>,
+    declarations_by_symbol: HashMap<u64, Declaration&>,
     pub generated: Vec<AstTree>,
-    pub recipe_scopes: HashMap<DefId, ScopeId>,
-    pub callable_scopes: HashMap<DefId, ScopeId>,
-    pub constants: HashMap<SymbolId, HirId>,
-    pub closure_captures: HashMap<DefId, Vec<SymbolId>>,
+    pub recipe_scopes: HashMap<u64, u64>,
+    pub callable_scopes: HashMap<u64, u64>,
+    pub constants: HashMap<u64, u64>,
+    pub closure_captures: HashMap<u64, Vec<u64>>,
     pub evaluator: ConstantEvaluator,
-    generic_defaults: HashMap<TypeId, GenericDefault>,
-    default_order: Vec<TypeId>,
-    pub alias_stack: Vec<SymbolId>,
-    pub constant_stack: Vec<SymbolId>,
-    trait_associated_names: HashMap<DefId, Vec<NameId>>,
-    pub current_traits: Vec<TypeId>,
-    pub validation_stack: Vec<ImplId>,
+    generic_defaults: HashMap<u64, GenericDefault>,
+    default_order: Vec<u64>,
+    pub alias_stack: Vec<u64>,
+    pub constant_stack: Vec<u64>,
+    trait_associated_names: HashMap<u64, Vec<u64>>,
+    pub current_traits: Vec<u64>,
+    pub validation_stack: Vec<u64>,
     reporter: Option<DiagnosticReporter&>,
 }
 
 impl ResolutionContext {
     // Visibility compares the defining and using units; package access also checks current graph ownership.
-    pub fn visible_from(access: AccessMode, defined: UnitId, used: UnitId) -> bool {
+    pub fn visible_from(access: AccessMode, defined: u64, used: u64) -> bool {
         if defined == used {
             return true;
         }
@@ -120,29 +119,29 @@ impl ResolutionContext {
     }
 
     // A lexical reference can cross modules through a recipe's definition scope.
-    pub fn lookup(unit: UnitId, scope: ScopeId, name: NameId, span: Span) -> Result<Option<SymbolId>, AnalysisError> {
+    pub fn lookup(unit: u64, scope: u64, name: u64, span: Span) -> Result<Option<u64>, AnalysisError> {
         let result = self.symbols.lookup(scope, name);
         if let Some(id) = result {
             let symbol = self.symbols.get(id).unwrap();
-            if symbol.unit != unit && self.symbols.module_scope(scope) != self.scopes[unit.id] {
+            if symbol.unit != unit && self.symbols.module_scope(scope) != self.scopes[unit] {
                 if !self.visible_from(symbol.access, symbol.unit, unit) {
-                    return Result<Option<SymbolId>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
+                    return Result<Option<u64>, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.NotPublic,
                         Option<SourceSpan>.Some(self.span(unit, span)), "derivation recipe references private name '", self.names.text(name), "'"));
                 }
-                if symbol.ffi_only && !self.permissions.get(unit.id).unwrap().allows_ffi {
-                    return Result<Option<SymbolId>, AnalysisError>.Err(self.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
+                if symbol.ffi_only && !self.permissions.get(unit).unwrap().allows_ffi {
+                    return Result<Option<u64>, AnalysisError>.Err(self.error(unit, span, DiagnosticCode.Access, "imported symbol requires FFI permission"));
                 }
                 if let Some(package) = self.source_info.owner(self.units.file(symbol.unit).path().as_str()) {
                     if !self.source_info.imports_allowed(self.units.file(unit).path().as_str(), package.name.as_str()) {
-                        return Result<Option<SymbolId>, AnalysisError>.Err(self.error(unit, span, DiagnosticCode.Type, "derivation recipe reference requires an undeclared package dependency"));
+                        return Result<Option<u64>, AnalysisError>.Err(self.error(unit, span, DiagnosticCode.Type, "derivation recipe reference requires an undeclared package dependency"));
                     }
                 }
             }
         }
-        Result<Option<SymbolId>, AnalysisError>.Ok(result)
+        Result<Option<u64>, AnalysisError>.Ok(result)
     }
 
-    pub fn unresolved_name(unit: UnitId, span: Span, name: str, code: DiagnosticCode, prefix: str, suffix: str)
+    pub fn unresolved_name(unit: u64, span: Span, name: str, code: DiagnosticCode, prefix: str, suffix: str)
     -> AnalysisError {
         AnalysisError.named(code, Option<SourceSpan>.Some(self.span(unit, span)), prefix, name, suffix)
     }
@@ -153,42 +152,42 @@ impl ResolutionContext {
         worklist: DefinitionWorklist&, impls: ImplRegistry&, raw_pointers: bool,
         sizes: TypeSizeProvider&, reporter: Option<DiagnosticReporter&>) -> Self {
             let evaluator = ConstantEvaluator.new(types, hir, sizes);
-            let scopes = Vec<ScopeId>.new();
+            let scopes = Vec<u64>.new();
 
             let index = 0u64;
 
             while index < units.len() {
-                let scope = symbols.create_scope(Option<ScopeId>.None);
+                let scope = symbols.create_scope(Option<u64>.None);
                 scopes.push(scope);
                 index += 1;
             }
 
             Self(units, source_info, names, types, symbols, hir,
                 permissions, definitions, worklist, impls, raw_pointers, false, scopes,
-                Arena<Declaration>.new(), HashMap<SymbolId, Declaration&>.new(), Vec<AstTree>.new(),
-                HashMap<DefId, ScopeId>.new(), HashMap<DefId, ScopeId>.new(), HashMap<SymbolId, HirId>.new(),
-                HashMap<DefId, Vec<SymbolId>>.new(), evaluator, HashMap<TypeId, GenericDefault>.new(),
-                Vec<TypeId>.new(), Vec<SymbolId>.new(), Vec<SymbolId>.new(),
-                HashMap<DefId, Vec<NameId>>.new(), Vec<TypeId>.new(), Vec<ImplId>.new(), reporter)
+                Arena<Declaration>.new(), HashMap<u64, Declaration&>.new(), Vec<AstTree>.new(),
+                HashMap<u64, u64>.new(), HashMap<u64, u64>.new(), HashMap<u64, u64>.new(),
+                HashMap<u64, Vec<u64>>.new(), evaluator, HashMap<u64, GenericDefault>.new(),
+                Vec<u64>.new(), Vec<u64>.new(), Vec<u64>.new(),
+                HashMap<u64, Vec<u64>>.new(), Vec<u64>.new(), Vec<u64>.new(), reporter)
         }
 
-    pub fn span(unit: UnitId, span: Span) -> SourceSpan {
+    pub fn span(unit: u64, span: Span) -> SourceSpan {
         self.units.file(unit);
         SourceSpan(unit, span)
     }
 
-    pub fn error(unit: UnitId, span: Span, code: DiagnosticCode, message: str) -> AnalysisError {
+    pub fn error(unit: u64, span: Span, code: DiagnosticCode, message: str) -> AnalysisError {
         AnalysisError.user(code, Option<SourceSpan>.Some(self.span(unit, span)), message)
     }
 
-    pub fn warning(unit: UnitId, span: Span, code: DiagnosticCode, message: str) {
+    pub fn warning(unit: u64, span: Span, code: DiagnosticCode, message: str) {
         if code.severity() != Severity.Warning { @panic("analysis warning requires a warning code"); }
         let warning = AnalysisWarning(code, self.span(unit, span), String.from(message));
         defer warning.drop();
         match self.reporter { Some(reporter) => reporter.report(&warning), None => {}, }
     }
 
-    pub fn add(declaration: Declaration, generics: GenericParam[], ids: TypeId[]) {
+    pub fn add(declaration: Declaration, generics: GenericParam[], ids: u64[]) {
         let stored = self.declarations.alloc(declaration);
         self.declarations_by_symbol.insert(stored.symbol, stored);
         let index = 0u64;
@@ -215,71 +214,71 @@ impl ResolutionContext {
         *self.declarations.get(index).unwrap()
     }
 
-    pub fn for_symbol(symbol: SymbolId) -> Option<Declaration&> {
+    pub fn for_symbol(symbol: u64) -> Option<Declaration&> {
         match self.declarations_by_symbol.get(&symbol) {
             Some(value) => Option<Declaration&>.Some(*value),
             None => Option<Declaration&>.None,
         }
     }
 
-    pub fn default_for(parameter: TypeId) -> Option<GenericDefault&> {
+    pub fn default_for(parameter: u64) -> Option<GenericDefault&> {
         self.generic_defaults.get(&parameter)
     }
 
-    pub fn default_parameters() -> TypeId[] {
+    pub fn default_parameters() -> u64[] {
         self.default_order.as_slice()
     }
 
     // Source and artifact packages share one module lookup; the result keeps the location.
-    pub fn find_module(package: PackageSpec&, name: str) -> Option<(PathBuf, Option<UnitId>)> {
+    pub fn find_module(package: PackageSpec&, name: str) -> Option<(PathBuf, Option<u64>)> {
         let module = match self.source_info.module(package.name.as_str(), name) {
             Some(value) => value,
-            None => return Option<(PathBuf, Option<UnitId>)>.None,
+            None => return Option<(PathBuf, Option<u64>)>.None,
         };
         match module.location() {
             Local(path) => {
                 let found = self.unit_for(path.as_str());
-                Option<(PathBuf, Option<UnitId>)>.Some((PathBuf.from(path.as_str()), found))
+                Option<(PathBuf, Option<u64>)>.Some((PathBuf.from(path.as_str()), found))
             },
             Artifact(logical) => {
                 let found = self.unit_for(logical.as_str());
-                Option<(PathBuf, Option<UnitId>)>.Some((PathBuf.from(logical.as_str()), found))
+                Option<(PathBuf, Option<u64>)>.Some((PathBuf.from(logical.as_str()), found))
             },
         }
     }
 
-    fn unit_for(path: str) -> Option<UnitId> {
+    fn unit_for(path: str) -> Option<u64> {
         let index = 0u64;
         while index < self.units.len() {
-            let id = UnitId(index);
+            let id = index;
             if self.units.file(id).path().as_str() == path {
-                return Option<UnitId>.Some(id);
+                return Option<u64>.Some(id);
             }
             index += 1u64;
         }
-        Option<UnitId>.None
+        Option<u64>.None
     }
 
     // Language-level traits are ordinary declarations in fixed standard-library modules.
-    pub fn current_trait() -> Option<TypeId> {
+    pub fn current_trait() -> Option<u64> {
         if self.current_traits.len() == 0 {
-            return Option<TypeId>.None;
+            return Option<u64>.None;
         }
-        Option<TypeId>.Some(self.current_traits[self.current_traits.len() - 1])
+        Option<u64>.Some(self.current_traits[self.current_traits.len() - 1])
     }
 
-    pub fn record_associated_names(def: DefId, names: Vec<NameId>&) {
+    pub fn record_associated_names(def: u64, names: Vec<u64>&) {
         self.trait_associated_names.insert(def, names.clone());
     }
 
-    pub fn associated_name_list(def: DefId) -> Option<Vec<NameId>> {
+    pub fn associated_name_list(def: u64) -> Option<Vec<u64>> {
         match self.trait_associated_names.get(&def) {
-            Some(names) => Option<Vec<NameId>>.Some(names.clone()),
-            None => Option<Vec<NameId>>.None,
+            Some(names) => Option<Vec<u64>>.Some(names.clone()),
+            None => Option<Vec<u64>>.None,
         }
     }
 
-    pub fn has_associated_name(def: DefId, name: NameId) -> bool {
+    pub fn has_associated_name(def: u64, name: u64) -> bool {
         match self.trait_associated_names.get(&def) {
             Some(names) => {
                 for value in *names {
@@ -293,39 +292,39 @@ impl ResolutionContext {
         }
     }
 
-    pub fn trait_associated_recorded(def: DefId) -> bool {
+    pub fn trait_associated_recorded(def: u64) -> bool {
         self.trait_associated_names.contains(&def)
     }
 
-    pub fn intrinsic(name: str) -> Option<TypeId> {
+    pub fn intrinsic(name: str) -> Option<u64> {
         self.std_trait("core/ops", name)
     }
 
     // Standard-library traits resolve by definition identity rather than user-visible names.
-    pub fn std_trait(module: str, name: str) -> Option<TypeId> {
+    pub fn std_trait(module: str, name: str) -> Option<u64> {
         let package = match self.source_info.package("std") {
             Some(value) => value,
-            None => return Option<TypeId>.None,
+            None => return Option<u64>.None,
         };
         let (filename, found) = match self.find_module(package, module) {
             Some(value) => value,
-            None => return Option<TypeId>.None,
+            None => return Option<u64>.None,
         };
         defer filename.drop();
         let unit = match found {
             Some(value) => value,
-            None => return Option<TypeId>.None,
+            None => return Option<u64>.None,
         };
         let interned = self.names.intern(name);
-        let symbol = match self.symbols.lookup(self.scopes[unit.id], interned) {
+        let symbol = match self.symbols.lookup(self.scopes[unit], interned) {
             Some(value) => value,
-            None => return Option<TypeId>.None,
+            None => return Option<u64>.None,
         };
         let record = *self.symbols.get(symbol).unwrap();
-        if record.kind != SymbolKind.Type { return Option<TypeId>.None; }
+        if record.kind != SymbolKind.Type { return Option<u64>.None; }
         match self.types.get(record.type_id) {
-            Some(Nominal(_, _)) => Option<TypeId>.Some(record.type_id),
-            _ => Option<TypeId>.None,
+            Some(Nominal(_, _)) => Option<u64>.Some(record.type_id),
+            _ => Option<u64>.None,
         }
     }
 }

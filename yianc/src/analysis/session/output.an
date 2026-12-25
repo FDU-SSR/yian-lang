@@ -1,4 +1,3 @@
-from yianc.common.ids import DefId, TypeId, SymbolId, HirId, PatternId, UnitId, NameId;
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor, walk_expr, walk_expr_children, walk_pattern_children;
@@ -11,12 +10,12 @@ from std.core.ops import Index;
 
 // IDs in this result refer to the shared tables kept alive by the compilation entry point.
 pub struct AnalyzedProcedure {
-    pub definition: DefId,
-    pub type_id: TypeId,
-    pub parameters: Vec<SymbolId>,
-    pub root: HirId,
-    pub unit: UnitId,
-    pub captures: Vec<(NameId, SymbolId)>,
+    pub definition: u64,
+    pub type_id: u64,
+    pub parameters: Vec<u64>,
+    pub root: u64,
+    pub unit: u64,
+    pub captures: Vec<(u64, u64)>,
 }
 
 impl Drop for AnalyzedProcedure {
@@ -31,11 +30,11 @@ pub struct ProcTable {
     procedures: Vec<AnalyzedProcedure>,
     hir: HirStore,
     // The selected program entry; a library or a check without a program leaves it empty.
-    pub entry: Option<TypeId>,
+    pub entry: Option<u64>,
 }
 
 impl ProcTable {
-    static pub fn new(procedures: Vec<AnalyzedProcedure>, hir: HirStore, entry: Option<TypeId>) -> Self {
+    static pub fn new(procedures: Vec<AnalyzedProcedure>, hir: HirStore, entry: Option<u64>) -> Self {
         Self(procedures, hir, entry)
     }
 
@@ -53,11 +52,11 @@ impl ProcTable {
         walk_pattern_children(&self.hir, node, visitor)
     }
 
-    pub fn require_expr(id: HirId) -> HirNode& {
+    pub fn require_expr(id: u64) -> HirNode& {
         self.hir.require(id)
     }
 
-    pub fn require_pattern(id: PatternId) -> PatternNode& {
+    pub fn require_pattern(id: u64) -> PatternNode& {
         self.hir.require_pattern(id)
     }
 }

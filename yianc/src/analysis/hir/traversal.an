@@ -1,4 +1,3 @@
-from yianc.common.ids import HirId, NameId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.analysis.hir.node import Block, DynBuffer, HirNode, If, Match, PatternLet;
 from yianc.analysis.hir.pattern import PatternNode;
@@ -11,24 +10,24 @@ from std.core.ops import Index;
 // Visitors borrow nodes and must not change child edges during a walk.
 // Type and symbol IDs are semantic links, not recursive traversal edges.
 pub trait HirVisitor {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: u64, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+    fn leave_expr(id: u64, node: HirNode&) -> Result<(), AnalysisError> {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: u64, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
+    fn leave_pattern(id: u64, node: PatternNode&) -> Result<(), AnalysisError> {
         Result<(), AnalysisError>.Ok(())
     }
 }
 
-pub fn walk_expr(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+pub fn walk_expr(store: HirStore&, id: u64, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     let node = store.require(id);
 
     if visitor.enter_expr(id, node)? == WalkControl.Skip {
@@ -41,32 +40,32 @@ pub fn walk_expr(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<()
 
 // Per-variant helpers keep each recursive stack frame small; a single match over all
 // variants made the traversal frame tens of kilobytes per level.
-fn walk_child(store: HirStore&, id: HirId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+fn walk_child(store: HirStore&, id: u64, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     walk_expr(store, id, visitor)
 }
 
-fn walk_optional(store: HirStore&, value: Option<HirId>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+fn walk_optional(store: HirStore&, value: Option<u64>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     match value {
         Some(id) => walk_expr(store, *id, visitor),
         None => Result<(), AnalysisError>.Ok(()),
     }
 }
 
-fn walk_ids(store: HirStore&, ids: Vec<HirId>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+fn walk_ids(store: HirStore&, ids: Vec<u64>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     for id in *ids {
         walk_expr(store, *id, visitor)?;
     }
     Result<(), AnalysisError>.Ok(())
 }
 
-fn walk_pairs(store: HirStore&, values: Vec<(NameId, HirId)>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+fn walk_pairs(store: HirStore&, values: Vec<(u64, u64)>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     for entry in *values {
         walk_expr(store, entry[1], visitor)?;
     }
     Result<(), AnalysisError>.Ok(())
 }
 
-fn walk_optional_pairs(store: HirStore&, values: Option<Vec<(NameId, HirId)>>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+fn walk_optional_pairs(store: HirStore&, values: Option<Vec<(u64, u64)>>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     match values {
         Some(entries) => walk_pairs(store, entries, visitor),
         None => Result<(), AnalysisError>.Ok(()),
@@ -99,7 +98,7 @@ fn walk_match(store: HirStore&, value: Match&, visitor: HirVisitor&) -> Result<(
     Result<(), AnalysisError>.Ok(())
 }
 
-fn walk_receiver_args(store: HirStore&, receiver: HirId, args: Vec<HirId>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+fn walk_receiver_args(store: HirStore&, receiver: u64, args: Vec<u64>&, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     walk_expr(store, receiver, visitor)?;
     walk_ids(store, args, visitor)
 }
@@ -164,7 +163,7 @@ pub fn walk_expr_children(store: HirStore&, node: HirNode&, visitor: HirVisitor&
     }
 }
 
-pub fn walk_pattern(store: HirStore&, id: PatternId, visitor: HirVisitor&) -> Result<(), AnalysisError> {
+pub fn walk_pattern(store: HirStore&, id: u64, visitor: HirVisitor&) -> Result<(), AnalysisError> {
     let node = store.require_pattern(id);
 
     if visitor.enter_pattern(id, node)? == WalkControl.Skip {

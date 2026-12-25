@@ -25,7 +25,6 @@ from std.time import monotonic_nanos;
 from trace.tracer import measure_ns;
 from yianc.diagnostics.model import Severity;
 from lsp.analysis.diagnostic import LspDiagnostic;
-from yianc.common.ids import UnitId;
 from yianc.common.text_pool import TextPool;
 from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources;
 from yianc.package.libraries import Libraries;
@@ -901,7 +900,7 @@ fn snapshot_documents(sources: SourceTable&) -> Vec<SourceDocument> {
     let documents = Vec<SourceDocument>.with_capacity(sources.len());
     let index = 0u64;
     while index < sources.len() {
-        let source = sources.file(UnitId(index));
+        let source = sources.file(index);
         documents.push(SourceDocument(path=String.from(source.path().as_str()),
             text=String.from(source.text())));
         index += 1u64;

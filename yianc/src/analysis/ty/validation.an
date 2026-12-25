@@ -7,12 +7,11 @@ from std.collections.hash_set import HashSet;
 from yianc.types.model import NominalKind, Parameter, AccessMode;
 from yianc.analysis.ty.trait_object import object_methods;
 from yianc.analysis.ty.display import type_text;
-from yianc.common.ids import TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, DiagnosticCode;
 from std.core.iter import Iterator, IntoIterator;
 
-fn contains_unsized(ctx: ResolutionContext&, type_id: TypeId, visited: HashSet<TypeId>&) -> bool {
+fn contains_unsized(ctx: ResolutionContext&, type_id: u64, visited: HashSet<u64>&) -> bool {
     if !visited.insert(type_id) { return false; }
     match ctx.types.require(type_id) {
         Nominal(id, arguments) => {
@@ -40,8 +39,8 @@ fn contains_unsized(ctx: ResolutionContext&, type_id: TypeId, visited: HashSet<T
     false
 }
 
-fn sized_position(ctx: ResolutionContext&, type_id: TypeId, subject: str, suffix: str, span: Option<SourceSpan>) -> Result<(), AnalysisError> {
-    let visited = HashSet<TypeId>.new();
+fn sized_position(ctx: ResolutionContext&, type_id: u64, subject: str, suffix: str, span: Option<SourceSpan>) -> Result<(), AnalysisError> {
+    let visited = HashSet<u64>.new();
     defer visited.drop();
     if !contains_unsized(ctx, type_id, &visited) { return Result<(), AnalysisError>.Ok(()); }
 
@@ -56,7 +55,7 @@ fn sized_position(ctx: ResolutionContext&, type_id: TypeId, subject: str, suffix
 pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let count = ctx.types.len();
     for index in 0u64..count {
-        let type_id = TypeId(index);
+        let type_id = index;
         match ctx.types.require(type_id) {
             Pointer(_) | Reference(_) | Array(_, _) | Tuple(_) | FunctionPointer(_, _) => {
                 let name = type_text(ctx, type_id);
@@ -118,7 +117,7 @@ pub fn validate_unsized(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 }
 
 // Opaque wrappers may hide C fields; these queries inspect exposed type syntax and arguments.
-pub fn contains_ffi(store: TypeSpace&, type_id: TypeId, opaque_only: bool) -> bool {
+pub fn contains_ffi(store: TypeSpace&, type_id: u64, opaque_only: bool) -> bool {
     match *store.get(type_id).unwrap() {
         Opaque(_, _) => true,
         CScalar(_) => !opaque_only,
@@ -158,7 +157,7 @@ pub fn contains_ffi(store: TypeSpace&, type_id: TypeId, opaque_only: bool) -> bo
     }
 }
 
-pub fn c_abi_type(store: TypeSpace&, type_id: TypeId, result: bool, incomplete: bool) -> bool {
+pub fn c_abi_type(store: TypeSpace&, type_id: u64, result: bool, incomplete: bool) -> bool {
     match *store.get(type_id).unwrap() {
         // Only the unit type is an empty tuple; it is a legal C result and not a C argument.
         Tuple(elements) => result && elements.is_empty(),
@@ -171,18 +170,18 @@ pub fn c_abi_type(store: TypeSpace&, type_id: TypeId, result: bool, incomplete: 
     }
 }
 
-pub fn validate_value(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan) -> Result<(), AnalysisError> {
+pub fn validate_value(ctx: ResolutionContext&, type_id: u64, span: SourceSpan) -> Result<(), AnalysisError> {
     if has_empty_array_element(ctx.types, type_id) {
         return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Inference,
             Option<SourceSpan>.Some(span), "empty array literal has no element type"));
     }
-    let visited = HashSet<TypeId>.new();
+    let visited = HashSet<u64>.new();
     defer visited.drop();
     validate_inner(ctx, type_id, span, &visited)
 }
 
 // Declaration templates allow generics; scheduled procedure signatures must be concrete.
-pub fn validate_concrete_value(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan) -> Result<(), AnalysisError> {
+pub fn validate_concrete_value(ctx: ResolutionContext&, type_id: u64, span: SourceSpan) -> Result<(), AnalysisError> {
     if has_generic(ctx.types, type_id) {
         return Result<(), AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments,
             Option<SourceSpan>.Some(span), "procedure signature requires concrete generic arguments"));
@@ -191,7 +190,7 @@ pub fn validate_concrete_value(ctx: ResolutionContext&, type_id: TypeId, span: S
     validate_value(ctx, type_id, span)
 }
 
-fn validate_inner(ctx: ResolutionContext&, type_id: TypeId, span: SourceSpan, visited: HashSet<TypeId>&) -> Result<(), AnalysisError> {
+fn validate_inner(ctx: ResolutionContext&, type_id: u64, span: SourceSpan, visited: HashSet<u64>&) -> Result<(), AnalysisError> {
     if !visited.insert(type_id) { return Result<(), AnalysisError>.Ok(()); }
 
     if contains_ffi(ctx.types, type_id, true) {
@@ -275,7 +274,7 @@ pub fn validate_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisErro
     let length = ctx.types.len();
 
     while index < length {
-        let type_id = TypeId(index);
+        let type_id = index;
 
         match ctx.types.require(type_id) {
             Nominal(id, arguments) => {
@@ -335,7 +334,7 @@ pub fn validate_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisErro
     Result<(), AnalysisError>.Ok(())
 }
 
-fn validate_callable(ctx: ResolutionContext&, parameters: Vec<Parameter>&, result: TypeId, ffi: bool, external: bool, span: SourceSpan) -> Result<(), AnalysisError> {
+fn validate_callable(ctx: ResolutionContext&, parameters: Vec<Parameter>&, result: u64, ffi: bool, external: bool, span: SourceSpan) -> Result<(), AnalysisError> {
     validate_value(ctx, result, span)?;
 
     if external && !c_abi_type(ctx.types, result, true, false) {

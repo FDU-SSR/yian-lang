@@ -1,33 +1,16 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Value, Instruction, OperationGuard, LiveProof,
 CheckLocation, SafetyStage, GuardKind, GuardSite;
 from yianc.codegen.representation import PointerRepresentation, TypeRepresentation;
-from yianc.common.ids import TypeId;
 from json.write import JsonWriter, SerializeObject, SerializeValue;
 from std.core.fmt import ToString;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 from std.core.path import Path;
 
-impl SerializeValue for ValueId {
-    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
-}
 
-impl SerializeValue for BlockId {
-    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
-}
 
-impl SerializeValue for LocalId {
-    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
-}
 
-impl SerializeValue for ScopeId {
-    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
-}
 
-impl SerializeValue for TypeId {
-    fn write_json_value(output: JsonWriter&) { output.write_u64(self.index); }
-}
 
 fn stage_name(stage: SafetyStage) -> str {
     match stage { Neutral => "neutral", Prepared => "prepared", Optimized => "optimized" }
@@ -63,16 +46,16 @@ struct BlockDump { function: CfgFunction&, index: u64 }
 
 impl SerializeObject for FunctionDump {
     fn write_json_fields(output: JsonWriter&) {
-        let function = *self.module.function(FunctionId(self.index)).unwrap();
+        let function = *self.module.function(self.index).unwrap();
         output.key("function");
         output.write_u64(self.index);
         output.key("callable");
-        output.write_u64(function.callable.index);
+        output.write_u64(function.callable);
         output.key("result");
-        output.write_u64(function.result_type.index);
+        output.write_u64(function.result_type);
         output.key("parameters");
         output.begin_array();
-        for parameter in function.parameters { output.write_u64(parameter.index); }
+        for parameter in function.parameters { output.write_u64(*parameter); }
         output.end_array();
         output.key("safety_stage");
         output.write_string(stage_name(self.module.safety_stage));
@@ -90,7 +73,7 @@ impl SerializeObject for FunctionDump {
         output.key("values");
         output.begin_array();
         for index in 0u64..function.value_count() {
-            let value = function.value(ValueId(index));
+            let value = function.value(index);
             let record = ValueDump(value, index);
             output.write_object(&record);
         }
@@ -107,13 +90,13 @@ impl SerializeObject for FunctionDump {
 
 impl SerializeObject for ScopeDump {
     fn write_json_fields(output: JsonWriter&) {
-        let scope = self.function.scope(ScopeId(self.index));
+        let scope = self.function.scope(self.index);
         output.key("id");
         output.write_u64(self.index);
         output.key("parent");
-        match scope.parent { Some(value) => output.write_u64(value.index), None => output.write_null(), }
+        match scope.parent { Some(value) => output.write_u64(value), None => output.write_null(), }
         output.key("callable");
-        output.write_u64(scope.callable.index);
+        output.write_u64(scope.callable);
         output.key("needs_lock");
         match &self.function.fat_plan {
             Some(plan) => output.write_bool(plan.scopes[self.index].needs_lock),
@@ -125,7 +108,7 @@ impl SerializeObject for ScopeDump {
 impl SerializeObject for TypeRepresentation {
     fn write_json_fields(output: JsonWriter&) {
         output.key("type");
-        output.write_u64(self.type_id.index);
+        output.write_u64(self.type_id);
         output.key("representation");
         output.write_string(representation_name(self.representation));
     }
@@ -136,7 +119,7 @@ impl SerializeObject for ValueDump {
         output.key("id");
         output.write_u64(self.index);
         output.key("type");
-        output.write_u64(self.value.type_id.index);
+        output.write_u64(self.value.type_id);
         match &self.value.kind {
             Integer(bits) => { output.key("integer"); output.write_u64(*bits); },
             Float(value) => {
@@ -147,12 +130,12 @@ impl SerializeObject for ValueDump {
             },
             Zero => { output.key("kind"); output.write_string("zero"); },
             Undef => { output.key("kind"); output.write_string("undef"); },
-            Bytes(name) => { output.key("name"); output.write_u64(name.index); },
+            Bytes(name) => { output.key("name"); output.write_u64(*name); },
             Parameter(index) => { output.key("parameter"); output.write_u64(*index); },
-            Function(callable) => { output.key("callable"); output.write_u64(callable.index); },
+            Function(callable) => { output.key("callable"); output.write_u64(*callable); },
             Temporary(block, position) => {
                 output.key("block");
-                output.write_u64(block.index);
+                output.write_u64(*block);
                 output.key("instruction");
                 output.write_u64(*position);
             },
@@ -162,7 +145,7 @@ impl SerializeObject for ValueDump {
 
 impl SerializeObject for BlockDump {
     fn write_json_fields(output: JsonWriter&) {
-        let block = self.function.block(BlockId(self.index));
+        let block = self.function.block(self.index);
         output.key("block");
         output.write_u64(self.index);
         output.key("instructions");
@@ -202,7 +185,7 @@ impl SerializeObject for OperationGuard {
 impl SerializeObject for LiveProof {
     fn write_json_fields(output: JsonWriter&) {
         output.key("address");
-        output.write_u64(self.address.index);
+        output.write_u64(self.address);
         output.key("witness");
         output.write_object(&self.witness);
     }
@@ -211,7 +194,7 @@ impl SerializeObject for LiveProof {
 impl SerializeObject for CheckLocation {
     fn write_json_fields(output: JsonWriter&) {
         output.key("block");
-        output.write_u64(self.block.index);
+        output.write_u64(self.block);
         output.key("instruction");
         output.write_u64(self.instruction);
         output.key("check");

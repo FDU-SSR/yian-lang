@@ -5,13 +5,12 @@ from yianc.analysis.ty.projection import normalize_with_query, associated_output
 from yianc.analysis.ty.trait_solver import trait_definition, query_budget, new_query_context, QueryContext;
 from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
 from yianc.types.model import AssociatedType, TypeDefinition;
-from yianc.common.ids import ImplId, TypeId, NameId, DefId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
-fn signature_error(ctx: ResolutionContext&, span: SourceSpan, method: NameId, trait_id: TypeId, target: TypeId) -> AnalysisError {
+fn signature_error(ctx: ResolutionContext&, span: SourceSpan, method: u64, trait_id: u64, target: u64) -> AnalysisError {
     let trait_name = type_text(ctx, trait_id);
     defer trait_name.drop();
     let target_name = type_text(ctx, target);
@@ -28,15 +27,15 @@ fn signature_error(ctx: ResolutionContext&, span: SourceSpan, method: NameId, tr
     AnalysisError.user(DiagnosticCode.Resolution, Option<SourceSpan>.Some(span), message.as_str())
 }
 
-fn require_trait_definition(ctx: ResolutionContext&, trait_type: TypeId) -> Result<DefId, AnalysisError> {
+fn require_trait_definition(ctx: ResolutionContext&, trait_type: u64) -> Result<u64, AnalysisError> {
     match trait_definition(ctx, trait_type) {
-        Some(value) => Result<DefId, AnalysisError>.Ok(value),
-        None => Result<DefId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Resolution,
+        Some(value) => Result<u64, AnalysisError>.Ok(value),
+        None => Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Resolution,
             Option<SourceSpan>.None, "impl target is not a trait")),
     }
 }
 
-fn trait_associated_list(ctx: ResolutionContext&, definition: DefId) -> Vec<AssociatedType> {
+fn trait_associated_list(ctx: ResolutionContext&, definition: u64) -> Vec<AssociatedType> {
     if !ctx.types.definition(definition).unwrap().is_complete() {
         return Vec<AssociatedType>.new();
     }
@@ -46,7 +45,7 @@ fn trait_associated_list(ctx: ResolutionContext&, definition: DefId) -> Vec<Asso
     }
 }
 
-fn contains_type_id(ids: Vec<TypeId>&, id: TypeId) -> bool {
+fn contains_type_id(ids: Vec<u64>&, id: u64) -> bool {
     for entry in *ids {
         if *entry == id {
             return true;
@@ -58,8 +57,8 @@ fn contains_type_id(ids: Vec<TypeId>&, id: TypeId) -> bool {
 // Collect generic, const-generic and unresolved Self parameters in one traversal.
 // The flags select direct (outside-projection) parameters, projection dependencies,
 // or both regions without duplicating the type-tree walk.
-fn collect_parameters(ctx: ResolutionContext&, type_id: TypeId,
-    collect_outside: bool, collect_inside: bool, inside_projection: bool, ids: Vec<TypeId>&) {
+fn collect_parameters(ctx: ResolutionContext&, type_id: u64,
+    collect_outside: bool, collect_inside: bool, inside_projection: bool, ids: Vec<u64>&) {
         match *ctx.types.require(type_id) {
             Generic(_) | ConstGeneric(_, _) | SelfType(_) => {
                 if inside_projection {
@@ -135,15 +134,15 @@ fn collect_parameters(ctx: ResolutionContext&, type_id: TypeId,
         }
     }
 
-fn collect_free_parameters(ctx: ResolutionContext&, type_id: TypeId, through_projections: bool, ids: Vec<TypeId>&) {
+fn collect_free_parameters(ctx: ResolutionContext&, type_id: u64, through_projections: bool, ids: Vec<u64>&) {
     collect_parameters(ctx, type_id, true, through_projections, false, ids);
 }
 
-fn collect_projection_parameters(ctx: ResolutionContext&, type_id: TypeId, ids: Vec<TypeId>&) {
+fn collect_projection_parameters(ctx: ResolutionContext&, type_id: u64, ids: Vec<u64>&) {
     collect_parameters(ctx, type_id, false, true, false, ids);
 }
 
-fn all_determined(ids: Vec<TypeId>&, determined: Vec<TypeId>&) -> bool {
+fn all_determined(ids: Vec<u64>&, determined: Vec<u64>&) -> bool {
     for id in *ids {
         if !contains_type_id(determined, *id) {
             return false;
@@ -152,7 +151,7 @@ fn all_determined(ids: Vec<TypeId>&, determined: Vec<TypeId>&) -> bool {
     true
 }
 
-fn add_determined(ctx: ResolutionContext&, ids: Vec<TypeId>&, determined: Vec<TypeId>&) {
+fn add_determined(ctx: ResolutionContext&, ids: Vec<u64>&, determined: Vec<u64>&) {
     for id in *ids {
         match *ctx.types.require(*id) {
             Generic(_) | ConstGeneric(_, _) => {
@@ -165,8 +164,8 @@ fn add_determined(ctx: ResolutionContext&, ids: Vec<TypeId>&, determined: Vec<Ty
     }
 }
 
-fn parameters_determined(ctx: ResolutionContext&, type_id: TypeId, determined: Vec<TypeId>&, through_projections: bool) -> bool {
-    let free = Vec<TypeId>.new();
+fn parameters_determined(ctx: ResolutionContext&, type_id: u64, determined: Vec<u64>&, through_projections: bool) -> bool {
+    let free = Vec<u64>.new();
     defer free.drop();
     collect_free_parameters(ctx, type_id, through_projections, &free);
     all_determined(&free, determined)
@@ -174,11 +173,11 @@ fn parameters_determined(ctx: ResolutionContext&, type_id: TypeId, determined: V
 
 // A runtime condition is ready only when its target and projection inputs have
 // bindings. Direct trait arguments remain available for this condition to infer.
-pub(package) fn condition_inputs_bound(ctx: ResolutionContext&, implementation: ImplId,
-    condition_index: u64, substitutions: HashMap<TypeId, TypeId>&) -> bool {
+pub(package) fn condition_inputs_bound(ctx: ResolutionContext&, implementation: u64,
+    condition_index: u64, substitutions: HashMap<u64, u64>&) -> bool {
         let record = *ctx.impls.get(implementation).unwrap();
         let condition = record.conditions[condition_index];
-        let required = Vec<TypeId>.new();
+        let required = Vec<u64>.new();
         defer required.drop();
         collect_free_parameters(ctx, condition.target, true, &required);
         collect_projection_parameters(ctx, condition.trait_id, &required);
@@ -202,9 +201,9 @@ fn contains_index(order: Vec<u64>&, index: u64) -> bool {
 // Direct inputs determine parameters. A condition requires its target parameters
 // and parameters inside its trait-side projections; once those are determined, direct
 // trait-argument parameters can be determined and the condition joins the order.
-fn condition_plan(ctx: ResolutionContext&, target: TypeId, trait_id: Option<TypeId>,
-    conditions: Vec<ImplCondition>&, determined: Vec<TypeId>&, stages: Vec<Vec<u64>>&) {
-        let direct = Vec<TypeId>.new();
+fn condition_plan(ctx: ResolutionContext&, target: u64, trait_id: Option<u64>,
+    conditions: Vec<ImplCondition>&, determined: Vec<u64>&, stages: Vec<Vec<u64>>&) {
+        let direct = Vec<u64>.new();
         defer direct.drop();
         collect_free_parameters(ctx, target, false, &direct);
         match trait_id {
@@ -222,7 +221,7 @@ fn condition_plan(ctx: ResolutionContext&, target: TypeId, trait_id: Option<Type
             while index < conditions.len() {
                 if !contains_index(&ordered, index) {
                     let condition = conditions[index];
-                    let required = Vec<TypeId>.new();
+                    let required = Vec<u64>.new();
                     defer required.drop();
                     collect_free_parameters(ctx, condition.target, true, &required);
                     collect_projection_parameters(ctx, condition.trait_id, &required);
@@ -237,7 +236,7 @@ fn condition_plan(ctx: ResolutionContext&, target: TypeId, trait_id: Option<Type
                 break;
             }
 
-            let produced = Vec<TypeId>.new();
+            let produced = Vec<u64>.new();
             defer produced.drop();
             for ready in *frontier {
                 let condition = conditions[*ready];
@@ -267,17 +266,17 @@ fn condition_plan(ctx: ResolutionContext&, target: TypeId, trait_id: Option<Type
 pub fn order_impl_conditions(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
     while index < ctx.impls.len() {
-        let record = *ctx.impls.get(ImplId(index)).unwrap();
-        let determined = Vec<TypeId>.new();
+        let record = *ctx.impls.get(index).unwrap();
+        let determined = Vec<u64>.new();
         let stages = Vec<Vec<u64>>.new();
         condition_plan(ctx, record.target, record.trait_id, &record.conditions, &determined, &stages);
-        ctx.impls.set_condition_plan(ImplId(index), determined, stages);
+        ctx.impls.set_condition_plan(index, determined, stages);
         index += 1u64;
     }
     Result<(), AnalysisError>.Ok(())
 }
 
-fn undetermined_output_error(ctx: ResolutionContext&, record: ImplRecord&, trait_id: TypeId, name: NameId) -> AnalysisError {
+fn undetermined_output_error(ctx: ResolutionContext&, record: ImplRecord&, trait_id: u64, name: u64) -> AnalysisError {
     let trait_name = type_text(ctx, trait_id);
     defer trait_name.drop();
     let target_name = type_text(ctx, record.target);
@@ -293,10 +292,10 @@ fn undetermined_output_error(ctx: ResolutionContext&, record: ImplRecord&, trait
     AnalysisError.user(DiagnosticCode.Resolution, Option<SourceSpan>.Some(record.span), message.as_str())
 }
 
-fn projection_substitutions(ctx: ResolutionContext&, record: ImplRecord&, completed_trait: TypeId,
-    trait_nominal: TypeId, associated: Vec<AssociatedType>&, local: HashMap<TypeId, TypeId>&)
--> Result<HashMap<TypeId, TypeId>, AnalysisError> {
-    let map = HashMap<TypeId, TypeId>.new();
+fn projection_substitutions(ctx: ResolutionContext&, record: ImplRecord&, completed_trait: u64,
+    trait_nominal: u64, associated: Vec<AssociatedType>&, local: HashMap<u64, u64>&)
+-> Result<HashMap<u64, u64>, AnalysisError> {
+    let map = HashMap<u64, u64>.new();
     rollback map.drop();
     let actual_target = substitute(ctx.types, record.target, local)?;
     let index = 0u64;
@@ -304,7 +303,7 @@ fn projection_substitutions(ctx: ResolutionContext&, record: ImplRecord&, comple
         let name = associated[index].name;
         match associated_output(ctx, record, local, completed_trait, name)? {
             Some(template) => {
-                let key = ctx.types.projection(actual_target, Option<TypeId>.Some(trait_nominal), name);
+                let key = ctx.types.projection(actual_target, Option<u64>.Some(trait_nominal), name);
                 map.insert(key, template);
             },
             None => {},
@@ -312,13 +311,13 @@ fn projection_substitutions(ctx: ResolutionContext&, record: ImplRecord&, comple
         index += 1u64;
     }
     commit;
-    Result<HashMap<TypeId, TypeId>, AnalysisError>.Ok(map)
+    Result<HashMap<u64, u64>, AnalysisError>.Ok(map)
 }
 
-fn trait_method_substitutions(ctx: ResolutionContext&, record: ImplRecord&, trait_definition: DefId,
-    trait_header: TypeDefinition&, required: TypeId, completed_trait: TypeId, trait_nominal: TypeId,
-    local: HashMap<TypeId, TypeId>&) -> Result<HashMap<TypeId, TypeId>, AnalysisError> {
-        let substitutions = HashMap<TypeId, TypeId>.new();
+fn trait_method_substitutions(ctx: ResolutionContext&, record: ImplRecord&, trait_definition: u64,
+    trait_header: TypeDefinition&, required: u64, completed_trait: u64, trait_nominal: u64,
+    local: HashMap<u64, u64>&) -> Result<HashMap<u64, u64>, AnalysisError> {
+        let substitutions = HashMap<u64, u64>.new();
         rollback substitutions.drop();
         let required_id = match ctx.types.require(required) {
             Nominal(definition, _) => *definition,
@@ -337,7 +336,7 @@ fn trait_method_substitutions(ctx: ResolutionContext&, record: ImplRecord&, trai
         }
         let self_generic = *required_header.generic(trait_header.generic_count()).unwrap();
         substitutions.insert(self_generic, substitute(ctx.types, record.target, local)?);
-        let formals = Vec<TypeId>.new();
+        let formals = Vec<u64>.new();
         defer formals.drop();
         let formal_index = 0u64;
         while formal_index < trait_header.generic_count() {
@@ -347,10 +346,10 @@ fn trait_method_substitutions(ctx: ResolutionContext&, record: ImplRecord&, trai
         let open = ctx.types.instance(trait_definition, &formals)?;
         substitutions.insert(open, trait_nominal);
         commit;
-        Result<HashMap<TypeId, TypeId>, AnalysisError>.Ok(substitutions)
+        Result<HashMap<u64, u64>, AnalysisError>.Ok(substitutions)
     }
 
-fn is_rigid(rigid: Vec<TypeId>&, id: TypeId) -> bool {
+fn is_rigid(rigid: Vec<u64>&, id: u64) -> bool {
     for entry in *rigid {
         if *entry == id {
             return true;
@@ -359,7 +358,7 @@ fn is_rigid(rigid: Vec<TypeId>&, id: TypeId) -> bool {
     false
 }
 
-fn is_flexible(ctx: ResolutionContext&, type_id: TypeId, rigid: Vec<TypeId>&) -> bool {
+fn is_flexible(ctx: ResolutionContext&, type_id: u64, rigid: Vec<u64>&) -> bool {
     if is_rigid(rigid, type_id) {
         return false;
     }
@@ -370,7 +369,7 @@ fn is_flexible(ctx: ResolutionContext&, type_id: TypeId, rigid: Vec<TypeId>&) ->
     }
 }
 
-fn compatible_list(ctx: ResolutionContext&, expected: Vec<TypeId>&, provided: Vec<TypeId>&, rigid: Vec<TypeId>&) -> bool {
+fn compatible_list(ctx: ResolutionContext&, expected: Vec<u64>&, provided: Vec<u64>&, rigid: Vec<u64>&) -> bool {
     if expected.len() != provided.len() {
         return false;
     }
@@ -385,7 +384,7 @@ fn compatible_list(ctx: ResolutionContext&, expected: Vec<TypeId>&, provided: Ve
 }
 
 // A concrete structural difference is a declaration error; open or dependent parts defer.
-fn signature_compatible(ctx: ResolutionContext&, expected: TypeId, provided: TypeId, rigid: Vec<TypeId>&) -> bool {
+fn signature_compatible(ctx: ResolutionContext&, expected: u64, provided: u64, rigid: Vec<u64>&) -> bool {
     if expected == provided {
         return true;
     }
@@ -471,10 +470,10 @@ fn signature_compatible(ctx: ResolutionContext&, expected: TypeId, provided: Typ
     }
 }
 
-fn check_method_contract(ctx: ResolutionContext&, record: ImplRecord&, name: NameId, trait_id: TypeId,
-    trait_definition: DefId, trait_header: TypeDefinition&, required: TypeId, actual: TypeId,
-    completed_trait: TypeId, trait_nominal: TypeId, local: HashMap<TypeId, TypeId>&,
-    projections: HashMap<TypeId, TypeId>&, query: QueryContext&) -> Result<(), AnalysisError> {
+fn check_method_contract(ctx: ResolutionContext&, record: ImplRecord&, name: u64, trait_id: u64,
+    trait_definition: u64, trait_header: TypeDefinition&, required: u64, actual: u64,
+    completed_trait: u64, trait_nominal: u64, local: HashMap<u64, u64>&,
+    projections: HashMap<u64, u64>&, query: QueryContext&) -> Result<(), AnalysisError> {
         let required_id = match ctx.types.require(required) {
             Nominal(definition, _) => *definition,
             _ => @panic("trait method has invalid identity"),
@@ -503,7 +502,7 @@ fn check_method_contract(ctx: ResolutionContext&, record: ImplRecord&, name: Nam
             return Result<(), AnalysisError>.Err(signature_error(ctx, record.span, name, trait_id, record.target));
         }
 
-        let rigid = Vec<TypeId>.new();
+        let rigid = Vec<u64>.new();
         defer rigid.drop();
         let generic = 0u64;
         while generic < required_own {
@@ -553,7 +552,7 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
 
     while index < ctx.impls.len() {
-        let record = *ctx.impls.get(ImplId(index)).unwrap();
+        let record = *ctx.impls.get(index).unwrap();
         let query_trait = match &record.trait_id {
             Some(value) => *value,
             None => record.target,
@@ -587,7 +586,7 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
                     }
                 }
 
-                let local = HashMap<TypeId, TypeId>.new();
+                let local = HashMap<u64, u64>.new();
                 defer local.drop();
                 let completed_trait = normalize_with_query(ctx, substitute(ctx.types, trait_id, &local)?, record.span, &query)?;
                 let trait_nominal = ctx.types.base_trait(completed_trait);
@@ -658,8 +657,8 @@ pub fn check_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
 }
 
 // Validate deferred signatures when concrete substitution has determined an implementation.
-pub(package) fn validate_impl(ctx: ResolutionContext&, implementation: ImplId,
-    local: HashMap<TypeId, TypeId>&, query: QueryContext&) -> Result<(), AnalysisError> {
+pub(package) fn validate_impl(ctx: ResolutionContext&, implementation: u64,
+    local: HashMap<u64, u64>&, query: QueryContext&) -> Result<(), AnalysisError> {
         for active in *ctx.validation_stack {
             if *active == implementation {
                 return Result<(), AnalysisError>.Ok(());
@@ -681,7 +680,7 @@ pub(package) fn validate_impl(ctx: ResolutionContext&, implementation: ImplId,
                 Option<SourceSpan>.Some(record.span), "impl requires a trait definition")),
         };
 
-        let filtered = HashMap<TypeId, TypeId>.new();
+        let filtered = HashMap<u64, u64>.new();
         defer filtered.drop();
         for generic in record.generics {
             match local.get(&generic) {

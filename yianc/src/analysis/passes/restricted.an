@@ -1,5 +1,4 @@
 from yianc.analysis.permissions import SourcePermissions;
-from yianc.common.ids import UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.common.traversal import WalkControl;
 from yianc.frontend.ast.node import Expr, Program;
@@ -9,7 +8,7 @@ from yianc.frontend.unit import UnitTable;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError, AnalysisErrorKind, AnalysisStage;
 
 struct RestrictedVisitor {
-    source: UnitId,
+    source: u64,
 }
 
 impl TryVisit<Expr, AnalysisError> for RestrictedVisitor {
@@ -51,7 +50,7 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
     let index = 0u64;
 
     while index < units.len() {
-        let id = UnitId(index);
+        let id = index;
         let unit = *units.get(id).unwrap();
 
         check_program(id, unit.tree.root, permissions.get(index).unwrap())?;
@@ -61,7 +60,7 @@ pub fn check_restricted(units: UnitTable&, permissions: Vec<SourcePermissions>&)
     Result<(), AnalysisError>.Ok(())
 }
 
-pub fn check_program(id: UnitId, root: Program&, permissions: SourcePermissions&) -> Result<(), AnalysisError> {
+pub fn check_program(id: u64, root: Program&, permissions: SourcePermissions&) -> Result<(), AnalysisError> {
     if !permissions.allows_restricted {
         let visitor = RestrictedVisitor(id);
         if let Err(error) = root.try_walk<RestrictedVisitor, AnalysisError>(&visitor) {

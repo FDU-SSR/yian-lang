@@ -18,11 +18,9 @@ from trace.tracer import Tracer;
 from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConfig;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.model import AccessMode, AggregateDefinition, CallableDefinition, DefinitionBody, DefinitionHeader, EnumDefinition, EnumVariant, NominalKind, Parameter, StructField, TypeData;
-from yianc.codegen.cfg.ids import BlockId, FunctionId, ValueId;
 from yianc.codegen.cfg.model import CfgFunction, CfgModule, Operation, SafetyCheck, SafetyStage, Terminator, ValueKind;
 from yianc.codegen.cfg.passes.activation import prepare_safety;
 from yianc.codegen.types import BackendTypes;
-from yianc.common.ids import DefId, NameId, TypeId, UnitId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import Position, SourceTable, Span;
@@ -48,13 +46,13 @@ fn fixture_source_info(path: str) -> SourceInfo {
 }
 
 struct Fixture {
-    callable: TypeId,
-    packet: TypeId,
-    payload: TypeId,
-    integer: TypeId,
-    long: TypeId,
-    tag: TypeId,
-    nothing: TypeId,
+    callable: u64,
+    packet: u64,
+    payload: u64,
+    integer: u64,
+    long: u64,
+    tag: u64,
+    nothing: u64,
 }
 
 // Analysis probes supply their own sources and never use compiler resources.
@@ -76,12 +74,12 @@ fn probe_sources(names: TextPool&) -> SourceTable {
     *SourceTable.from_paths(paths.as_slice(), names).unwrap()
 }
 
-fn definition(types: TypeSpace&, names: TextPool&, name_text: str, kind: NominalKind, location: SourceSpan, generics: Vec<TypeId>) -> DefId {
+fn definition(types: TypeSpace&, names: TextPool&, name_text: str, kind: NominalKind, location: SourceSpan, generics: Vec<u64>) -> u64 {
     let name = names.intern(name_text);
-    types.register(DefinitionHeader(kind, name, location, UnitId(0u64)), generics)
+    types.register(DefinitionHeader(kind, name, location, 0u64), generics)
 }
 
-fn field(names: TextPool&, name_text: str, type_id: TypeId, index: u64, location: SourceSpan) -> StructField {
+fn field(names: TextPool&, name_text: str, type_id: u64, index: u64, location: SourceSpan) -> StructField {
     StructField(names.intern(name_text), type_id, AccessMode.Private, index, Option<SourceSpan>.Some(location))
 }
 
@@ -90,52 +88,52 @@ impl DiagnosticReporter for IgnoreDiagnostics { fn report(diagnostic: UserDiagno
 
 // Builds a tagged enum with one unit variant and one two-field payload variant.
 fn build_types(types: TypeSpace&, names: TextPool&, location: SourceSpan) -> Fixture {
-    let empty = Vec<TypeId>.new();
+    let empty = Vec<u64>.new();
     defer empty.drop();
     let nothing = types.tuple(&empty);
     let integer = types.primitive(TypeData.Integer(32u32, true));
     let long = types.primitive(TypeData.Integer(64u32, true));
     let tag = types.primitive(TypeData.Integer(32u32, false));
 
-    let function_definition = definition(types, names, "probe", NominalKind.Function, location, Vec<TypeId>.new());
+    let function_definition = definition(types, names, "probe", NominalKind.Function, location, Vec<u64>.new());
     let callable = *types.instance(function_definition, &empty).unwrap();
     types.finish_definition(function_definition,
-        DefinitionBody.Function(CallableDefinition(Vec<Parameter>.new(), nothing, Option<TypeId>.None,
+        DefinitionBody.Function(CallableDefinition(Vec<Parameter>.new(), nothing, Option<u64>.None,
         false, false, false, false, false, AccessMode.Private, 0)));
 
-    let payload_definition = definition(types, names, "Data", NominalKind.Struct, location, Vec<TypeId>.new());
+    let payload_definition = definition(types, names, "Data", NominalKind.Struct, location, Vec<u64>.new());
     let payload = *types.instance(payload_definition, &empty).unwrap();
     let members = Vec<StructField>.new();
     members.push(field(names, "number", integer, 0u64, location));
     members.push(field(names, "count", long, 1u64, location));
     types.finish_definition(payload_definition,
-        DefinitionBody.Struct(AggregateDefinition(members, HashMap<NameId, TypeId>.new())));
+        DefinitionBody.Struct(AggregateDefinition(members, HashMap<u64, u64>.new())));
 
-    let packet_definition = definition(types, names, "Packet", NominalKind.Enum, location, Vec<TypeId>.new());
+    let packet_definition = definition(types, names, "Packet", NominalKind.Enum, location, Vec<u64>.new());
     let packet = *types.instance(packet_definition, &empty).unwrap();
     let variants = Vec<EnumVariant>.new();
-    variants.push(EnumVariant(names.intern("Empty"), Option<TypeId>.None, 0u64, Option<SourceSpan>.Some(location)));
-    variants.push(EnumVariant(names.intern("Data"), Option<TypeId>.Some(payload), 1u64, Option<SourceSpan>.Some(location)));
+    variants.push(EnumVariant(names.intern("Empty"), Option<u64>.None, 0u64, Option<SourceSpan>.Some(location)));
+    variants.push(EnumVariant(names.intern("Data"), Option<u64>.Some(payload), 1u64, Option<SourceSpan>.Some(location)));
     types.finish_definition(packet_definition,
-        DefinitionBody.Enum(EnumDefinition(variants, HashMap<NameId, TypeId>.new())));
+        DefinitionBody.Enum(EnumDefinition(variants, HashMap<u64, u64>.new())));
 
     Fixture(callable, packet, payload, integer, long, tag, nothing)
 }
 
-fn append(entry: BlockId, function: CfgFunction&, location: SourceSpan, type_id: Option<TypeId>, operation: Operation) -> ValueId {
+fn append(entry: u64, function: CfgFunction&, location: SourceSpan, type_id: Option<u64>, operation: Operation) -> u64 {
     *function.append(entry, location, type_id, operation).unwrap()
 }
 
 fn operand_count(operation: Operation&) -> u64 {
     let total = 0u64;
-    operation.for_each_operand(|total_in = &total| (operand: ValueId) -> () {
+    operation.for_each_operand(|total_in = &total| (operand: u64) -> () {
         *total_in += 1u64;
     });
     total
 }
 
-fn effect(entry: BlockId, function: CfgFunction&, location: SourceSpan, operation: Operation) {
-    function.append(entry, location, Option<TypeId>.None, operation);
+fn effect(entry: u64, function: CfgFunction&, location: SourceSpan, operation: Operation) {
+    function.append(entry, location, Option<u64>.None, operation);
 }
 
 // A skeleton with a packet place, an integer place, and a terminated entry block.
@@ -144,23 +142,23 @@ struct Skeleton {
     types: BackendTypes,
     function: CfgFunction,
     cfg: CfgModule,
-    entry: BlockId,
-    packet_address: ValueId,
-    integer_address: ValueId,
+    entry: u64,
+    packet_address: u64,
+    integer_address: u64,
 }
 
 fn skeleton(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) -> Skeleton {
     let module = dyn Module.new("enum-storage-probe", 0u8);
     // The probe checks the generic access obligations, which raw mode attaches per access.
     let backend_types = BackendTypes.new(types, &*module, true);
-    let function = CfgFunction.new(fixture.callable, fixture.nothing, Vec<TypeId>.new());
-    let cfg = CfgModule.new(types, Option<TypeId>.None);
+    let function = CfgFunction.new(fixture.callable, fixture.nothing, Vec<u64>.new());
+    let cfg = CfgModule.new(types, Option<u64>.None);
     let entry = function.add_block();
     let packet_reference = types.reference(fixture.packet);
-    let packet_address = append(entry, &function, location, Option<TypeId>.Some(packet_reference),
+    let packet_address = append(entry, &function, location, Option<u64>.Some(packet_reference),
         Operation.Address(function.add_local(fixture.packet)));
     let integer_reference = types.reference(fixture.integer);
-    let integer_address = append(entry, &function, location, Option<TypeId>.Some(integer_reference),
+    let integer_address = append(entry, &function, location, Option<u64>.Some(integer_reference),
         Operation.Address(function.add_local(fixture.integer)));
     Skeleton(module, backend_types, function, cfg, entry, packet_address, integer_address)
 }
@@ -177,33 +175,33 @@ fn check_valid(types: TypeSpace&, fixture: Fixture&, location: SourceSpan) {
     defer release(&values);
     let number = values.function.add_value(fixture.integer, ValueKind.Integer(7u64));
     let count = values.function.add_value(fixture.long, ValueKind.Integer(9u64));
-    let fields = Vec<ValueId>.new();
+    let fields = Vec<u64>.new();
     fields.push(number);
     fields.push(count);
     effect(values.entry, &values.function, location,
         Operation.EnumInitAt(values.packet_address, fixture.packet, 1u64, fields));
-    append(values.entry, &values.function, location, Option<TypeId>.Some(fixture.tag),
+    append(values.entry, &values.function, location, Option<u64>.Some(fixture.tag),
         Operation.EnumTagAt(values.packet_address, fixture.packet));
-    append(values.entry, &values.function, location, Option<TypeId>.Some(fixture.integer),
+    append(values.entry, &values.function, location, Option<u64>.Some(fixture.integer),
         Operation.EnumFieldAt(values.packet_address, fixture.packet, 1u64, 0u64));
     let origin = append(values.entry, &values.function, location,
-        Option<TypeId>.Some(types.reference(fixture.packet)),
+        Option<u64>.Some(types.reference(fixture.packet)),
         Operation.Address(values.function.add_local(fixture.packet)));
     effect(values.entry, &values.function, location,
         Operation.EnumCopyAt(values.packet_address, origin, fixture.packet));
-    values.function.terminate(values.entry, Terminator.Return(Option<ValueId>.None));
+    values.function.terminate(values.entry, Terminator.Return(Option<u64>.None));
     values.cfg.add(values.function);
     prepare_safety(&values.cfg, &values.types);
     assert values.cfg.safety_stage == SafetyStage.Prepared: "safety activation advances the CFG stage";
 
-    let function = *values.cfg.function(FunctionId(0u64)).unwrap();
+    let function = *values.cfg.function(0u64).unwrap();
     let initialized = 0u64;
     let tagged = 0u64;
     let fielded = 0u64;
     let copied = 0u64;
     let copy_accesses = 0u64;
     for index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(index)).instructions {
+        for instruction in function.block(index).instructions {
             match &instruction.operation {
                 EnumInitAt(fields=operands, ..) => {
                     initialized = instruction.checks.len();
@@ -285,7 +283,7 @@ fn main() {
     let symbols = SymbolSpace.new();
     defer symbols.drop();
     let reporter = IgnoreDiagnostics();
-    let entry = sources.file(UnitId(0)).path().as_str();
+    let entry = sources.file(0).path().as_str();
     let source_info = fixture_source_info(entry);
     defer source_info.drop();
     let config = analysis_config(false);
@@ -297,7 +295,7 @@ fn main() {
     let output = analyze_probe(&units, &types, &symbols, &compilation);
     defer output.drop();
 
-    let location = SourceSpan(UnitId(0u64), Span(Position(0u64, 0u64), Position(0u64, 0u64)));
+    let location = SourceSpan(0u64, Span(Position(0u64, 0u64), Position(0u64, 0u64)));
     let fixture = build_types(&types, &names, location);
     check_valid(&types, &fixture, location);
 }

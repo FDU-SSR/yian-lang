@@ -1,4 +1,3 @@
-from yianc.common.ids import UnitId;
 from yianc.session import Session;
 from yianc.analysis.permissions import SourcePermissions;
 from yianc.analysis.definition.registry import DefinitionRegistry;
@@ -64,7 +63,7 @@ impl MiddleEndDriver {
         let count = self.units.len();
         let index = 0u64;
         while index < count {
-            let unit = UnitId(index);
+            let unit = index;
             let canonical = self.units.file(unit).path().as_str();
             let restricted = self.compilation.source_info.allows_restricted(canonical);
             let ffi = self.compilation.source_info.allows_ffi(canonical);

@@ -6,7 +6,6 @@ from yianc.analysis.resolution.definitions import parameters, annotations;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.types.model import DefinitionHeader, NominalKind, DefinitionBody, CallableDefinition, AssociatedType, AccessMode;
-from yianc.common.ids import UnitId, ScopeId, TypeId, DefId, NameId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.source import Span;
 from yianc.frontend.ast.node import Item, MethodDecl, MethodDef, Block;
@@ -19,21 +18,21 @@ from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import UNIT_TYPE_ID;
 
-fn bind_self(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, type_id: TypeId) {
+fn bind_self(ctx: ResolutionContext&, unit: u64, scope: u64, type_id: u64) {
     let name = ctx.names.intern("Self");
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, type_id, unit, Option<SourceSpan>.None,
-        AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
+        AccessMode.Private, false, false, Option<u64>.None, Option<u64>.None));
     ctx.symbols.bind(scope, name, symbol, false);
 }
 
-fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiver: TypeId, previous: Vec<TypeId>&, syntax: MethodDecl&, body: Option<Block&>, trait_member: bool) -> Result<TypeId, AnalysisError> {
+fn resolve_method(ctx: ResolutionContext&, unit: u64, parent: u64, receiver: u64, previous: Vec<u64>&, syntax: MethodDecl&, body: Option<Block&>, trait_member: bool) -> Result<u64, AnalysisError> {
     let seen = Vec<AttrKind>.new();
     defer seen.drop();
 
     for attr in syntax.data.attrs {
         for previous in seen {
             if *previous == attr.data.kind {
-                return Result<TypeId, AnalysisError>.Err(ctx.error(unit, attr.span, DiagnosticCode.Duplicate, "duplicate method modifier"));
+                return Result<u64, AnalysisError>.Err(ctx.error(unit, attr.span, DiagnosticCode.Duplicate, "duplicate method modifier"));
             }
         }
 
@@ -41,22 +40,22 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     }
 
     if has_attr(syntax.data.attrs, AttrKind.PubFfi) && (!has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubPackage)) {
-        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "pub(ffi) requires an ffi method and excludes pub"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "pub(ffi) requires an ffi method and excludes pub"));
     }
     if has_attr(syntax.data.attrs, AttrKind.Pub) && has_attr(syntax.data.attrs, AttrKind.PubPackage) {
-        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "use only one visibility modifier"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "use only one visibility modifier"));
     }
 
     if trait_member && (has_attr(syntax.data.attrs, AttrKind.Pub) || has_attr(syntax.data.attrs, AttrKind.PubPackage) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) {
-        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access,
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access,
             "trait methods are always public and cannot declare 'pub'"));
     }
 
     if body.is_none() && has_attr(syntax.data.attrs, AttrKind.Ffi) {
-        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "ffi method requires a body"));
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "ffi method requires a body"));
     }
 
-    let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(parent));
+    let scope = ctx.symbols.create_scope(Option<u64>.Some(parent));
     bind_self(ctx, unit, scope, receiver);
     let own_generics = collect_generics(ctx, unit, scope, syntax.data.generics)?;
     defer own_generics.drop();
@@ -71,14 +70,14 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     let name = ctx.names.intern(syntax.data.name.data.name.as_str());
     let name_span = ctx.span(unit, syntax.span);
 
-    if (has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) && !ctx.permissions.get(unit.id).unwrap().allows_ffi {
-        return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "FFI method requires permission"));
+    if (has_attr(syntax.data.attrs, AttrKind.Ffi) || has_attr(syntax.data.attrs, AttrKind.PubFfi)) && !ctx.permissions.get(unit).unwrap().allows_ffi {
+        return Result<u64, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "FFI method requires permission"));
     }
 
     let definition = ctx.types.register(DefinitionHeader(NominalKind.Method, name, name_span, unit), generics);
     commit;
     ctx.callable_scopes.insert(definition, scope);
-    let args = Vec<TypeId>.new();
+    let args = Vec<u64>.new();
     defer args.drop();
     let record = *ctx.types.definition(definition).unwrap();
     let index = 0u64;
@@ -91,7 +90,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     let type_id = ctx.types.instance(definition, &args)?;
     let result = match &syntax.data.ret_type {
         Some(value) => resolve_type(ctx, unit, scope, *value)?,
-        None => TypeId(UNIT_TYPE_ID),
+        None => UNIT_TYPE_ID,
     };
     let params = parameters(ctx, unit, scope, &syntax.data.params)?;
 
@@ -106,7 +105,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
 
         if exposed {
             params.drop();
-            return Result<TypeId, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "public method cannot expose a C ABI type"));
+            return Result<u64, AnalysisError>.Err(ctx.error(unit, syntax.span, DiagnosticCode.Access, "public method cannot expose a C ABI type"));
         }
     }
 
@@ -117,7 +116,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
     } else {
         AccessMode.Private
     };
-    ctx.types.finish_definition(definition, DefinitionBody.Method(CallableDefinition(params, result, Option<TypeId>.Some(receiver),
+    ctx.types.finish_definition(definition, DefinitionBody.Method(CallableDefinition(params, result, Option<u64>.Some(receiver),
         has_attr(syntax.data.attrs, AttrKind.Static), body.is_none(), has_attr(syntax.data.attrs, AttrKind.Ffi), false, has_attr(syntax.data.attrs, AttrKind.PubFfi), access, previous.len())));
 
     match body {
@@ -127,7 +126,7 @@ fn resolve_method(ctx: ResolutionContext&, unit: UnitId, parent: ScopeId, receiv
         None => {},
     }
 
-    Result<TypeId, AnalysisError>.Ok(type_id)
+    Result<u64, AnalysisError>.Ok(type_id)
 }
 
 pub fn collect_trait_members(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
@@ -137,7 +136,7 @@ pub fn collect_trait_members(ctx: ResolutionContext&) -> Result<(), AnalysisErro
         match &declaration.item.data {
             TraitDef(items=items, ..) => {
                 let definition = *declaration.definition.unwrap();
-                let names = Vec<NameId>.new();
+                let names = Vec<u64>.new();
                 defer names.drop();
                 for member in *items {
                     match member {
@@ -161,7 +160,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
     let definition = *declaration.definition.unwrap();
     let trait_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
     let receiver = ctx.types.self_type(trait_id);
-    let generics = Vec<TypeId>.new();
+    let generics = Vec<u64>.new();
     defer generics.drop();
     let record = *ctx.types.definition(definition).unwrap();
     let generic_index = 0u64;
@@ -173,15 +172,15 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
 
     generics.push(receiver);
 
-    let methods = HashMap<NameId, TypeId>.new();
+    let methods = HashMap<u64, u64>.new();
     let associated = Vec<AssociatedType>.new();
     rollback {
         methods.drop();
         associated.drop();
     };
-    let associated_names = Vec<NameId>.new();
+    let associated_names = Vec<u64>.new();
     defer associated_names.drop();
-    let member_names = Vec<NameId>.new();
+    let member_names = Vec<u64>.new();
     defer member_names.drop();
 
     let items = match &declaration.item.data {
@@ -212,7 +211,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
                     }
                 }
                 associated_names.push(name);
-                associated.push(AssociatedType(name=name, span=ctx.span(declaration.unit, member_name.span), default_type=Option<TypeId>.None));
+                associated.push(AssociatedType(name=name, span=ctx.span(declaration.unit, member_name.span), default_type=Option<u64>.None));
             },
             _ => {},
         }
@@ -235,7 +234,7 @@ pub fn resolve_trait(ctx: ResolutionContext&, index: u64) -> Result<(), Analysis
                     Some(syntax) => {
                         let value = resolve_type(ctx, declaration.unit, declaration.scope, *syntax)?;
                         let existing = associated[associated_position];
-                        associated[associated_position] = AssociatedType(name=existing.name, span=existing.span, default_type=Option<TypeId>.Some(value));
+                        associated[associated_position] = AssociatedType(name=existing.name, span=existing.span, default_type=Option<u64>.Some(value));
                     },
                     None => {},
                 }
@@ -275,7 +274,7 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     let index = 0u64;
 
     while index < ctx.units.len() {
-        let unit = UnitId(index);
+        let unit = index;
         let record = *ctx.units.get(unit).unwrap();
         let root = record.tree.root;
 
@@ -290,13 +289,13 @@ pub fn resolve_impls(ctx: ResolutionContext&) -> Result<(), AnalysisError> {
     check_overlaps(ctx)
 }
 
-fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<(), AnalysisError> {
+fn resolve_impl(ctx: ResolutionContext&, unit: u64, item: Item&) -> Result<(), AnalysisError> {
     match &item.data {
         Impl(generics=generics, target=target, trait_type=trait_type, items=items, bindings=bindings, conditions=conditions, ..) => {
-            let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[unit.id]));
+            let scope = ctx.symbols.create_scope(Option<u64>.Some(ctx.scopes[unit]));
             let generic_ids = collect_generics(ctx, unit, scope, generics)?;
-            let methods = HashMap<NameId, TypeId>.new();
-            let associated = HashMap<NameId, TypeId>.new();
+            let methods = HashMap<u64, u64>.new();
+            let associated = HashMap<u64, u64>.new();
             let obligations = Vec<ImplCondition>.new();
             rollback {
                 generic_ids.drop();
@@ -315,9 +314,9 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                             "fn signature shorthand is only allowed in impl conditions and @implements")),
                         _ => {},
                     }
-                    Option<TypeId>.Some(resolve_trait_use(ctx, unit, scope, syntax, receiver)?)
+                    Option<u64>.Some(resolve_trait_use(ctx, unit, scope, syntax, receiver)?)
                 },
-                None => Option<TypeId>.None,
+                None => Option<u64>.None,
             };
             if let Some(owner) = trait_id {
                 match ctx.types.require(owner) {
@@ -347,7 +346,7 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 }
             }
 
-            let binding_names = Vec<NameId>.new();
+            let binding_names = Vec<u64>.new();
             defer binding_names.drop();
             let binding_spans = Vec<Span>.new();
             defer binding_spans.drop();
@@ -403,16 +402,16 @@ fn resolve_impl(ctx: ResolutionContext&, unit: UnitId, item: Item&) -> Result<()
                 }
             }
             commit;
-            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, Vec<TypeId>.new(), Vec<Vec<u64>>.new(), methods, associated));
+            ctx.impls.register(ImplRecord(ctx.span(unit, item.span), generic_ids, receiver, trait_id, obligations, Vec<u64>.new(), Vec<Vec<u64>>.new(), methods, associated));
         },
         _ => {},
     }
     Result<(), AnalysisError>.Ok(())
 }
 
-pub fn resolve_methods(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, receiver: TypeId,
-    generic_ids: Vec<TypeId>&, items: MethodDef[], trait_member: bool,
-    methods: HashMap<NameId, TypeId>&) -> Result<(), AnalysisError> {
+pub fn resolve_methods(ctx: ResolutionContext&, unit: u64, scope: u64, receiver: u64,
+    generic_ids: Vec<u64>&, items: MethodDef[], trait_member: bool,
+    methods: HashMap<u64, u64>&) -> Result<(), AnalysisError> {
         for method in items {
             let name = ctx.names.intern(method.data.decl.data.name.data.name.as_str());
             if methods.contains(&name) {

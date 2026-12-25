@@ -6,7 +6,6 @@ from yianc.analysis.ty.callable import schedule;
 from yianc.analysis.definition.registry import Procedure, DefinitionKind;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.analysis.hir.node import HirKind, Closure;
-from yianc.common.ids import TypeId, HirId, SymbolId, DefId, ScopeId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import CaptureItem, Parameter as SyntaxParameter, TypeSyntax, Block;
 from yianc.frontend.source import Span;
@@ -33,12 +32,12 @@ fn closure_name(span: Span, role: str) -> String {
 }
 
 impl ExprChecker {
-    pub fn closure(span: Span, captures: CaptureItem[], syntax_parameters: SyntaxParameter[], return_type: Option<TypeSyntax&>&, body: Block&) -> Result<HirId, AnalysisError> {
+    pub fn closure(span: Span, captures: CaptureItem[], syntax_parameters: SyntaxParameter[], return_type: Option<TypeSyntax&>&, body: Block&) -> Result<u64, AnalysisError> {
         let parameter_types = parameters(self.ctx, self.unit, self.scope, syntax_parameters)?;
-        let values = Vec<(NameId, HirId)>.new();
+        let values = Vec<(u64, u64)>.new();
         let descriptions = Vec<CapturedVar>.new();
         let fields = Vec<StructField>.new();
-        let captured_symbols = Vec<SymbolId>.new();
+        let captured_symbols = Vec<u64>.new();
         rollback {
             values.drop();
             descriptions.drop();
@@ -47,9 +46,9 @@ impl ExprChecker {
             captured_symbols.drop();
         };
         let result = match return_type {
-            Some(value) => self.local_type(*value)?, None => TypeId(UNIT_TYPE_ID)
+            Some(value) => self.local_type(*value)?, None => UNIT_TYPE_ID
         };
-        let scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(self.ctx.symbols.module_scope(self.scope)));
+        let scope = self.ctx.symbols.create_scope(Option<u64>.Some(self.ctx.symbols.module_scope(self.scope)));
         self.ctx.symbols.inherit_types(scope, self.scope);
 
         for capture in captures {
@@ -58,10 +57,10 @@ impl ExprChecker {
             let type_id = default_type(self.ctx, self.type_of(value));
             value = self.coerce(value, type_id)?;
             let symbol = self.ctx.symbols.add(Symbol(name, SymbolKind.Parameter, type_id, self.unit,
-                Option<SourceSpan>.Some(self.ctx.span(self.unit, capture.span)), AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
+                Option<SourceSpan>.Some(self.ctx.span(self.unit, capture.span)), AccessMode.Private, false, false, Option<u64>.None, Option<u64>.None));
 
             if !self.ctx.symbols.bind(scope, name, symbol, false) {
-                return Result<HirId, AnalysisError>.Err(self.error(capture.span, "duplicate closure capture"));
+                return Result<u64, AnalysisError>.Err(self.error(capture.span, "duplicate closure capture"));
             }
 
             fields.push(StructField(name, type_id, AccessMode.Private, fields.len(), Option<SourceSpan>.Some(self.ctx.span(self.unit, capture.span))));
@@ -70,26 +69,26 @@ impl ExprChecker {
             values.push((name, value));
         }
 
-        let empty = Vec<TypeId>.new();
+        let empty = Vec<u64>.new();
         defer empty.drop();
         let environment_text = closure_name(span, "closure_environment");
         defer environment_text.drop();
         let environment_name = self.ctx.names.intern(environment_text.as_str());
         let location = self.ctx.span(self.unit, span);
         let environment_definition = self.ctx.types.register(DefinitionHeader(NominalKind.Struct, environment_name, location, self.unit), empty.clone());
-        self.ctx.types.finish_definition(environment_definition, DefinitionBody.Struct(AggregateDefinition(fields.take(), HashMap<NameId, TypeId>.new())));
+        self.ctx.types.finish_definition(environment_definition, DefinitionBody.Struct(AggregateDefinition(fields.take(), HashMap<u64, u64>.new())));
         let environment = self.ctx.types.instance(environment_definition, &empty)?;
         let call_text = closure_name(span, "closure_call");
         defer call_text.drop();
         let call_name = self.ctx.names.intern(call_text.as_str());
         let definition = self.ctx.types.register(DefinitionHeader(NominalKind.Function, call_name, location, self.unit), empty.clone());
-        self.ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(parameter_types.clone(), result, Option<TypeId>.None, false, false, false, false, false, AccessMode.Private, 0)));
+        self.ctx.types.finish_definition(definition, DefinitionBody.Function(CallableDefinition(parameter_types.clone(), result, Option<u64>.None, false, false, false, false, false, AccessMode.Private, 0)));
         let call_type = self.ctx.types.instance(definition, &empty)?;
         self.ctx.callable_scopes.insert(definition, scope);
         self.ctx.closure_captures.insert(definition, captured_symbols.take());
         self.ctx.definitions.register(Procedure(definition, call_type, self.unit, body, DefinitionKind.Closure, syntax_parameters));
         schedule(self.ctx, call_type)?;
-        let type_id = self.ctx.types.closure(descriptions.take(), parameter_types.take(), result, location, Option<TypeId>.Some(environment), Option<TypeId>.Some(call_type));
-        Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Closure(Closure(values.take()))))
+        let type_id = self.ctx.types.closure(descriptions.take(), parameter_types.take(), result, location, Option<u64>.Some(environment), Option<u64>.Some(call_type));
+        Result<u64, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Closure(Closure(values.take()))))
     }
 }

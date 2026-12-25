@@ -11,76 +11,75 @@ from yianc.frontend.ast.node import Expr, ExprData, Block, Pattern, Condition, E
 from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.common.ids import ScopeId, HirId, TypeId, PatternId, SymbolId;
 from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_TYPE_ID;
 
 impl ExprChecker {
-    pub fn expect_optional(value: HirId, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn expect_optional(value: u64, expected: Option<u64>) -> Result<u64, AnalysisError> {
         match expected {
-            Some(target) if target != TypeId(ERROR_TYPE_ID) && !has_generic(self.ctx.types, target) => self.coerce(value, target),
-            _ => Result<HirId, AnalysisError>.Ok(value),
+            Some(target) if target != ERROR_TYPE_ID && !has_generic(self.ctx.types, target) => self.coerce(value, target),
+            _ => Result<u64, AnalysisError>.Ok(value),
         }
     }
 
-    pub fn empty_hir_block(span: Span) -> HirId {
+    pub fn empty_hir_block(span: Span) -> u64 {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
-        let statements = Vec<HirId>.new();
-        self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Block(HirBlock(statements)))
+        let statements = Vec<u64>.new();
+        self.node(span, UNIT_TYPE_ID, false, HirKind.Block(HirBlock(statements)))
     }
 
-    fn synthetic_break(span: Span) -> Result<HirId, AnalysisError> {
+    fn synthetic_break(span: Span) -> Result<u64, AnalysisError> {
         if self.at_defer_loop_base() {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "'break' requires a loop inside the deferred action"));
+            return Result<u64, AnalysisError>.Err(self.error(span, "'break' requires a loop inside the deferred action"));
         }
 
         if self.loops.len() == 0 {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "'break' is only allowed inside a loop"));
+            return Result<u64, AnalysisError>.Err(self.error(span, "'break' is only allowed inside a loop"));
         }
 
         let frame = self.loops.len() - 1;
-        let id = self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Break(Option<HirId>.None));
+        let id = self.node(span, NEVER_TYPE_ID, false, HirKind.Break(Option<u64>.None));
         self.loops[frame].add_break(id);
-        Result<HirId, AnalysisError>.Ok(id)
+        Result<u64, AnalysisError>.Ok(id)
     }
 
     // A synthetic fallback body has its own block scope even though it only contains a break.
-    fn synthetic_break_block(span: Span) -> Result<HirId, AnalysisError> {
+    fn synthetic_break_block(span: Span) -> Result<u64, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
         let brk = self.synthetic_break(span)?;
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
         statements.push(brk);
-        Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(NEVER_TYPE_ID), false, HirKind.Block(HirBlock(statements))))
+        Result<u64, AnalysisError>.Ok(self.node(span, NEVER_TYPE_ID, false, HirKind.Block(HirBlock(statements))))
     }
 
-    fn bool_block(span: Span, value: bool, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    fn bool_block(span: Span, value: bool, expected: Option<u64>) -> Result<u64, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
-        let literal = self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(value));
+        let literal = self.node(span, BOOL_TYPE_ID, false, HirKind.BoolLiteral(value));
         let converted = match expected {
-            Some(target) if target != TypeId(ERROR_TYPE_ID) => match self.coerce(literal, target) {
+            Some(target) if target != ERROR_TYPE_ID => match self.coerce(literal, target) {
                 Ok(value) => value,
-                Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span))),
+                Err(problem) => return Result<u64, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span))),
             },
             _ => literal,
         };
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
         statements.push(converted);
         let result = self.type_of(converted);
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
     }
 
     // Assertions evaluate their condition first and format the message only on the failing branch.
     // The parser materializes default messages, so every assertion has an explicit message expression.
-    pub fn lower_assert(span: Span, condition: Expr&, message: Expr&) -> Result<HirId, AnalysisError> {
-        let cond = self.expression_expected(condition, TypeId(BOOL_TYPE_ID))?;
-        let negated = self.node(condition.span, TypeId(BOOL_TYPE_ID), false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
+    pub fn lower_assert(span: Span, condition: Expr&, message: Expr&) -> Result<u64, AnalysisError> {
+        let cond = self.expression_expected(condition, BOOL_TYPE_ID)?;
+        let negated = self.node(condition.span, BOOL_TYPE_ID, false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
 
         let wrapper = Argument(data=ArgumentData(name=Option<Identifier&>.None, value=message), span=message.span);
         let args = Vec<Argument>.new();
@@ -90,63 +89,63 @@ impl ExprChecker {
             Ok(value) => value,
             Err(problem) => {
                 self.scope = previous;
-                return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span)));
+                return Result<u64, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span)));
             },
         };
 
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
         statements.push(panic);
         let then_id = self.node(span, self.type_of(panic), false, HirKind.Block(HirBlock(statements)));
         self.scope = previous;
-        Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.If(HirIf(negated, then_id, Option<HirId>.None))))
+        Result<u64, AnalysisError>.Ok(self.node(span, UNIT_TYPE_ID, false, HirKind.If(HirIf(negated, then_id, Option<u64>.None))))
     }
 
-    pub fn lower_matches(span: Span, value: Expr&, pattern: Pattern&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn lower_matches(span: Span, value: Expr&, pattern: Pattern&, expected: Option<u64>) -> Result<u64, AnalysisError> {
         let (target, target_type) = self.match_target(value)?;
         let builder = MatchBuilder.begin(self, span, target, target_type, expected);
         let previous = self.scope;
         defer self.scope = previous;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         let pattern_id = self.test_pattern(pattern, target_type)?;
         let true_body = self.bool_block(span, true, expected)?;
-        builder.arm(MatchArmOrigin.Condition, pattern.span, pattern_id, Option<HirId>.None, true_body)?;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        builder.arm(MatchArmOrigin.Condition, pattern.span, pattern_id, Option<u64>.None, true_body)?;
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         let wildcard = self.root_wildcard(span, target_type);
         let false_body = self.bool_block(span, false, expected)?;
-        builder.arm(MatchArmOrigin.Synthetic, span, wildcard, Option<HirId>.None, false_body)?;
+        builder.arm(MatchArmOrigin.Synthetic, span, wildcard, Option<u64>.None, false_body)?;
         builder.finish()
     }
 
     fn elif_fallback(span: Span, condition: Condition&, body: Block&, branches: ElifBranch[],
-        no: Option<Block&>, expected: Option<TypeId>, index: u64) -> Result<HirId, AnalysisError> {
+        no: Option<Block&>, expected: Option<u64>, index: u64) -> Result<u64, AnalysisError> {
             let previous = self.scope;
-            self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+            self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
             defer self.scope = previous;
             let nested = self.lower_if_chain(span, condition, body, branches, no, expected, index)?;
             let wrapped = self.expect_optional(nested, expected)?;
-            let statements = Vec<HirId>.new();
+            let statements = Vec<u64>.new();
             statements.push(wrapped);
             let result = self.type_of(wrapped);
-            Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
+            Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
         }
 
     fn lower_if_chain(span: Span, condition: Condition&, yes: Block&, branches: ElifBranch[],
-        no: Option<Block&>, expected: Option<TypeId>, index: u64) -> Result<HirId, AnalysisError> {
+        no: Option<Block&>, expected: Option<u64>, index: u64) -> Result<u64, AnalysisError> {
             let has_fallback = index < branches.len() || no.is_some();
 
             match condition {
                 Condition.Expression(value=value, ..) => {
-                    let cond = self.expression_expected(*value, TypeId(BOOL_TYPE_ID))?;
-                    let branch_expected = if has_fallback { expected } else { Option<TypeId>.None };
+                    let cond = self.expression_expected(*value, BOOL_TYPE_ID)?;
+                    let branch_expected = if has_fallback { expected } else { Option<u64>.None };
                     let then_id = self.block_expected(yes, branch_expected)?;
                     let otherwise = if index < branches.len() {
                         let branch = branches[index];
-                        Option<HirId>.Some(self.elif_fallback(branch.data.body.span, &branch.data.condition, branch.data.body,
+                        Option<u64>.Some(self.elif_fallback(branch.data.body.span, &branch.data.condition, branch.data.body,
                             branches, no, expected, index + 1)?)
                     } elif no.is_some() {
-                        Option<HirId>.Some(self.block_expected(*no.unwrap(), expected)?)
+                        Option<u64>.Some(self.block_expected(*no.unwrap(), expected)?)
                     } else {
-                        Option<HirId>.None
+                        Option<u64>.None
                     };
                     self.branch(span, cond, then_id, otherwise, branch_expected)
                 },
@@ -155,12 +154,12 @@ impl ExprChecker {
                     let builder = MatchBuilder.begin(self, span, target, target_type, expected);
                     let previous = self.scope;
                     defer self.scope = previous;
-                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+                    self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
                     let user_pattern = self.test_pattern(value.data.pattern, target_type)?;
                     let user_body = self.block_expected(yes, expected)?;
-                    builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<HirId>.None, user_body)?;
+                    builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<u64>.None, user_body)?;
 
-                    self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+                    self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
                     let fallback_span = if index < branches.len() {
                         branches[index].data.body.span
                     } elif no.is_some() {
@@ -178,18 +177,18 @@ impl ExprChecker {
                     } else {
                         self.empty_hir_block(span)
                     };
-                    builder.arm(MatchArmOrigin.Synthetic, fallback_span, wildcard, Option<HirId>.None, fallback)?;
+                    builder.arm(MatchArmOrigin.Synthetic, fallback_span, wildcard, Option<u64>.None, fallback)?;
                     builder.finish()
                 },
             }
         }
 
     pub fn lower_if_expr(span: Span, condition: Condition&, then_branch: Block&, elif_branches: ElifBranch[],
-        else_branch: Option<Block&>, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+        else_branch: Option<Block&>, expected: Option<u64>) -> Result<u64, AnalysisError> {
             self.lower_if_chain(span, condition, then_branch, elif_branches, else_branch, expected, 0u64)
         }
 
-    pub fn lower_while(span: Span, condition: Condition&, body: Block&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn lower_while(span: Span, condition: Condition&, body: Block&, expected: Option<u64>) -> Result<u64, AnalysisError> {
         self.loops.push(LoopContext.new(true, expected));
         defer {
             let frame = *self.loops.pop().unwrap();
@@ -197,51 +196,51 @@ impl ExprChecker {
         };
         let loop_body = self.while_loop_body(span, condition, body)?;
         let result = self.loop_result(span)?;
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Loop(loop_body)))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Loop(loop_body)))
     }
 
-    fn while_loop_body(span: Span, condition: Condition&, body: Block&) -> Result<HirId, AnalysisError> {
+    fn while_loop_body(span: Span, condition: Condition&, body: Block&) -> Result<u64, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
 
         match condition {
             Condition.Expression(value=value, ..) => {
-                let cond = self.expression_expected(*value, TypeId(BOOL_TYPE_ID))?;
-                let negated = self.node(value.span, TypeId(BOOL_TYPE_ID), false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
+                let cond = self.expression_expected(*value, BOOL_TYPE_ID)?;
+                let negated = self.node(value.span, BOOL_TYPE_ID, false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
                 let break_block = self.synthetic_break_block(span)?;
-                statements.push(self.branch(span, negated, break_block, Option<HirId>.None, Option<TypeId>.None)?);
-                let source_body = match self.block_expected(body, Option<TypeId>.None) {
+                statements.push(self.branch(span, negated, break_block, Option<u64>.None, Option<u64>.None)?);
+                let source_body = match self.block_expected(body, Option<u64>.None) {
                     Ok(value) => value,
-                    Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, body.span))),
+                    Err(problem) => return Result<u64, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, body.span))),
                 };
                 statements.push(source_body);
             },
             Condition.Let(value=value, ..) => {
                 let (target, target_type) = self.match_target(value.data.value)?;
-                let builder = MatchBuilder.begin(self, value.span, target, target_type, Option<TypeId>.None);
+                let builder = MatchBuilder.begin(self, value.span, target, target_type, Option<u64>.None);
                 let scope_before_arms = self.scope;
                 defer self.scope = scope_before_arms;
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
+                self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(scope_before_arms));
                 let user_pattern = self.test_pattern(value.data.pattern, target_type)?;
-                let user_body = self.block_expected(body, Option<TypeId>.None)?;
-                builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<HirId>.None, user_body)?;
-                self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
+                let user_body = self.block_expected(body, Option<u64>.None)?;
+                builder.arm(MatchArmOrigin.Condition, value.data.pattern.span, user_pattern, Option<u64>.None, user_body)?;
+                self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(scope_before_arms));
                 let wildcard = self.root_wildcard(span, target_type);
                 let break_block = self.synthetic_break_block(span)?;
-                builder.arm(MatchArmOrigin.Synthetic, span, wildcard, Option<HirId>.None, break_block)?;
+                builder.arm(MatchArmOrigin.Synthetic, span, wildcard, Option<u64>.None, break_block)?;
                 statements.push(builder.finish()?);
             },
         }
 
-        let result = if statements.len() == 0 { TypeId(UNIT_TYPE_ID) } else { self.type_of(statements[statements.len() - 1]) };
-        Result<HirId, AnalysisError>.Ok(self.node(body.span, result, false, HirKind.Block(HirBlock(statements))))
+        let result = if statements.len() == 0 { UNIT_TYPE_ID } else { self.type_of(statements[statements.len() - 1]) };
+        Result<u64, AnalysisError>.Ok(self.node(body.span, result, false, HirKind.Block(HirBlock(statements))))
     }
 
-    pub fn lower_for(span: Span, pattern: Pattern&, iterable: Expr&, body: Block&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn lower_for(span: Span, pattern: Pattern&, iterable: Expr&, body: Block&, expected: Option<u64>) -> Result<u64, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
 
         let empty_generics: TypeSyntax[0];
@@ -249,17 +248,17 @@ impl ExprChecker {
         let empty_args = Vec<SourceArgument>.new();
         defer empty_args.drop();
         let init = match self.method_arguments(iterable.span, Option<Span>.None, iterable, "into_iter", empty_generics_slice, &empty_args,
-            Option<TypeId>.None) {
+            Option<u64>.None) {
                 Ok(value) => value,
-                Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, iterable.span))),
+                Err(problem) => return Result<u64, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, iterable.span))),
             };
         let init_type = default_type(self.ctx, self.type_of(init));
         let converted = self.coerce(init, init_type)?;
         let iterator_symbol = self.bind("%iter", init_type, span, SymbolKind.Variable, true)?;
         validate_value(self.ctx, init_type, self.ctx.span(self.unit, span))?;
-        let declaration = self.node(span, TypeId(UNIT_TYPE_ID), false,
-            HirKind.Let(HirLet(Option<HirId>.Some(converted), Option<SymbolId>.Some(iterator_symbol))));
-        let statements = Vec<HirId>.new();
+        let declaration = self.node(span, UNIT_TYPE_ID, false,
+            HirKind.Let(HirLet(Option<u64>.Some(converted), Option<u64>.Some(iterator_symbol))));
+        let statements = Vec<u64>.new();
         statements.push(declaration);
 
         self.loops.push(LoopContext.new(true, expected));
@@ -273,12 +272,12 @@ impl ExprChecker {
         let tail = self.expect_optional(repeat, expected)?;
         statements.push(tail);
         let result = self.type_of(tail);
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Block(HirBlock(statements))))
     }
 
-    fn for_loop_body(span: Span, pattern: Pattern&, body: Block&, iterator_symbol: SymbolId, iterator_type: TypeId) -> Result<HirId, AnalysisError> {
+    fn for_loop_body(span: Span, pattern: Pattern&, body: Block&, iterator_symbol: u64, iterator_type: u64) -> Result<u64, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
 
         let empty_generics: TypeSyntax[0];
@@ -287,37 +286,37 @@ impl ExprChecker {
         defer empty_args.drop();
         let receiver = self.node(span, iterator_type, true, HirKind.Var(iterator_symbol));
         let next = match self.method_receiver(span, Option<Span>.None, receiver, false, "next", empty_generics_slice, &empty_args,
-            Option<TypeId>.None) {
+            Option<u64>.None) {
                 Ok(value) => value,
-                Err(problem) => return Result<HirId, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span))),
+                Err(problem) => return Result<u64, AnalysisError>.Err(problem.with_location(self.ctx.span(self.unit, span))),
             };
         let (target, target_type) = self.match_target_hir(span, next)?;
-        let builder = MatchBuilder.begin(self, span, target, target_type, Option<TypeId>.None);
+        let builder = MatchBuilder.begin(self, span, target, target_type, Option<u64>.None);
         let scope_before_arms = self.scope;
         defer self.scope = scope_before_arms;
 
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(scope_before_arms));
         let some_info = self.enum_variant_info(pattern.span, target_type, "Some")?;
         let field_types = some_info[1];
         if field_types.len() != 1 {
-            return Result<HirId, AnalysisError>.Err(self.error(pattern.span, "iterator item variant has an unexpected payload"));
+            return Result<u64, AnalysisError>.Err(self.error(pattern.span, "iterator item variant has an unexpected payload"));
         }
         let item_pattern = self.pattern(pattern, field_types[0], false)?;
-        let children = Vec<PatternId>.new();
+        let children = Vec<u64>.new();
         children.push(item_pattern);
-        let some_pattern = self.enum_pattern_node(pattern.span, target_type, some_info[0], Option<Vec<PatternId>>.Some(children));
-        let item_body = self.block_expected(body, Option<TypeId>.None)?;
-        builder.arm(MatchArmOrigin.ForItem, pattern.span, some_pattern, Option<HirId>.None, item_body)?;
+        let some_pattern = self.enum_pattern_node(pattern.span, target_type, some_info[0], Option<Vec<u64>>.Some(children));
+        let item_body = self.block_expected(body, Option<u64>.None)?;
+        builder.arm(MatchArmOrigin.ForItem, pattern.span, some_pattern, Option<u64>.None, item_body)?;
 
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(scope_before_arms));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(scope_before_arms));
         let none_info = self.enum_variant_info(span, target_type, "None")?;
-        let none_pattern = self.enum_pattern_node(span, target_type, none_info[0], Option<Vec<PatternId>>.None);
+        let none_pattern = self.enum_pattern_node(span, target_type, none_info[0], Option<Vec<u64>>.None);
         let break_block = self.synthetic_break_block(span)?;
-        builder.arm(MatchArmOrigin.Synthetic, span, none_pattern, Option<HirId>.None, break_block)?;
+        builder.arm(MatchArmOrigin.Synthetic, span, none_pattern, Option<u64>.None, break_block)?;
         let inner = builder.finish()?;
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
         statements.push(inner);
         let result = self.type_of(inner);
-        Result<HirId, AnalysisError>.Ok(self.node(body.span, result, false, HirKind.Block(HirBlock(statements))))
+        Result<u64, AnalysisError>.Ok(self.node(body.span, result, false, HirKind.Block(HirBlock(statements))))
     }
 }

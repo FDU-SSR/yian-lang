@@ -1,6 +1,5 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration;
 from yianc.analysis.ty.display import type_text;
-from yianc.common.ids import UnitId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from std.core.iter import Iterator, IntoIterator;
@@ -10,7 +9,7 @@ fn failure(message: str) -> AnalysisError {
     AnalysisError.user(DiagnosticCode.Internal, Option<SourceSpan>.None, message)
 }
 
-fn main_in(ctx: ResolutionContext&, unit: UnitId) -> Option<Declaration&> {
+fn main_in(ctx: ResolutionContext&, unit: u64) -> Option<Declaration&> {
     let index = 0u64;
     while index < ctx.len() {
         let declaration = ctx.declaration(index);
@@ -27,11 +26,11 @@ fn main_in(ctx: ResolutionContext&, unit: UnitId) -> Option<Declaration&> {
     Option<Declaration&>.None
 }
 
-fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<TypeId, AnalysisError> {
+fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<u64, AnalysisError> {
     match &declaration.item.data {
         FuncDef(generics = generics, ..) => {
             if generics.len() != 0 {
-                return Result<TypeId, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "The 'main' function cannot have generics"));
+                return Result<u64, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, "The 'main' function cannot have generics"));
             }
         },
         _ => @panic("entry is not a function"),
@@ -39,23 +38,23 @@ fn register(ctx: ResolutionContext&, declaration: Declaration&) -> Result<TypeId
     let type_id = ctx.symbols.get(declaration.symbol).unwrap().type_id;
     match ctx.types.complete_definition(*declaration.definition.unwrap()) {
         Function(signature) => {
-            if signature.result != TypeId(UNIT_TYPE_ID) {
+            if signature.result != UNIT_TYPE_ID {
                 let name = type_text(ctx, signature.result);
                 defer name.drop();
                 let message = String.from("main must return '()', not ");
                 defer message.drop();
                 message.push_str(name.as_str());
                 message.push_str("; use std.core.env.exit(code) for non-zero exit");
-                return Result<TypeId, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, message.as_str()));
+                return Result<u64, AnalysisError>.Err(ctx.error(declaration.unit, declaration.item.span, DiagnosticCode.Type, message.as_str()));
             }
         },
         _ => @panic("entry signature is not a function"),
     }
-    Result<TypeId, AnalysisError>.Ok(type_id)
+    Result<u64, AnalysisError>.Ok(type_id)
 }
 
 // The caller selects an entry only for actions that require a program.
-pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
+pub fn select_entry(ctx: ResolutionContext&) -> Result<u64, AnalysisError> {
     let info = ctx.source_info;
     let root = info.root_name();
     let spec = info.root_package();
@@ -68,12 +67,12 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
             message.push_str("' has no program entry (kind '");
             message.push_str(spec.kind.name());
             message.push_str("')");
-            return Result<TypeId, AnalysisError>.Err(failure(message.as_str()));
+            return Result<u64, AnalysisError>.Err(failure(message.as_str()));
         },
     };
     let index = 0u64;
     while index < ctx.units.len() {
-        let id = UnitId(index);
+        let id = index;
         index += 1u64;
         let path = ctx.units.file(id).path().as_str();
         let own = match info.owner(path) {
@@ -92,7 +91,7 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
                 let message = String.from("No 'main' function found in ");
                 defer message.drop();
                 message.push_str(entry);
-                Result<TypeId, AnalysisError>.Err(failure(message.as_str()))
+                Result<u64, AnalysisError>.Err(failure(message.as_str()))
             },
         };
     }
@@ -100,5 +99,5 @@ pub fn select_entry(ctx: ResolutionContext&) -> Result<TypeId, AnalysisError> {
     defer message.drop();
     message.push_str(entry);
     message.push_str(" was not passed to the compiler");
-    return Result<TypeId, AnalysisError>.Err(failure(message.as_str()));
+    return Result<u64, AnalysisError>.Err(failure(message.as_str()));
 }

@@ -1,7 +1,5 @@
 from yianc.codegen.llvm.module import FunctionLowering;
-from yianc.codegen.cfg.ids import ScopeId;
 from yianc.codegen.abi.runtime import FRAME_LOCK_SLOTS, LOCK_TABLE_SLOTS, LOCK_MASK, FRAME_KEY_LIMIT, SENTINEL, HEAP_LOCK_BASE, HEADER_BYTES, LITERAL_WORD;
-from yianc.common.ids import TypeId;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
 
 impl FunctionLowering {
@@ -49,18 +47,18 @@ impl FunctionLowering {
         self.builder.binary(BinaryOp.And, same, nonnull, "")
     }
 
-    pub fn check_access(type_id: TypeId, value: IrValue) {
+    pub fn check_access(type_id: u64, value: IrValue) {
         let code = match self.owner.types.semantic_store().require(type_id) { Reference(_) => "S003", _ => "S002", };
         self.check_access_as(type_id, value, code)
     }
 
-    pub fn check_access_as(type_id: TypeId, value: IrValue, code: str) {
+    pub fn check_access_as(type_id: u64, value: IrValue, code: str) {
         self.check_live(type_id, value, code);
         self.check_access_bounds(type_id, value, code)
     }
 
     // A live check consumes only the lock word identity and its code decides the failure.
-    pub fn check_live(type_id: TypeId, value: IrValue, code: str) {
+    pub fn check_live(type_id: u64, value: IrValue, code: str) {
         if !self.fat(type_id) { return; }
         let valid = self.live(self.pointer_word(type_id, value), code);
         self.checked(valid, code)
@@ -68,7 +66,7 @@ impl FunctionLowering {
 
     // References have already established the typed spatial obligations at formation.
     // Alignment is a code-generation representation choice, not a semantic obligation.
-    pub fn check_access_bounds(type_id: TypeId, value: IrValue, code: str) {
+    pub fn check_access_bounds(type_id: u64, value: IrValue, code: str) {
         if !self.fat(type_id) { return; }
         match self.owner.types.semantic_store().require(type_id) {
             Pointer(element) => {
@@ -79,28 +77,28 @@ impl FunctionLowering {
         }
     }
 
-    pub fn memory_address(type_id: TypeId, value: IrValue) -> IrValue {
+    pub fn memory_address(type_id: u64, value: IrValue) -> IrValue {
         // The CFG check list establishes access validity before address extraction.
         self.pointer_data(type_id, value)
     }
 
-    pub fn check_in_bounds(type_id: TypeId, value: IrValue) {
+    pub fn check_in_bounds(type_id: u64, value: IrValue) {
         self.check_access_bounds(type_id, value, "S001")
     }
 
     // Scope entry starts a fresh dynamic frame; the first executed address acquires its slot.
-    pub fn enter_frame(scope: ScopeId) {
+    pub fn enter_frame(scope: u64) {
         if self.owner.types.raw_pointers() { return; }
-        match self.frames[scope.index] {
+        match self.frames[scope] {
             Some(state) => { self.builder.store(self.integer(0u64), state); },
             None => {},
         }
     }
 
     // The first executed local address acquires one slot. Later addresses reuse its identity, including on loop backedges.
-    pub fn frame_lock(scope: ScopeId) -> IrValue {
+    pub fn frame_lock(scope: u64) -> IrValue {
         if self.owner.types.raw_pointers() { return self.integer(LITERAL_WORD); }
-        let state = match self.frames[scope.index] {
+        let state = match self.frames[scope] {
             Some(value) => value,
             None => @panic("local address has no frame word slot"),
         };
@@ -140,9 +138,9 @@ impl FunctionLowering {
     }
 
     // Paths without an address have no slot to release. An acquired slot is invalidated with a volatile store.
-    pub fn end_frame(scope: ScopeId) {
+    pub fn end_frame(scope: u64) {
         if self.owner.types.raw_pointers() { return; }
-        match self.frames[scope.index] {
+        match self.frames[scope] {
             Some(state) => {
                 let integer = self.owner.module.int_type(64u32);
                 let word = self.builder.load(integer, state, "");
@@ -181,7 +179,7 @@ impl FunctionLowering {
         self.builder.cast(CastOp.Zext, self.builder.load(module.int_type(32u32), pointer, ""), module.int_type(64u32), "")
     }
 
-    pub fn check_view(type_id: TypeId, value: IrValue) {
+    pub fn check_view(type_id: u64, value: IrValue) {
         if self.owner.types.raw_pointers() { return; }
         let module = self.owner.module;
         let data = self.builder.extract_value(value, 0u32, "");

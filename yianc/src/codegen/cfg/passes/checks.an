@@ -1,4 +1,3 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Instruction, SafetyCheck, AccessKind, SafetyStage;
 from yianc.codegen.types import BackendTypes;
 from yianc.frontend.ast.atoms import BuiltinKind;
@@ -6,7 +5,7 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
 // Derived place addresses preserve pointer access diagnostics until a language reference is stored or passed.
-fn access_kind(function: CfgFunction&, types: BackendTypes&, address: ValueId) -> AccessKind {
+fn access_kind(function: CfgFunction&, types: BackendTypes&, address: u64) -> AccessKind {
     let current = address;
     let remaining = function.value_count();
     while remaining != 0u64 {
@@ -32,7 +31,7 @@ fn access_kind(function: CfgFunction&, types: BackendTypes&, address: ValueId) -
 
 // Fat accesses are canonical live and bounds obligations; references never carry bounds.
 // Raw mode keeps the generic access form and its existing non-fat checks.
-fn push_access(function: CfgFunction&, types: BackendTypes&, address: ValueId, checks: Vec<SafetyCheck>&) {
+fn push_access(function: CfgFunction&, types: BackendTypes&, address: u64, checks: Vec<SafetyCheck>&) {
     let kind = access_kind(function, types, address);
     if types.raw_pointers() {
         checks.push(SafetyCheck.Access(address, kind));
@@ -116,9 +115,9 @@ pub fn insert_checks(module: CfgModule&, types: BackendTypes&) {
         @panic("check insertion requires a neutral graph");
     }
     for function_index in 0u64..module.len() {
-        let function = *module.function(FunctionId(function_index)).unwrap();
+        let function = *module.function(function_index).unwrap();
         for block_index in 0u64..function.block_count() {
-            for instruction in function.block(BlockId(block_index)).instructions {
+            for instruction in function.block(block_index).instructions {
                 let expected = expected_checks(function, types, instruction);
                 defer expected.drop();
                 instruction.checks.clear();

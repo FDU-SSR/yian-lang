@@ -21,7 +21,6 @@ from yianc.analysis.passes.type_check import check_procedures;
 from yianc.types.queries import struct_fields;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
-from yianc.common.ids import UnitId, TypeId;
 from yianc.diagnostics.model import AnalysisError, DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
@@ -90,7 +89,7 @@ fn analyze_success(source: str, types: TypeSpace&) -> AliasSymbols {
     let sources = load_source(source, &names);
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
-    let path = sources.file(UnitId(0)).path().as_str();
+    let path = sources.file(0).path().as_str();
     let source_info = fixture_source_info(path);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
@@ -120,7 +119,7 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     let sources = load_source(source, &names);
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
-    let path = sources.file(UnitId(0)).path().as_str();
+    let path = sources.file(0).path().as_str();
     let source_info = fixture_source_info(path);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
@@ -145,7 +144,7 @@ fn analyze_failure(source: str, types: TypeSpace&) -> AnalysisError {
     }
 }
 
-fn symbol_type(fixture: AliasSymbols&, name: str) -> TypeId {
+fn symbol_type(fixture: AliasSymbols&, name: str) -> u64 {
     let index = 0u64;
     while index < fixture.symbols.symbol_count() {
         let symbol = fixture.symbols.symbol_at(index).unwrap();
@@ -161,9 +160,9 @@ fn nested_aliases_share_structural_identity() {
     defer types.drop();
     let fixture = analyze_success(source, &types);
     assert symbol_type(&fixture, "Left") == symbol_type(&fixture, "Right"):
-    "transparent aliases preserve nested tuple, pointer, reference, slice, array, function and trait-object TypeIds";
+    "transparent aliases preserve nested tuple, pointer, reference, slice, array, function and trait-object type keys";
     assert symbol_type(&fixture, "AliasVec") == symbol_type(&fixture, "DirectVec"):
-    "nominal generic instances through aliases share the same TypeId";
+    "nominal generic instances through aliases share the same u64";
     fixture.drop();
 }
 
@@ -187,7 +186,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     let sources = load_source(source, &names);
     defer sources.drop();
     let reporter = IgnoreDiagnostics();
-    let path = sources.file(UnitId(0)).path().as_str();
+    let path = sources.file(0).path().as_str();
     let source_info = fixture_source_info(path);
     defer source_info.drop();
     let config = analysis_config(IS_RAW_MODE);
@@ -202,7 +201,7 @@ fn registered_definition_count(source: str, types: TypeSpace&) -> u64 {
     defer hir.drop();
     let permissions = Vec<SourcePermissions>.new();
     defer permissions.drop();
-    let unit = UnitId(0u64);
+    let unit = 0u64;
     let canonical = units.file(unit).path().as_str();
     let restricted = source_info.allows_restricted(canonical);
     let ffi = source_info.allows_ffi(canonical);

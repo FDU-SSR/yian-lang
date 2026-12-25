@@ -1,5 +1,4 @@
 from yianc.codegen.types import BackendTypes;
-from yianc.common.ids import TypeId;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from llvm.object import Module, Builder;
 from llvm.ir import IrValue, BinaryOp, IntCompare, RealCompare, CastOp;
@@ -10,7 +9,7 @@ pub enum ScalarKind {
     Pointer,
 }
 
-pub fn scalar(types: BackendTypes&, type_id: TypeId) -> ScalarKind {
+pub fn scalar(types: BackendTypes&, type_id: u64) -> ScalarKind {
     match types.semantic_store().require(type_id) {
         Bool => ScalarKind.Integer(1u32, false),
         Char => ScalarKind.Integer(32u32, false),
@@ -23,7 +22,7 @@ pub fn scalar(types: BackendTypes&, type_id: TypeId) -> ScalarKind {
 }
 
 pub fn binary(builder: Builder&, types: BackendTypes&, module: Module&, op: BinaryOperator,
-    type_id: TypeId, rhs_type: TypeId, left: IrValue, right: IrValue) -> IrValue {
+    type_id: u64, rhs_type: u64, left: IrValue, right: IrValue) -> IrValue {
     let category = scalar(types, type_id);
     let signed = match category { Integer(_, value) => value, _ => false, };
     let floating = match category { Float(_) => true, _ => false, };
@@ -72,7 +71,7 @@ pub fn binary(builder: Builder&, types: BackendTypes&, module: Module&, op: Bina
 }
 
 pub fn unary(builder: Builder&, types: BackendTypes&, op: UnaryOperator,
-    type_id: TypeId, value: IrValue) -> IrValue {
+    type_id: u64, value: IrValue) -> IrValue {
     let result = match op {
         Neg => match scalar(types, type_id) {
             Float(_) => builder.fneg(value, ""),
@@ -85,7 +84,7 @@ pub fn unary(builder: Builder&, types: BackendTypes&, op: UnaryOperator,
 }
 
 pub fn cast(builder: Builder&, types: BackendTypes&, module: Module&,
-    source: TypeId, target: TypeId, value: IrValue) -> IrValue {
+    source: u64, target: u64, value: IrValue) -> IrValue {
     if source == target { return value; }
     let from = scalar(types, source);
     let to = scalar(types, target);

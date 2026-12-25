@@ -1,5 +1,4 @@
 from std.core.ops import PartialEq;
-from yianc.common.ids import TypeId, UnitId, DefId;
 from yianc.frontend.ast.node import Block, Parameter as SyntaxParameter;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
@@ -12,9 +11,9 @@ pub enum DefinitionKind {
 }
 
 pub struct Procedure {
-    pub definition: DefId,
-    pub type_id: TypeId,
-    pub unit: UnitId,
+    pub definition: u64,
+    pub type_id: u64,
+    pub unit: u64,
     pub body: Block&,
     pub kind: DefinitionKind,
     pub params: SyntaxParameter[]
@@ -23,7 +22,7 @@ pub struct Procedure {
 // Procedures borrow AST bodies owned by their compilation units.
 pub struct DefinitionRegistry {
     records: Arena<Procedure>,
-    index: HashMap<TypeId, u64>,
+    index: HashMap<u64, u64>,
 }
 
 impl DefinitionRegistry {
@@ -32,7 +31,7 @@ impl DefinitionRegistry {
     }
 
     static pub fn new() -> Self {
-        Self(Arena<Procedure>.new(), HashMap<TypeId, u64>.new())
+        Self(Arena<Procedure>.new(), HashMap<u64, u64>.new())
     }
 
     pub fn register(procedure: Procedure) {
@@ -45,7 +44,7 @@ impl DefinitionRegistry {
         self.index.insert(procedure.type_id, index);
     }
 
-    pub fn get(type_id: TypeId) -> Option<Procedure&> {
+    pub fn get(type_id: u64) -> Option<Procedure&> {
         match self.index.get(&type_id) {
             Some(index) => self.records.get(*index),
             None => Option<Procedure&>.None,

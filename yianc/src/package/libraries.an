@@ -1,4 +1,3 @@
-from yianc.common.ids import LibId;
 from yianc.config import Config;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.host import NativeTarget;
@@ -13,12 +12,12 @@ from std.core.slice import SliceIter;
 // Entries are never removed or renamed, so the name index may borrow entry storage.
 pub struct Libraries {
     entries: Vec<Library>,
-    index: HashMap<str, LibId>,
+    index: HashMap<str, u64>,
 }
 
 impl Libraries {
     static pub fn new() -> Self {
-        Self(entries=Vec<Library>.new(), index=HashMap<str, LibId>.new())
+        Self(entries=Vec<Library>.new(), index=HashMap<str, u64>.new())
     }
 
     static pub fn load(target: NativeTarget&, config: Config&, paths: Vec<PathBuf>) -> Result<Self, Diagnostic> {
@@ -58,8 +57,8 @@ impl Libraries {
     }
 
     // The caller has already checked that the package name is new to this set.
-    pub fn push(entry: Library) -> LibId {
-        let id = LibId(self.entries.len());
+    pub fn push(entry: Library) -> u64 {
+        let id = self.entries.len();
         self.entries.push(entry);
         let stored = self.entries.last().unwrap();
         self.index.insert(stored.name(), id);
@@ -68,10 +67,10 @@ impl Libraries {
 
     pub fn len() -> u64 { self.entries.len() }
 
-    pub fn find(name: str) -> Option<LibId> {
+    pub fn find(name: str) -> Option<u64> {
         match self.index.get(&name) {
-            Some(value) => Option<LibId>.Some(*value),
-            None => Option<LibId>.None,
+            Some(value) => Option<u64>.Some(*value),
+            None => Option<u64>.None,
         }
     }
 
@@ -86,11 +85,11 @@ impl Libraries {
         self.as_slice().into_iter()
     }
 
-    pub fn at(id: LibId) -> Option<Library&> {
-        self.entries.as_slice().get(id.index)
+    pub fn at(id: u64) -> Option<Library&> {
+        self.entries.as_slice().get(id)
     }
 
-    pub fn entry(id: LibId) -> Library& {
+    pub fn entry(id: u64) -> Library& {
         match self.at(id) {
             Some(value) => value,
             None => @panic("library index is outside the loaded set"),

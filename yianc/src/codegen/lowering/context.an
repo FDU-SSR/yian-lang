@@ -1,10 +1,8 @@
 from yianc.analysis.session.output import ProcTable, AnalyzedProcedure;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.codegen.types import BackendTypes;
-from yianc.codegen.cfg.ids import BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, ValueKind, Operation, Terminator;
 from yianc.codegen.cfg.type_contract import assert_cfg_type;
-from yianc.common.ids import HirId, TypeId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.common.text_pool import TextPool;
 from yianc.types.model import NominalKind;
@@ -13,7 +11,7 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
 pub struct CleanupScope {
-    pub actions: Vec<HirId>,
+    pub actions: Vec<u64>,
 }
 
 impl Drop for CleanupScope {
@@ -21,11 +19,11 @@ impl Drop for CleanupScope {
 }
 
 pub struct LoopTarget {
-    pub head: BlockId,
-    pub exit: BlockId,
+    pub head: u64,
+    pub exit: u64,
     pub cleanup_depth: u64,
-    pub result_type: TypeId,
-    pub incoming: Vec<(ValueId, BlockId)>,
+    pub result_type: u64,
+    pub incoming: Vec<(u64, u64)>,
 }
 
 impl Drop for LoopTarget {
@@ -38,9 +36,9 @@ pub struct Lowering {
     pub symbols: SymbolSpace&,
     pub types: BackendTypes&,
     pub function: CfgFunction&,
-    pub current: Option<BlockId>,
-    pub locals: HashMap<SymbolId, LocalId>,
-    pub captured_places: HashMap<SymbolId, ValueId>,
+    pub current: Option<u64>,
+    pub locals: HashMap<u64, u64>,
+    pub captured_places: HashMap<u64, u64>,
     pub scopes: Vec<CleanupScope>,
     pub loops: Vec<LoopTarget>,
 }
@@ -48,16 +46,16 @@ pub struct Lowering {
 impl Lowering {
     static pub fn new(table: ProcTable&, symbols: SymbolSpace&, types: BackendTypes&,
         function: CfgFunction&) -> Self {
-            Self(table, symbols, types, function, Option<BlockId>.Some(function.add_block()),
-                HashMap<SymbolId, LocalId>.new(), HashMap<SymbolId, ValueId>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new())
+            Self(table, symbols, types, function, Option<u64>.Some(function.add_block()),
+                HashMap<u64, u64>.new(), HashMap<u64, u64>.new(), Vec<CleanupScope>.new(), Vec<LoopTarget>.new())
         }
 
-    pub fn zero(type_id: TypeId) -> ValueId {
+    pub fn zero(type_id: u64) -> u64 {
         assert_cfg_type(self.types.semantic_store(), type_id);
         self.function.add_value(type_id, ValueKind.Zero)
     }
 
-    pub fn emit(span: SourceSpan, type_id: TypeId, operation: Operation) -> ValueId {
+    pub fn emit(span: SourceSpan, type_id: u64, operation: Operation) -> u64 {
         assert_cfg_type(self.types.semantic_store(), type_id);
         let block = match self.current {
             Some(value) => value,
@@ -66,7 +64,7 @@ impl Lowering {
                 return self.zero(type_id);
             },
         };
-        let result = self.function.append(block, span, Option<TypeId>.Some(type_id), operation);
+        let result = self.function.append(block, span, Option<u64>.Some(type_id), operation);
         *result.unwrap()
     }
 
@@ -78,7 +76,7 @@ impl Lowering {
                 return;
             },
         };
-        self.function.append(block, span, Option<TypeId>.None, operation);
+        self.function.append(block, span, Option<u64>.None, operation);
     }
 
     pub fn end(terminator: Terminator) {
@@ -87,10 +85,10 @@ impl Lowering {
             None => @panic("path has already exited"),
         };
         self.function.terminate(block, terminator);
-        self.current = Option<BlockId>.None;
+        self.current = Option<u64>.None;
     }
 
-    pub fn bind(symbol: SymbolId) -> LocalId {
+    pub fn bind(symbol: u64) -> u64 {
         match self.locals.get(&symbol) {
             Some(value) => return *value,
             None => {},
@@ -124,7 +122,7 @@ impl Lowering {
     pub fn finish(procedure: AnalyzedProcedure&) {
         let root = self.table.require_expr(procedure.root);
         // The root scope enters once before any parameter or local address is observed.
-        self.effect(root.span, Operation.ScopeEnter(ScopeId(0u64)));
+        self.effect(root.span, Operation.ScopeEnter(0u64));
         let parameter_start = 0u64;
         let parameter_position = 0u64;
         match self.types.closure_environment(procedure.type_id) {
@@ -159,12 +157,12 @@ impl Lowering {
         let value = self.expression(procedure.root);
         if self.current.is_some() {
             let result = if self.types.is_zst(self.function.result_type) {
-                Option<ValueId>.None
+                Option<u64>.None
             } else {
-                Option<ValueId>.Some(value)
+                Option<u64>.Some(value)
             };
             // Exit values and deferred actions precede the logical frame exit.
-            self.effect(root.span, Operation.ScopeExit(ScopeId(0u64)));
+            self.effect(root.span, Operation.ScopeExit(0u64));
             self.end(Terminator.Return(result));
         }
     }
@@ -187,7 +185,7 @@ pub fn lower_module(table: ProcTable&, symbols: SymbolSpace&, types: BackendType
             let callable = body.type_id;
             let signature = types.signature(callable);
 
-            let parameters = Vec<TypeId>.new();
+            let parameters = Vec<u64>.new();
             let start = 0u64;
             match types.closure_environment(callable) {
                 Some(environment) => {

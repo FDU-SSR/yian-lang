@@ -1,7 +1,6 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.ty.method_lookup import deref_method, deref_method_with_query;
 from yianc.analysis.hir.node import HirKind, Unary;
-from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
@@ -29,7 +28,7 @@ fn operator_trait(op: BinaryOperator) -> str {
 }
 
 impl ExprChecker {
-    pub fn overloaded_unary(span: Span, op: UnaryOperator, value: HirId) -> Result<HirId, AnalysisError> {
+    pub fn overloaded_unary(span: Span, op: UnaryOperator, value: u64) -> Result<u64, AnalysisError> {
         let result = if op == UnaryOperator.Deref {
             let method = match self.active_query() {
                 Some(query) => deref_method_with_query(self.ctx, self.type_of(value),
@@ -38,7 +37,7 @@ impl ExprChecker {
             };
             match method {
                 Some(method) => self.call_deref(span, value, method)?,
-                None => return Result<HirId, AnalysisError>.Err(self.error(span, "type has no dereference implementation")),
+                None => return Result<u64, AnalysisError>.Err(self.error(span, "type has no dereference implementation")),
             }
         } else {
             let spelling = if op == UnaryOperator.Neg {
@@ -55,10 +54,10 @@ impl ExprChecker {
             });
             let reference = self.ctx.types.reference(self.type_of(receiver));
             let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, receiver)));
-            let arguments = Vec<HirId>.new();
+            let arguments = Vec<u64>.new();
             defer arguments.drop();
             self.method_values(span, self.type_of(value), name, required, &arguments,
-                Option<HirId>.Some(borrowed))?
+                Option<u64>.Some(borrowed))?
         };
 
         if op == UnaryOperator.Deref {
@@ -73,21 +72,21 @@ impl ExprChecker {
             }
         }
 
-        Result<HirId, AnalysisError>.Ok(result)
+        Result<u64, AnalysisError>.Ok(result)
     }
 
-    pub fn overloaded_binary(span: Span, op: BinaryOperator, left: HirId, right: HirId) -> Result<HirId, AnalysisError> {
+    pub fn overloaded_binary(span: Span, op: BinaryOperator, left: u64, right: u64) -> Result<u64, AnalysisError> {
         let spelling = operator_method(op);
 
         if spelling == "" {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "operator has no applicable implementation"));
+            return Result<u64, AnalysisError>.Err(self.error(span, "operator has no applicable implementation"));
         }
 
         let receiver = left;
         let name = self.ctx.names.intern(spelling);
         let reference = self.ctx.types.reference(self.type_of(receiver));
         let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, receiver)));
-        let arguments = Vec<HirId>.new();
+        let arguments = Vec<u64>.new();
         defer arguments.drop();
         let read_only = op == BinaryOperator.Index || op == BinaryOperator.Eq || op == BinaryOperator.Neq || op == BinaryOperator.Lt || op == BinaryOperator.Leq || op == BinaryOperator.Gt || op == BinaryOperator.Geq;
         let argument = if read_only {
@@ -98,7 +97,7 @@ impl ExprChecker {
         arguments.push(argument);
         let required = self.ctx.intrinsic(operator_trait(op));
         let result = self.method_values(span, self.type_of(receiver), name, required, &arguments,
-            Option<HirId>.Some(borrowed))?;
+            Option<u64>.Some(borrowed))?;
 
         if op == BinaryOperator.Index {
             match self.ctx.types.require(self.type_of(result)) {
@@ -112,6 +111,6 @@ impl ExprChecker {
             }
         }
 
-        Result<HirId, AnalysisError>.Ok(result)
+        Result<u64, AnalysisError>.Ok(result)
     }
 }

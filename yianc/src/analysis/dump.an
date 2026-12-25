@@ -2,7 +2,6 @@ from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
 from yianc.analysis.hir.traversal import HirVisitor;
 from yianc.analysis.session.output import ProcTable;
-from yianc.common.ids import HirId, PatternId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
 from json.error import WriteFileError;
@@ -14,17 +13,17 @@ from std.core.path import Path;
 
 struct HirDump { table: ProcTable&, output: JsonWriter& }
 struct ProcedureDump { table: ProcTable&, index: u64 }
-struct ExprDump { table: ProcTable&, id: HirId, node: HirNode& }
-struct PatternDump { table: ProcTable&, id: PatternId, node: PatternNode& }
+struct ExprDump { table: ProcTable&, id: u64, node: HirNode& }
+struct PatternDump { table: ProcTable&, id: u64, node: PatternNode& }
 
 impl HirVisitor for HirDump {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: u64, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         let record = ExprDump(self.table, id, node);
         self.output.write_object(&record);
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip)
     }
 
-    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: u64, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         let record = PatternDump(self.table, id, node);
         self.output.write_object(&record);
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip)
@@ -35,14 +34,14 @@ impl SerializeObject for ProcedureDump {
     fn write_json_fields(output: JsonWriter&) {
         let procedure = &self.table[self.index];
         output.key("definition");
-        output.write_u64(procedure.definition.index);
+        output.write_u64(procedure.definition);
         output.key("callable");
-        output.write_u64(procedure.type_id.index);
+        output.write_u64(procedure.type_id);
         output.key("unit");
-        output.write_u64(procedure.unit.id);
+        output.write_u64(procedure.unit);
         output.key("parameters");
         output.begin_array();
-        for parameter in procedure.parameters { output.write_u64(parameter.index); }
+        for parameter in procedure.parameters { output.write_u64(*parameter); }
         output.end_array();
         output.key("root");
         let visitor = HirDump(self.table, output);
@@ -54,15 +53,15 @@ impl SerializeObject for ExprDump {
     fn write_json_fields(output: JsonWriter&) {
         let node = self.node;
         output.key("id");
-        output.write_u64(self.id.index);
+        output.write_u64(self.id);
         output.key("kind");
         output.write_string(node.kind.name());
         output.key("type");
-        output.write_u64(node.type_id.index);
+        output.write_u64(node.type_id);
         output.key("place");
         output.write_bool(node.is_place);
         output.key("source");
-        output.write_u64(node.span.unit.id);
+        output.write_u64(node.span.unit);
         node.span.span.write_json_fields(output);
         match &node.kind {
             IntLiteral(value) => { output.key("bits"); output.write_u64(value.raw_bits()); },
@@ -74,10 +73,10 @@ impl SerializeObject for ExprDump {
             },
             BoolLiteral(value) => { output.key("value"); output.write_bool(*value); },
             CharLiteral(value) => { output.key("value"); output.write_u64(u64(*value)); },
-            StrLiteral(value) => { output.key("name"); output.write_u64(value.index); },
-            Var(symbol) => { output.key("symbol"); output.write_u64(symbol.index); },
-            Call(value) => { output.key("callee"); output.write_u64(value.func.index); },
-            MethodCall(value) => { output.key("callee"); output.write_u64(value.method_id.index); },
+            StrLiteral(value) => { output.key("name"); output.write_u64(*value); },
+            Var(symbol) => { output.key("symbol"); output.write_u64(*symbol); },
+            Call(value) => { output.key("callee"); output.write_u64(value.func); },
+            MethodCall(value) => { output.key("callee"); output.write_u64(value.method_id); },
             Builtin(value) => { output.key("builtin"); output.write_string(value.kind.spelling()); },
             Binary(value) => { output.key("operator"); output.write_string(value.op.spelling()); },
             Unary(value) => { output.key("operator"); output.write_string(value.op.spelling()); },
@@ -95,13 +94,13 @@ impl SerializeObject for PatternDump {
     fn write_json_fields(output: JsonWriter&) {
         let node = self.node;
         output.key("pattern");
-        output.write_u64(self.id.index);
+        output.write_u64(self.id);
         output.key("kind");
         output.write_string(node.kind.name());
         output.key("type");
-        output.write_u64(node.type_id.index);
+        output.write_u64(node.type_id);
         output.key("source");
-        output.write_u64(node.span.unit.id);
+        output.write_u64(node.span.unit);
         node.span.span.write_json_fields(output);
         output.key("children");
         output.begin_array();

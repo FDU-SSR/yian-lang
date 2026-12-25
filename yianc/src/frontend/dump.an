@@ -1,4 +1,3 @@
-from yianc.common.ids import UnitId;
 from yianc.common.text_pool import CText;
 from yianc.frontend.ast.node import FloatLiteralData;
 from yianc.frontend.unit import UnitData, UnitTable;
@@ -46,7 +45,7 @@ pub fn dump_ast(units: UnitTable&, directory: Path) -> Result<(), WriteFileError
     ast.begin_array();
     let index = 0u64;
     while index < units.len() {
-        let unit = units.get(UnitId(index)).unwrap();
+        let unit = units.get(index).unwrap();
         let file = AstFile(unit);
         ast.write_object(&file);
         index += 1u64;

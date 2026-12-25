@@ -5,7 +5,6 @@ from yianc.analysis.resolution.types import resolve_argument, fill_defaults, tra
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.analysis.ty.impl_registry import ImplRecord, ImplCondition;
 from yianc.analysis.passes.restricted import check_program;
-from yianc.common.ids import UnitId, DefId, TypeId, NameId, SymbolId, ScopeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.frontend.ast.node import DeriveSpec;
@@ -21,20 +20,20 @@ fn diagnostic(problem: DeriveDiagnostic) -> AnalysisError {
     AnalysisError.user(problem.code, Option<SourceSpan>.Some(problem.source), problem.message.as_str())
 }
 
-fn bind_type(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, name: NameId, value: TypeId) {
+fn bind_type(ctx: ResolutionContext&, unit: u64, scope: u64, name: u64, value: u64) {
     let symbol = ctx.symbols.add(Symbol(name, SymbolKind.Type, value, unit, Option<SourceSpan>.None,
-        AccessMode.Private, false, false, Option<SymbolId>.None, Option<DefId>.None));
+        AccessMode.Private, false, false, Option<u64>.None, Option<u64>.None));
     ctx.symbols.bind(scope, name, symbol, false);
 }
 
-fn bind_fields(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, variant: Option<u64>, fields: Vec<StructField>&) {
+fn bind_fields(ctx: ResolutionContext&, unit: u64, scope: u64, variant: Option<u64>, fields: Vec<StructField>&) {
     for index in 0u64..fields.len() {
         let name = field_type_name(ctx.names, variant, index);
         bind_type(ctx, unit, scope, ctx.names.intern(name.as_str()), fields[index].type_id);
     }
 }
 
-fn bind_shape(ctx: ResolutionContext&, target: Declaration&, scope: ScopeId) {
+fn bind_shape(ctx: ResolutionContext&, target: Declaration&, scope: u64) {
     let definition = ctx.types.definition(*target.definition.unwrap()).unwrap();
     match definition.body() {
         Struct(data) => bind_fields(ctx, target.unit, scope, Option<u64>.None, &data.fields),
@@ -88,22 +87,22 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
     }
 
     let receiver = ctx.symbols.get(target.symbol).unwrap().type_id;
-    let site = ctx.symbols.create_scope(Option<ScopeId>.Some(target.scope));
+    let site = ctx.symbols.create_scope(Option<u64>.Some(target.scope));
     bind_type(ctx, unit, site, ctx.names.intern("Self"), receiver);
-    let imports = ctx.symbols.create_scope(Option<ScopeId>.Some(ctx.scopes[origin.unit.id]));
-    let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(imports));
-    let explicit = Vec<TypeId>.new();
+    let imports = ctx.symbols.create_scope(Option<u64>.Some(ctx.scopes[origin.unit]));
+    let scope = ctx.symbols.create_scope(Option<u64>.Some(imports));
+    let explicit = Vec<u64>.new();
     defer explicit.drop();
     for index in 0u64..spec.arguments.len() {
         explicit.push(resolve_argument(ctx, unit, site, &spec.arguments[index])?);
     }
 
     // The derived instance uses the receiver as the trait's Self and fills remaining parameters.
-    let substitutions = HashMap<TypeId, TypeId>.new();
+    let substitutions = HashMap<u64, u64>.new();
     defer substitutions.drop();
-    let arguments = Vec<TypeId>.new();
+    let arguments = Vec<u64>.new();
     defer arguments.drop();
-    let formals = Vec<TypeId>.new();
+    let formals = Vec<u64>.new();
     defer formals.drop();
     let index = 0u64;
     while index < definition.generic_count() {
@@ -151,7 +150,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         return Result<(), AnalysisError>.Err(ctx.error(unit, problem.span(), DiagnosticCode.Syntax, problem.message()));
     }
     ctx.generated.push(tree);
-    check_program(unit, tree.root, ctx.permissions.get(unit.id).unwrap())?;
+    check_program(unit, tree.root, ctx.permissions.get(unit).unwrap())?;
     validate_propagation_imports(ctx, unit, tree.root)?;
     for item in tree.root.data.items {
         resolve_import(ctx, unit, imports, item)?;
@@ -165,7 +164,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
         _ => @panic("invalid derived receiver"),
     };
     rollback generics.drop();
-    let methods = HashMap<NameId, TypeId>.new();
+    let methods = HashMap<u64, u64>.new();
     rollback methods.drop();
     resolve_methods(ctx, unit, scope, receiver, &generics, *items, true, &methods)?;
     for method in methods.values() {
@@ -177,7 +176,7 @@ fn derive_one(ctx: ResolutionContext&, target: Declaration&, spec: DeriveSpec&) 
             _ => @panic("invalid derived method"),
         }
     }
-    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<TypeId>.Some(trait_id), Vec<ImplCondition>.new(), Vec<TypeId>.new(), Vec<Vec<u64>>.new(), methods, HashMap<NameId, TypeId>.new()));
+    ctx.impls.register(ImplRecord(ctx.span(unit, span), generics, receiver, Option<u64>.Some(trait_id), Vec<ImplCondition>.new(), Vec<u64>.new(), Vec<Vec<u64>>.new(), methods, HashMap<u64, u64>.new()));
     commit;
     Result<(), AnalysisError>.Ok(())
 }

@@ -6,7 +6,6 @@ from yianc.types.callable import CallableSignature;
 from yianc.analysis.hir.node import HirKind, Unary;
 from yianc.types.model import NominalKind;
 from yianc.types.substitution import substitute, has_generic;
-from yianc.common.ids import HirId, TypeId, NameId;
 from yianc.frontend.ast.node import Expr, TypeSyntax, Argument, Identifier;
 from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
@@ -31,11 +30,11 @@ struct SourceMethodInput {
     checker: ExprChecker&,
     span: Span,
     arguments: Vec<SourceArgument>&,
-    prepared: HashMap<TypeId, Vec<HirId>>&,
+    prepared: HashMap<u64, Vec<u64>>&,
 }
 
 impl MethodInputCheck for SourceMethodInput {
-    fn check(method: TypeId, substitutions: HashMap<TypeId, TypeId>&,
+    fn check(method: u64, substitutions: HashMap<u64, u64>&,
         allow_deref: bool, query: QueryContext&) -> Result<MethodInputResult, AnalysisError> {
             let restore_query = !self.checker.has_active_query();
             if restore_query { self.checker.set_active_query(Option<QueryContext&>.Some(query)); }
@@ -54,7 +53,7 @@ impl MethodInputCheck for SourceMethodInput {
             }
         }
 
-    fn candidate_complete(prepared_method: TypeId, selected_method: TypeId)
+    fn candidate_complete(prepared_method: u64, selected_method: u64)
     -> Result<(), AnalysisError> {
         if prepared_method != selected_method {
             if let Some((_, values)) = self.prepared.remove_entry(&prepared_method) {
@@ -70,12 +69,12 @@ impl MethodInputCheck for SourceMethodInput {
 struct HirMethodInput {
     checker: ExprChecker&,
     span: Span,
-    arguments: Vec<HirId>&,
-    prepared: HashMap<TypeId, Vec<HirId>>&,
+    arguments: Vec<u64>&,
+    prepared: HashMap<u64, Vec<u64>>&,
 }
 
 impl MethodInputCheck for HirMethodInput {
-    fn check(method: TypeId, substitutions: HashMap<TypeId, TypeId>&,
+    fn check(method: u64, substitutions: HashMap<u64, u64>&,
         allow_deref: bool, query: QueryContext&) -> Result<MethodInputResult, AnalysisError> {
             let restore_query = !self.checker.has_active_query();
             if restore_query { self.checker.set_active_query(Option<QueryContext&>.Some(query)); }
@@ -94,7 +93,7 @@ impl MethodInputCheck for HirMethodInput {
             }
         }
 
-    fn candidate_complete(prepared_method: TypeId, selected_method: TypeId)
+    fn candidate_complete(prepared_method: u64, selected_method: u64)
     -> Result<(), AnalysisError> {
         if prepared_method != selected_method {
             if let Some((_, values)) = self.prepared.remove_entry(&prepared_method) {
@@ -108,24 +107,24 @@ impl MethodInputCheck for HirMethodInput {
 }
 
 impl ExprChecker {
-    fn method_bindable_generics(method: TypeId) -> Vec<TypeId> {
+    fn method_bindable_generics(method: u64) -> Vec<u64> {
         let definition = match self.ctx.types.require(method) {
             Nominal(value, _) => *value,
-            _ => return Vec<TypeId>.new(),
+            _ => return Vec<u64>.new(),
         };
         let header = *self.ctx.types.definition(definition).unwrap();
         let inherited = match self.ctx.types.complete_definition(definition) {
             Method(value) => value.inherited_generics,
-            _ => return Vec<TypeId>.new(),
+            _ => return Vec<u64>.new(),
         };
-        let bindable = Vec<TypeId>.new();
+        let bindable = Vec<u64>.new();
         for index in inherited..header.generic_count() {
             bindable.push(*header.generic(index).unwrap());
         }
         bindable
     }
 
-    fn has_unbound_method_arguments(method: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
+    fn has_unbound_method_arguments(method: u64, substitutions: HashMap<u64, u64>&) -> bool {
         let definition = match self.ctx.types.require(method) {
             Nominal(value, _) => *value,
             _ => return false,
@@ -146,18 +145,18 @@ impl ExprChecker {
         false
     }
 
-    fn source_method_candidate(span: Span, method: TypeId, substitutions: HashMap<TypeId, TypeId>&,
-        args: Vec<SourceArgument>&, allow_deref: bool, query: QueryContext&) -> Result<Option<(TypeId, Vec<HirId>)>, AnalysisError> {
+    fn source_method_candidate(span: Span, method: u64, substitutions: HashMap<u64, u64>&,
+        args: Vec<SourceArgument>&, allow_deref: bool, query: QueryContext&) -> Result<Option<(u64, Vec<u64>)>, AnalysisError> {
             let open = normalize_with_query(self.ctx, substitute(self.ctx.types, method, substitutions)?,
                 self.ctx.span(self.unit, span), query)?;
             let callable = signature(self.ctx, open)?;
             defer callable.drop();
             if callable.parameters.len() != args.len() {
-                return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(Option<(TypeId, Vec<HirId>)>.None);
+                return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(Option<(u64, Vec<u64>)>.None);
             }
 
-            let values = Vec<HirId>.new();
-            let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+            let values = Vec<u64>.new();
+            let numeric = Vec<(u64, u64, Option<u64>)>.new();
             defer numeric.drop();
             let bindable = self.method_bindable_generics(method);
             defer bindable.drop();
@@ -170,9 +169,9 @@ impl ExprChecker {
                     Err(problem) => {
                         if candidate_input_error(&problem) {
                             problem.drop();
-                            return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(Option<(TypeId, Vec<HirId>)>.None);
+                            return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(Option<(u64, Vec<u64>)>.None);
                         }
-                        return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Err(problem);
+                        return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Err(problem);
                     },
                 };
                 values.push(value);
@@ -188,17 +187,17 @@ impl ExprChecker {
             result
         }
 
-    fn hir_method_candidate(span: Span, method: TypeId, substitutions: HashMap<TypeId, TypeId>&,
-        arguments: Vec<HirId>&, allow_deref: bool, query: QueryContext&) -> Result<Option<(TypeId, Vec<HirId>)>, AnalysisError> {
+    fn hir_method_candidate(span: Span, method: u64, substitutions: HashMap<u64, u64>&,
+        arguments: Vec<u64>&, allow_deref: bool, query: QueryContext&) -> Result<Option<(u64, Vec<u64>)>, AnalysisError> {
             let open = normalize_with_query(self.ctx, substitute(self.ctx.types, method, substitutions)?,
                 self.ctx.span(self.unit, span), query)?;
             let callable = signature(self.ctx, open)?;
             defer callable.drop();
             if callable.parameters.len() != arguments.len() {
-                return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(Option<(TypeId, Vec<HirId>)>.None);
+                return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(Option<(u64, Vec<u64>)>.None);
             }
 
-            let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+            let numeric = Vec<(u64, u64, Option<u64>)>.new();
             defer numeric.drop();
             let bindable = self.method_bindable_generics(method);
             defer bindable.drop();
@@ -215,9 +214,9 @@ impl ExprChecker {
             self.finish_method_candidate(span, method, substitutions, &callable, arguments.clone(), allow_deref, query)
         }
 
-    fn finish_method_candidate(span: Span, method: TypeId, substitutions: HashMap<TypeId, TypeId>&,
-        callable: CallableSignature&, values: Vec<HirId>, allow_deref: bool, query: QueryContext&)
-    -> Result<Option<(TypeId, Vec<HirId>)>, AnalysisError> {
+    fn finish_method_candidate(span: Span, method: u64, substitutions: HashMap<u64, u64>&,
+        callable: CallableSignature&, values: Vec<u64>, allow_deref: bool, query: QueryContext&)
+    -> Result<Option<(u64, Vec<u64>)>, AnalysisError> {
         let instance = normalize_with_query(self.ctx, substitute(self.ctx.types, method, substitutions)?,
             self.ctx.span(self.unit, span), query)?;
         if self.has_unbound_method_arguments(method, substitutions) {
@@ -233,17 +232,17 @@ impl ExprChecker {
                     Err(problem) => {
                         if candidate_input_error(&problem) {
                             problem.drop();
-                            return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(Option<(TypeId, Vec<HirId>)>.None);
+                            return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(Option<(u64, Vec<u64>)>.None);
                         }
-                        return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Err(problem);
+                        return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Err(problem);
                     },
                 }
             }
-            return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(
-                Option<(TypeId, Vec<HirId>)>.Some((instance, values)));
+            return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(
+                Option<(u64, Vec<u64>)>.Some((instance, values)));
         }
 
-        let adjusted = Vec<HirId>.new();
+        let adjusted = Vec<u64>.new();
         rollback adjusted.drop();
         for index in 0u64..values.len() {
             let expected = normalize_with_query(self.ctx, substitute(self.ctx.types, callable.parameters[index].type_id, substitutions)?,
@@ -254,25 +253,25 @@ impl ExprChecker {
                 Err(problem) => {
                     if candidate_input_error(&problem) {
                         problem.drop();
-                        return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(Option<(TypeId, Vec<HirId>)>.None);
+                        return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(Option<(u64, Vec<u64>)>.None);
                     }
-                    return Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Err(problem);
+                    return Result<Option<(u64, Vec<u64>)>, AnalysisError>.Err(problem);
                 },
             }
         }
         commit;
-        Result<Option<(TypeId, Vec<HirId>)>, AnalysisError>.Ok(Option<(TypeId, Vec<HirId>)>.Some((instance, adjusted)))
+        Result<Option<(u64, Vec<u64>)>, AnalysisError>.Ok(Option<(u64, Vec<u64>)>.Some((instance, adjusted)))
     }
 
-    pub(package) fn method_values(span: Span, target: TypeId, name: NameId, required: Option<TypeId>,
-        values: Vec<HirId>&, receiver: Option<HirId>) -> Result<HirId, AnalysisError> {
-            let prepared = HashMap<TypeId, Vec<HirId>>.new();
+    pub(package) fn method_values(span: Span, target: u64, name: u64, required: Option<u64>,
+        values: Vec<u64>&, receiver: Option<u64>) -> Result<u64, AnalysisError> {
+            let prepared = HashMap<u64, Vec<u64>>.new();
             defer prepared.drop();
             let (method, path) = {
                 let checker = HirMethodInput(checker=self, span=span, arguments=values, prepared=&prepared);
                 lookup_method_checked(self.ctx, target, name, required,
-                    Option<Vec<TypeId>&>.None, self.ctx.span(self.unit, span), receiver.is_some(),
-                    Option<TypeId>.None, &checker, self.active_query())?
+                    Option<Vec<u64>&>.None, self.ctx.span(self.unit, span), receiver.is_some(),
+                    Option<u64>.None, &checker, self.active_query())?
             };
             defer path.drop();
             let callable = signature(self.ctx, method)?;
@@ -282,28 +281,28 @@ impl ExprChecker {
                 None => @panic("selected method candidate has no prepared arguments"),
             };
             if callable.is_static {
-                return self.call_values_prepared(span, method, arguments, Option<HirId>.None, Option<Span>.None);
+                return self.call_values_prepared(span, method, arguments, Option<u64>.None, Option<Span>.None);
             }
             let adapted_receiver = match receiver {
                 Some(value) => {
                     if path.is_empty() {
-                        Option<HirId>.Some(value)
+                        Option<u64>.Some(value)
                     } else {
                         let target_value = self.node(span, target, true,
                             HirKind.Unary(Unary(UnaryOperator.Deref, value)));
                         let adapted = self.apply_deref_path(span, target_value, path.as_slice())?;
                         let reference = self.ctx.types.reference(self.type_of(adapted));
-                        Option<HirId>.Some(self.node(span, reference, false,
+                        Option<u64>.Some(self.node(span, reference, false,
                             HirKind.Unary(Unary(UnaryOperator.AddrOf, adapted))))
                     }
                 },
-                None => Option<HirId>.None,
+                None => Option<u64>.None,
             };
             self.call_values_prepared(span, method, arguments, adapted_receiver, Option<Span>.None)
         }
 
     pub fn method(span: Span, name_span: Option<Span>, receiver: Expr&, spelling: str,
-        generics: TypeSyntax[], args: Argument[], expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+        generics: TypeSyntax[], args: Argument[], expected: Option<u64>) -> Result<u64, AnalysisError> {
             let receiver_id = self.expression(receiver)?;
             let static_call = match &self.ctx.hir.require(receiver_id).kind {
                 Ty => true,
@@ -313,7 +312,7 @@ impl ExprChecker {
                 let receiver_type = self.type_of(receiver_id);
                 let name = self.ctx.names.intern(spelling);
                 match self.variant(span, name_span, receiver_type, name, args)? {
-                    Some(value) => return Result<HirId, AnalysisError>.Ok(value),
+                    Some(value) => return Result<u64, AnalysisError>.Ok(value),
                     None => {},
                 }
             }
@@ -328,7 +327,7 @@ impl ExprChecker {
         }
 
     pub fn method_arguments(span: Span, name_span: Option<Span>, receiver: Expr&, spelling: str,
-        generics: TypeSyntax[], args: Vec<SourceArgument>&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+        generics: TypeSyntax[], args: Vec<SourceArgument>&, expected: Option<u64>) -> Result<u64, AnalysisError> {
             let receiver_id = self.expression(receiver)?;
             let open_prefix = match &receiver.data {
                 Identifier(..) => true,
@@ -337,8 +336,8 @@ impl ExprChecker {
             self.method_receiver(span, name_span, receiver_id, open_prefix, spelling, generics, args, expected)
         }
 
-    pub fn method_receiver(span: Span, name_span: Option<Span>, receiver_id: HirId, open_prefix: bool,
-        spelling: str, generics: TypeSyntax[], args: Vec<SourceArgument>&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn method_receiver(span: Span, name_span: Option<Span>, receiver_id: u64, open_prefix: bool,
+        spelling: str, generics: TypeSyntax[], args: Vec<SourceArgument>&, expected: Option<u64>) -> Result<u64, AnalysisError> {
             let error_span = match name_span { Some(value) => value, None => span };
             let receiver_type = self.type_of(receiver_id);
             let static_call = match &self.ctx.hir.require(receiver_id).kind {
@@ -360,11 +359,11 @@ impl ExprChecker {
 
             for arg in *args {
                 if arg.name.is_some() {
-                    return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
+                    return Result<u64, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
                 }
             }
 
-            let required = Option<TypeId>.None;
+            let required = Option<u64>.None;
             let generic_start = 0u64;
 
             if static_call {
@@ -378,9 +377,9 @@ impl ExprChecker {
                                 _ => @panic("static receiver is not nominal"),
                             };
                             let header = *self.ctx.types.definition(*id).unwrap();
-                            let formals = Vec<TypeId>.new();
+                            let formals = Vec<u64>.new();
                             defer formals.drop();
-                            let substitutions = HashMap<TypeId, TypeId>.new();
+                            let substitutions = HashMap<u64, u64>.new();
                             defer substitutions.drop();
                             let index = 0u64;
 
@@ -394,7 +393,7 @@ impl ExprChecker {
                             }
 
                             fill_defaults(self.ctx, &formals, &substitutions, self.ctx.span(self.unit, span))?;
-                            let arguments = Vec<TypeId>.new();
+                            let arguments = Vec<u64>.new();
                             defer arguments.drop();
                             index = 0;
 
@@ -414,7 +413,7 @@ impl ExprChecker {
             }
 
             // Resolve explicit arguments before candidate inference; owner arguments remain fixed.
-            let explicit = Vec<TypeId>.new();
+            let explicit = Vec<u64>.new();
             defer explicit.drop();
             let argument_index = generic_start;
 
@@ -424,12 +423,12 @@ impl ExprChecker {
             }
 
             let provided = if explicit.len() == 0 {
-                Option<Vec<TypeId>&>.None
+                Option<Vec<u64>&>.None
             } else {
-                Option<Vec<TypeId>&>.Some(&explicit)
+                Option<Vec<u64>&>.Some(&explicit)
             };
 
-            let prepared = HashMap<TypeId, Vec<HirId>>.new();
+            let prepared = HashMap<u64, Vec<u64>>.new();
             defer prepared.drop();
             let (method_type, steps) = {
                 let checker = SourceMethodInput(checker=self, span=span, arguments=args, prepared=&prepared);
@@ -445,9 +444,9 @@ impl ExprChecker {
                                 let receiver_name = type_text(self.ctx, receiver_type);
                                 defer receiver_name.drop();
                                 message.push_str(receiver_name.as_str());
-                                return Result<HirId, AnalysisError>.Err(problem.with_message(message.as_str()));
+                                return Result<u64, AnalysisError>.Err(problem.with_message(message.as_str()));
                             }
-                            return Result<HirId, AnalysisError>.Err(problem);
+                            return Result<u64, AnalysisError>.Err(problem);
                         },
                     }
             };
@@ -460,7 +459,7 @@ impl ExprChecker {
                     Some(value) => value,
                     None => @panic("selected method candidate has no prepared arguments"),
                 };
-                return self.call_values_prepared(span, method_type, values, Option<HirId>.None, name_span);
+                return self.call_values_prepared(span, method_type, values, Option<u64>.None, name_span);
             }
 
             if static_call {
@@ -472,14 +471,14 @@ impl ExprChecker {
                 defer receiver_name.drop();
                 message.push_str(receiver_name.as_str());
                 message.push_str("'; declare it 'static fn' or call it on an instance");
-                return Result<HirId, AnalysisError>.Err(self.error(span, message.as_str()));
+                return Result<u64, AnalysisError>.Err(self.error(span, message.as_str()));
             }
 
             let adapted = self.apply_deref_path(span, receiver_id, steps.as_slice())?;
             let selected_receiver_type = self.type_of(adapted);
             if let TraitObject(trait_id) = self.ctx.types.require(selected_receiver_type) {
                 if generics.len() != 0 {
-                    return Result<HirId, AnalysisError>.Err(self.error(span, "dynamic method cannot have generic arguments"));
+                    return Result<u64, AnalysisError>.Err(self.error(span, "dynamic method cannot have generic arguments"));
                 }
                 return self.dynamic_method_arguments(span, name_span, adapted, *trait_id, name, args);
             }
@@ -490,15 +489,15 @@ impl ExprChecker {
             };
             let reference = self.ctx.types.reference(selected_receiver_type);
             let borrowed = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, adapted)));
-            self.call_values_prepared(span, method_type, values, Option<HirId>.Some(borrowed), name_span)
+            self.call_values_prepared(span, method_type, values, Option<u64>.Some(borrowed), name_span)
         }
 
     // Trait-qualified calls select only the named trait instance. The first type
     // argument is Self; instance methods take their receiver as the first
     // positional value argument.
-    fn trait_qualified_call(span: Span, error_span: Span, name_span: Option<Span>, receiver_type: TypeId,
-        open_prefix: bool, name: NameId, generics: TypeSyntax[], args: Vec<SourceArgument>&,
-        expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    fn trait_qualified_call(span: Span, error_span: Span, name_span: Option<Span>, receiver_type: u64,
+        open_prefix: bool, name: u64, generics: TypeSyntax[], args: Vec<SourceArgument>&,
+        expected: Option<u64>) -> Result<u64, AnalysisError> {
             let definition = match self.ctx.types.require(receiver_type) {
                 Nominal(id, _) => *id,
                 _ => @panic("trait-qualified call requires a nominal trait"),
@@ -509,20 +508,20 @@ impl ExprChecker {
             };
             let declared = match methods.get(&name) {
                 Some(value) => *value,
-                None => return Result<HirId, AnalysisError>.Err(self.error(error_span, "Unknown trait method")),
+                None => return Result<u64, AnalysisError>.Err(self.error(error_span, "Unknown trait method")),
             };
             let declared_signature = signature(self.ctx, declared)?;
             defer declared_signature.drop();
 
             if generics.len() == 0 {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "trait-qualified call requires an explicit Self type"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "trait-qualified call requires an explicit Self type"));
             }
 
             let target = self.local_type(&generics[0])?;
             let header = *self.ctx.types.definition(definition).unwrap();
-            let formals = Vec<TypeId>.new();
+            let formals = Vec<u64>.new();
             defer formals.drop();
-            let substitutions = HashMap<TypeId, TypeId>.new();
+            let substitutions = HashMap<u64, u64>.new();
             defer substitutions.drop();
             let formals_index = 0u64;
 
@@ -536,14 +535,14 @@ impl ExprChecker {
             substitutions.insert(self.ctx.types.self_type(open), target);
             let required = if open_prefix {
                 fill_defaults(self.ctx, &formals, &substitutions, self.ctx.span(self.unit, span))?;
-                let arguments = Vec<TypeId>.new();
+                let arguments = Vec<u64>.new();
                 defer arguments.drop();
                 let argument_index = 0u64;
 
                 while argument_index < formals.len() {
                     match substitutions.get(&formals[argument_index]) {
                         Some(value) => arguments.push(*value),
-                        None => return Result<HirId, AnalysisError>.Err(self.error(span,
+                        None => return Result<u64, AnalysisError>.Err(self.error(span,
                             "trait-qualified call requires every trait generic argument")),
                     }
 
@@ -558,43 +557,43 @@ impl ExprChecker {
             let is_static = declared_signature.is_static;
             let input_arguments = Vec<SourceArgument>.new();
             defer input_arguments.drop();
-            let receiver = Option<HirId>.None;
+            let receiver = Option<u64>.None;
 
             if is_static {
                 for arg in *args {
                     if arg.name.is_some() {
-                        return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
+                        return Result<u64, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
                     }
                     input_arguments.push(arg);
                 }
             } else {
                 if args.len() == 0 {
-                    return Result<HirId, AnalysisError>.Err(self.error(span,
+                    return Result<u64, AnalysisError>.Err(self.error(span,
                         "trait-qualified instance method call requires a receiver argument"));
                 }
 
                 if args[0].name.is_some() {
-                    return Result<HirId, AnalysisError>.Err(self.error(args[0].span,
+                    return Result<u64, AnalysisError>.Err(self.error(args[0].span,
                         "trait-qualified instance method call requires a positional receiver argument"));
                 }
 
                 let reference = self.ctx.types.reference(target);
                 let first = self.expression_expected(args[0].value, reference)?;
-                receiver = Option<HirId>.Some(first);
+                receiver = Option<u64>.Some(first);
                 let index = 1u64;
 
                 while index < args.len() {
                     let arg = args[index];
 
                     if arg.name.is_some() {
-                        return Result<HirId, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
+                        return Result<u64, AnalysisError>.Err(self.error(arg.span, "method arguments cannot be named"));
                     }
                     input_arguments.push(arg);
                     index += 1;
                 }
             }
 
-            let explicit = Vec<TypeId>.new();
+            let explicit = Vec<u64>.new();
             defer explicit.drop();
             let generic_index = 1u64;
 
@@ -604,16 +603,16 @@ impl ExprChecker {
             }
 
             let provided = if explicit.len() == 0 {
-                Option<Vec<TypeId>&>.None
+                Option<Vec<u64>&>.None
             } else {
-                Option<Vec<TypeId>&>.Some(&explicit)
+                Option<Vec<u64>&>.Some(&explicit)
             };
-            let prepared = HashMap<TypeId, Vec<HirId>>.new();
+            let prepared = HashMap<u64, Vec<u64>>.new();
             defer prepared.drop();
             let (method_type, steps) = {
                 let checker = SourceMethodInput(checker=self, span=span,
                     arguments=&input_arguments, prepared=&prepared);
-                lookup_method_checked(self.ctx, target, name, Option<TypeId>.Some(required),
+                lookup_method_checked(self.ctx, target, name, Option<u64>.Some(required),
                     provided, self.ctx.span(self.unit, error_span), false, expected, &checker, self.active_query())?
             };
             defer steps.drop();
@@ -626,15 +625,15 @@ impl ExprChecker {
 
             if is_static {
                 if !callable.is_static {
-                    return Result<HirId, AnalysisError>.Err(self.error(span,
+                    return Result<u64, AnalysisError>.Err(self.error(span,
                         "trait-qualified static method resolved to an instance implementation"));
                 }
 
-                return self.call_values_prepared(span, method_type, values, Option<HirId>.None, name_span);
+                return self.call_values_prepared(span, method_type, values, Option<u64>.None, name_span);
             }
 
             if callable.is_static {
-                return Result<HirId, AnalysisError>.Err(self.error(span,
+                return Result<u64, AnalysisError>.Err(self.error(span,
                     "trait-qualified instance method resolved to a static implementation"));
             }
 

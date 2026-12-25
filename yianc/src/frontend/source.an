@@ -1,6 +1,5 @@
 from yianc.common.text_pool import TextPool, CText;
 from std.core.path import Path, PathBuf;
-from yianc.common.ids import UnitId;
 from std.collections.hash_set import HashSet;
 from std.core.convert import From;
 from std.core.fs import Directory, DirectoryWalk;
@@ -117,7 +116,7 @@ impl SourceFile {
 }
 
 pub struct SourceTable {
-    // UnitId is the storage key.
+    // u64 is the storage key.
     files: Vec<SourceFile>,
 }
 
@@ -152,14 +151,14 @@ impl SourceTable {
     pub fn len() -> u64 { self.files.len() }
 
     // Completed frontend units append here in the same order as UnitTable.
-    pub fn add(file: SourceFile) -> UnitId {
-        let id = UnitId(self.files.len());
+    pub fn add(file: SourceFile) -> u64 {
+        let id = self.files.len();
         self.files.push(file);
         id
     }
 
-    pub fn file(unit: UnitId) -> SourceFile& {
-        &self.files[unit.id]
+    pub fn file(unit: u64) -> SourceFile& {
+        &self.files[unit]
     }
 }
 

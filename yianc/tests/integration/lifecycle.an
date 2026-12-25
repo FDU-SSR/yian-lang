@@ -1,7 +1,6 @@
 from yianc.host import NativeTarget;
 from std.core.fs import create_dir_all, remove_dir, remove_file, write_string;
 from std.core.process import temporary_directory;
-from yianc.common.ids import UnitId;
 from yianc.frontend.lex.lexer import Lexer;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.entry import parse_source;
@@ -203,7 +202,7 @@ fn check_strict_lifecycle(raw: bool) {
     let sources = load_source("struct Record { field: i32 }\nfn helper(value: Record) -> Record { value }\nconst SIZE: u64 = 8;\nfn main() { helper(Record(1)); }\n", &names);
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let entry = sources.file(UnitId(0)).path().as_str();
+    let entry = sources.file(0).path().as_str();
     let source_info = standalone_source_info(entry, "case");
     defer source_info.drop();
     let config = analysis_config(raw);
@@ -244,7 +243,7 @@ fn strict_analysis_reports_first_error() {
     let sources = load_source("fn bad_one() { let value: i32 = true; }\nfn bad_two() { let value: bool = \"wrong\"; }\nfn main() { bad_one(); bad_two(); }\n", &names);
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let entry = sources.file(UnitId(0)).path().as_str();
+    let entry = sources.file(0).path().as_str();
     let source_info = standalone_source_info(entry, "case");
     defer source_info.drop();
     let config = analysis_config(false);
@@ -274,7 +273,7 @@ fn strict_analysis_reports_first_error() {
     }
 }
 
-// The frontend hands over one completed unit per source, indexed by UnitId.
+// The frontend hands over one completed unit per source, indexed by u64.
 fn unit_table_contract() {
     let names = TextPool.new();
     defer names.drop();
@@ -293,8 +292,8 @@ fn unit_table_contract() {
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
     let reporter = DiagnosticCounter(0);
-    let first_entry = sources.file(UnitId(0)).path().as_str();
-    let second_entry = sources.file(UnitId(1)).path().as_str();
+    let first_entry = sources.file(0).path().as_str();
+    let second_entry = sources.file(1).path().as_str();
     let source_info = two_source_info(first_entry, second_entry);
     defer source_info.drop();
     let config = analysis_config(false);
@@ -303,8 +302,8 @@ fn unit_table_contract() {
     defer compilation.drop();
     let table = prepare_units(&sources, &compilation);
     defer table.drop();
-    let first = UnitId(0u64);
-    let second = UnitId(1u64);
+    let first = 0u64;
+    let second = 1u64;
     assert sources.len() == 2u64: "the caller's source table remains intact";
     assert table.len() == 2u64: "the table holds one unit per source";
     assert table[first].tree.root.data.items.len() == 1u64: "the first unit keeps its AST";
@@ -400,7 +399,7 @@ fn ast_units(names: TextPool&, terms: u64) -> UnitTable {
     items_vec.drop();
     let root = region.alloc(Program(data=ProgramData(items=items), span=span));
     let table = UnitTable.new();
-    table.add(UnitId(0), *sources.file(UnitId(0)), AstTree(region=region, root=root));
+    table.add(0, *sources.file(0), AstTree(region=region, root=root));
     table
 }
 
@@ -415,7 +414,7 @@ fn analyzed_table(source: str, names: TextPool&) -> ProcTable {
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), names).unwrap();
     defer sources.drop();
-    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "analyzed");
+    let source_info = standalone_source_info(sources.file(0).path().as_str(), "analyzed");
     defer source_info.drop();
     let config = analysis_config(false);
     defer config.drop();
@@ -455,7 +454,7 @@ fn dump_parse_failure_stage() {
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
-    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "parse");
+    let source_info = standalone_source_info(sources.file(0).path().as_str(), "parse");
     defer source_info.drop();
     let reporter = DiagnosticCounter(0);
     let config = analysis_config(false);
@@ -491,7 +490,7 @@ fn dump_validation_failure_stage() {
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
-    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "validate");
+    let source_info = standalone_source_info(sources.file(0).path().as_str(), "validate");
     defer source_info.drop();
     let reporter = DiagnosticCounter(0);
     let config = analysis_config(false);
@@ -527,7 +526,7 @@ fn dump_analysis_failure_stage() {
     let paths = [PathBuf.from(path.as_str())];
     let sources = *SourceTable.from_paths(paths.as_slice(), &names).unwrap();
     defer sources.drop();
-    let source_info = standalone_source_info(sources.file(UnitId(0)).path().as_str(), "analysis");
+    let source_info = standalone_source_info(sources.file(0).path().as_str(), "analysis");
     defer source_info.drop();
     let reporter = DiagnosticCounter(0);
     let config = analysis_config(false);

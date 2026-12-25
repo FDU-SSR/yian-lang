@@ -2,22 +2,21 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.definition.registry import Procedure;
 from yianc.types.callable import CallableSignature, store_signature, store_substitutions;
 from yianc.types.model import NominalKind, ProcedureLinkage, ProcedureSymbol;
-from yianc.common.ids import TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.diagnostics.model import AnalysisError, DiagnosticCode;
 from yianc.identity.types import instance_key, signature_key, symbol_name;
 from std.collections.hash_map import HashMap;
 
-pub fn instance_substitutions(ctx: ResolutionContext&, type_id: TypeId) -> HashMap<TypeId, TypeId> {
+pub fn instance_substitutions(ctx: ResolutionContext&, type_id: u64) -> HashMap<u64, u64> {
     store_substitutions(ctx.types, type_id)
 }
 
-pub fn signature(ctx: ResolutionContext&, type_id: TypeId) -> Result<CallableSignature, AnalysisError> {
+pub fn signature(ctx: ResolutionContext&, type_id: u64) -> Result<CallableSignature, AnalysisError> {
     store_signature(ctx.types, type_id)
 }
 
 // An instance borrows the template's AST body; registration does not duplicate syntax ownership.
-pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), AnalysisError> {
+pub fn schedule(ctx: ResolutionContext&, type_id: u64) -> Result<(), AnalysisError> {
     if let Some(symbol) = ctx.types.procedure_symbol(type_id) {
         let imported = symbol.linkage == ProcedureLinkage.Imported;
         if !imported { ctx.worklist.enqueue(type_id); }
@@ -65,7 +64,7 @@ pub fn schedule(ctx: ResolutionContext&, type_id: TypeId) -> Result<(), Analysis
             _ => @panic("invalid scheduled type"),
         };
         let header = *ctx.types.definition(definition).unwrap();
-        let arguments = Vec<TypeId>.new();
+        let arguments = Vec<u64>.new();
         defer arguments.drop();
         let index = 0u64;
 

@@ -1,8 +1,7 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.trait_object import store_object_methods;
-from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
 
-pub fn object_methods(ctx: ResolutionContext&, trait_id: TypeId) -> Result<Vec<TypeId>, AnalysisError> {
+pub fn object_methods(ctx: ResolutionContext&, trait_id: u64) -> Result<Vec<u64>, AnalysisError> {
     store_object_methods(ctx.types, ctx.names, trait_id)
 }

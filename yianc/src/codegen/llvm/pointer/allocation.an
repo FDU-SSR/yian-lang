@@ -1,7 +1,6 @@
 from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
 from yianc.codegen.abi.runtime import LOCK_MASK, HEADER_BYTES, HEAP_LOCK_BASE, HEAP_KEY_LIMIT, FAT_HEAP_MAX_BYTES;
-from yianc.common.ids import TypeId;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
 
 impl FunctionLowering {
@@ -50,7 +49,7 @@ impl FunctionLowering {
             self.builder.binary(BinaryOp.Shl, key, self.integer(32u64), ""), "")
     }
 
-    pub fn allocate_fat(type_id: TypeId, element: TypeId, count: IrValue) -> IrValue {
+    pub fn allocate_fat(type_id: u64, element: u64, count: IrValue) -> IrValue {
         let module = self.owner.module;
         if self.owner.types.is_zst(type_id) {
             return module.const_null(self.owner.types.value_type(type_id));
@@ -70,7 +69,7 @@ impl FunctionLowering {
     }
 
     // Root views may release an allocation; a view whose data address is not the block root cannot.
-    pub fn checked_heap_base(type_id: TypeId, value: IrValue) -> IrValue {
+    pub fn checked_heap_base(type_id: u64, value: IrValue) -> IrValue {
         let module = self.owner.module;
         let data = self.builder.extract_value(value, 0u32, "");
         let word = self.pointer_word(type_id, value);
@@ -95,7 +94,7 @@ impl FunctionLowering {
             self.builder.binary(BinaryOp.Sub, anchor, self.integer(HEADER_BYTES), ""), module.pointer_type(0u32), "")
     }
 
-    pub fn release_fat(type_id: TypeId, value: IrValue) {
+    pub fn release_fat(type_id: u64, value: IrValue) {
         let module = self.owner.module;
         self.require_guard(GuardKind.HeapRoot, GuardSite.BeforeRelease);
         let base = self.checked_heap_base(type_id, value);
@@ -107,7 +106,7 @@ impl FunctionLowering {
         self.external_call("__secl_pool_release", module.void_type(), pointer_parameters.as_slice(), pointer_arguments.as_slice());
     }
 
-    pub fn reallocate_fat(type_id: TypeId, element: TypeId, previous: IrValue, count: IrValue) -> IrValue {
+    pub fn reallocate_fat(type_id: u64, element: u64, previous: IrValue, count: IrValue) -> IrValue {
         self.require_guard(GuardKind.HeapRoot, GuardSite.BeforeRelease);
         let base = self.checked_heap_base(type_id, previous);
         let anchor = self.builder.binary(BinaryOp.Add,

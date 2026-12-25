@@ -1,4 +1,3 @@
-from yianc.common.ids import TypeId;
 from std.collections.hash_map import HashMap;
 from std.core.ops import PartialEq, Index;
 
@@ -12,13 +11,13 @@ enum WorkState {
 
 // Scheduling owns IDs and states only; procedure bodies belong to the registry.
 pub struct DefinitionWorklist {
-    states: HashMap<TypeId, WorkState>,
-    queue: Vec<TypeId>,
+    states: HashMap<u64, WorkState>,
+    queue: Vec<u64>,
 }
 
 impl DefinitionWorklist {
     static pub fn new() -> Self {
-        Self(HashMap<TypeId, WorkState>.new(), Vec<TypeId>.new())
+        Self(HashMap<u64, WorkState>.new(), Vec<u64>.new())
     }
 
     pub fn clear() {
@@ -26,7 +25,7 @@ impl DefinitionWorklist {
         self.states.clear();
     }
 
-    pub fn enqueue(type_id: TypeId) -> bool {
+    pub fn enqueue(type_id: u64) -> bool {
         if self.states.contains(&type_id) {
             return false;
         }
@@ -36,19 +35,19 @@ impl DefinitionWorklist {
         true
     }
 
-    pub fn next() -> Option<TypeId> {
+    pub fn next() -> Option<u64> {
         if self.queue.is_empty() {
-            return Option<TypeId>.None;
+            return Option<u64>.None;
         }
 
         // Depth-first scheduling matches the strict compiler's first-error order.
         let type_id = *self.queue.pop().unwrap();
         let state = *self.states.get(&type_id).unwrap();
         *state = WorkState.Checking;
-        Option<TypeId>.Some(type_id)
+        Option<u64>.Some(type_id)
     }
 
-    pub fn finish(type_id: TypeId, failed: bool) {
+    pub fn finish(type_id: u64, failed: bool) {
         let state = match self.states.get(&type_id) {
             Some(value) => value,
             None => @panic("unknown work item"),

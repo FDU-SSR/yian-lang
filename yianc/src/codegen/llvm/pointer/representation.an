@@ -2,7 +2,6 @@ from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
 from yianc.codegen.llvm.scalar import cast;
 from yianc.codegen.abi.runtime import ENV_WORD, LITERAL_WORD, FAT_MAX_EXTENT_BYTES;
-from yianc.common.ids import TypeId;
 from yianc.types.model import TypeData;
 from yianc.codegen.representation import PointerRepresentation;
 from llvm.ir import IrValue, BinaryOp, CastOp, IntCompare;
@@ -12,7 +11,7 @@ impl FunctionLowering {
         self.owner.module.const_int(self.owner.module.int_type(64u32), value)
     }
 
-    pub fn fat(type_id: TypeId) -> bool {
+    pub fn fat(type_id: u64) -> bool {
         match self.owner.types.representation(type_id) {
             FatPointer | FatReference | FatView | FatTraitObject => true,
             _ => false,
@@ -23,7 +22,7 @@ impl FunctionLowering {
         self.builder.extract_value(value, if self.owner.types.raw_pointers() { 1u32 } else { 2u32 }, "")
     }
 
-    pub fn pointer_word(type_id: TypeId, value: IrValue) -> IrValue {
+    pub fn pointer_word(type_id: u64, value: IrValue) -> IrValue {
         if self.fat(type_id) {
             self.builder.extract_value(value, 1u32, "")
         } else { self.integer(ENV_WORD) }
@@ -40,7 +39,7 @@ impl FunctionLowering {
     }
 
     // The full pointer address is independent of the pointee layout.
-    pub fn pointer_data(type_id: TypeId, value: IrValue) -> IrValue {
+    pub fn pointer_data(type_id: u64, value: IrValue) -> IrValue {
         if self.owner.types.is_zst(type_id) {
             return self.owner.module.const_null(self.owner.module.pointer_type(0u32));
         }
@@ -62,7 +61,7 @@ impl FunctionLowering {
     }
 
     // Callers establish offset <= extent <= FAT_MAX_EXTENT_BYTES before truncating.
-    pub fn make_full_pointer(type_id: TypeId, data: IrValue, word: IrValue, offset_bytes: IrValue, extent_bytes: IrValue) -> IrValue {
+    pub fn make_full_pointer(type_id: u64, data: IrValue, word: IrValue, offset_bytes: IrValue, extent_bytes: IrValue) -> IrValue {
         let native = self.owner.types.value_type(type_id);
         if self.owner.types.is_zst(type_id) {
             return self.owner.module.const_null(native);
@@ -78,7 +77,7 @@ impl FunctionLowering {
         self.builder.insert_value(result, self.builder.cast(CastOp.Trunc, extent_bytes, narrow, ""), 3u32, "")
     }
 
-    pub fn make_view(type_id: TypeId, data: IrValue, word: IrValue, length: IrValue) -> IrValue {
+    pub fn make_view(type_id: u64, data: IrValue, word: IrValue, length: IrValue) -> IrValue {
         let native = self.owner.types.value_type(type_id);
         let result = self.builder.insert_value(self.owner.module.undef_value(native), data, 0u32, "");
         if self.owner.types.raw_pointers() {
@@ -89,7 +88,7 @@ impl FunctionLowering {
     }
 
     // The caller supplies a validated address for one object.
-    pub fn make_place_pointer(type_id: TypeId, data: IrValue, word: IrValue) -> IrValue {
+    pub fn make_place_pointer(type_id: u64, data: IrValue, word: IrValue) -> IrValue {
         let native = self.owner.types.value_type(type_id);
         if self.owner.types.is_zst(type_id) {
             return self.owner.module.const_null(native);
@@ -111,34 +110,34 @@ impl FunctionLowering {
     }
 
     // An array pointer/reference whose element matches the slice target.
-    fn array_slice_source(source: TypeId, target: TypeId) -> Option<(TypeId, TypeId, u64)> {
+    fn array_slice_source(source: u64, target: u64) -> Option<(u64, u64, u64)> {
         let store = self.owner.types.semantic_store();
         let target_element = match store.require(target) {
             Slice(element) => *element,
-            _ => return Option<(TypeId, TypeId, u64)>.None,
+            _ => return Option<(u64, u64, u64)>.None,
         };
         let array = match store.require(source) {
             Pointer(inner) | Reference(inner) => *inner,
-            _ => return Option<(TypeId, TypeId, u64)>.None,
+            _ => return Option<(u64, u64, u64)>.None,
         };
         let element = match store.require(array) {
             Array(element, _) => *element,
-            _ => return Option<(TypeId, TypeId, u64)>.None,
+            _ => return Option<(u64, u64, u64)>.None,
         };
         if element != target_element {
-            return Option<(TypeId, TypeId, u64)>.None;
+            return Option<(u64, u64, u64)>.None;
         }
         let count = match store.require(array) {
             Array(_, length) => match store.require(*length) {
                 LiteralValue(bits, false, _) => *bits,
-                _ => return Option<(TypeId, TypeId, u64)>.None,
+                _ => return Option<(u64, u64, u64)>.None,
             },
             _ => @panic("array slice source is not an array"),
         };
-        Option<(TypeId, TypeId, u64)>.Some((array, element, count))
+        Option<(u64, u64, u64)>.Some((array, element, count))
     }
 
-    pub fn pointer_cast(source: TypeId, target: TypeId, value: IrValue) -> IrValue {
+    pub fn pointer_cast(source: u64, target: u64, value: IrValue) -> IrValue {
         if source == target { return value; }
         let store = self.owner.types.semantic_store();
         let source_type = store.require(source);

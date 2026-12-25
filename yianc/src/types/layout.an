@@ -1,8 +1,7 @@
-from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
 
 // Target-specific storage sizes are supplied by the backend that owns the layout.
 pub trait TypeSizeProvider {
-    fn size_of(type_id: TypeId) -> Result<u64, AnalysisError>;
-    fn align_of(type_id: TypeId) -> Result<u64, AnalysisError>;
+    fn size_of(type_id: u64) -> Result<u64, AnalysisError>;
+    fn align_of(type_id: u64) -> Result<u64, AnalysisError>;
 }

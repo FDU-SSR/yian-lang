@@ -1,4 +1,3 @@
-from yianc.common.ids import TypeId, DefId, NameId;
 from yianc.common.location import SourceSpan;
 from yianc.types.key import TypeKey;
 from yianc.types.model import TypeData, TypeDefinition, DefinitionHeader, DefinitionBody, CapturedVar, Parameter, ProcedureLinkage, ProcedureSymbol;
@@ -47,19 +46,19 @@ pub const EMPTY_ARRAY_ELEMENT_TYPE_ID: u64 = 23;
 pub struct TypeSpace {
     values: Arena<TypeData>,
     definitions: Arena<TypeDefinition>,
-    index: HashMap<TypeKey, TypeId>,
-    procedures: HashMap<TypeId, ProcedureSymbol>,
-    method_traits: HashMap<DefId, TypeId>,
-    projections: HashMap<TypeId, TypeId>,
+    index: HashMap<TypeKey, u64>,
+    procedures: HashMap<u64, ProcedureSymbol>,
+    method_traits: HashMap<u64, u64>,
+    projections: HashMap<u64, u64>,
 }
 
 impl TypeSpace {
     static pub fn new() -> Self {
         let types = Self(Arena<TypeData>.new(), Arena<TypeDefinition>.new(),
-            HashMap<TypeKey, TypeId>.new(), HashMap<TypeId, ProcedureSymbol>.new(),
-            HashMap<DefId, TypeId>.new(), HashMap<TypeId, TypeId>.new());
+            HashMap<TypeKey, u64>.new(), HashMap<u64, ProcedureSymbol>.new(),
+            HashMap<u64, u64>.new(), HashMap<u64, u64>.new());
         // The unit type occupies ID 0 and builtin records occupy the fixed 1..23 prefix; later types allocate from 24 onwards.
-        let unit = Vec<TypeId>.new();
+        let unit = Vec<u64>.new();
         types.tuple(&unit);
         unit.drop();
         types.register_builtin(TypeData.Never);
@@ -101,25 +100,25 @@ impl TypeSpace {
     }
 
     // References survive allocation. Treat interned records as immutable, including their buffers.
-    pub fn get(id: TypeId) -> Option<TypeData&> {
-        self.values.get(id.index)
+    pub fn get(id: u64) -> Option<TypeData&> {
+        self.values.get(id)
     }
 
-    pub fn require(id: TypeId) -> TypeData& {
+    pub fn require(id: u64) -> TypeData& {
         match self.get(id) {
             Some(value) => value,
             None => @panic("invalid type ID")
         }
     }
 
-    fn add(data: TypeData) -> TypeId {
-        let id = TypeId(self.values.len());
+    fn add(data: TypeData) -> u64 {
+        let id = self.values.len();
         self.values.alloc(data);
         id
     }
 
     // The primitive input is consumed on both success and failure.
-    pub fn primitive(data: TypeData) -> TypeId {
+    pub fn primitive(data: TypeData) -> u64 {
         let key = match &data {
             Never => TypeKey.Never,
             Error => TypeKey.Error,
@@ -155,7 +154,7 @@ impl TypeSpace {
         self.intern(key, data)
     }
 
-    fn intern(key: TypeKey, data: TypeData) -> TypeId {
+    fn intern(key: TypeKey, data: TypeData) -> u64 {
         match self.index.get(&key) {
             Some(id) => {
                 let result = *id;
@@ -171,31 +170,31 @@ impl TypeSpace {
         id
     }
 
-    pub fn pointer(pointee: TypeId) -> TypeId {
+    pub fn pointer(pointee: u64) -> u64 {
         self.intern(TypeKey.Pointer(pointee), TypeData.Pointer(pointee))
     }
 
-    pub fn c_pointer(pointee: TypeId) -> TypeId {
+    pub fn c_pointer(pointee: u64) -> u64 {
         self.intern(TypeKey.CPointer(pointee), TypeData.CPointer(pointee))
     }
 
-    pub fn reference(pointee: TypeId) -> TypeId {
+    pub fn reference(pointee: u64) -> u64 {
         self.intern(TypeKey.Reference(pointee), TypeData.Reference(pointee))
     }
 
-    pub fn trait_object(trait_id: TypeId) -> TypeId {
+    pub fn trait_object(trait_id: u64) -> u64 {
         self.intern(TypeKey.TraitObject(trait_id), TypeData.TraitObject(trait_id))
     }
 
-    pub fn slice(element: TypeId) -> TypeId {
+    pub fn slice(element: u64) -> u64 {
         self.intern(TypeKey.Slice(element), TypeData.Slice(element))
     }
 
-    pub fn self_type(trait_id: TypeId) -> TypeId {
+    pub fn self_type(trait_id: u64) -> u64 {
         self.intern(TypeKey.SelfType(trait_id), TypeData.SelfType(trait_id))
     }
 
-    pub fn array(element: TypeId, length: TypeId) -> TypeId {
+    pub fn array(element: u64, length: u64) -> u64 {
         // Array counts have one identity regardless of a const parameter's declared width.
 
         match self.require(length) {
@@ -209,22 +208,22 @@ impl TypeSpace {
         self.intern(TypeKey.Array(element, length), TypeData.Array(element, length))
     }
 
-    pub fn tuple(elements: Vec<TypeId>&) -> TypeId {
+    pub fn tuple(elements: Vec<u64>&) -> u64 {
         self.intern(TypeKey.Tuple(elements.clone()), TypeData.Tuple(elements.clone()))
     }
 
-    pub fn function_pointer(parameters: Vec<TypeId>&, result: TypeId) -> TypeId {
+    pub fn function_pointer(parameters: Vec<u64>&, result: u64) -> u64 {
         self.intern(TypeKey.FunctionPointer(parameters.clone(), result), TypeData.FunctionPointer(parameters.clone(), result))
     }
 
-    pub fn instance(id: DefId, arguments: Vec<TypeId>&) -> Result<TypeId, AnalysisError> {
+    pub fn instance(id: u64, arguments: Vec<u64>&) -> Result<u64, AnalysisError> {
         let definition = match self.definition(id) {
             Some(value) => value,
             None => @panic("invalid definition ID"),
         };
 
         if arguments.len() != definition.generic_count() {
-            return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "generic argument count mismatch"));
+            return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "generic argument count mismatch"));
         }
 
         let normalized = arguments.clone();
@@ -243,7 +242,7 @@ impl TypeSpace {
                                 match self.require(*value_type) {
                                     Integer(width, signed) => {
                                         if !integer_fits(IntegerValue.untyped(*bits, *negative), *width, *signed) {
-                                            return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "constant argument is out of range"));
+                                            return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "constant argument is out of range"));
                                         }
 
                                         normalized[index] = self.literal(*bits, *negative, *value_type);
@@ -255,7 +254,7 @@ impl TypeSpace {
                                         };
 
                                         if *bits > 1 || *negative || !boolean {
-                                            return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "boolean argument requires a boolean constant"));
+                                            return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "boolean argument requires a boolean constant"));
                                         }
 
                                         normalized[index] = self.literal(*bits, false, *value_type);
@@ -266,15 +265,15 @@ impl TypeSpace {
                             ConstGeneric(_, _) => {},
                             ConstUnary(_, _) => {},
                             ConstBinary(_, _, _) => {},
-                            _ => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "constant parameter requires a constant argument")),
+                            _ => return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "constant parameter requires a constant argument")),
                         }
                     },
                     _ => {
                         match self.require(argument) {
-                            LiteralValue(_, _, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
-                            ConstGeneric(_, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
-                            ConstUnary(_, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
-                            ConstBinary(_, _, _) => return Result<TypeId, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
+                            LiteralValue(_, _, _) => return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
+                            ConstGeneric(_, _) => return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
+                            ConstUnary(_, _) => return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
+                            ConstBinary(_, _, _) => return Result<u64, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments, Option<SourceSpan>.Some(definition.header().span), "type parameter requires a type argument")),
                             _ => {},
                         }
                     },
@@ -284,39 +283,39 @@ impl TypeSpace {
             index += 1;
         }
 
-        Result<TypeId, AnalysisError>.Ok(self.intern(TypeKey.Nominal(id, normalized.clone()), TypeData.Nominal(id, normalized.clone())))
+        Result<u64, AnalysisError>.Ok(self.intern(TypeKey.Nominal(id, normalized.clone()), TypeData.Nominal(id, normalized.clone())))
     }
 
-    pub fn literal(bits: u64, negative: bool, value_type: TypeId) -> TypeId {
+    pub fn literal(bits: u64, negative: bool, value_type: u64) -> u64 {
         self.intern(TypeKey.LiteralValue(bits, negative, value_type), TypeData.LiteralValue(bits, negative, value_type))
     }
 
-    pub fn const_unary(op: UnaryOperator, operand: TypeId) -> TypeId {
+    pub fn const_unary(op: UnaryOperator, operand: u64) -> u64 {
         self.intern(TypeKey.ConstUnary(op, operand), TypeData.ConstUnary(op, operand))
     }
 
-    pub fn const_binary(op: BinaryOperator, left: TypeId, right: TypeId) -> TypeId {
+    pub fn const_binary(op: BinaryOperator, left: u64, right: u64) -> u64 {
         self.intern(TypeKey.ConstBinary(op, left, right), TypeData.ConstBinary(op, left, right))
     }
 
     // Each declaration has a distinct identity, even when its spelling is shared.
-    pub fn generic(name: NameId) -> TypeId {
+    pub fn generic(name: u64) -> u64 {
         self.add(TypeData.Generic(name))
     }
 
-    pub fn const_generic(name: NameId, value_type: TypeId) -> TypeId {
+    pub fn const_generic(name: u64, value_type: u64) -> u64 {
         self.add(TypeData.ConstGeneric(name, value_type))
     }
 
-    pub fn opaque(name: NameId, span: SourceSpan) -> TypeId {
+    pub fn opaque(name: u64, span: SourceSpan) -> u64 {
         self.add(TypeData.Opaque(name, span))
     }
 
-    pub fn closure(captures: Vec<CapturedVar>, parameters: Vec<Parameter>, result: TypeId, span: SourceSpan, environment: Option<TypeId>, call_method: Option<TypeId>) -> TypeId {
+    pub fn closure(captures: Vec<CapturedVar>, parameters: Vec<Parameter>, result: u64, span: SourceSpan, environment: Option<u64>, call_method: Option<u64>) -> u64 {
         self.add(TypeData.Closure(captures, parameters, result, span, environment, call_method))
     }
 
-    pub fn projection(base: TypeId, trait_id: Option<TypeId>, name: NameId) -> TypeId {
+    pub fn projection(base: u64, trait_id: Option<u64>, name: u64) -> u64 {
         match trait_id {
             Some(trait_value) => self.intern(TypeKey.QualifiedProjection(base, trait_value, name),
                 TypeData.QualifiedProjection(base, trait_value, name)),
@@ -324,36 +323,36 @@ impl TypeSpace {
         }
     }
 
-    pub fn bound_trait(trait_id: TypeId, names: Vec<NameId>&, values: Vec<TypeId>&) -> TypeId {
+    pub fn bound_trait(trait_id: u64, names: Vec<u64>&, values: Vec<u64>&) -> u64 {
         self.intern(TypeKey.BoundTrait(trait_id, names.clone(), values.clone()),
             TypeData.BoundTrait(trait_id, names.clone(), values.clone()))
     }
 
-    pub fn base_trait(trait_type: TypeId) -> TypeId {
+    pub fn base_trait(trait_type: u64) -> u64 {
         match *self.require(trait_type) {
             BoundTrait(trait_id, _, _) => trait_id,
             _ => trait_type,
         }
     }
 
-    pub fn bind_projection(projection: TypeId, value: TypeId) {
+    pub fn bind_projection(projection: u64, value: u64) {
         self.projections.insert(projection, value);
     }
 
-    pub fn projection_value(projection: TypeId) -> Option<TypeId> {
+    pub fn projection_value(projection: u64) -> Option<u64> {
         match self.projections.get(&projection) {
-            Some(value) => Option<TypeId>.Some(*value),
-            None => Option<TypeId>.None,
+            Some(value) => Option<u64>.Some(*value),
+            None => Option<u64>.None,
         }
     }
 
-    pub fn register(header: DefinitionHeader, generics: Vec<TypeId>) -> DefId {
-        let id = DefId(self.definitions.len());
+    pub fn register(header: DefinitionHeader, generics: Vec<u64>) -> u64 {
+        let id = self.definitions.len();
         self.definitions.alloc(TypeDefinition.new(header, generics));
         id
     }
 
-    pub fn bind_procedure_symbol(id: TypeId, symbol: ProcedureSymbol) -> Result<(), AnalysisError> {
+    pub fn bind_procedure_symbol(id: u64, symbol: ProcedureSymbol) -> Result<(), AnalysisError> {
         match self.procedures.get(&id) {
             Some(existing) => {
                 let same = existing.name.as_str() == symbol.name.as_str() &&
@@ -373,25 +372,25 @@ impl TypeSpace {
         }
     }
 
-    pub fn procedure_symbol(id: TypeId) -> Option<ProcedureSymbol&> {
+    pub fn procedure_symbol(id: u64) -> Option<ProcedureSymbol&> {
         self.procedures.get(&id)
     }
 
     // Method declarations of trait impls share a name and signature with peer impls;
     // the owning trait completes their declaration identity.
-    pub fn bind_method_trait(definition: DefId, trait_type: TypeId) {
+    pub fn bind_method_trait(definition: u64, trait_type: u64) {
         self.method_traits.insert(definition, trait_type);
     }
 
-    pub fn method_trait(definition: DefId) -> Option<TypeId> {
+    pub fn method_trait(definition: u64) -> Option<u64> {
         match self.method_traits.get(&definition) {
-            Some(value) => Option<TypeId>.Some(*value),
-            None => Option<TypeId>.None,
+            Some(value) => Option<u64>.Some(*value),
+            None => Option<u64>.None,
         }
     }
 
-    pub fn definition(id: DefId) -> Option<TypeDefinition&> {
-        self.definitions.get(id.index)
+    pub fn definition(id: u64) -> Option<TypeDefinition&> {
+        self.definitions.get(id)
     }
 
     // Queries
@@ -421,7 +420,7 @@ impl TypeSpace {
     }
 
     // The body is consumed here; invalid IDs do not leak its owned buffers.
-    pub fn finish_definition(id: DefId, body: DefinitionBody) {
+    pub fn finish_definition(id: u64, body: DefinitionBody) {
         match self.definition(id) {
             Some(definition) => definition.complete(body),
             None => {
@@ -431,7 +430,7 @@ impl TypeSpace {
         }
     }
 
-    pub fn complete_definition(id: DefId) -> DefinitionBody& {
+    pub fn complete_definition(id: u64) -> DefinitionBody& {
         match self.definition(id) {
             Some(definition) => definition.body(),
             None => @panic("invalid definition ID"),

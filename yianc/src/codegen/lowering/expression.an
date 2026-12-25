@@ -1,5 +1,4 @@
 from yianc.codegen.lowering.context import Lowering;
-from yianc.codegen.cfg.ids import LocalId, ValueId;
 from yianc.codegen.cfg.model import ValueKind, Operation, Terminator, IndexBounds;
 from yianc.codegen.cfg.type_contract import assert_cfg_type;
 from yianc.analysis.hir.node import HirNode, Binary, Builtin;
@@ -7,13 +6,12 @@ from yianc.types.queries import struct_fields, enum_variants;
 from yianc.types.model import TypeData;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.types.layout import TypeSizeProvider;
-from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
 impl Lowering {
-    pub fn expression(id: HirId) -> ValueId {
+    pub fn expression(id: u64) -> u64 {
         let node = self.table.require_expr(id);
         assert_cfg_type(self.types.semantic_store(), node.type_id);
         if self.current.is_none() {
@@ -22,7 +20,7 @@ impl Lowering {
         self.lower_expression(id)
     }
 
-    fn lower_expression(id: HirId) -> ValueId {
+    fn lower_expression(id: u64) -> u64 {
         let node = self.table.require_expr(id);
         let result = match &node.kind {
             IntLiteral(value) => {
@@ -72,15 +70,15 @@ impl Lowering {
                 // Binding a local has no runtime effect, so a direct enum initializer
                 // can target the new slot without an intermediate aggregate value.
                 let local = match value.symbol_id {
-                    Some(symbol) => Option<LocalId>.Some(self.bind(symbol)),
-                    None => Option<LocalId>.None,
+                    Some(symbol) => Option<u64>.Some(self.bind(symbol)),
+                    None => Option<u64>.None,
                 };
                 let initial = match value.init {
                     Some(expr) => match local {
                         Some(target) => self.enum_let(node.span, target, expr),
-                        None => Option<ValueId>.Some(self.expression(expr)),
+                        None => Option<u64>.Some(self.expression(expr)),
                     },
-                    None => Option<ValueId>.None,
+                    None => Option<u64>.None,
                 };
                 match local {
                     Some(target) => match initial {
@@ -142,9 +140,9 @@ impl Lowering {
                 let operand = self.expression(value.value);
                 self.emit(node.span, node.type_id, Operation.Cast(operand))
             },
-            Call(value) => self.call(node, value.func, &value.args, Option<HirId>.None),
+            Call(value) => self.call(node, value.func, &value.args, Option<u64>.None),
             Invoke(value) => {
-                let arguments = Vec<ValueId>.new();
+                let arguments = Vec<u64>.new();
                 let callable_type = self.table.require_expr(value.callable).type_id;
                 let closure_method = match self.types.semantic_store().require(callable_type) {
                     Closure(_, _, _, _, _, method) => {
@@ -152,9 +150,9 @@ impl Lowering {
                         arguments.push(address);
                         *method
                     },
-                    _ => Option<TypeId>.None,
+                    _ => Option<u64>.None,
                 };
-                let pointer = if closure_method.is_none() { Option<ValueId>.Some(self.expression(value.callable)) } else { Option<ValueId>.None };
+                let pointer = if closure_method.is_none() { Option<u64>.Some(self.expression(value.callable)) } else { Option<u64>.None };
                 for argument in value.args { arguments.push(self.expression(*argument)); }
                 match closure_method {
                     Some(method) => {
@@ -164,20 +162,20 @@ impl Lowering {
                 }
             },
             Closure(value) => {
-                let fields = Vec<ValueId>.new();
+                let fields = Vec<u64>.new();
                 for capture in value.captures { fields.push(self.expression(capture[1])); }
                 self.emit(node.span, node.type_id, Operation.Aggregate(fields))
             },
-            MethodCall(value) => self.call(node, value.method_id, &value.args, Option<HirId>.Some(value.receiver)),
+            MethodCall(value) => self.call(node, value.method_id, &value.args, Option<u64>.Some(value.receiver)),
             TraitObjectCoerce(value) => {
                 let source = self.expression(value.value);
-                let methods = Vec<TypeId>.new();
+                let methods = Vec<u64>.new();
                 for method in value.method_ids { methods.push(*method); }
                 self.emit(node.span, node.type_id, Operation.TraitObject(source, methods))
             },
             TraitObjectMethodCall(value) => {
                 let receiver = self.expression(value.receiver);
-                let arguments = Vec<ValueId>.new();
+                let arguments = Vec<u64>.new();
                 for argument in value.args { arguments.push(self.expression(*argument)); }
                 self.emit(node.span, node.type_id, Operation.DynamicCall(receiver, value.method_id, value.slot_index, arguments))
             },
@@ -197,17 +195,17 @@ impl Lowering {
             },
             StructConstruct(value) => {
                 // Initializers run in source order; values are arranged in declaration order afterwards.
-                let evaluated = Vec<ValueId>.new();
+                let evaluated = Vec<u64>.new();
                 defer evaluated.drop();
                 for field in value.field_values { evaluated.push(self.expression(field[1])); }
                 let members = self.types.fields_of(node.type_id);
 
-                let fields = Vec<ValueId>.new();
+                let fields = Vec<u64>.new();
                 for member in members {
-                    let found = Option<ValueId>.None;
+                    let found = Option<u64>.None;
                     let index = 0u64;
                     for field in value.field_values {
-                        if field[0] == member.name { found = Option<ValueId>.Some(evaluated[index]); break; }
+                        if field[0] == member.name { found = Option<u64>.Some(evaluated[index]); break; }
                         index += 1u64;
                     }
                     match found {
@@ -220,25 +218,25 @@ impl Lowering {
             VariantConstruct(value) => {
                 let variants = self.types.variants_of(node.type_id);
 
-                let payload_type = Option<TypeId>.None;
+                let payload_type = Option<u64>.None;
                 for variant in variants {
                     if variant.discriminant == value.variant.discriminant { payload_type = variant.payload; }
                 }
                 let payload = match payload_type {
                     Some(type_id) => {
-                        let fields = Vec<ValueId>.new();
+                        let fields = Vec<u64>.new();
                         let members = self.types.fields_of(type_id);
 
-                        let evaluated = Vec<ValueId>.new();
+                        let evaluated = Vec<u64>.new();
                         defer evaluated.drop();
                         match &value.args {
                             Some(args) => {
                                 for field in *args { evaluated.push(self.expression(field[1])); }
                                 for member in members {
-                                    let found = Option<ValueId>.None;
+                                    let found = Option<u64>.None;
                                     let index = 0u64;
                                     for field in *args {
-                                        if field[0] == member.name { found = Option<ValueId>.Some(evaluated[index]); break; }
+                                        if field[0] == member.name { found = Option<u64>.Some(evaluated[index]); break; }
                                         index += 1u64;
                                     }
                                     match found {
@@ -249,9 +247,9 @@ impl Lowering {
                             },
                             None => {},
                         }
-                        Option<ValueId>.Some(self.emit(node.span, type_id, Operation.Aggregate(fields)))
+                        Option<u64>.Some(self.emit(node.span, type_id, Operation.Aggregate(fields)))
                     },
-                    None => Option<ValueId>.None,
+                    None => Option<u64>.None,
                 };
                 self.emit(node.span, node.type_id, Operation.EnumConstruct(value.variant.discriminant, payload))
             },
@@ -281,9 +279,9 @@ impl Lowering {
                 let initial = self.expression(*value);
                 let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false));
                 let count = self.function.add_value(unsigned, ValueKind.Integer(1u64));
-                let types = Vec<TypeId>.new();
+                let types = Vec<u64>.new();
                 types.push(self.function.value(initial).type_id);
-                let args = Vec<ValueId>.new();
+                let args = Vec<u64>.new();
                 args.push(count);
                 let pointer = self.emit(node.span, node.type_id, Operation.Builtin(BuiltinKind.Alloc, types, args));
                 self.effect(node.span, Operation.Write(pointer, initial));
@@ -291,9 +289,9 @@ impl Lowering {
             },
             DynBuffer(value) => {
                 let count = self.expression(value.length);
-                let types = Vec<TypeId>.new();
+                let types = Vec<u64>.new();
                 types.push(value.element_type);
-                let args = Vec<ValueId>.new();
+                let args = Vec<u64>.new();
                 args.push(count);
                 let pointer = self.emit(node.span, node.type_id, Operation.Builtin(BuiltinKind.Alloc, types, args));
                 match value.element {
@@ -313,11 +311,11 @@ impl Lowering {
         result
     }
 
-    pub fn address(id: HirId) -> ValueId {
+    pub fn address(id: u64) -> u64 {
         self.lower_address(id)
     }
 
-    fn lower_address(id: HirId) -> ValueId {
+    fn lower_address(id: u64) -> u64 {
         let node = self.table.require_expr(id);
         let reference = self.types.semantic_store().reference(node.type_id);
         match &node.kind {
@@ -361,26 +359,26 @@ impl Lowering {
                 let index = self.expression(value.index);
                 let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false));
                 let pointer = self.types.semantic_store().pointer(value.element_type);
-                let arguments = Vec<ValueId>.new();
+                let arguments = Vec<u64>.new();
                 arguments.push(view);
-                let base = self.emit(node.span, pointer, Operation.Builtin(BuiltinKind.SliceGetPtr, Vec<TypeId>.new(), arguments));
-                let lengths = Vec<ValueId>.new();
+                let base = self.emit(node.span, pointer, Operation.Builtin(BuiltinKind.SliceGetPtr, Vec<u64>.new(), arguments));
+                let lengths = Vec<u64>.new();
                 lengths.push(view);
-                let length = self.emit(node.span, unsigned, Operation.Builtin(BuiltinKind.SliceGetLen, Vec<TypeId>.new(), lengths));
+                let length = self.emit(node.span, unsigned, Operation.Builtin(BuiltinKind.SliceGetLen, Vec<u64>.new(), lengths));
                 self.emit(node.span, pointer, Operation.IndexAddress(base, value.element_type, index, IndexBounds.Slice(length)))
             },
             _ => @panic("address lowering requires normalized storage"),
         }
     }
 
-    pub fn aggregate(node: HirNode&, values: Vec<HirId>&) -> ValueId {
-        let fields = Vec<ValueId>.new();
+    pub fn aggregate(node: HirNode&, values: Vec<u64>&) -> u64 {
+        let fields = Vec<u64>.new();
         for value in *values { fields.push(self.expression(*value)); }
         self.emit(node.span, node.type_id, Operation.Aggregate(fields))
     }
 
-    pub fn call(node: HirNode&, callable: TypeId, args: Vec<HirId>&, receiver: Option<HirId>) -> ValueId {
-        let arguments = Vec<ValueId>.new();
+    pub fn call(node: HirNode&, callable: u64, args: Vec<u64>&, receiver: Option<u64>) -> u64 {
+        let arguments = Vec<u64>.new();
         match receiver {
             Some(value) => arguments.push(self.expression(value)),
             None => {},
@@ -389,7 +387,7 @@ impl Lowering {
         self.emit(node.span, node.type_id, Operation.Call(callable, arguments))
     }
 
-    pub fn builtin(node: HirNode&, value: Builtin&) -> ValueId {
+    pub fn builtin(node: HirNode&, value: Builtin&) -> u64 {
         match value.kind {
             SizeOf => {
                 let size = match self.types.size_of(value.type_args[0]) {
@@ -416,9 +414,9 @@ impl Lowering {
             MemCopy | SliceFromParts | SliceRange | SliceGetPtr | SliceGetLen | StrFromParts | StrGetPtr | StrGetLen |
             FfiAddr | FfiParts | FfiPtrCast | Alloc | Realloc | Dangling |
             ArgBytes => {
-                let args = Vec<ValueId>.new();
+                let args = Vec<u64>.new();
                 for arg in value.args { args.push(self.expression(*arg)); }
-                let types = Vec<TypeId>.new();
+                let types = Vec<u64>.new();
                 for type_id in value.type_args { types.push(*type_id); }
                 self.emit(node.span, node.type_id, Operation.Builtin(value.kind, types, args))
             },
@@ -429,7 +427,7 @@ impl Lowering {
         }
     }
 
-    pub fn binary_value(node: HirNode&, value: Binary&) -> ValueId {
+    pub fn binary_value(node: HirNode&, value: Binary&) -> u64 {
         if value.op == BinaryOperator.LogicalAnd || value.op == BinaryOperator.LogicalOr {
             return self.short_circuit(node, value.left, value.right, value.op == BinaryOperator.LogicalAnd);
         }

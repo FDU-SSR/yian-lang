@@ -4,7 +4,6 @@ from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.analysis.ty.method_lookup import contextual_deref_path_with_query;
 from yianc.analysis.ty.trait_solver import QueryContext;
 from yianc.analysis.ty.relations import compatible;
-from yianc.common.ids import HirId, TypeId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.frontend.ast.operator import UnaryOperator;
@@ -13,11 +12,11 @@ from yianc.types.substitution import has_generic;
 from std.core.iter import Iterator, IntoIterator;
 
 struct ExitCollector {
-    exits: Vec<HirId>,
+    exits: Vec<u64>,
 }
 
 impl HirVisitor for ExitCollector {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: u64, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
             Loop(_) => return Result<WalkControl, AnalysisError>.Ok(WalkControl.Skip),
             Break(_) => self.exits.push(id),
@@ -28,13 +27,13 @@ impl HirVisitor for ExitCollector {
 }
 
 // The caller owns the list. Nested loops have their own exits.
-pub fn loop_exits(ctx: ResolutionContext&, body: HirId) -> Result<Vec<HirId>, AnalysisError> {
-    let collector = ExitCollector(Vec<HirId>.new());
+pub fn loop_exits(ctx: ResolutionContext&, body: u64) -> Result<Vec<u64>, AnalysisError> {
+    let collector = ExitCollector(Vec<u64>.new());
     match walk_expr(ctx.hir, body, &collector) {
-        Ok(_) => Result<Vec<HirId>, AnalysisError>.Ok(collector.exits),
+        Ok(_) => Result<Vec<u64>, AnalysisError>.Ok(collector.exits),
         Err(problem) => {
             collector.exits.drop();
-            Result<Vec<HirId>, AnalysisError>.Err(problem)
+            Result<Vec<u64>, AnalysisError>.Err(problem)
         },
     }
 }
@@ -43,9 +42,9 @@ pub fn loop_exits(ctx: ResolutionContext&, body: HirId) -> Result<Vec<HirId>, An
 // the same HIR check as final matching. Type-only constraints arise from
 // type arguments and const generic lengths.
 pub(package) struct InputConstraint {
-    pub expected: TypeId,
-    pub actual: TypeId,
-    pub expression: Option<HirId>,
+    pub expected: u64,
+    pub actual: u64,
+    pub expression: Option<u64>,
 }
 
 enum ArgumentPass {
@@ -54,13 +53,13 @@ enum ArgumentPass {
     Contextual,
 }
 
-pub(package) fn collect_input(ctx: ResolutionContext&, id: HirId, pattern: TypeId,
+pub(package) fn collect_input(ctx: ResolutionContext&, id: u64, pattern: u64,
     constraints: Vec<InputConstraint>&, query: QueryContext&) -> Result<(), AnalysisError> {
         visit_argument(ctx, id, pattern, ArgumentPass.Collect(constraints), query)?;
         Result<(), AnalysisError>.Ok(())
     }
 
-pub(package) fn input_matches(ctx: ResolutionContext&, id: HirId, expected: TypeId,
+pub(package) fn input_matches(ctx: ResolutionContext&, id: u64, expected: u64,
     contextual: bool, query: QueryContext&) -> Result<bool, AnalysisError> {
         let phase = if contextual { ArgumentPass.Contextual } else { ArgumentPass.Direct };
         visit_argument(ctx, id, expected, phase, query)
@@ -68,7 +67,7 @@ pub(package) fn input_matches(ctx: ResolutionContext&, id: HirId, expected: Type
 
 // Only expression constructors expose children. A stored aggregate contributes one type.
 // Collection records constraints without deciding whether an unsolved target is legal.
-fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: ArgumentPass,
+fn visit_argument(ctx: ResolutionContext&, id: u64, expected: u64, phase: ArgumentPass,
     query: QueryContext&) -> Result<bool, AnalysisError> {
         let node = ctx.hir.require(id);
         let collecting = match phase { Collect(_) => true, _ => false };
@@ -123,8 +122,8 @@ fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: A
                         },
                         Break(None) => {
                             if let Collect(constraints) = phase {
-                                constraints.push(InputConstraint(expected, TypeId(UNIT_TYPE_ID), Option<HirId>.None));
-                            } elif expected != TypeId(UNIT_TYPE_ID) {
+                                constraints.push(InputConstraint(expected, UNIT_TYPE_ID, Option<u64>.None));
+                            } elif expected != UNIT_TYPE_ID {
                                 return Result<bool, AnalysisError>.Ok(false);
                             }
                         },
@@ -149,9 +148,9 @@ fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: A
             Array(value) => {
                 match ctx.types.require(expected) {
                     Array(element, length) => {
-                        let count = ctx.types.literal(value.elements.len(), false, TypeId(U64_TYPE_ID));
+                        let count = ctx.types.literal(value.elements.len(), false, U64_TYPE_ID);
                         if let Collect(constraints) = phase {
-                            constraints.push(InputConstraint(*length, count, Option<HirId>.None));
+                            constraints.push(InputConstraint(*length, count, Option<u64>.None));
                         } elif *length != count {
                             return Result<bool, AnalysisError>.Ok(false);
                         }
@@ -178,7 +177,7 @@ fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: A
                     Array(element, length) => {
                         if let Array(_, actual_length) = ctx.types.require(node.type_id) {
                             if let Collect(constraints) = phase {
-                                constraints.push(InputConstraint(*length, *actual_length, Option<HirId>.None));
+                                constraints.push(InputConstraint(*length, *actual_length, Option<u64>.None));
                             } elif *actual_length != *length {
                                 return Result<bool, AnalysisError>.Ok(false);
                             }
@@ -192,7 +191,7 @@ fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: A
             _ => {},
         }
         if let Collect(constraints) = phase {
-            constraints.push(InputConstraint(expected, input_type(ctx, id), Option<HirId>.Some(id)));
+            constraints.push(InputConstraint(expected, input_type(ctx, id), Option<u64>.Some(id)));
             return Result<bool, AnalysisError>.Ok(true);
         }
         if !contextual {
@@ -208,10 +207,10 @@ fn visit_argument(ctx: ResolutionContext&, id: HirId, expected: TypeId, phase: A
     }
 
 // A repeat literal retains its length in its HIR type while its element is pending.
-pub(package) fn input_type(ctx: ResolutionContext&, id: HirId) -> TypeId {
+pub(package) fn input_type(ctx: ResolutionContext&, id: u64) -> u64 {
     let type_id = ctx.hir.require(id).type_id;
     match ctx.types.require(type_id) {
-        Array(element, _) if *element == TypeId(ERROR_TYPE_ID) => *element,
+        Array(element, _) if *element == ERROR_TYPE_ID => *element,
         _ => type_id,
     }
 }

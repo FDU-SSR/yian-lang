@@ -5,7 +5,6 @@ from yianc.types.callable import CallableSignature;
 from yianc.types.substitution import substitute, has_generic;
 from yianc.types.model import NominalKind;
 from yianc.analysis.hir.node import HirKind, Invoke, Cast, Call as HirCall, MethodCall as HirMethodCall;
-from yianc.common.ids import HirId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Expr, Argument, Identifier;
 from yianc.frontend.source import Span;
@@ -17,7 +16,7 @@ from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import BOOL_TYPE_ID, CHAR_TYPE_ID;
 
 impl ExprChecker {
-    pub fn call(span: Span, callee: Expr&, args: Argument[]) -> Result<HirId, AnalysisError> {
+    pub fn call(span: Span, callee: Expr&, args: Argument[]) -> Result<u64, AnalysisError> {
         let target = self.expression(callee)?;
         let arguments = borrow_arguments(args);
         defer arguments.drop();
@@ -25,7 +24,7 @@ impl ExprChecker {
     }
 
     // Range and membership lower through the same target dispatch as an ordinary call.
-    pub fn range(span: Span, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn range(span: Span, left: Expr&, right: Expr&) -> Result<u64, AnalysisError> {
         let target = self.identifier(span, "Range", false)?;
         let arguments = Vec<SourceArgument>.new();
         defer arguments.drop();
@@ -34,7 +33,7 @@ impl ExprChecker {
         self.call_target(span, target, Option<Span>.Some(span), &arguments)
     }
 
-    fn call_target(span: Span, target: HirId, name_span: Option<Span>, args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
+    fn call_target(span: Span, target: u64, name_span: Option<Span>, args: Vec<SourceArgument>&) -> Result<u64, AnalysisError> {
         let type_id = self.type_of(target);
         let type_expression = match &self.ctx.hir.require(target).kind {
             Ty => true,
@@ -44,7 +43,7 @@ impl ExprChecker {
         match self.ctx.types.require(type_id) {
             FunctionPointer(parameters, result) => return self.invoke_arguments(span, target, parameters, *result, args),
             Closure(_, parameters, result, _, _, _) => {
-                let types = Vec<TypeId>.new();
+                let types = Vec<u64>.new();
                 defer types.drop();
 
                 for parameter in *parameters {
@@ -56,37 +55,37 @@ impl ExprChecker {
             _ => {},
         }
 
-        if is_numeric(self.ctx, type_id) || type_id == TypeId(CHAR_TYPE_ID) {
+        if is_numeric(self.ctx, type_id) || type_id == CHAR_TYPE_ID {
             if !type_expression {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "expression is not callable"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "expression is not callable"));
             }
             if args.len() != 1 {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "scalar conversion requires one argument"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "scalar conversion requires one argument"));
             }
 
             let value = self.expression(args[0].value)?;
             let source = self.type_of(value);
 
-            if source == TypeId(BOOL_TYPE_ID) && is_integer(self.ctx, type_id) {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "cannot convert bool to an integer"));
+            if source == BOOL_TYPE_ID && is_integer(self.ctx, type_id) {
+                return Result<u64, AnalysisError>.Err(self.error(span, "cannot convert bool to an integer"));
             }
 
-            if !is_numeric(self.ctx, source) && source != TypeId(CHAR_TYPE_ID) && source != TypeId(BOOL_TYPE_ID) {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "invalid scalar conversion"));
+            if !is_numeric(self.ctx, source) && source != CHAR_TYPE_ID && source != BOOL_TYPE_ID {
+                return Result<u64, AnalysisError>.Err(self.error(span, "invalid scalar conversion"));
             }
 
             if args[0].name.is_some() {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "scalar conversion argument cannot be named"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "scalar conversion argument cannot be named"));
             }
 
-            return Result<HirId, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Cast(Cast(value, type_id))));
+            return Result<u64, AnalysisError>.Ok(self.node(span, type_id, false, HirKind.Cast(Cast(value, type_id))));
         }
 
         if !type_expression {
             match self.ctx.types.require(type_id) {
                 Nominal(definition, _) => {
                     match self.ctx.types.complete_definition(*definition) {
-                        Struct(_) => return Result<HirId, AnalysisError>.Err(self.error(span, "aggregate construction requires a type expression")),
+                        Struct(_) => return Result<u64, AnalysisError>.Err(self.error(span, "aggregate construction requires a type expression")),
                         _ => {},
                     }
                 },
@@ -97,25 +96,25 @@ impl ExprChecker {
         self.call_nominal_arguments(span, type_id, args, name_span)
     }
 
-    pub fn invoke(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Argument[]) -> Result<HirId, AnalysisError> {
+    pub fn invoke(span: Span, target: u64, parameters: Vec<u64>&, result: u64, args: Argument[]) -> Result<u64, AnalysisError> {
         let arguments = borrow_arguments(args);
         defer arguments.drop();
         self.invoke_arguments(span, target, parameters, result, &arguments)
     }
 
-    fn invoke_arguments(span: Span, target: HirId, parameters: Vec<TypeId>&, result: TypeId, args: Vec<SourceArgument>&) -> Result<HirId, AnalysisError> {
+    fn invoke_arguments(span: Span, target: u64, parameters: Vec<u64>&, result: u64, args: Vec<SourceArgument>&) -> Result<u64, AnalysisError> {
         if parameters.len() != args.len() {
-            return Result<HirId, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(self.ctx.span(self.unit, span)),
+            return Result<u64, AnalysisError>.Err(AnalysisError.arity(Option<SourceSpan>.Some(self.ctx.span(self.unit, span)),
                 "callable", parameters.len(), args.len(), false));
         }
 
-        let values = Vec<HirId>.new();
+        let values = Vec<u64>.new();
         rollback values.drop();
         let index = 0u64;
 
         while index < args.len() {
             if args[index].name.is_some() {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "callable value arguments cannot be named"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "callable value arguments cannot be named"));
             }
 
             values.push(self.expression_expected(args[index].value, parameters[index])?);
@@ -123,10 +122,10 @@ impl ExprChecker {
         }
 
         commit;
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Invoke(Invoke(target, values))))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Invoke(Invoke(target, values))))
     }
 
-    pub fn call_arity(span: Span, type_id: TypeId, expected: u64, actual: u64, receiver: bool) -> AnalysisError {
+    pub fn call_arity(span: Span, type_id: u64, expected: u64, actual: u64, receiver: bool) -> AnalysisError {
         let subject = String.new();
         defer subject.drop();
         let definition = match *self.ctx.types.get(type_id).unwrap() {
@@ -144,47 +143,47 @@ impl ExprChecker {
         AnalysisError.arity(Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), subject.as_str(), expected, actual, false)
     }
 
-    pub fn call_nominal(span: Span, type_id: TypeId, args: Argument[], name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+    pub fn call_nominal(span: Span, type_id: u64, args: Argument[], name_span: Option<Span>) -> Result<u64, AnalysisError> {
         let arguments = borrow_arguments(args);
         defer arguments.drop();
         self.call_nominal_arguments(span, type_id, &arguments, name_span)
     }
 
-    fn call_nominal_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
-        self.call_with_receiver_arguments(span, type_id, args, Option<HirId>.None, name_span)
+    fn call_nominal_arguments(span: Span, type_id: u64, args: Vec<SourceArgument>&, name_span: Option<Span>) -> Result<u64, AnalysisError> {
+        self.call_with_receiver_arguments(span, type_id, args, Option<u64>.None, name_span)
     }
 
-    pub fn call_with_receiver(span: Span, type_id: TypeId, args: Argument[], receiver: Option<HirId>,
-        name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+    pub fn call_with_receiver(span: Span, type_id: u64, args: Argument[], receiver: Option<u64>,
+        name_span: Option<Span>) -> Result<u64, AnalysisError> {
             let arguments = borrow_arguments(args);
             defer arguments.drop();
             self.call_with_receiver_arguments(span, type_id, &arguments, receiver, name_span)
         }
 
-    fn call_with_receiver_arguments(span: Span, type_id: TypeId, args: Vec<SourceArgument>&, receiver: Option<HirId>,
-        name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+    fn call_with_receiver_arguments(span: Span, type_id: u64, args: Vec<SourceArgument>&, receiver: Option<u64>,
+        name_span: Option<Span>) -> Result<u64, AnalysisError> {
             let nominal = match self.ctx.types.require(type_id) {
                 Nominal(definition, _) => *definition,
-                _ => return Result<HirId, AnalysisError>.Err(self.error(span, "expression is not callable")),
+                _ => return Result<u64, AnalysisError>.Err(self.error(span, "expression is not callable")),
             };
             let definition = match self.ctx.types.complete_definition(nominal) {
                 Function(value) => value,
                 Method(value) => value,
                 Struct(_) => return self.construct_arguments(span, type_id, args, name_span),
-                _ => return Result<HirId, AnalysisError>.Err(self.error(span, "type is not callable")),
+                _ => return Result<u64, AnalysisError>.Err(self.error(span, "type is not callable")),
             };
 
             if args.len() != definition.parameters.len() {
-                return Result<HirId, AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), args.len(), receiver.is_some()));
+                return Result<u64, AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), args.len(), receiver.is_some()));
             }
 
-            let values = Vec<HirId>.new();
+            let values = Vec<u64>.new();
             defer values.drop();
-            let numeric = Vec<(TypeId, TypeId, Option<HirId>)>.new();
+            let numeric = Vec<(u64, u64, Option<u64>)>.new();
             defer numeric.drop();
             let substitutions = instance_substitutions(self.ctx, type_id);
             defer substitutions.drop();
-            let bindable = Vec<TypeId>.new();
+            let bindable = Vec<u64>.new();
             defer bindable.drop();
             let header = *self.ctx.types.definition(nominal).unwrap();
             let inherited = match self.ctx.types.complete_definition(nominal) {
@@ -200,7 +199,7 @@ impl ExprChecker {
                 let arg = args[index];
 
                 match &arg.name {
-                    Some(_) => return Result<HirId, AnalysisError>.Err(self.error(arg.span, "function arguments cannot be named")),
+                    Some(_) => return Result<u64, AnalysisError>.Err(self.error(arg.span, "function arguments cannot be named")),
                     None => {},
                 }
 
@@ -220,7 +219,7 @@ impl ExprChecker {
             finish_numeric_inputs(self.ctx, &numeric, &substitutions, &bindable,
                 self.ctx.span(self.unit, span), true, self.active_query())?;
 
-            let actual_arguments = Vec<TypeId>.new();
+            let actual_arguments = Vec<u64>.new();
             defer actual_arguments.drop();
             index = 0;
 
@@ -232,7 +231,7 @@ impl ExprChecker {
                         if index < inherited {
                             actual_arguments.push(generic);
                         } else {
-                            return Result<HirId, AnalysisError>.Err(self.unbound_arguments(span, type_id));
+                            return Result<u64, AnalysisError>.Err(self.unbound_arguments(span, type_id));
                         }
                     },
                 }
@@ -245,8 +244,8 @@ impl ExprChecker {
 
     // The selected callable instance is concrete; this boundary only checks delivery.
 
-    pub fn call_values(span: Span, type_id: TypeId, arguments: Vec<HirId>&, receiver: Option<HirId>,
-        name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+    pub fn call_values(span: Span, type_id: u64, arguments: Vec<u64>&, receiver: Option<u64>,
+        name_span: Option<Span>) -> Result<u64, AnalysisError> {
             let (instance, callable) = self.validate_call(span, type_id, arguments.len(), receiver)?;
             let values = arguments.clone();
             rollback values.drop();
@@ -257,35 +256,35 @@ impl ExprChecker {
             self.finish_call(span, instance, callable, values, receiver, name_span)
         }
 
-    pub(package) fn call_values_prepared(span: Span, type_id: TypeId, arguments: Vec<HirId>&,
-        receiver: Option<HirId>, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+    pub(package) fn call_values_prepared(span: Span, type_id: u64, arguments: Vec<u64>&,
+        receiver: Option<u64>, name_span: Option<Span>) -> Result<u64, AnalysisError> {
             let (instance, callable) = self.validate_call(span, type_id, arguments.len(), receiver)?;
             self.finish_call(span, instance, callable, arguments.clone(), receiver, name_span)
         }
 
-    fn validate_call(span: Span, type_id: TypeId, argument_count: u64, receiver: Option<HirId>)
-    -> Result<(TypeId, CallableSignature), AnalysisError> {
+    fn validate_call(span: Span, type_id: u64, argument_count: u64, receiver: Option<u64>)
+    -> Result<(u64, CallableSignature), AnalysisError> {
         let nominal = match self.ctx.types.require(type_id) {
             Nominal(definition, _) => *definition,
-            _ => return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "call requires a callable definition")),
+            _ => return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "call requires a callable definition")),
         };
         let definition = match self.ctx.types.complete_definition(nominal) {
             Function(value) => value,
             Method(value) => value,
-            _ => return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "definition is not callable")),
+            _ => return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "definition is not callable")),
         };
 
         if argument_count != definition.parameters.len() {
-            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), argument_count, receiver.is_some()));
+            return Result<(u64, CallableSignature), AnalysisError>.Err(self.call_arity(span, type_id, definition.parameters.len(), argument_count, receiver.is_some()));
         }
 
         if definition.ffi_only && !self.ffi_allowed {
-            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "FFI-only call requires an ffi function"));
+            return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "FFI-only call requires an ffi function"));
         }
 
         let instance = self.normalize_type(type_id, self.ctx.span(self.unit, span))?;
         if !definition.is_header && has_generic(self.ctx.types, instance) {
-            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "function instance requires concrete generic arguments"));
+            return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "function instance requires concrete generic arguments"));
         }
 
         let header = self.ctx.types.definition(nominal).unwrap().header();
@@ -293,13 +292,13 @@ impl ExprChecker {
 
         if header.kind == NominalKind.Method {
             if callable.is_static && receiver.is_some() {
-                return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "static method call cannot have a receiver"));
+                return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "static method call cannot have a receiver"));
             }
             if !callable.is_static && receiver.is_none() {
-                return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "instance method call requires a receiver"));
+                return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "instance method call requires a receiver"));
             }
         } elif receiver.is_some() {
-            return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "function call cannot have a method receiver"));
+            return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "function call cannot have a method receiver"));
         }
 
         if !self.ffi_allowed {
@@ -313,15 +312,15 @@ impl ExprChecker {
             }
 
             if exposed {
-                return Result<(TypeId, CallableSignature), AnalysisError>.Err(self.error(span, "C ABI call signature requires an ffi function"));
+                return Result<(u64, CallableSignature), AnalysisError>.Err(self.error(span, "C ABI call signature requires an ffi function"));
             }
         }
 
-        Result<(TypeId, CallableSignature), AnalysisError>.Ok((instance, callable))
+        Result<(u64, CallableSignature), AnalysisError>.Ok((instance, callable))
     }
 
-    fn finish_call(span: Span, instance: TypeId, callable: CallableSignature, values: Vec<HirId>,
-        receiver: Option<HirId>, name_span: Option<Span>) -> Result<HirId, AnalysisError> {
+    fn finish_call(span: Span, instance: u64, callable: CallableSignature, values: Vec<u64>,
+        receiver: Option<u64>, name_span: Option<Span>) -> Result<u64, AnalysisError> {
             if !callable.is_header {
                 schedule(self.ctx, instance)?;
             }
@@ -333,6 +332,6 @@ impl ExprChecker {
                 Some(value) => HirKind.MethodCall(HirMethodCall(value, instance, values, owned_name)),
                 None => HirKind.Call(HirCall(instance, values, owned_name)),
             };
-            Result<HirId, AnalysisError>.Ok(self.node(span, callable.result, false, kind))
+            Result<u64, AnalysisError>.Ok(self.node(span, callable.result, false, kind))
         }
 }

@@ -1,4 +1,3 @@
-from yianc.common.ids import LibId;
 from yianc.common.text_pool import TextPool;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.source import SourceTable;
@@ -19,28 +18,28 @@ fn at_input(path: str, message: str) -> Diagnostic {
     Diagnostic.input(DiagnosticLocation.File(String.from(path)), message)
 }
 
-fn visit_library(id: LibId, libraries: Libraries&, adjacency: Vec<Vec<LibId>>&, states: Vec<u8>&,
+fn visit_library(id: u64, libraries: Libraries&, adjacency: Vec<Vec<u64>>&, states: Vec<u8>&,
     descriptor: Path) -> Result<(), Diagnostic> {
-        if states[id.index] == VISITING {
+        if states[id] == VISITING {
             let message = String.from(f"library dependency cycle includes '{libraries.entry(id).name()}'");
             let result = at_input(descriptor.as_str(), message.as_str());
             message.drop();
             return Result<(), Diagnostic>.Err(result);
         }
-        if states[id.index] == VISITED {
+        if states[id] == VISITED {
             return Result<(), Diagnostic>.Ok(());
         }
-        states[id.index] = VISITING;
-        for next in adjacency[id.index] {
+        states[id] = VISITING;
+        for next in adjacency[id] {
             visit_library(*next, libraries, adjacency, states, descriptor)?;
         }
-        states[id.index] = VISITED;
+        states[id] = VISITED;
         Result<(), Diagnostic>.Ok(())
 }
 
 // Direct dependencies are the only importable names; every artifact must be reachable from them.
 pub fn validate_closure(roots: Vec<String>&, libraries: Libraries&, descriptor: Path) -> Result<(), Diagnostic> {
-    let root_ids = Vec<LibId>.with_capacity(roots.len());
+    let root_ids = Vec<u64>.with_capacity(roots.len());
     defer root_ids.drop();
     for declared in roots {
         match libraries.find(declared.as_str()) {
@@ -53,13 +52,13 @@ pub fn validate_closure(roots: Vec<String>&, libraries: Libraries&, descriptor: 
         }
     }
 
-    let adjacency = Vec<Vec<LibId>>.with_capacity(libraries.len());
+    let adjacency = Vec<Vec<u64>>.with_capacity(libraries.len());
     defer {
         adjacency.drop();
     };
     for entry in libraries.iter() {
         let declared_dependencies = entry.dependencies();
-        let edges = Vec<LibId>.with_capacity(declared_dependencies.len());
+        let edges = Vec<u64>.with_capacity(declared_dependencies.len());
         rollback edges.drop();
         for declared in declared_dependencies {
             let next = match libraries.find(declared.name.as_str()) {

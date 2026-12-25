@@ -8,7 +8,6 @@ from yianc.analysis.ty.method_lookup import contextual_deref_path, contextual_de
 from yianc.analysis.ty.trait_solver import QueryContext;
 from yianc.analysis.ty.projection import normalize, normalize_with_query;
 from yianc.types.layout import TypeSizeProvider;
-from yianc.common.ids import UnitId, ScopeId, HirId, SymbolId, TypeId, DefId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Block, Expr, ExprData, Literal, Pattern;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
@@ -24,8 +23,8 @@ from yianc.types.space import BOOL_TYPE_ID, ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_T
 // The checker borrows shared analysis tables. Lexical state is restored by defer on every error path.
 pub struct ExprChecker {
     pub ctx: ResolutionContext&,
-    pub unit: UnitId,
-    pub scope: ScopeId,
+    pub unit: u64,
+    pub scope: u64,
     pub ffi_allowed: bool,
     pub loops: Vec<LoopContext>,
     pub defer_loop_base: Option<u64>,
@@ -35,25 +34,25 @@ pub struct ExprChecker {
 }
 
 pub struct LoopContext {
-    breaks: Vec<HirId>,
+    breaks: Vec<u64>,
     accepts_value: bool,
-    expected: Option<TypeId>,
+    expected: Option<u64>,
 }
 
 // A parameter pattern destructures the hidden parameter symbol already bound in the callable scope.
 pub struct ParameterPattern {
     pub span: Span,
     pub pattern: Pattern&,
-    pub symbol: SymbolId,
-    pub type_id: TypeId,
+    pub symbol: u64,
+    pub type_id: u64,
 }
 
 impl LoopContext {
-    static pub fn new(accepts_value: bool, expected: Option<TypeId>) -> Self {
-        Self(Vec<HirId>.new(), accepts_value, expected)
+    static pub fn new(accepts_value: bool, expected: Option<u64>) -> Self {
+        Self(Vec<u64>.new(), accepts_value, expected)
     }
 
-    pub fn exits() -> Vec<HirId>& {
+    pub fn exits() -> Vec<u64>& {
         &self.breaks
     }
 
@@ -61,11 +60,11 @@ impl LoopContext {
         self.accepts_value
     }
 
-    pub fn expected() -> Option<TypeId> {
+    pub fn expected() -> Option<u64> {
         self.expected
     }
 
-    pub fn add_break(id: HirId) {
+    pub fn add_break(id: u64) {
         self.breaks.push(id);
     }
 }
@@ -84,7 +83,7 @@ impl Drop for ExprChecker {
 }
 
 impl ExprChecker {
-    static pub fn new(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId) -> Self {
+    static pub fn new(ctx: ResolutionContext&, unit: u64, scope: u64) -> Self {
         Self(ctx, unit, scope, false, Vec<LoopContext>.new(), Option<u64>.None, false, 0u64,
             Option<QueryContext&>.None)
     }
@@ -96,11 +95,11 @@ impl ExprChecker {
         }
     }
 
-    pub fn node(span: Span, type_id: TypeId, place: bool, kind: HirKind) -> HirId {
+    pub fn node(span: Span, type_id: u64, place: bool, kind: HirKind) -> u64 {
         self.ctx.hir.add(HirNode(self.ctx.span(self.unit, span), type_id, place, kind))
     }
 
-    pub fn type_of(id: HirId) -> TypeId {
+    pub fn type_of(id: u64) -> u64 {
         self.ctx.hir.get(id).unwrap().type_id
     }
 
@@ -116,7 +115,7 @@ impl ExprChecker {
         self.active_query = query;
     }
 
-    pub(package) fn normalize_type(type_id: TypeId, span: SourceSpan) -> Result<TypeId, AnalysisError> {
+    pub(package) fn normalize_type(type_id: u64, span: SourceSpan) -> Result<u64, AnalysisError> {
         match &self.active_query {
             Some(query) => normalize_with_query(self.ctx, type_id, span, *query),
             None => normalize(self.ctx, type_id, span),
@@ -124,10 +123,10 @@ impl ExprChecker {
     }
 
     // The nearest callable scope supplies the result context; module/const scopes have none.
-    pub fn required_return_type(span: Span) -> Result<TypeId, AnalysisError> {
+    pub fn required_return_type(span: Span) -> Result<u64, AnalysisError> {
         match self.ctx.symbols.return_type(self.scope) {
-            Some(value) => Result<TypeId, AnalysisError>.Ok(value),
-            None => Result<TypeId, AnalysisError>.Err(self.error(span, "return is only allowed inside a callable")),
+            Some(value) => Result<u64, AnalysisError>.Ok(value),
+            None => Result<u64, AnalysisError>.Err(self.error(span, "return is only allowed inside a callable")),
         }
     }
 
@@ -136,7 +135,7 @@ impl ExprChecker {
     }
 
     // Failed constraints and unresolved parameters use distinct diagnostic categories.
-    pub fn inference_error(span: Span, expected: TypeId, actual: TypeId) -> AnalysisError {
+    pub fn inference_error(span: Span, expected: u64, actual: u64) -> AnalysisError {
         let wanted = type_text(self.ctx, expected);
         defer wanted.drop();
         let observed = type_text(self.ctx, actual);
@@ -168,7 +167,7 @@ impl ExprChecker {
         self.ctx.error(self.unit, span, DiagnosticCode.Inference, message.as_str())
     }
 
-    pub fn unbound_arguments(span: Span, type_id: TypeId) -> AnalysisError {
+    pub fn unbound_arguments(span: Span, type_id: u64) -> AnalysisError {
         let name = type_text(self.ctx, type_id);
         defer name.drop();
         let message = String.from("cannot infer generic type '");
@@ -179,27 +178,27 @@ impl ExprChecker {
         self.error(span, message.as_str())
     }
 
-    pub fn coerce(id: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
+    pub fn coerce(id: u64, expected: u64) -> Result<u64, AnalysisError> {
         match &self.active_query {
             Some(query) => self.coerce_with_deref(id, expected, true, Option<QueryContext&>.Some(*query)),
             None => self.coerce_with_deref(id, expected, true, Option<QueryContext&>.None),
         }
     }
 
-    pub(package) fn coerce_direct(id: HirId, expected: TypeId) -> Result<HirId, AnalysisError> {
+    pub(package) fn coerce_direct(id: u64, expected: u64) -> Result<u64, AnalysisError> {
         match &self.active_query {
             Some(query) => self.coerce_with_deref(id, expected, false, Option<QueryContext&>.Some(*query)),
             None => self.coerce_with_deref(id, expected, false, Option<QueryContext&>.None),
         }
     }
 
-    pub(package) fn coerce_candidate(id: HirId, expected: TypeId, allow_deref: bool,
-        query: QueryContext&) -> Result<HirId, AnalysisError> {
+    pub(package) fn coerce_candidate(id: u64, expected: u64, allow_deref: bool,
+        query: QueryContext&) -> Result<u64, AnalysisError> {
             self.coerce_with_deref(id, expected, allow_deref, Option<QueryContext&>.Some(query))
         }
 
-    fn coerce_with_deref(id: HirId, expected: TypeId, allow_deref: bool,
-        query: Option<QueryContext&>) -> Result<HirId, AnalysisError> {
+    fn coerce_with_deref(id: u64, expected: u64, allow_deref: bool,
+        query: Option<QueryContext&>) -> Result<u64, AnalysisError> {
             let previous_query = self.active_query;
             if let Some(active) = query {
                 self.active_query = Option<QueryContext&>.Some(active);
@@ -207,17 +206,17 @@ impl ExprChecker {
             defer self.active_query = previous_query;
             let node = *self.ctx.hir.get(id).unwrap();
 
-            if node.type_id == expected || node.type_id == TypeId(NEVER_TYPE_ID) {
-                return Result<HirId, AnalysisError>.Ok(id);
+            if node.type_id == expected || node.type_id == NEVER_TYPE_ID {
+                return Result<u64, AnalysisError>.Ok(id);
             }
 
             let conversion_error = Option<AnalysisError>.None;
             match self.convert_direct(id, expected, allow_deref) {
-                Ok(Some(value)) => return Result<HirId, AnalysisError>.Ok(value),
+                Ok(Some(value)) => return Result<u64, AnalysisError>.Ok(value),
                 Ok(None) => {},
                 Err(problem) => {
                     if problem.kind != AnalysisErrorKind.User {
-                        return Result<HirId, AnalysisError>.Err(problem);
+                        return Result<u64, AnalysisError>.Err(problem);
                     }
                     conversion_error = Option<AnalysisError>.Some(problem);
                 },
@@ -237,7 +236,7 @@ impl ExprChecker {
             }
             if let Some(problem) = conversion_error {
                 conversion_error = Option<AnalysisError>.None;
-                return Result<HirId, AnalysisError>.Err(problem);
+                return Result<u64, AnalysisError>.Err(problem);
             }
             let wanted = type_text(self.ctx, expected);
             defer wanted.drop();
@@ -249,10 +248,10 @@ impl ExprChecker {
             message.push_str("' but got '");
             message.push_str(actual.as_str());
             message.push_str("'");
-            return Result<HirId, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.TypeMismatch, message.as_str()));
+            return Result<u64, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.TypeMismatch, message.as_str()));
         }
 
-    pub fn apply_deref_path(span: Span, value: HirId, path: DerefStep[]) -> Result<HirId, AnalysisError> {
+    pub fn apply_deref_path(span: Span, value: u64, path: DerefStep[]) -> Result<u64, AnalysisError> {
         let current = value;
         for step in path {
             match step {
@@ -264,31 +263,31 @@ impl ExprChecker {
                 },
             }
         }
-        Result<HirId, AnalysisError>.Ok(current)
+        Result<u64, AnalysisError>.Ok(current)
     }
 
-    pub fn call_deref(span: Span, value: HirId, method: TypeId) -> Result<HirId, AnalysisError> {
+    pub fn call_deref(span: Span, value: u64, method: u64) -> Result<u64, AnalysisError> {
         let reference = self.ctx.types.reference(self.type_of(value));
         let receiver = self.node(span, reference, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, value)));
-        let arguments = Vec<HirId>.new();
+        let arguments = Vec<u64>.new();
         defer arguments.drop();
-        self.call_values(span, method, &arguments, Option<HirId>.Some(receiver), Option<Span>.None)
+        self.call_values(span, method, &arguments, Option<u64>.Some(receiver), Option<Span>.None)
     }
 
     // A local declaration replaces its scope's current name mapping when the caller allows shadowing.
     // Parameters, captures, pattern-internal bindings and synthesized locals keep duplicate rejection.
-    pub fn bind(name: str, type_id: TypeId, span: Span, kind: SymbolKind, replace: bool) -> Result<SymbolId, AnalysisError> {
+    pub fn bind(name: str, type_id: u64, span: Span, kind: SymbolKind, replace: bool) -> Result<u64, AnalysisError> {
         let interned = self.ctx.names.intern(name);
 
         if name == "IS_RAW_MODE" {
-            return Result<SymbolId, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Duplicate, "binding uses a reserved compiler name"));
+            return Result<u64, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Duplicate, "binding uses a reserved compiler name"));
         }
 
         if self.parameter_binding {
             match self.ctx.symbols.lookup(self.scope, interned) {
                 Some(existing) => {
                     if self.ctx.symbols.get(existing).unwrap().kind == SymbolKind.Parameter {
-                        return Result<SymbolId, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
+                        return Result<u64, AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Type,
                             Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), "Variable '", name, "' is already defined in the current scope"));
                     }
                 },
@@ -298,31 +297,31 @@ impl ExprChecker {
 
         let symbol = self.ctx.symbols.add(Symbol(interned, kind, type_id, self.unit,
             Option<SourceSpan>.Some(self.ctx.span(self.unit, span)), AccessMode.Private, false, false,
-            Option<SymbolId>.None, Option<DefId>.None));
+            Option<u64>.None, Option<u64>.None));
 
         if !self.ctx.symbols.bind(self.scope, interned, symbol, replace) {
-            return Result<SymbolId, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Duplicate, "duplicate local binding"));
+            return Result<u64, AnalysisError>.Err(self.ctx.error(self.unit, span, DiagnosticCode.Duplicate, "duplicate local binding"));
         }
 
-        Result<SymbolId, AnalysisError>.Ok(symbol)
+        Result<u64, AnalysisError>.Ok(symbol)
     }
 
-    pub fn block(block: Block&) -> Result<HirId, AnalysisError> {
-        self.block_expected(block, Option<TypeId>.None)
+    pub fn block(block: Block&) -> Result<u64, AnalysisError> {
+        self.block_expected(block, Option<u64>.None)
     }
 
     // Discarding coerces the value to its default type and keeps non-diverging results as unit statements.
-    pub fn discard(span: Span, value: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn discard(span: Span, value: Expr&) -> Result<u64, AnalysisError> {
         let lowered = self.expression(value)?;
         validate_value(self.ctx, self.type_of(lowered), self.ctx.span(self.unit, value.span))?;
         let concrete = default_type(self.ctx, self.type_of(lowered));
         let converted = self.coerce(lowered, concrete)?;
-        let result = if self.type_of(converted) == TypeId(NEVER_TYPE_ID) {
-            TypeId(NEVER_TYPE_ID)
+        let result = if self.type_of(converted) == NEVER_TYPE_ID {
+            NEVER_TYPE_ID
         } else {
-            TypeId(UNIT_TYPE_ID)
+            UNIT_TYPE_ID
         };
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Semi(converted)))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Semi(converted)))
     }
 
     static fn committed_anchor(block: Block&) -> Option<Span> {
@@ -337,80 +336,80 @@ impl ExprChecker {
     }
 
     // The flag lives in the source block's scope; rollback actions run only while it is still false.
-    fn begin_committed_scope(anchor: Span) -> Result<(SymbolId, HirId), AnalysisError> {
-        let symbol = self.bind("%committed", TypeId(BOOL_TYPE_ID), anchor, SymbolKind.Variable, true)?;
-        let initial = self.node(anchor, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(false));
-        let declaration = self.node(anchor, TypeId(UNIT_TYPE_ID), false, HirKind.Let(HirLet(Option<HirId>.Some(initial), Option<SymbolId>.Some(symbol))));
-        Result<(SymbolId, HirId), AnalysisError>.Ok((symbol, declaration))
+    fn begin_committed_scope(anchor: Span) -> Result<(u64, u64), AnalysisError> {
+        let symbol = self.bind("%committed", BOOL_TYPE_ID, anchor, SymbolKind.Variable, true)?;
+        let initial = self.node(anchor, BOOL_TYPE_ID, false, HirKind.BoolLiteral(false));
+        let declaration = self.node(anchor, UNIT_TYPE_ID, false, HirKind.Let(HirLet(Option<u64>.Some(initial), Option<u64>.Some(symbol))));
+        Result<(u64, u64), AnalysisError>.Ok((symbol, declaration))
     }
 
-    fn rollback_statement(span: Span, action: Expr&, symbol: SymbolId) -> Result<HirId, AnalysisError> {
+    fn rollback_statement(span: Span, action: Expr&, symbol: u64) -> Result<u64, AnalysisError> {
         if self.defer_loop_base.is_some() {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "nested defer is not allowed inside a deferred action"));
+            return Result<u64, AnalysisError>.Err(self.error(span, "nested defer is not allowed inside a deferred action"));
         }
 
-        let reference = self.node(span, TypeId(BOOL_TYPE_ID), true, HirKind.Var(symbol));
-        let condition = self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, reference)));
+        let reference = self.node(span, BOOL_TYPE_ID, true, HirKind.Var(symbol));
+        let condition = self.node(span, BOOL_TYPE_ID, false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, reference)));
         let previous = self.defer_loop_base;
         self.defer_loop_base = Option<u64>.Some(self.loops.len());
         defer self.defer_loop_base = previous;
         let discarded = self.discard(span, action)?;
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
         statements.push(discarded);
         let then_id = self.node(span, self.type_of(discarded), false, HirKind.Block(HirBlock(statements)));
-        let guarded = self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.If(HirIf(condition, then_id, Option<HirId>.None)));
-        Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Defer(guarded)))
+        let guarded = self.node(span, UNIT_TYPE_ID, false, HirKind.If(HirIf(condition, then_id, Option<u64>.None)));
+        Result<u64, AnalysisError>.Ok(self.node(span, UNIT_TYPE_ID, false, HirKind.Defer(guarded)))
     }
 
-    fn commit_statement(span: Span, symbol: SymbolId) -> HirId {
-        let target = self.node(span, TypeId(BOOL_TYPE_ID), true, HirKind.Var(symbol));
-        let value = self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(true));
-        let assignment = self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Binary(HirBinary(BinaryOperator.Assign, target, value)));
-        self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Semi(assignment))
+    fn commit_statement(span: Span, symbol: u64) -> u64 {
+        let target = self.node(span, BOOL_TYPE_ID, true, HirKind.Var(symbol));
+        let value = self.node(span, BOOL_TYPE_ID, false, HirKind.BoolLiteral(true));
+        let assignment = self.node(span, UNIT_TYPE_ID, false, HirKind.Binary(HirBinary(BinaryOperator.Assign, target, value)));
+        self.node(span, UNIT_TYPE_ID, false, HirKind.Semi(assignment))
     }
 
-    fn apply_tail_expected(value: HirId, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    fn apply_tail_expected(value: u64, expected: Option<u64>) -> Result<u64, AnalysisError> {
         match expected {
-            Some(target) if target != TypeId(ERROR_TYPE_ID) && !has_generic(self.ctx.types, target) => self.coerce(value, target),
-            _ => Result<HirId, AnalysisError>.Ok(value),
+            Some(target) if target != ERROR_TYPE_ID && !has_generic(self.ctx.types, target) => self.coerce(value, target),
+            _ => Result<u64, AnalysisError>.Ok(value),
         }
     }
 
-    fn parameter_pattern(input: ParameterPattern&) -> Result<HirId, AnalysisError> {
+    fn parameter_pattern(input: ParameterPattern&) -> Result<u64, AnalysisError> {
         let value = self.node(input.span, input.type_id, true, HirKind.Var(input.symbol));
         let previous = self.parameter_binding;
         self.parameter_binding = true;
         defer self.parameter_binding = previous;
         let pattern = self.pattern(input.pattern, input.type_id, false)?;
-        Result<HirId, AnalysisError>.Ok(self.node(input.span, TypeId(UNIT_TYPE_ID), false,
-            HirKind.PatternLet(HirPatternLet(value, pattern, Option<HirId>.None, true))))
+        Result<u64, AnalysisError>.Ok(self.node(input.span, UNIT_TYPE_ID, false,
+            HirKind.PatternLet(HirPatternLet(value, pattern, Option<u64>.None, true))))
     }
 
-    pub fn block_expected(block: Block&, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn block_expected(block: Block&, expected: Option<u64>) -> Result<u64, AnalysisError> {
         let patterns = Vec<ParameterPattern>.new();
         defer patterns.drop();
         self.block_entry(block, expected, &patterns)
     }
 
-    pub fn block_entry(block: Block&, expected: Option<TypeId>, patterns: Vec<ParameterPattern>&) -> Result<HirId, AnalysisError> {
+    pub fn block_entry(block: Block&, expected: Option<u64>, patterns: Vec<ParameterPattern>&) -> Result<u64, AnalysisError> {
         let previous = self.scope;
-        self.scope = self.ctx.symbols.create_scope(Option<ScopeId>.Some(previous));
+        self.scope = self.ctx.symbols.create_scope(Option<u64>.Some(previous));
         defer self.scope = previous;
-        let statements = Vec<HirId>.new();
+        let statements = Vec<u64>.new();
         rollback statements.drop();
 
         for pattern in *patterns {
             statements.push(self.parameter_pattern(pattern)?);
         }
 
-        let flag = Option<SymbolId>.None;
+        let flag = Option<u64>.None;
         if let Some(anchor) = Self.committed_anchor(block) {
             let (symbol, declaration) = self.begin_committed_scope(anchor)?;
-            flag = Option<SymbolId>.Some(symbol);
+            flag = Option<u64>.Some(symbol);
             statements.push(declaration);
         }
 
-        let result = TypeId(UNIT_TYPE_ID);
+        let result = UNIT_TYPE_ID;
         let terminated = false;
 
         for index in 0u64..block.data.stmts.len() {
@@ -418,7 +417,7 @@ impl ExprChecker {
             let tail_expected = if !terminated && index + 1 == block.data.stmts.len() {
                 expected
             } else {
-                Option<TypeId>.None
+                Option<u64>.None
             };
             let lowered = match &statement.data {
                 Rollback(action=action, ..) => {
@@ -439,11 +438,11 @@ impl ExprChecker {
 
             if !terminated {
                 result = self.type_of(lowered);
-                terminated = result == TypeId(NEVER_TYPE_ID);
+                terminated = result == NEVER_TYPE_ID;
             }
         }
 
         commit;
-        Result<HirId, AnalysisError>.Ok(self.node(block.span, result, false, HirKind.Block(HirBlock(statements))))
+        Result<u64, AnalysisError>.Ok(self.node(block.span, result, false, HirKind.Block(HirBlock(statements))))
     }
 }

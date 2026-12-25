@@ -1,8 +1,6 @@
 from yianc.codegen.llvm.module import FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
-from yianc.codegen.cfg.ids import ValueId;
 from yianc.codegen.abi.runtime import failure_message, ENV_WORD, FAT_MAX_EXTENT_BYTES;
-from yianc.common.ids import TypeId;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from llvm.ir import IrValue, IrType, IntCompare, BinaryOp, CastOp;
 from std.core.ops import Index;
@@ -38,7 +36,7 @@ impl FunctionLowering {
         self.builder.position_at_end(success);
     }
 
-    pub fn release(id: ValueId) {
+    pub fn release(id: u64) {
         let type_id = self.cfg.value(id).type_id;
         if self.owner.types.is_zst(type_id) { return; }
         let value = self.get(id);
@@ -52,7 +50,7 @@ impl FunctionLowering {
         self.external_call("free", self.owner.module.void_type(), parameters.as_slice(), arguments.as_slice());
     }
 
-    pub fn builtin(type_id: TypeId, kind: BuiltinKind, type_args: Vec<TypeId>&, args: Vec<ValueId>&) -> IrValue {
+    pub fn builtin(type_id: u64, kind: BuiltinKind, type_args: Vec<u64>&, args: Vec<u64>&) -> IrValue {
         let module = self.owner.module;
         let native = self.owner.types.value_type(type_id);
         let pointer = module.pointer_type(0u32);

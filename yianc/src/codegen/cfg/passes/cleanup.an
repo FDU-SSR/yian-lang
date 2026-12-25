@@ -1,4 +1,3 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Instruction, Terminator, SafetyStage;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
@@ -7,23 +6,23 @@ fn clean_function(function: CfgFunction&) {
     let reachable = Vec<bool>.new();
     defer reachable.drop();
     for index in 0u64..function.block_count() { reachable.push(false); }
-    let pending = Vec<BlockId>.new();
+    let pending = Vec<u64>.new();
     defer pending.drop();
-    pending.push(BlockId(0u64));
+    pending.push(0u64);
     while !pending.is_empty() {
         let id = *pending.pop().unwrap();
-        if reachable[id.index] { continue; }
-        reachable[id.index] = true;
+        if reachable[id] { continue; }
+        reachable[id] = true;
         let block = function.block(id);
         block.terminator.unwrap().for_each_successor(
-            |pending_in = &pending| (destination: BlockId) -> () {
+            |pending_in = &pending| (destination: u64) -> () {
                 pending_in.push(destination);
             });
     }
 
     // Arena IDs remain stable. Dead records contain no operations or outgoing edges.
     for index in 0u64..function.block_count() {
-        let block = function.block(BlockId(index));
+        let block = function.block(index);
         if !reachable[index] {
             block.instructions.drop();
             block.instructions = Vec<Instruction>.new();
@@ -37,15 +36,15 @@ fn clean_function(function: CfgFunction&) {
                 Phi(incoming=incoming, ..) => {
                     let edge = 0u64;
                     while edge < incoming.len() {
-                        if !reachable[incoming[edge][1].index] { incoming.remove(edge); } else { edge += 1u64; }
+                        if !reachable[incoming[edge][1]] { incoming.remove(edge); } else { edge += 1u64; }
                     }
                 },
                 _ => {},
             }
         }
         let folded = match &*block.terminator.unwrap() {
-            Branch(yes=yes, no=no, ..) => if *yes == *no { Option<BlockId>.Some(*yes) } else { Option<BlockId>.None },
-            _ => Option<BlockId>.None,
+            Branch(yes=yes, no=no, ..) => if *yes == *no { Option<u64>.Some(*yes) } else { Option<u64>.None },
+            _ => Option<u64>.None,
         };
         match folded {
             Some(destination) => {
@@ -61,5 +60,5 @@ pub fn cleanup(module: CfgModule&) {
     if module.safety_stage != SafetyStage.Neutral {
         @panic("CFG cleanup requires a neutral graph");
     }
-    for index in 0u64..module.len() { clean_function(*module.function(FunctionId(index)).unwrap()); }
+    for index in 0u64..module.len() { clean_function(*module.function(index).unwrap()); }
 }

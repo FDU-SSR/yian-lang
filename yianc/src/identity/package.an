@@ -1,4 +1,3 @@
-from yianc.common.ids import UnitId;
 from yianc.common.canonical import append_tagged, append_u64, digest;
 from yianc.diagnostics.model import Diagnostic, DiagnosticLocation;
 from yianc.frontend.artifact import encode_module;
@@ -10,7 +9,6 @@ from std.core.iter import Iterator, IntoIterator;
 from std.core.fs import Directory, DirectoryWalk, read;
 from std.core.path import Path, PathBuf;
 
-from yianc.common.ids import DefId, TypeId, UnitId;
 from std.core.sha256 import sha256;
 from yianc.common.canonical import append_tagged, append_u64, digest;
 from yianc.common.text_pool import TextPool;
@@ -87,7 +85,7 @@ pub fn package_key(units: UnitTable&, info: SourceInfo&, compatibility: Compatib
     };
     let index: u64 = 0;
     while index < units.len() {
-        let unit = UnitId(index);
+        let unit = index;
         let path = units.file(unit).path().as_str();
         match info.owner(path) {
             Some(package) => if package.name.as_str() == root {

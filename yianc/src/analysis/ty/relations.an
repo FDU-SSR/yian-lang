@@ -1,12 +1,11 @@
 from yianc.analysis.resolution.context import ResolutionContext;
-from yianc.common.ids import TypeId;
 from yianc.types.model import TypeData;
 from yianc.analysis.ty.display import type_text;
 from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import EMPTY_ARRAY_ELEMENT_TYPE_ID, ERROR_TYPE_ID, F64_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I32_TYPE_ID, INT_LITERAL_TYPE_ID, NEVER_TYPE_ID, U64_TYPE_ID;
 
-pub fn is_integer(ctx: ResolutionContext&, id: TypeId) -> bool {
+pub fn is_integer(ctx: ResolutionContext&, id: u64) -> bool {
     match *ctx.types.get(id).unwrap() {
         Integer(_, _) => true,
         CScalar(_) => true,
@@ -15,7 +14,7 @@ pub fn is_integer(ctx: ResolutionContext&, id: TypeId) -> bool {
     }
 }
 
-pub fn is_numeric(ctx: ResolutionContext&, id: TypeId) -> bool {
+pub fn is_numeric(ctx: ResolutionContext&, id: u64) -> bool {
     if is_integer(ctx, id) {
         return true;
     }
@@ -27,20 +26,20 @@ pub fn is_numeric(ctx: ResolutionContext&, id: TypeId) -> bool {
     }
 }
 
-pub fn default_type(ctx: ResolutionContext&, id: TypeId) -> TypeId {
-    if id == TypeId(INT_LITERAL_TYPE_ID) {
-        return TypeId(I32_TYPE_ID);
+pub fn default_type(ctx: ResolutionContext&, id: u64) -> u64 {
+    if id == INT_LITERAL_TYPE_ID {
+        return I32_TYPE_ID;
     }
 
-    if id == TypeId(FLOAT_LITERAL_TYPE_ID) {
-        return TypeId(F64_TYPE_ID);
+    if id == FLOAT_LITERAL_TYPE_ID {
+        return F64_TYPE_ID;
     }
 
     match *ctx.types.get(id).unwrap() {
         Pointer(inner) => ctx.types.pointer(default_type(ctx, *inner)),
         Reference(inner) => ctx.types.reference(default_type(ctx, *inner)),
         Tuple(elements) => {
-            let concrete = Vec<TypeId>.new();
+            let concrete = Vec<u64>.new();
             defer concrete.drop();
 
             for element in *elements {
@@ -66,8 +65,8 @@ pub enum DirectConversion {
     Unsupported,
 }
 
-pub fn direct_conversion(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> DirectConversion {
-    if actual == expected || actual == TypeId(NEVER_TYPE_ID) {
+pub fn direct_conversion(ctx: ResolutionContext&, actual: u64, expected: u64) -> DirectConversion {
+    if actual == expected || actual == NEVER_TYPE_ID {
         return DirectConversion.Identity;
     }
 
@@ -112,7 +111,7 @@ pub fn direct_conversion(ctx: ResolutionContext&, actual: TypeId, expected: Type
     }
 }
 
-pub fn compatible(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> bool {
+pub fn compatible(ctx: ResolutionContext&, actual: u64, expected: u64) -> bool {
     match direct_conversion(ctx, actual, expected) {
         Unsupported | RawSlice => false,
         _ => true,
@@ -120,99 +119,99 @@ pub fn compatible(ctx: ResolutionContext&, actual: TypeId, expected: TypeId) -> 
 }
 
 // Inferred siblings produce one strict common type without choosing a conversion.
-pub fn unify(ctx: ResolutionContext&, left: TypeId, right: TypeId) -> Option<TypeId> {
-    if left == TypeId(ERROR_TYPE_ID) || right == TypeId(ERROR_TYPE_ID) {
-        return Option<TypeId>.Some(TypeId(ERROR_TYPE_ID));
+pub fn unify(ctx: ResolutionContext&, left: u64, right: u64) -> Option<u64> {
+    if left == ERROR_TYPE_ID || right == ERROR_TYPE_ID {
+        return Option<u64>.Some(ERROR_TYPE_ID);
     }
-    if left == TypeId(NEVER_TYPE_ID) {
-        return Option<TypeId>.Some(right);
+    if left == NEVER_TYPE_ID {
+        return Option<u64>.Some(right);
     }
-    if right == TypeId(NEVER_TYPE_ID) || left == right {
-        return Option<TypeId>.Some(left);
+    if right == NEVER_TYPE_ID || left == right {
+        return Option<u64>.Some(left);
     }
-    if left == TypeId(EMPTY_ARRAY_ELEMENT_TYPE_ID) {
-        return Option<TypeId>.Some(right);
+    if left == EMPTY_ARRAY_ELEMENT_TYPE_ID {
+        return Option<u64>.Some(right);
     }
-    if right == TypeId(EMPTY_ARRAY_ELEMENT_TYPE_ID) {
-        return Option<TypeId>.Some(left);
+    if right == EMPTY_ARRAY_ELEMENT_TYPE_ID {
+        return Option<u64>.Some(left);
     }
 
     match ctx.types.require(left) {
         IntLiteral => match ctx.types.require(right) {
-            IntLiteral => Option<TypeId>.Some(left),
-            FloatLiteral | Integer(..) | CScalar(..) | Float(..) => Option<TypeId>.Some(right),
-            _ => Option<TypeId>.None,
+            IntLiteral => Option<u64>.Some(left),
+            FloatLiteral | Integer(..) | CScalar(..) | Float(..) => Option<u64>.Some(right),
+            _ => Option<u64>.None,
         },
         FloatLiteral => match ctx.types.require(right) {
-            IntLiteral | FloatLiteral => Option<TypeId>.Some(left),
-            Float(..) => Option<TypeId>.Some(right),
-            _ => Option<TypeId>.None,
+            IntLiteral | FloatLiteral => Option<u64>.Some(left),
+            Float(..) => Option<u64>.Some(right),
+            _ => Option<u64>.None,
         },
         Integer(..) | CScalar(..) => match ctx.types.require(right) {
-            IntLiteral => Option<TypeId>.Some(left),
-            _ => Option<TypeId>.None,
+            IntLiteral => Option<u64>.Some(left),
+            _ => Option<u64>.None,
         },
         Float(..) => match ctx.types.require(right) {
-            IntLiteral | FloatLiteral => Option<TypeId>.Some(left),
-            _ => Option<TypeId>.None,
+            IntLiteral | FloatLiteral => Option<u64>.Some(left),
+            _ => Option<u64>.None,
         },
         Array(element, length) => match ctx.types.require(right) {
             Array(value, count) => {
                 if *length != *count {
-                    return Option<TypeId>.None;
+                    return Option<u64>.None;
                 }
                 match unify(ctx, *element, *value) {
                     Some(common) => {
-                        if common == TypeId(ERROR_TYPE_ID) {
-                            Option<TypeId>.Some(common)
+                        if common == ERROR_TYPE_ID {
+                            Option<u64>.Some(common)
                         } else {
-                            Option<TypeId>.Some(ctx.types.array(common, *length))
+                            Option<u64>.Some(ctx.types.array(common, *length))
                         }
                     },
-                    None => Option<TypeId>.None,
+                    None => Option<u64>.None,
                 }
             },
-            _ => Option<TypeId>.None,
+            _ => Option<u64>.None,
         },
         Tuple(elements) => match ctx.types.require(right) {
             Tuple(values) => {
                 if elements.len() != values.len() {
-                    return Option<TypeId>.None;
+                    return Option<u64>.None;
                 }
 
-                let common = Vec<TypeId>.new();
+                let common = Vec<u64>.new();
                 defer common.drop();
                 let failed = false;
                 let has_error = false;
                 for index in 0u64..elements.len() {
                     match unify(ctx, (*elements)[index], (*values)[index]) {
                         Some(type_id) => {
-                            if type_id == TypeId(ERROR_TYPE_ID) {
+                            if type_id == ERROR_TYPE_ID {
                                 has_error = true;
                             }
                             common.push(type_id);
                         },
                         None => {
                             failed = true;
-                            common.push(TypeId(ERROR_TYPE_ID));
+                            common.push(ERROR_TYPE_ID);
                         },
                     }
                 }
                 if has_error {
-                    return Option<TypeId>.Some(TypeId(ERROR_TYPE_ID));
+                    return Option<u64>.Some(ERROR_TYPE_ID);
                 }
                 if failed {
-                    return Option<TypeId>.None;
+                    return Option<u64>.None;
                 }
-                Option<TypeId>.Some(ctx.types.tuple(&common))
+                Option<u64>.Some(ctx.types.tuple(&common))
             },
-            _ => Option<TypeId>.None,
+            _ => Option<u64>.None,
         },
-        _ => Option<TypeId>.None,
+        _ => Option<u64>.None,
     }
 }
 
-pub fn has_literal(ctx: ResolutionContext&, type_id: TypeId) -> bool {
+pub fn has_literal(ctx: ResolutionContext&, type_id: u64) -> bool {
     match *ctx.types.get(type_id).unwrap() {
         IntLiteral => true,
         FloatLiteral => true,
@@ -233,10 +232,10 @@ pub fn has_literal(ctx: ResolutionContext&, type_id: TypeId) -> bool {
 }
 
 // A slice range index is the standard Range<u64> nominal aggregate.
-pub fn is_u64_range(ctx: ResolutionContext&, id: TypeId) -> bool {
+pub fn is_u64_range(ctx: ResolutionContext&, id: u64) -> bool {
     match *ctx.types.get(id).unwrap() {
         Nominal(_, arguments) => {
-            if arguments.len() != 1u64 || arguments[0] != TypeId(U64_TYPE_ID) {
+            if arguments.len() != 1u64 || arguments[0] != U64_TYPE_ID {
                 return false;
             }
             let text = type_text(ctx, id);

@@ -3,7 +3,6 @@ from yianc.analysis.ty.callable import signature, schedule;
 from yianc.types.substitution import has_generic;
 from yianc.analysis.ty.properties import is_zst;
 from yianc.analysis.hir.node import HirKind, Binary as HirBinary, Unary as HirUnary, Block as HirBlock;
-from yianc.common.ids import HirId, TypeId;
 from yianc.analysis.lowering.arguments import SourceArgument;
 from yianc.frontend.ast.node import Expr, TypeSyntax, Identifier;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
@@ -22,7 +21,7 @@ fn assignment_operator(op: BinaryOperator) -> bool {
 }
 
 impl ExprChecker {
-    pub fn unary(span: Span, op: UnaryOperator, operand: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn unary(span: Span, op: UnaryOperator, operand: Expr&) -> Result<u64, AnalysisError> {
         if op == UnaryOperator.Neg {
             match &operand.data {
                 Literal(literal=literal, ..) => match literal {
@@ -43,13 +42,13 @@ impl ExprChecker {
         }
 
         let value = if op == UnaryOperator.LogicalNot {
-            self.expression_expected(operand, TypeId(BOOL_TYPE_ID))?
+            self.expression_expected(operand, BOOL_TYPE_ID)?
         } else {
             self.expression(operand)?
         };
         let type_id = self.type_of(value);
         let result = match &op {
-            LogicalNot => TypeId(BOOL_TYPE_ID),
+            LogicalNot => BOOL_TYPE_ID,
             Neg => {
                 if !is_numeric(self.ctx, type_id) {
                     return self.overloaded_unary(span, op, value);
@@ -58,7 +57,7 @@ impl ExprChecker {
                 type_id
             },
             BitNot => {
-                if !is_integer(self.ctx, type_id) && type_id != TypeId(BOOL_TYPE_ID) {
+                if !is_integer(self.ctx, type_id) && type_id != BOOL_TYPE_ID {
                     return self.overloaded_unary(span, op, value);
                 }
 
@@ -69,7 +68,7 @@ impl ExprChecker {
                     Unary(unary) => {
                         if unary.op == UnaryOperator.Deref {
                             match self.ctx.types.require(self.type_of(unary.operand)) {
-                                Reference(_) => return Result<HirId, AnalysisError>.Ok(unary.operand),
+                                Reference(_) => return Result<u64, AnalysisError>.Ok(unary.operand),
                                 _ => {},
                             }
                         }
@@ -79,7 +78,7 @@ impl ExprChecker {
                     Ty => {
                         let callable = signature(self.ctx, type_id)?;
                         defer callable.drop();
-                        let types = Vec<TypeId>.new();
+                        let types = Vec<u64>.new();
                         defer types.drop();
 
                         for parameter in callable.parameters {
@@ -103,10 +102,10 @@ impl ExprChecker {
             },
         };
 
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, op == UnaryOperator.Deref, HirKind.Unary(HirUnary(op, value))))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, op == UnaryOperator.Deref, HirKind.Unary(HirUnary(op, value))))
     }
 
-    pub fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<HirId, AnalysisError> {
+    pub fn binary(span: Span, op: BinaryOperator, left: Expr&, right: Expr&) -> Result<u64, AnalysisError> {
         if op == BinaryOperator.In {
             let arguments = Vec<SourceArgument>.new();
             defer arguments.drop();
@@ -114,7 +113,7 @@ impl ExprChecker {
             let generics: TypeSyntax[0];
             let empty_generics: TypeSyntax[] = generics.as_slice();
             return self.method_arguments(span, Option<Span>.None, right, "contains", empty_generics,
-                &arguments, Option<TypeId>.None);
+                &arguments, Option<u64>.None);
         }
 
         if op == BinaryOperator.Range {
@@ -122,9 +121,9 @@ impl ExprChecker {
         }
 
         if op == BinaryOperator.LogicalAnd || op == BinaryOperator.LogicalOr {
-            let lhs = self.expression_expected(left, TypeId(BOOL_TYPE_ID))?;
-            let rhs = self.expression_expected(right, TypeId(BOOL_TYPE_ID))?;
-            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.Binary(HirBinary(op, lhs, rhs))));
+            let lhs = self.expression_expected(left, BOOL_TYPE_ID)?;
+            let rhs = self.expression_expected(right, BOOL_TYPE_ID)?;
+            return Result<u64, AnalysisError>.Ok(self.node(span, BOOL_TYPE_ID, false, HirKind.Binary(HirBinary(op, lhs, rhs))));
         }
 
         let lhs = self.expression(left)?;
@@ -138,36 +137,36 @@ impl ExprChecker {
         let assignment = assignment_operator(op);
 
         match self.pointer_binary(span, op, lhs, rhs)? {
-            Some(value) => return Result<HirId, AnalysisError>.Ok(value),
+            Some(value) => return Result<u64, AnalysisError>.Ok(value),
             None => {},
         }
 
         if (op == BinaryOperator.Shl || op == BinaryOperator.Shr || op == BinaryOperator.ShlAssign || op == BinaryOperator.ShrAssign) && is_integer(self.ctx, lhs_type) && is_integer(self.ctx, rhs_type) {
             if assignment && !self.ctx.hir.require(lhs).is_place {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "shift assignment target must be an l-value"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "shift assignment target must be an l-value"));
             }
 
             let result = if assignment {
-                TypeId(UNIT_TYPE_ID)
+                UNIT_TYPE_ID
             } else {
                 lhs_type
             };
-            return Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Binary(HirBinary(op, lhs, rhs))));
+            return Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Binary(HirBinary(op, lhs, rhs))));
         }
 
         if assignment {
             if !self.ctx.hir.get(lhs).unwrap().is_place {
-                return Result<HirId, AnalysisError>.Err(self.error(span, "assignment target must be an l-value"));
+                return Result<u64, AnalysisError>.Err(self.error(span, "assignment target must be an l-value"));
             }
 
-            let boolean_bit = lhs_type == TypeId(BOOL_TYPE_ID) && (op == BinaryOperator.BitAndAssign || op == BinaryOperator.BitOrAssign || op == BinaryOperator.BitXorAssign);
+            let boolean_bit = lhs_type == BOOL_TYPE_ID && (op == BinaryOperator.BitAndAssign || op == BinaryOperator.BitOrAssign || op == BinaryOperator.BitXorAssign);
             if op != BinaryOperator.Assign && !is_numeric(self.ctx, lhs_type) && !boolean_bit {
                 return self.overloaded_binary(span, op, lhs, rhs);
             }
 
             let converted = self.coerce(rhs, lhs_type)?;
 
-            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.Binary(HirBinary(op, lhs, converted))));
+            return Result<u64, AnalysisError>.Ok(self.node(span, UNIT_TYPE_ID, false, HirKind.Binary(HirBinary(op, lhs, converted))));
         }
 
         if op == BinaryOperator.Index {
@@ -179,17 +178,17 @@ impl ExprChecker {
 
         // Unit values compare structurally; both operands still execute in order.
         if (op == BinaryOperator.Eq || op == BinaryOperator.Neq) &&
-        lhs_type == TypeId(UNIT_TYPE_ID) && rhs_type == TypeId(UNIT_TYPE_ID) {
-            let values = Vec<HirId>.new();
+        lhs_type == UNIT_TYPE_ID && rhs_type == UNIT_TYPE_ID {
+            let values = Vec<u64>.new();
             values.push(lhs);
             values.push(rhs);
-            values.push(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.BoolLiteral(op == BinaryOperator.Eq)));
-            return Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(BOOL_TYPE_ID), false, HirKind.Block(HirBlock(values))));
+            values.push(self.node(span, BOOL_TYPE_ID, false, HirKind.BoolLiteral(op == BinaryOperator.Eq)));
+            return Result<u64, AnalysisError>.Ok(self.node(span, BOOL_TYPE_ID, false, HirKind.Block(HirBlock(values))));
         }
 
         let builtin_non_numeric = lhs_type == rhs_type &&
-        ((comparison && (lhs_type == TypeId(BOOL_TYPE_ID) || lhs_type == TypeId(CHAR_TYPE_ID))) ||
-            ((op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor) && lhs_type == TypeId(BOOL_TYPE_ID)));
+        ((comparison && (lhs_type == BOOL_TYPE_ID || lhs_type == CHAR_TYPE_ID)) ||
+            ((op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor) && lhs_type == BOOL_TYPE_ID));
 
         if (!is_numeric(self.ctx, lhs_type) || !is_numeric(self.ctx, rhs_type)) && !builtin_non_numeric {
             return self.overloaded_binary(span, op, lhs, rhs);
@@ -197,25 +196,25 @@ impl ExprChecker {
 
         let common = match unify(self.ctx, lhs_type, rhs_type) {
             Some(value) => value,
-            None => return Result<HirId, AnalysisError>.Err(self.error(span, "binary operands have incompatible types")),
+            None => return Result<u64, AnalysisError>.Err(self.error(span, "binary operands have incompatible types")),
         };
-        let boolean_bit = (op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor) && common == TypeId(BOOL_TYPE_ID);
+        let boolean_bit = (op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor) && common == BOOL_TYPE_ID;
 
-        if !is_numeric(self.ctx, common) && !boolean_bit && !(comparison && (common == TypeId(BOOL_TYPE_ID) || common == TypeId(CHAR_TYPE_ID))) {
+        if !is_numeric(self.ctx, common) && !boolean_bit && !(comparison && (common == BOOL_TYPE_ID || common == CHAR_TYPE_ID)) {
             return self.overloaded_binary(span, op, lhs, rhs);
         }
 
         if (op == BinaryOperator.BitAnd || op == BinaryOperator.BitOr || op == BinaryOperator.BitXor || op == BinaryOperator.Shl || op == BinaryOperator.Shr) && !is_integer(self.ctx, common) && !boolean_bit {
-            return Result<HirId, AnalysisError>.Err(self.error(span, "operator requires integer operands"));
+            return Result<u64, AnalysisError>.Err(self.error(span, "operator requires integer operands"));
         }
 
         lhs = self.coerce(lhs, common)?;
         rhs = self.coerce(rhs, common)?;
         let result = if comparison {
-            TypeId(BOOL_TYPE_ID)
+            BOOL_TYPE_ID
         } else {
             common
         };
-        Result<HirId, AnalysisError>.Ok(self.node(span, result, false, HirKind.Binary(HirBinary(op, lhs, rhs))))
+        Result<u64, AnalysisError>.Ok(self.node(span, result, false, HirKind.Binary(HirBinary(op, lhs, rhs))))
     }
 }

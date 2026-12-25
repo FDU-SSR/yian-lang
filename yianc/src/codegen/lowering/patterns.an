@@ -1,55 +1,53 @@
 from yianc.codegen.lowering.context import Lowering;
-from yianc.codegen.cfg.ids import BlockId, ValueId;
 from yianc.codegen.cfg.model import Operation, Terminator, ValueKind, IndexBounds;
 from yianc.analysis.hir.node import HirNode, Match, PatternLet;
 from yianc.types.model import TypeData;
 from yianc.types.queries import enum_variants;
 from yianc.analysis.hir.pattern import SequencePattern;
 from yianc.frontend.ast.atoms import BuiltinKind;
-from yianc.common.ids import PatternId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.operator import BinaryOperator;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
 impl Lowering {
-    pub fn pattern_binding(node: HirNode&, binding: PatternLet&) -> ValueId {
+    pub fn pattern_binding(node: HirNode&, binding: PatternLet&) -> u64 {
         let type_id = self.table.require_expr(binding.value).type_id;
-        let value = Option<ValueId>.None;
-        let address = Option<ValueId>.None;
+        let value = Option<u64>.None;
+        let address = Option<u64>.None;
         // A by-value pattern tests a snapshot; a reference pattern tests the borrowed place.
         if self.enum_place_supported(type_id) {
             let place = self.enum_snapshot(binding.value, type_id);
-            address = Option<ValueId>.Some(place.address);
+            address = Option<u64>.Some(place.address);
         } else {
-            value = Option<ValueId>.Some(self.expression(binding.value));
+            value = Option<u64>.Some(self.expression(binding.value));
         }
         let success = self.function.add_block();
         let failure = self.function.add_block();
         self.pattern_test(binding.pattern, value, address, success, failure);
-        self.current = Option<BlockId>.Some(failure);
+        self.current = Option<u64>.Some(failure);
         match binding.else_branch {
             Some(body) => { self.expression(body); },
             None => {},
         }
         if self.current.is_some() { self.end(Terminator.Unreachable); }
-        self.current = Option<BlockId>.Some(success);
+        self.current = Option<u64>.Some(success);
         self.zero(node.type_id)
     }
 
-    fn compare(span: SourceSpan, op: BinaryOperator, left: ValueId, right: ValueId) -> ValueId {
+    fn compare(span: SourceSpan, op: BinaryOperator, left: u64, right: u64) -> u64 {
         let type_id = self.types.semantic_store().primitive(TypeData.Bool);
         self.emit(span, type_id, Operation.Binary(op, left, right))
     }
 
     // Tests emit branches directly so payload reads only occur after their tag succeeds.
-    fn pattern_test(id: PatternId, value: Option<ValueId>, address: Option<ValueId>, yes: BlockId, no: BlockId) {
+    fn pattern_test(id: u64, value: Option<u64>, address: Option<u64>, yes: u64, no: u64) {
         self.lower_pattern_test(id, value, address, yes, no);
     }
 
     // Reads the matched storage only when the pattern actually needs the whole value.
-    fn pattern_value(value: Option<ValueId>, address: Option<ValueId>, type_id: TypeId, span: SourceSpan)
-    -> ValueId {
+    fn pattern_value(value: Option<u64>, address: Option<u64>, type_id: u64, span: SourceSpan)
+    -> u64 {
         match value {
             Some(id) => id,
             None => match address {
@@ -59,7 +57,7 @@ impl Lowering {
         }
     }
 
-    fn lower_pattern_test(id: PatternId, value: Option<ValueId>, address: Option<ValueId>, yes: BlockId, no: BlockId) {
+    fn lower_pattern_test(id: u64, value: Option<u64>, address: Option<u64>, yes: u64, no: u64) {
         let pattern = self.table.require_pattern(id);
         match &pattern.kind {
             WildcardPattern => self.end(Terminator.Jump(yes)),
@@ -81,7 +79,7 @@ impl Lowering {
                 // A reference pattern tests the reference value, which is either the
                 // matched operand or a reference stored at the matched place.
                 let reference = self.pattern_value(value, address, pattern.type_id, pattern.span);
-                self.pattern_test(*inner, Option<ValueId>.None, Option<ValueId>.Some(reference), yes, no)
+                self.pattern_test(*inner, Option<u64>.None, Option<u64>.Some(reference), yes, no)
             },
             LiteralPattern(literal) => {
                 let operand = self.pattern_value(value, address, pattern.type_id, pattern.span);
@@ -128,7 +126,7 @@ impl Lowering {
                     },
                     AfterMax => { self.end(Terminator.Jump(no)); },
                 }
-                self.current = Option<BlockId>.Some(high_test);
+                self.current = Option<u64>.Some(high_test);
                 match &range.upper {
                     AfterMax => self.end(Terminator.Jump(yes)),
                     Finite(key) => {
@@ -147,11 +145,11 @@ impl Lowering {
                     index += 1u64;
                     let next = if index == alternatives.alternatives.len() { no } else { self.function.add_block() };
                     self.pattern_test(*alternative, value, address, yes, next);
-                    if next != no { self.current = Option<BlockId>.Some(next); }
+                    if next != no { self.current = Option<u64>.Some(next); }
                 }
             },
             TuplePattern(tuple) => {
-                let fields = Vec<(u64, PatternId)>.new();
+                let fields = Vec<(u64, u64)>.new();
                 defer fields.drop();
                 let index = 0u64;
                 for child in tuple.elements { fields.push((index, *child)); index += 1u64; }
@@ -169,11 +167,11 @@ impl Lowering {
                     Some(pointer) => if place {
                         self.emit(pattern.span, tag_type, Operation.EnumTagAt(pointer, pattern.type_id))
                     } else {
-                        let source = self.pattern_value(value, Option<ValueId>.Some(pointer), pattern.type_id, pattern.span);
+                        let source = self.pattern_value(value, Option<u64>.Some(pointer), pattern.type_id, pattern.span);
                         self.emit(pattern.span, tag_type, Operation.EnumTag(source))
                     },
                     None => {
-                        let source = self.pattern_value(value, Option<ValueId>.None, pattern.type_id, pattern.span);
+                        let source = self.pattern_value(value, Option<u64>.None, pattern.type_id, pattern.span);
                         self.emit(pattern.span, tag_type, Operation.EnumTag(source))
                     },
                 };
@@ -181,13 +179,13 @@ impl Lowering {
                 let condition = self.compare(pattern.span, BinaryOperator.Eq, tag, expected);
                 let success = self.function.add_block();
                 self.end(Terminator.Branch(condition, success, no));
-                self.current = Option<BlockId>.Some(success);
+                self.current = Option<u64>.Some(success);
                 match &enumeration.fields {
                     Some(fields) => {
                         if fields.is_empty() { self.end(Terminator.Jump(yes)); return; }
                         let variants = self.types.variants_of(pattern.type_id);
 
-                        let concrete = Option<TypeId>.None;
+                        let concrete = Option<u64>.None;
                         for variant in variants {
                             if variant.discriminant == enumeration.variant.discriminant { concrete = variant.payload; }
                         }
@@ -207,13 +205,13 @@ impl Lowering {
                             let pointer = match address {
                                 Some(place_value) => {
                                     let reference = self.types.semantic_store().reference(payload_type);
-                                    Option<ValueId>.Some(self.emit(pattern.span, reference,
+                                    Option<u64>.Some(self.emit(pattern.span, reference,
                                         Operation.EnumPayloadAddress(place_value, pattern.type_id)))
                                 },
-                                None => Option<ValueId>.None,
+                                None => Option<u64>.None,
                             };
                             self.pattern_fields(pattern.span, payload_type, fields,
-                                Option<ValueId>.Some(payload), pointer, yes, no)
+                                Option<u64>.Some(payload), pointer, yes, no)
                         }
                     },
                     None => self.end(Terminator.Jump(yes)),
@@ -223,38 +221,38 @@ impl Lowering {
         }
     }
 
-    fn sequence_test(span: SourceSpan, type_id: TypeId, sequence: SequencePattern&, value: Option<ValueId>,
-        address: Option<ValueId>, yes: BlockId, no: BlockId) {
+    fn sequence_test(span: SourceSpan, type_id: u64, sequence: SequencePattern&, value: Option<u64>,
+        address: Option<u64>, yes: u64, no: u64) {
         let operand = self.pattern_value(value, address, type_id, span);
         let unsigned = self.types.semantic_store().primitive(TypeData.Integer(64u32, false));
-        let element = Option<TypeId>.None;
-        let length = Option<ValueId>.None;
-        let base = Option<ValueId>.None;
+        let element = Option<u64>.None;
+        let length = Option<u64>.None;
+        let base = Option<u64>.None;
         match self.types.semantic_store().require(type_id) {
             Array(inner, count) => {
-                element = Option<TypeId>.Some(*inner);
+                element = Option<u64>.Some(*inner);
                 let size = match self.types.semantic_store().require(*count) {
                     LiteralValue(bits, _, _) => *bits,
                     _ => @panic("array pattern has no concrete length"),
                 };
-                length = Option<ValueId>.Some(self.function.add_value(unsigned, ValueKind.Integer(size)));
+                length = Option<u64>.Some(self.function.add_value(unsigned, ValueKind.Integer(size)));
                 base = address;
                 if base.is_none() {
                     let local = self.function.add_local(type_id);
                     self.effect(span, Operation.Store(local, operand));
                     let reference = self.types.semantic_store().reference(type_id);
-                    base = Option<ValueId>.Some(self.emit(span, reference, Operation.Address(local)));
+                    base = Option<u64>.Some(self.emit(span, reference, Operation.Address(local)));
                 }
             },
             Slice(inner) => {
-                element = Option<TypeId>.Some(*inner);
-                let arguments = Vec<ValueId>.new();
+                element = Option<u64>.Some(*inner);
+                let arguments = Vec<u64>.new();
                 arguments.push(operand);
-                length = Option<ValueId>.Some(self.emit(span, unsigned, Operation.Builtin(BuiltinKind.SliceGetLen, Vec<TypeId>.new(), arguments)));
-                let pointer_arguments = Vec<ValueId>.new();
+                length = Option<u64>.Some(self.emit(span, unsigned, Operation.Builtin(BuiltinKind.SliceGetLen, Vec<u64>.new(), arguments)));
+                let pointer_arguments = Vec<u64>.new();
                 pointer_arguments.push(operand);
                 let pointer = self.types.semantic_store().pointer(*inner);
-                base = Option<ValueId>.Some(self.emit(span, pointer, Operation.Builtin(BuiltinKind.SliceGetPtr, Vec<TypeId>.new(), pointer_arguments)));
+                base = Option<u64>.Some(self.emit(span, pointer, Operation.Builtin(BuiltinKind.SliceGetPtr, Vec<u64>.new(), pointer_arguments)));
             },
             _ => @panic("sequence pattern has no array or slice"),
         }
@@ -263,7 +261,7 @@ impl Lowering {
         let condition = self.compare(span, if sequence.rest { BinaryOperator.Geq } else { BinaryOperator.Eq }, *length.unwrap(), minimum);
         let fields = self.function.add_block();
         self.end(Terminator.Branch(condition, fields, no));
-        self.current = Option<BlockId>.Some(fields);
+        self.current = Option<u64>.Some(fields);
         if count == 0u64 { self.end(Terminator.Jump(yes)); return; }
         let completed = 0u64;
         let index = 0u64;
@@ -272,7 +270,7 @@ impl Lowering {
             completed += 1u64;
             let next = if completed == count { yes } else { self.function.add_block() };
             self.sequence_element(span, *element.unwrap(), *base.unwrap(), offset, *length.unwrap(), *child, address.is_some(), next, no);
-            if next != yes { self.current = Option<BlockId>.Some(next); }
+            if next != yes { self.current = Option<u64>.Some(next); }
             index += 1u64;
         }
         index = 0u64;
@@ -282,22 +280,22 @@ impl Lowering {
             completed += 1u64;
             let next = if completed == count { yes } else { self.function.add_block() };
             self.sequence_element(span, *element.unwrap(), *base.unwrap(), offset, *length.unwrap(), *child, address.is_some(), next, no);
-            if next != yes { self.current = Option<BlockId>.Some(next); }
+            if next != yes { self.current = Option<u64>.Some(next); }
             index += 1u64;
         }
     }
 
-    fn sequence_element(span: SourceSpan, element: TypeId, base: ValueId, offset: ValueId, length: ValueId,
-        pattern: PatternId, borrowed: bool, yes: BlockId, no: BlockId) {
+    fn sequence_element(span: SourceSpan, element: u64, base: u64, offset: u64, length: u64,
+        pattern: u64, borrowed: bool, yes: u64, no: u64) {
         let reference = self.types.semantic_store().reference(element);
         let pointer = self.emit(span, reference, Operation.IndexAddress(base, element, offset, IndexBounds.Array(length)));
         let value = self.emit(span, element, Operation.Read(pointer));
-        self.pattern_test(pattern, Option<ValueId>.Some(value),
-            if borrowed { Option<ValueId>.Some(pointer) } else { Option<ValueId>.None }, yes, no)
+        self.pattern_test(pattern, Option<u64>.Some(value),
+            if borrowed { Option<u64>.Some(pointer) } else { Option<u64>.None }, yes, no)
     }
 
-    fn pattern_fields(span: SourceSpan, aggregate_type: TypeId, fields: Vec<(u64, PatternId)>&,
-        value: Option<ValueId>, address: Option<ValueId>, yes: BlockId, no: BlockId) {
+    fn pattern_fields(span: SourceSpan, aggregate_type: u64, fields: Vec<(u64, u64)>&,
+        value: Option<u64>, address: Option<u64>, yes: u64, no: u64) {
         if fields.is_empty() { self.end(Terminator.Jump(yes)); return; }
         let aggregate = self.pattern_value(value, address, aggregate_type, span);
         let index = 0u64;
@@ -308,19 +306,19 @@ impl Lowering {
             let pointer = match address {
                 Some(pointer) => {
                     let reference = self.types.semantic_store().reference(pattern.type_id);
-                    Option<ValueId>.Some(self.emit(span, reference, Operation.FieldAddress(pointer, aggregate_type, field[0])))
+                    Option<u64>.Some(self.emit(span, reference, Operation.FieldAddress(pointer, aggregate_type, field[0])))
                 },
-                None => Option<ValueId>.None,
+                None => Option<u64>.None,
             };
             let next = if index == fields.len() { yes } else { self.function.add_block() };
-            self.pattern_test(field[1], Option<ValueId>.Some(element), pointer, next, no);
-            if next != yes { self.current = Option<BlockId>.Some(next); }
+            self.pattern_test(field[1], Option<u64>.Some(element), pointer, next, no);
+            if next != yes { self.current = Option<u64>.Some(next); }
         }
     }
 
     // Reads each payload field from the matched place instead of loading the payload aggregate.
-    fn enum_pattern_fields(span: SourceSpan, enum_type: TypeId, payload_type: TypeId, discriminant: u64,
-        fields: Vec<(u64, PatternId)>&, address: ValueId, yes: BlockId, no: BlockId) {
+    fn enum_pattern_fields(span: SourceSpan, enum_type: u64, payload_type: u64, discriminant: u64,
+        fields: Vec<(u64, u64)>&, address: u64, yes: u64, no: u64) {
         if fields.is_empty() { self.end(Terminator.Jump(yes)); return; }
         let payload_reference = self.types.semantic_store().reference(payload_type);
         let payload = self.emit(span, payload_reference, Operation.EnumPayloadAddress(address, enum_type));
@@ -332,39 +330,39 @@ impl Lowering {
             let reference = self.types.semantic_store().reference(pattern.type_id);
             let pointer = self.emit(span, reference, Operation.FieldAddress(payload, payload_type, field[0]));
             let next = if index == fields.len() { yes } else { self.function.add_block() };
-            self.pattern_test(field[1], Option<ValueId>.Some(element), Option<ValueId>.Some(pointer), next, no);
-            if next != yes { self.current = Option<BlockId>.Some(next); }
+            self.pattern_test(field[1], Option<u64>.Some(element), Option<u64>.Some(pointer), next, no);
+            if next != yes { self.current = Option<u64>.Some(next); }
         }
     }
 
-    pub fn match_value(node: HirNode&, value: Match&) -> ValueId {
+    pub fn match_value(node: HirNode&, value: Match&) -> u64 {
         let target_type = self.table.require_expr(value.value).type_id;
-        let matched = Option<ValueId>.None;
-        let address = Option<ValueId>.None;
+        let matched = Option<u64>.None;
+        let address = Option<u64>.None;
         if value.is_ref {
             // The matched place of a reference match is the reference value itself.
-            address = Option<ValueId>.Some(self.expression(value.value));
+            address = Option<u64>.Some(self.expression(value.value));
         } elif self.enum_place_supported(target_type) {
             let place = self.enum_snapshot(value.value, target_type);
-            address = Option<ValueId>.Some(place.address);
+            address = Option<u64>.Some(place.address);
         } else {
-            matched = Option<ValueId>.Some(self.expression(value.value));
+            matched = Option<u64>.Some(self.expression(value.value));
         }
         let join = self.function.add_block();
-        let incoming = Vec<(ValueId, BlockId)>.new();
+        let incoming = Vec<(u64, u64)>.new();
         rollback incoming.drop();
         for arm in value.arms {
             let body = self.function.add_block();
             let next = self.function.add_block();
             // A failed guard may mutate a borrowed source before the next arm.
             self.pattern_test(arm.pattern, matched, address, body, next);
-            self.current = Option<BlockId>.Some(body);
+            self.current = Option<u64>.Some(body);
             match arm.guard {
                 Some(guard) => {
                     let condition = self.expression(guard);
                     let guarded = self.function.add_block();
                     self.end(Terminator.Branch(condition, guarded, next));
-                    self.current = Option<BlockId>.Some(guarded);
+                    self.current = Option<u64>.Some(guarded);
                 },
                 None => {},
             }
@@ -373,11 +371,11 @@ impl Lowering {
                 Some(block) => { incoming.push((result, block)); self.end(Terminator.Jump(join)); },
                 None => {},
             }
-            self.current = Option<BlockId>.Some(next);
+            self.current = Option<u64>.Some(next);
         }
         // Coverage is checked on HIR. The remaining path is semantically unreachable.
         self.end(Terminator.Unreachable);
-        self.current = Option<BlockId>.Some(join);
+        self.current = Option<u64>.Some(join);
         if incoming.is_empty() {
             self.end(Terminator.Unreachable);
             return self.zero(node.type_id);

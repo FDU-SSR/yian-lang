@@ -2,7 +2,6 @@ from std.core.ops import PartialEq;
 from yianc.types.model import TypeData;
 from yianc.types.properties import store_is_zst;
 from yianc.types.space import TypeSpace;
-from yianc.common.ids import TypeId;
 
 // A representation fixes the native shape of one semantic type for the active pointer mode.
 // Classification is read-only and independent of CFG storage so early size queries can share it.
@@ -21,11 +20,11 @@ pub enum PointerRepresentation {
 }
 
 pub struct TypeRepresentation {
-    pub type_id: TypeId,
+    pub type_id: u64,
     pub representation: PointerRepresentation,
 }
 
-pub fn classify_representation(store: TypeSpace&, type_id: TypeId, raw: bool)
+pub fn classify_representation(store: TypeSpace&, type_id: u64, raw: bool)
 -> PointerRepresentation {
     let zero_sized = match store_is_zst(store, type_id) {
         Ok(value) => value,

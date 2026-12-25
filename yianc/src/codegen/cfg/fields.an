@@ -1,25 +1,23 @@
-from yianc.codegen.cfg.ids import ValueId, BlockId, LocalId, ScopeId;
-
 // Payload owners select callbacks by field role; visitors implement the roles they consume.
 pub trait CfgIdVisitor {
-    fn value(id: ValueId&) {}
-    fn block(id: BlockId&) {}
-    fn local(id: LocalId&) {}
-    fn scope(id: ScopeId&) {}
+    fn value(id: u64&) {}
+    fn block(id: u64&) {}
+    fn local(id: u64&) {}
+    fn scope(id: u64&) {}
 }
 
-pub(package) fn visit_value_id<V>(visitor: V&, id: ValueId&) {
+pub(package) fn visit_value_id<V>(visitor: V&, id: u64&) {
     comptime if @implements<V, CfgIdVisitor>() { visitor.value(id); } else {}
 }
 
-pub(package) fn visit_block_id<V>(visitor: V&, id: BlockId&) {
+pub(package) fn visit_block_id<V>(visitor: V&, id: u64&) {
     comptime if @implements<V, CfgIdVisitor>() { visitor.block(id); } else {}
 }
 
-pub(package) fn visit_local_id<V>(visitor: V&, id: LocalId&) {
+pub(package) fn visit_local_id<V>(visitor: V&, id: u64&) {
     comptime if @implements<V, CfgIdVisitor>() { visitor.local(id); } else {}
 }
 
-pub(package) fn visit_scope_id<V>(visitor: V&, id: ScopeId&) {
+pub(package) fn visit_scope_id<V>(visitor: V&, id: u64&) {
     comptime if @implements<V, CfgIdVisitor>() { visitor.scope(id); } else {}
 }

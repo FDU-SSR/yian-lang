@@ -2,7 +2,6 @@ from yianc.types.space import TypeSpace;
 from yianc.types.model import TypeData;
 from yianc.types.const_expression import const_unary, const_binary;
 from yianc.common.location import SourceSpan;
-from yianc.common.ids import TypeId, NameId;
 from yianc.diagnostics.model import AnalysisError;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
@@ -10,9 +9,9 @@ from std.core.iter import Iterator, IntoIterator;
 const SUBSTITUTION_CHAIN_LIMIT: u64 = 100000;
 
 // Substitutions are caller-owned and isolated for each candidate or function instance.
-pub fn substitute(store: TypeSpace&, type_id: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> Result<TypeId, AnalysisError> {
+pub fn substitute(store: TypeSpace&, type_id: u64, substitutions: HashMap<u64, u64>&) -> Result<u64, AnalysisError> {
     match substitutions.get(&type_id) {
-        Some(value) => return Result<TypeId, AnalysisError>.Ok(*value),
+        Some(value) => return Result<u64, AnalysisError>.Ok(*value),
         None => {},
     }
 
@@ -44,7 +43,7 @@ pub fn substitute(store: TypeSpace&, type_id: TypeId, substitutions: HashMap<Typ
         },
         Projection(base=base, name=name, ..) => {
             let base_id = substitute(store, *base, substitutions)?;
-            let rebuilt = store.projection(base_id, Option<TypeId>.None, *name);
+            let rebuilt = store.projection(base_id, Option<u64>.None, *name);
             match substitutions.get(&rebuilt) {
                 Some(value) => *value,
                 None => rebuilt,
@@ -53,7 +52,7 @@ pub fn substitute(store: TypeSpace&, type_id: TypeId, substitutions: HashMap<Typ
         QualifiedProjection(base=base, trait_id=trait_id, name=name, ..) => {
             let base_id = substitute(store, *base, substitutions)?;
             let trait_value = substitute(store, *trait_id, substitutions)?;
-            let rebuilt = store.projection(base_id, Option<TypeId>.Some(trait_value), *name);
+            let rebuilt = store.projection(base_id, Option<u64>.Some(trait_value), *name);
             match substitutions.get(&rebuilt) {
                 Some(value) => *value,
                 None => rebuilt,
@@ -68,11 +67,11 @@ pub fn substitute(store: TypeSpace&, type_id: TypeId, substitutions: HashMap<Typ
         _ => type_id,
     };
 
-    Result<TypeId, AnalysisError>.Ok(result)
+    Result<u64, AnalysisError>.Ok(result)
 }
 
-pub fn substitute_list(store: TypeSpace&, values: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&) -> Result<Vec<TypeId>, AnalysisError> {
-    let result = Vec<TypeId>.new();
+pub fn substitute_list(store: TypeSpace&, values: Vec<u64>&, substitutions: HashMap<u64, u64>&) -> Result<Vec<u64>, AnalysisError> {
+    let result = Vec<u64>.new();
     rollback result.drop();
 
     for value in *values {
@@ -80,11 +79,11 @@ pub fn substitute_list(store: TypeSpace&, values: Vec<TypeId>&, substitutions: H
     }
 
     commit;
-    Result<Vec<TypeId>, AnalysisError>.Ok(result)
+    Result<Vec<u64>, AnalysisError>.Ok(result)
 }
 
-fn materialize_list(store: TypeSpace&, values: Vec<TypeId>&) -> Result<Vec<TypeId>, AnalysisError> {
-    let result = Vec<TypeId>.new();
+fn materialize_list(store: TypeSpace&, values: Vec<u64>&) -> Result<Vec<u64>, AnalysisError> {
+    let result = Vec<u64>.new();
     rollback result.drop();
 
     for value in *values {
@@ -92,35 +91,35 @@ fn materialize_list(store: TypeSpace&, values: Vec<TypeId>&) -> Result<Vec<TypeI
     }
 
     commit;
-    Result<Vec<TypeId>, AnalysisError>.Ok(result)
+    Result<Vec<u64>, AnalysisError>.Ok(result)
 }
 
 // Rebuild a stored type using projections that analysis already resolved to concrete types.
-pub fn materialize(store: TypeSpace&, type_id: TypeId) -> Result<TypeId, AnalysisError> {
+pub fn materialize(store: TypeSpace&, type_id: u64) -> Result<u64, AnalysisError> {
     match store.require(type_id) {
-        ConstUnary(op, operand) => Result<TypeId, AnalysisError>.Ok(store.const_unary(*op, materialize(store, *operand)?)),
-        ConstBinary(op, left, right) => Result<TypeId, AnalysisError>.Ok(store.const_binary(*op, materialize(store, *left)?, materialize(store, *right)?)),
+        ConstUnary(op, operand) => Result<u64, AnalysisError>.Ok(store.const_unary(*op, materialize(store, *operand)?)),
+        ConstBinary(op, left, right) => Result<u64, AnalysisError>.Ok(store.const_binary(*op, materialize(store, *left)?, materialize(store, *right)?)),
         LiteralValue(bits, negative, value_type) =>
-        Result<TypeId, AnalysisError>.Ok(store.literal(*bits, *negative, materialize(store, *value_type)?)),
-        Pointer(inner) => Result<TypeId, AnalysisError>.Ok(store.pointer(materialize(store, *inner)?)),
-        CPointer(inner) => Result<TypeId, AnalysisError>.Ok(store.c_pointer(materialize(store, *inner)?)),
-        Reference(inner) => Result<TypeId, AnalysisError>.Ok(store.reference(materialize(store, *inner)?)),
-        Slice(inner) => Result<TypeId, AnalysisError>.Ok(store.slice(materialize(store, *inner)?)),
-        TraitObject(inner) => Result<TypeId, AnalysisError>.Ok(store.trait_object(materialize(store, *inner)?)),
+        Result<u64, AnalysisError>.Ok(store.literal(*bits, *negative, materialize(store, *value_type)?)),
+        Pointer(inner) => Result<u64, AnalysisError>.Ok(store.pointer(materialize(store, *inner)?)),
+        CPointer(inner) => Result<u64, AnalysisError>.Ok(store.c_pointer(materialize(store, *inner)?)),
+        Reference(inner) => Result<u64, AnalysisError>.Ok(store.reference(materialize(store, *inner)?)),
+        Slice(inner) => Result<u64, AnalysisError>.Ok(store.slice(materialize(store, *inner)?)),
+        TraitObject(inner) => Result<u64, AnalysisError>.Ok(store.trait_object(materialize(store, *inner)?)),
         Array(element, length) => {
             let value = store.array(materialize(store, *element)?, materialize(store, *length)?);
-            Result<TypeId, AnalysisError>.Ok(value)
+            Result<u64, AnalysisError>.Ok(value)
         },
         Tuple(elements) => {
             let ids = materialize_list(store, elements)?;
             defer ids.drop();
-            Result<TypeId, AnalysisError>.Ok(store.tuple(&ids))
+            Result<u64, AnalysisError>.Ok(store.tuple(&ids))
         },
         FunctionPointer(parameters, result) => {
             let ids = materialize_list(store, parameters)?;
             defer ids.drop();
             let output = materialize(store, *result)?;
-            Result<TypeId, AnalysisError>.Ok(store.function_pointer(&ids, output))
+            Result<u64, AnalysisError>.Ok(store.function_pointer(&ids, output))
         },
         Nominal(definition, arguments) => {
             let ids = materialize_list(store, arguments)?;
@@ -129,34 +128,34 @@ pub fn materialize(store: TypeSpace&, type_id: TypeId) -> Result<TypeId, Analysi
         },
         Projection(base=base, name=name, ..) => {
             let base_id = materialize(store, *base)?;
-            let rebuilt = store.projection(base_id, Option<TypeId>.None, *name);
+            let rebuilt = store.projection(base_id, Option<u64>.None, *name);
             match store.projection_value(rebuilt) {
-                Some(value) => Result<TypeId, AnalysisError>.Ok(value),
-                None => Result<TypeId, AnalysisError>.Ok(rebuilt),
+                Some(value) => Result<u64, AnalysisError>.Ok(value),
+                None => Result<u64, AnalysisError>.Ok(rebuilt),
             }
         },
         QualifiedProjection(base=base, trait_id=trait_id, name=name, ..) => {
             let base_id = materialize(store, *base)?;
             let trait_value = materialize(store, *trait_id)?;
-            let rebuilt = store.projection(base_id, Option<TypeId>.Some(trait_value), *name);
+            let rebuilt = store.projection(base_id, Option<u64>.Some(trait_value), *name);
             match store.projection_value(rebuilt) {
-                Some(value) => Result<TypeId, AnalysisError>.Ok(value),
-                None => Result<TypeId, AnalysisError>.Ok(rebuilt),
+                Some(value) => Result<u64, AnalysisError>.Ok(value),
+                None => Result<u64, AnalysisError>.Ok(rebuilt),
             }
         },
         BoundTrait(trait_id=trait_id, names=names, values=values, ..) => {
             let trait_value = materialize(store, *trait_id)?;
             let ids = materialize_list(store, values)?;
             defer ids.drop();
-            Result<TypeId, AnalysisError>.Ok(store.bound_trait(trait_value, names, &ids))
+            Result<u64, AnalysisError>.Ok(store.bound_trait(trait_value, names, &ids))
         },
-        _ => Result<TypeId, AnalysisError>.Ok(type_id),
+        _ => Result<u64, AnalysisError>.Ok(type_id),
     }
 }
 
 // One-way matching commits only the listed declaration variables after the full structure matches.
-pub fn infer(store: TypeSpace&, pattern: TypeId, actual: TypeId,
-    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+pub fn infer(store: TypeSpace&, pattern: u64, actual: u64,
+    substitutions: HashMap<u64, u64>&, bindable: Vec<u64>&) -> bool {
         let trial = substitutions.clone();
         defer trial.drop();
         if !infer_inner(store, pattern, actual, &trial, bindable) {
@@ -168,7 +167,7 @@ pub fn infer(store: TypeSpace&, pattern: TypeId, actual: TypeId,
         true
     }
 
-fn can_bind(bindable: Vec<TypeId>&, variable: TypeId) -> bool {
+fn can_bind(bindable: Vec<u64>&, variable: u64) -> bool {
     for value in *bindable {
         if *value == variable {
             return true;
@@ -177,7 +176,7 @@ fn can_bind(bindable: Vec<TypeId>&, variable: TypeId) -> bool {
     false
 }
 
-fn bind_type(store: TypeSpace&, pattern: TypeId, actual: TypeId, substitutions: HashMap<TypeId, TypeId>&) -> bool {
+fn bind_type(store: TypeSpace&, pattern: u64, actual: u64, substitutions: HashMap<u64, u64>&) -> bool {
     if let Some(previous) = substitutions.get(&pattern) {
         return follow_substitution(substitutions, *previous) == follow_substitution(substitutions, actual);
     }
@@ -193,8 +192,8 @@ fn bind_type(store: TypeSpace&, pattern: TypeId, actual: TypeId, substitutions: 
     true
 }
 
-fn bind_constant(store: TypeSpace&, pattern: TypeId, value_type: TypeId, actual: TypeId,
-    substitutions: HashMap<TypeId, TypeId>&) -> bool {
+fn bind_constant(store: TypeSpace&, pattern: u64, value_type: u64, actual: u64,
+    substitutions: HashMap<u64, u64>&) -> bool {
         if let Some(previous) = substitutions.get(&pattern) {
             return follow_substitution(substitutions, *previous) == follow_substitution(substitutions, actual);
         }
@@ -210,8 +209,8 @@ fn bind_constant(store: TypeSpace&, pattern: TypeId, value_type: TypeId, actual:
         true
     }
 
-fn contains_variable(store: TypeSpace&, value_in: TypeId, variable: TypeId,
-    substitutions: HashMap<TypeId, TypeId>&) -> bool {
+fn contains_variable(store: TypeSpace&, value_in: u64, variable: u64,
+    substitutions: HashMap<u64, u64>&) -> bool {
         let value = follow_substitution(substitutions, value_in);
         if value == variable {
             return true;
@@ -291,8 +290,8 @@ fn contains_variable(store: TypeSpace&, value_in: TypeId, variable: TypeId,
         }
     }
 
-fn infer_inner(store: TypeSpace&, pattern_in: TypeId, actual_in: TypeId,
-    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+fn infer_inner(store: TypeSpace&, pattern_in: u64, actual_in: u64,
+    substitutions: HashMap<u64, u64>&, bindable: Vec<u64>&) -> bool {
         let pattern = follow_substitution(substitutions, pattern_in);
         let actual = follow_substitution(substitutions, actual_in);
         if has_empty_array_element(store, actual) {
@@ -377,9 +376,9 @@ fn infer_inner(store: TypeSpace&, pattern_in: TypeId, actual_in: TypeId,
         }
     }
 
-fn infer_inner_bound_trait(store: TypeSpace&, patterns: Vec<NameId>&, values: Vec<TypeId>&,
-    other_names: Vec<NameId>&, other_values: Vec<TypeId>&, substitutions: HashMap<TypeId, TypeId>&,
-    bindable: Vec<TypeId>&) -> bool {
+fn infer_inner_bound_trait(store: TypeSpace&, patterns: Vec<u64>&, values: Vec<u64>&,
+    other_names: Vec<u64>&, other_values: Vec<u64>&, substitutions: HashMap<u64, u64>&,
+    bindable: Vec<u64>&) -> bool {
         if patterns.len() != other_names.len() || patterns.len() != other_values.len() {
             return false;
         }
@@ -394,8 +393,8 @@ fn infer_inner_bound_trait(store: TypeSpace&, patterns: Vec<NameId>&, values: Ve
         true
     }
 
-fn infer_inner_list(store: TypeSpace&, patterns: Vec<TypeId>&, values: Vec<TypeId>&,
-    substitutions: HashMap<TypeId, TypeId>&, bindable: Vec<TypeId>&) -> bool {
+fn infer_inner_list(store: TypeSpace&, patterns: Vec<u64>&, values: Vec<u64>&,
+    substitutions: HashMap<u64, u64>&, bindable: Vec<u64>&) -> bool {
         if patterns.len() != values.len() {
             return false;
         }
@@ -413,7 +412,7 @@ fn infer_inner_list(store: TypeSpace&, patterns: Vec<TypeId>&, values: Vec<TypeI
         true
     }
 
-pub(package) fn has_empty_array_element(store: TypeSpace&, type_id: TypeId) -> bool {
+pub(package) fn has_empty_array_element(store: TypeSpace&, type_id: u64) -> bool {
     match *store.get(type_id).unwrap() {
         EmptyArrayElement => true,
         LiteralValue(_, _, value_type) | ConstGeneric(_, value_type) => has_empty_array_element(store, *value_type),
@@ -487,7 +486,7 @@ pub(package) fn has_empty_array_element(store: TypeSpace&, type_id: TypeId) -> b
     }
 }
 
-pub fn has_generic(store: TypeSpace&, type_id: TypeId) -> bool {
+pub fn has_generic(store: TypeSpace&, type_id: u64) -> bool {
     match *store.get(type_id).unwrap() {
         Generic(_) => true, ConstGeneric(_, _) => true, SelfType(_) => true,
         Pointer(inner) => has_generic(store, *inner),
@@ -557,7 +556,7 @@ pub fn has_generic(store: TypeSpace&, type_id: TypeId) -> bool {
     }
 }
 
-pub fn follow_substitution(state: HashMap<TypeId, TypeId>&, id_in: TypeId) -> TypeId {
+pub fn follow_substitution(state: HashMap<u64, u64>&, id_in: u64) -> u64 {
     let current = id_in;
     let steps = 0u64;
     while steps < SUBSTITUTION_CHAIN_LIMIT {
@@ -570,40 +569,40 @@ pub fn follow_substitution(state: HashMap<TypeId, TypeId>&, id_in: TypeId) -> Ty
     current
 }
 
-fn apply_state_list(store: TypeSpace&, state: HashMap<TypeId, TypeId>&, values: Vec<TypeId>&) -> Result<Vec<TypeId>, AnalysisError> {
-    let result = Vec<TypeId>.new();
+fn apply_state_list(store: TypeSpace&, state: HashMap<u64, u64>&, values: Vec<u64>&) -> Result<Vec<u64>, AnalysisError> {
+    let result = Vec<u64>.new();
     rollback result.drop();
     for value in *values {
         result.push(apply_state(store, state, *value)?);
     }
     commit;
-    Result<Vec<TypeId>, AnalysisError>.Ok(result)
+    Result<Vec<u64>, AnalysisError>.Ok(result)
 }
 
 // Follow chained unification bindings and rebuild the type without folding symbolic constants.
-pub fn apply_state(store: TypeSpace&, state: HashMap<TypeId, TypeId>&, id_in: TypeId) -> Result<TypeId, AnalysisError> {
+pub fn apply_state(store: TypeSpace&, state: HashMap<u64, u64>&, id_in: u64) -> Result<u64, AnalysisError> {
     let id = follow_substitution(state, id_in);
     match *store.require(id) {
-        Pointer(inner) => Result<TypeId, AnalysisError>.Ok(store.pointer(apply_state(store, state, inner)?)),
-        CPointer(inner) => Result<TypeId, AnalysisError>.Ok(store.c_pointer(apply_state(store, state, inner)?)),
-        Reference(inner) => Result<TypeId, AnalysisError>.Ok(store.reference(apply_state(store, state, inner)?)),
-        Slice(inner) => Result<TypeId, AnalysisError>.Ok(store.slice(apply_state(store, state, inner)?)),
-        TraitObject(inner) => Result<TypeId, AnalysisError>.Ok(store.trait_object(apply_state(store, state, inner)?)),
+        Pointer(inner) => Result<u64, AnalysisError>.Ok(store.pointer(apply_state(store, state, inner)?)),
+        CPointer(inner) => Result<u64, AnalysisError>.Ok(store.c_pointer(apply_state(store, state, inner)?)),
+        Reference(inner) => Result<u64, AnalysisError>.Ok(store.reference(apply_state(store, state, inner)?)),
+        Slice(inner) => Result<u64, AnalysisError>.Ok(store.slice(apply_state(store, state, inner)?)),
+        TraitObject(inner) => Result<u64, AnalysisError>.Ok(store.trait_object(apply_state(store, state, inner)?)),
         Array(element, length) => {
             let element_value = apply_state(store, state, element)?;
             let length_value = apply_state(store, state, length)?;
-            Result<TypeId, AnalysisError>.Ok(store.array(element_value, length_value))
+            Result<u64, AnalysisError>.Ok(store.array(element_value, length_value))
         },
         Tuple(elements) => {
             let values = apply_state_list(store, state, &elements)?;
             defer values.drop();
-            Result<TypeId, AnalysisError>.Ok(store.tuple(&values))
+            Result<u64, AnalysisError>.Ok(store.tuple(&values))
         },
         FunctionPointer(parameters, result) => {
             let values = apply_state_list(store, state, &parameters)?;
             defer values.drop();
             let result_value = apply_state(store, state, result)?;
-            Result<TypeId, AnalysisError>.Ok(store.function_pointer(&values, result_value))
+            Result<u64, AnalysisError>.Ok(store.function_pointer(&values, result_value))
         },
         Nominal(definition, arguments) => {
             let values = apply_state_list(store, state, &arguments)?;
@@ -612,28 +611,28 @@ pub fn apply_state(store: TypeSpace&, state: HashMap<TypeId, TypeId>&, id_in: Ty
         },
         Projection(base, name) => {
             let base_value = apply_state(store, state, base)?;
-            Result<TypeId, AnalysisError>.Ok(store.projection(base_value, Option<TypeId>.None, name))
+            Result<u64, AnalysisError>.Ok(store.projection(base_value, Option<u64>.None, name))
         },
         QualifiedProjection(base, trait_id, name) => {
             let base_value = apply_state(store, state, base)?;
             let trait_value = apply_state(store, state, trait_id)?;
-            Result<TypeId, AnalysisError>.Ok(store.projection(base_value, Option<TypeId>.Some(trait_value), name))
+            Result<u64, AnalysisError>.Ok(store.projection(base_value, Option<u64>.Some(trait_value), name))
         },
         BoundTrait(trait_id, names, values) => {
             let trait_value = apply_state(store, state, trait_id)?;
             let normalized = apply_state_list(store, state, &values)?;
             defer normalized.drop();
-            Result<TypeId, AnalysisError>.Ok(store.bound_trait(trait_value, &names, &normalized))
+            Result<u64, AnalysisError>.Ok(store.bound_trait(trait_value, &names, &normalized))
         },
         ConstUnary(op, operand) => {
             let value = apply_state(store, state, operand)?;
-            Result<TypeId, AnalysisError>.Ok(store.const_unary(op, value))
+            Result<u64, AnalysisError>.Ok(store.const_unary(op, value))
         },
         ConstBinary(op, left, right) => {
             let lvalue = apply_state(store, state, left)?;
             let rvalue = apply_state(store, state, right)?;
-            Result<TypeId, AnalysisError>.Ok(store.const_binary(op, lvalue, rvalue))
+            Result<u64, AnalysisError>.Ok(store.const_binary(op, lvalue, rvalue))
         },
-        _ => Result<TypeId, AnalysisError>.Ok(id),
+        _ => Result<u64, AnalysisError>.Ok(id),
     }
 }

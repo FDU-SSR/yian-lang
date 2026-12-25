@@ -1,9 +1,7 @@
 from yianc.codegen.llvm.module import LlvmLowering, FunctionLowering;
 from yianc.codegen.cfg.model import GuardKind, GuardSite;
-from yianc.codegen.cfg.ids import ValueId;
 from yianc.types.callable import store_signature;
 from yianc.types.trait_object import store_object_methods;
-from yianc.common.ids import TypeId;
 from yianc.codegen.abi.runtime import ENV_WORD;
 from llvm.object import Function;
 from llvm.ir import IrValue;
@@ -15,22 +13,22 @@ from std.core.ops import Index, PartialEq;
 
 derive(PartialEq, Hash<Murmur3Hasher>)
 pub struct ThunkKey {
-    pub implementation: TypeId,
-    pub object: TypeId,
+    pub implementation: u64,
+    pub object: u64,
 }
 
 impl LlvmLowering {
     // One thunk adapts the uniform object receiver to the implementation's concrete reference ABI.
-    pub fn object_thunk(object_type: TypeId, implementation: TypeId) -> Function {
+    pub fn object_thunk(object_type: u64, implementation: u64) -> Function {
         let key = ThunkKey(implementation, object_type);
         match self.thunks.get(&key) { Some(value) => return *value, None => {}, }
         let builder = self.module.builder();
         let original = builder.insertion_block();
         let name = String.from("yian.thunk.");
         defer name.drop();
-        let method_number = implementation.index.to_string();
+        let method_number = implementation.to_string();
         defer method_number.drop();
-        let object_number = object_type.index.to_string();
+        let object_number = object_type.to_string();
         defer object_number.drop();
         name.push_str(method_number.as_str());
         name.push('.');
@@ -73,7 +71,7 @@ impl LlvmLowering {
 }
 
 impl FunctionLowering {
-    pub fn trait_object(type_id: TypeId, source: ValueId, methods: Vec<TypeId>&) -> IrValue {
+    pub fn trait_object(type_id: u64, source: u64, methods: Vec<u64>&) -> IrValue {
         let module = self.owner.module;
         let slots = Vec<IrValue>.new();
         defer slots.drop();
@@ -96,7 +94,7 @@ impl FunctionLowering {
         self.builder.insert_value(object, table.value(), table_index, "")
     }
 
-    pub fn dynamic_call(type_id: TypeId, receiver: ValueId, method: TypeId, slot: u64, args: Vec<ValueId>&) -> IrValue {
+    pub fn dynamic_call(type_id: u64, receiver: u64, method: u64, slot: u64, args: Vec<u64>&) -> IrValue {
         let module = self.owner.module;
         let object_type = self.cfg.value(receiver).type_id;
         let trait_type = match self.owner.types.semantic_store().require(object_type) {

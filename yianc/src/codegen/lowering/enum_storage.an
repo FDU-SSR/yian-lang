@@ -1,10 +1,8 @@
 from std.core.ops import PartialEq;
 from yianc.codegen.lowering.context import Lowering;
-from yianc.codegen.cfg.ids import LocalId, ValueId;
 from yianc.codegen.cfg.model import Operation;
 from yianc.analysis.hir.node import HirNode, VariantConstruct;
 from yianc.types.model import NominalKind;
-from yianc.common.ids import HirId, TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.operator import UnaryOperator;
 
@@ -18,15 +16,15 @@ pub enum EnumPlaceKind {
 }
 
 pub struct EnumPlace {
-    pub type_id: TypeId,
-    pub address: ValueId,
+    pub type_id: u64,
+    pub address: u64,
     pub kind: EnumPlaceKind,
 }
 
 impl Lowering {
     // Tagged enums use an explicit tag word plus a payload area. Zero-sized and
     // niche representations keep their value-level operations.
-    pub fn enum_place_supported(type_id: TypeId) -> bool {
+    pub fn enum_place_supported(type_id: u64) -> bool {
         let enumeration = match self.types.semantic_store().require(type_id) {
             Nominal(definition, _) => self.types.semantic_store().definition(*definition).unwrap().header().kind == NominalKind.Enum,
             _ => false,
@@ -37,7 +35,7 @@ impl Lowering {
     }
 
     // Normalized storage forms can supply an enum address without materializing a value.
-    fn enum_place_addressable(id: HirId) -> bool {
+    fn enum_place_addressable(id: u64) -> bool {
         let node = self.table.require_expr(id);
         match &node.kind {
             Var(_) => true,
@@ -47,14 +45,14 @@ impl Lowering {
         }
     }
 
-    fn enum_place_type(address: ValueId) -> Option<TypeId> {
+    fn enum_place_type(address: u64) -> Option<u64> {
         match self.types.semantic_store().require(self.function.value(address).type_id) {
-            Pointer(inner) | Reference(inner) => Option<TypeId>.Some(*inner),
-            _ => Option<TypeId>.None,
+            Pointer(inner) | Reference(inner) => Option<u64>.Some(*inner),
+            _ => Option<u64>.None,
         }
     }
 
-    fn enum_destination(span: SourceSpan, local: LocalId, type_id: TypeId) -> EnumPlace {
+    fn enum_destination(span: SourceSpan, local: u64, type_id: u64) -> EnumPlace {
         let reference = self.types.semantic_store().reference(type_id);
         let address = self.emit(span, reference, Operation.Address(local));
         EnumPlace(type_id, address, EnumPlaceKind.FreshDestination)
@@ -62,7 +60,7 @@ impl Lowering {
 
     // Reads a by-value enum operand into an independent snapshot place so later
     // guards cannot observe the source and later source writes cannot change it.
-    pub fn enum_snapshot(id: HirId, type_id: TypeId) -> EnumPlace {
+    pub fn enum_snapshot(id: u64, type_id: u64) -> EnumPlace {
         let node = self.table.require_expr(id);
         let span = node.span;
         let local = self.function.add_local(type_id);
@@ -81,7 +79,7 @@ impl Lowering {
 
     fn enum_construct_into(node: HirNode&, construction: VariantConstruct&, destination: EnumPlace&) {
         let variants = self.types.variants_of(node.type_id);
-        let payload = Option<TypeId>.None;
+        let payload = Option<u64>.None;
         let known = false;
         for variant in variants {
             if variant.discriminant == construction.variant.discriminant {
@@ -91,24 +89,24 @@ impl Lowering {
         }
         if !known { @panic("checked enum initializer has an invalid discriminant"); }
 
-        let evaluated = Vec<ValueId>.new();
+        let evaluated = Vec<u64>.new();
         defer evaluated.drop();
         match &construction.args {
             Some(args) => { for field in *args { evaluated.push(self.expression(field[1])); } },
             None => {},
         }
 
-        let fields = Vec<ValueId>.new();
+        let fields = Vec<u64>.new();
         match payload {
             Some(payload_type) => {
                 let members = self.types.fields_of(payload_type);
                 for member in members {
-                    let found = Option<ValueId>.None;
+                    let found = Option<u64>.None;
                     let index = 0u64;
                     match &construction.args {
                         Some(args) => {
                             for field in *args {
-                                if field[0] == member.name { found = Option<ValueId>.Some(evaluated[index]); break; }
+                                if field[0] == member.name { found = Option<u64>.Some(evaluated[index]); break; }
                                 index += 1u64;
                             }
                         },
@@ -130,7 +128,7 @@ impl Lowering {
     }
 
     // Direct enum initializers store into the destination instead of rebuilding a value.
-    pub fn enum_construct(id: HirId, destination: EnumPlace&) -> bool {
+    pub fn enum_construct(id: u64, destination: EnumPlace&) -> bool {
         let node = self.table.require_expr(id);
         let construction = match &node.kind {
             VariantConstruct(value) => value,
@@ -144,21 +142,21 @@ impl Lowering {
 
     // Initializes a fresh local in place; returns the value to store when the
     // initializer keeps the general value path.
-    pub fn enum_let(span: SourceSpan, local: LocalId, expression: HirId) -> Option<ValueId> {
+    pub fn enum_let(span: SourceSpan, local: u64, expression: u64) -> Option<u64> {
         let node = self.table.require_expr(expression);
         let direct = match &node.kind { VariantConstruct(_) => true, _ => false };
         if !direct || !self.enum_place_supported(node.type_id) {
-            return Option<ValueId>.Some(self.expression(expression));
+            return Option<u64>.Some(self.expression(expression));
         }
         let destination = self.enum_destination(span, local, node.type_id);
         if self.enum_construct(expression, &destination) {
-            return Option<ValueId>.None;
+            return Option<u64>.None;
         }
-        Option<ValueId>.Some(self.expression(expression))
+        Option<u64>.Some(self.expression(expression))
     }
 
     // Assigns a direct enum initializer at an already evaluated destination address.
-    pub fn enum_assign(span: SourceSpan, address: ValueId, expression: HirId) -> bool {
+    pub fn enum_assign(span: SourceSpan, address: u64, expression: u64) -> bool {
         let enumeration = match self.enum_place_type(address) {
             Some(value) => value,
             None => return false,

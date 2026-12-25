@@ -1,24 +1,23 @@
-from yianc.common.ids import NameId, TypeId, ImplId;
 from yianc.common.location import SourceSpan;
 from std.collections.arena import Arena;
 from std.collections.hash_map import HashMap;
 from std.core.iter import Iterator, IntoIterator;
 
 pub struct ImplCondition {
-    pub target: TypeId,
-    pub trait_id: TypeId,
+    pub target: u64,
+    pub trait_id: u64,
 }
 
 pub struct ImplRecord {
     pub span: SourceSpan,
-    pub generics: Vec<TypeId>,
-    pub target: TypeId,
-    pub trait_id: Option<TypeId>,
+    pub generics: Vec<u64>,
+    pub target: u64,
+    pub trait_id: Option<u64>,
     pub conditions: Vec<ImplCondition>,
-    pub determined_parameters: Vec<TypeId>,
+    pub determined_parameters: Vec<u64>,
     pub condition_stages: Vec<Vec<u64>>,
-    pub methods: HashMap<NameId, TypeId>,
-    pub associated: HashMap<NameId, TypeId>,
+    pub methods: HashMap<u64, u64>,
+    pub associated: HashMap<u64, u64>,
 }
 
 impl Drop for ImplRecord {
@@ -46,18 +45,18 @@ impl ImplRegistry {
         Self(Arena<ImplRecord>.new())
     }
 
-    pub fn register(record: ImplRecord) -> ImplId {
-        let id = ImplId(self.records.len());
+    pub fn register(record: ImplRecord) -> u64 {
+        let id = self.records.len();
         self.records.alloc(record);
         id
     }
 
-    pub fn get(id: ImplId) -> Option<ImplRecord&> {
-        self.records.get(id.index)
+    pub fn get(id: u64) -> Option<ImplRecord&> {
+        self.records.get(id)
     }
 
-    pub fn set_condition_plan(id: ImplId, determined: Vec<TypeId>, stages: Vec<Vec<u64>>) {
-        match self.records.get(id.index) {
+    pub fn set_condition_plan(id: u64, determined: Vec<u64>, stages: Vec<Vec<u64>>) {
+        match self.records.get(id) {
             Some(record) => {
                 record.determined_parameters.drop();
                 record.condition_stages.drop();

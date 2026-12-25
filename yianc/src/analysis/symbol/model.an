@@ -1,5 +1,4 @@
 from std.core.ops import PartialEq;
-from yianc.common.ids import NameId, TypeId, SymbolId, UnitId, DefId;
 from yianc.common.location import SourceSpan;
 from yianc.types.model import AccessMode;
 
@@ -15,14 +14,14 @@ pub enum SymbolKind {
 }
 
 pub struct Symbol {
-    pub name: NameId,
+    pub name: u64,
     pub kind: SymbolKind,
-    pub type_id: TypeId,
-    pub unit: UnitId,
+    pub type_id: u64,
+    pub unit: u64,
     pub span: Option<SourceSpan>,
     pub access: AccessMode,
     pub is_static: bool,
     pub ffi_only: bool,
-    pub const_origin: Option<SymbolId>,
-    pub alias: Option<DefId>,
+    pub const_origin: Option<u64>,
+    pub alias: Option<u64>,
 }

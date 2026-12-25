@@ -1,22 +1,20 @@
 from yianc.codegen.lowering.context import Lowering, CleanupScope, LoopTarget;
-from yianc.codegen.cfg.ids import ValueId, BlockId, ScopeId;
 from yianc.codegen.cfg.model import Operation, Terminator;
 from yianc.analysis.hir.node import HirNode, Block, If;
-from yianc.common.ids import HirId;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
 impl Lowering {
     // Place-valued blocks retain the final place instead of copying it into a temporary.
-    pub fn block_address(node: HirNode&, block: Block&) -> ValueId {
+    pub fn block_address(node: HirNode&, block: Block&) -> u64 {
         let depth = self.scopes.len();
-        self.scopes.push(CleanupScope(Vec<HirId>.new()));
-        let result = Option<ValueId>.None;
+        self.scopes.push(CleanupScope(Vec<u64>.new()));
+        let result = Option<u64>.None;
         let index = 0u64;
         for statement in block.stmts {
             if self.current.is_none() { break; }
             index += 1u64;
-            if index == block.stmts.len() { result = Option<ValueId>.Some(self.address(*statement)); } else { self.expression(*statement); }
+            if index == block.stmts.len() { result = Option<u64>.Some(self.address(*statement)); } else { self.expression(*statement); }
         }
         if self.current.is_some() { self.clean_to(depth); }
         self.scopes.pop().unwrap().drop();
@@ -26,9 +24,9 @@ impl Lowering {
         }
     }
 
-    pub fn block_value(node: HirNode&, block: Block&) -> ValueId {
+    pub fn block_value(node: HirNode&, block: Block&) -> u64 {
         let depth = self.scopes.len();
-        self.scopes.push(CleanupScope(Vec<HirId>.new()));
+        self.scopes.push(CleanupScope(Vec<u64>.new()));
         let result = self.zero(node.type_id);
         for statement in block.stmts {
             if self.current.is_none() { break; }
@@ -40,17 +38,17 @@ impl Lowering {
         result
     }
 
-    pub fn if_value(node: HirNode&, value: If&) -> ValueId {
+    pub fn if_value(node: HirNode&, value: If&) -> u64 {
         let condition = self.expression(value.cond);
         if self.current.is_none() { return self.zero(node.type_id); }
         let yes = self.function.add_block();
         let no = self.function.add_block();
         let join = self.function.add_block();
         self.end(Terminator.Branch(condition, yes, no));
-        let incoming = Vec<(ValueId, BlockId)>.new();
+        let incoming = Vec<(u64, u64)>.new();
         rollback incoming.drop();
 
-        self.current = Option<BlockId>.Some(yes);
+        self.current = Option<u64>.Some(yes);
         let then_value = self.expression(value.then_branch);
         match self.current {
             Some(block) => {
@@ -60,7 +58,7 @@ impl Lowering {
             None => {},
         }
 
-        self.current = Option<BlockId>.Some(no);
+        self.current = Option<u64>.Some(no);
         let else_value = match value.else_branch {
             Some(branch) => self.expression(branch),
             None => self.zero(node.type_id),
@@ -73,7 +71,7 @@ impl Lowering {
             None => {},
         }
 
-        self.current = Option<BlockId>.Some(join);
+        self.current = Option<u64>.Some(join);
         if incoming.is_empty() {
             self.end(Terminator.Unreachable);
             return self.zero(node.type_id);
@@ -86,7 +84,7 @@ impl Lowering {
         self.emit(node.span, node.type_id, Operation.Phi(incoming))
     }
 
-    pub fn short_circuit(node: HirNode&, left: HirId, right: HirId, conjunction: bool) -> ValueId {
+    pub fn short_circuit(node: HirNode&, left: u64, right: u64, conjunction: bool) -> u64 {
         let condition = self.expression(left);
         let origin = match self.current {
             Some(value) => value,
@@ -100,9 +98,9 @@ impl Lowering {
                 Terminator.Branch(condition, join, evaluate)
             });
 
-        let incoming = Vec<(ValueId, BlockId)>.new();
+        let incoming = Vec<(u64, u64)>.new();
         incoming.push((condition, origin));
-        self.current = Option<BlockId>.Some(evaluate);
+        self.current = Option<u64>.Some(evaluate);
         let rhs = self.expression(right);
         match self.current {
             Some(block) => {
@@ -112,21 +110,21 @@ impl Lowering {
             None => {},
         }
 
-        self.current = Option<BlockId>.Some(join);
+        self.current = Option<u64>.Some(join);
         self.emit(node.span, node.type_id, Operation.Phi(incoming))
     }
 
-    pub fn loop_value(node: HirNode&, body: HirId) -> ValueId {
+    pub fn loop_value(node: HirNode&, body: u64) -> u64 {
         let head = self.function.add_block();
         let exit = self.function.add_block();
         self.end(Terminator.Jump(head));
-        self.loops.push(LoopTarget(head, exit, self.scopes.len(), node.type_id, Vec<(ValueId, BlockId)>.new()));
-        self.current = Option<BlockId>.Some(head);
+        self.loops.push(LoopTarget(head, exit, self.scopes.len(), node.type_id, Vec<(u64, u64)>.new()));
+        self.current = Option<u64>.Some(head);
         self.expression(body);
         if self.current.is_some() { self.end(Terminator.Jump(head)); }
         let target = *self.loops.pop().unwrap();
         rollback target.drop();
-        self.current = Option<BlockId>.Some(exit);
+        self.current = Option<u64>.Some(exit);
 
         if target.incoming.is_empty() {
             self.end(Terminator.Unreachable);
@@ -140,7 +138,7 @@ impl Lowering {
         self.emit(node.span, node.type_id, Operation.Phi(target.incoming))
     }
 
-    pub fn break_value(node: HirNode&, value: Option<HirId>) -> ValueId {
+    pub fn break_value(node: HirNode&, value: Option<u64>) -> u64 {
         if self.loops.is_empty() {
             @panic("break has no CFG loop");
         }
@@ -159,7 +157,7 @@ impl Lowering {
         self.zero(node.type_id)
     }
 
-    pub fn continue_value(node: HirNode&) -> ValueId {
+    pub fn continue_value(node: HirNode&) -> u64 {
         if self.loops.is_empty() {
             @panic("continue has no CFG loop");
         }
@@ -171,21 +169,21 @@ impl Lowering {
         self.zero(node.type_id)
     }
 
-    pub fn return_value(node: HirNode&, value: Option<HirId>) -> ValueId {
+    pub fn return_value(node: HirNode&, value: Option<u64>) -> u64 {
         let result = match value {
             Some(expr) => {
                 let evaluated = self.expression(expr);
                 if self.types.is_zst(self.function.result_type) {
-                    Option<ValueId>.None
+                    Option<u64>.None
                 } else {
-                    Option<ValueId>.Some(evaluated)
+                    Option<u64>.Some(evaluated)
                 }
             },
-            None => Option<ValueId>.None,
+            None => Option<u64>.None,
         };
         self.clean_to(0u64);
         if self.current.is_some() {
-            self.effect(node.span, Operation.ScopeExit(ScopeId(0u64)));
+            self.effect(node.span, Operation.ScopeExit(0u64));
             self.end(Terminator.Return(result));
         }
         self.zero(node.type_id)

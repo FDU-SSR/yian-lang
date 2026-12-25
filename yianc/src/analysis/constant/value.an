@@ -1,4 +1,3 @@
-from yianc.common.ids import NameId;
 from yianc.common.integer_value import IntegerValue;
 
 pub enum ConstValue {
@@ -15,7 +14,7 @@ pub enum ConstValue {
         value: char
     },
     String {
-        name: NameId
+        name: u64
     },
     Array {
         elements: Vec<ConstValue>

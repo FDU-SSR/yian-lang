@@ -1,4 +1,3 @@
-from yianc.common.ids import TypeId, DefId, NameId;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.types.c_scalar import CScalarKind;
 from std.core.hash import Hash, Murmur3Hasher;
@@ -26,62 +25,62 @@ pub enum TypeKey {
         bits: u32
     },
     SelfType {
-        trait_id: TypeId
+        trait_id: u64
     },
     Pointer {
-        pointee: TypeId
+        pointee: u64
     },
     CPointer {
-        pointee: TypeId
+        pointee: u64
     },
     Reference {
-        pointee: TypeId
+        pointee: u64
     },
     TraitObject {
-        trait_id: TypeId
+        trait_id: u64
     },
     Slice {
-        element: TypeId
+        element: u64
     },
     Array {
-        element: TypeId,
-        length: TypeId
+        element: u64,
+        length: u64
     },
     Tuple {
-        elements: Vec<TypeId>
+        elements: Vec<u64>
     },
     FunctionPointer {
-        parameters: Vec<TypeId>,
-        result: TypeId
+        parameters: Vec<u64>,
+        result: u64
     },
     Nominal {
-        definition: DefId,
-        arguments: Vec<TypeId>
+        definition: u64,
+        arguments: Vec<u64>
     },
     LiteralValue {
         bits: u64,
         negative: bool,
-        value_type: TypeId
+        value_type: u64
     },
     ConstUnary {
-        op: UnaryOperator, operand: TypeId
+        op: UnaryOperator, operand: u64
     },
     ConstBinary {
-        op: BinaryOperator, left: TypeId, right: TypeId
+        op: BinaryOperator, left: u64, right: u64
     },
     Projection {
-        base: TypeId,
-        name: NameId
+        base: u64,
+        name: u64
     },
     QualifiedProjection {
-        base: TypeId,
-        trait_id: TypeId,
-        name: NameId
+        base: u64,
+        trait_id: u64,
+        name: u64
     },
     BoundTrait {
-        trait_id: TypeId,
-        names: Vec<NameId>,
-        values: Vec<TypeId>
+        trait_id: u64,
+        names: Vec<u64>,
+        values: Vec<u64>
     },
 }
 

@@ -1,4 +1,3 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Instruction, Operation, SafetyCheck,
     SafetyStage, OperationGuard, GuardKind, GuardSite, FrameScopePlan, FunctionFatPlan;
 from yianc.codegen.cfg.passes.checks import insert_checks;
@@ -6,7 +5,6 @@ from yianc.codegen.representation import PointerRepresentation, TypeRepresentati
 from yianc.codegen.types import BackendTypes;
 from yianc.types.model import TypeData, NominalKind;
 from yianc.types.space import TypeSpace;
-from yianc.common.ids import TypeId;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from yianc.frontend.ast.operator import BinaryOperator;
 from std.core.iter import Iterator, IntoIterator;
@@ -28,11 +26,11 @@ impl TypeSet {
         Self(seen)
     }
 
-    fn add(store: TypeSpace&, types: BackendTypes&, type_id: TypeId) {
+    fn add(store: TypeSpace&, types: BackendTypes&, type_id: u64) {
         // Interning hidden receivers can grow the store while the closure is collected.
-        while type_id.index >= self.seen.len() { self.seen.push(false); }
-        if self.seen[type_id.index] { return; }
-        self.seen[type_id.index] = true;
+        while type_id >= self.seen.len() { self.seen.push(false); }
+        if self.seen[type_id] { return; }
+        self.seen[type_id] = true;
         match store.require(type_id) {
             Pointer(inner) | CPointer(inner) | Reference(inner) | Slice(inner) => {
                 self.add(store, types, *inner);
@@ -67,7 +65,7 @@ impl TypeSet {
         }
     }
 
-    fn add_callable(store: TypeSpace&, types: BackendTypes&, callable: TypeId) {
+    fn add_callable(store: TypeSpace&, types: BackendTypes&, callable: u64) {
         self.add(store, types, callable);
         match store.require(callable) {
             Nominal(_, _) => {
@@ -118,19 +116,19 @@ fn collect_module(module: CfgModule&, types: BackendTypes&) -> TypeSet {
     let store = types.semantic_store();
     let set = TypeSet.new(store);
     for function_index in 0u64..module.len() {
-        let function = *module.function(FunctionId(function_index)).unwrap();
+        let function = *module.function(function_index).unwrap();
         set.add(store, types, function.callable);
         set.add(store, types, function.result_type);
         for parameter in function.parameters { set.add(store, types, *parameter); }
         set.add_callable(store, types, function.callable);
         for local_index in 0u64..function.local_count() {
-            set.add(store, types, function.local(LocalId(local_index)).type_id);
+            set.add(store, types, function.local(local_index).type_id);
         }
         for value_index in 0u64..function.value_count() {
-            set.add(store, types, function.value(ValueId(value_index)).type_id);
+            set.add(store, types, function.value(value_index).type_id);
         }
         for block_index in 0u64..function.block_count() {
-            for instruction in function.block(BlockId(block_index)).instructions {
+            for instruction in function.block(block_index).instructions {
                 collect_operation(store, types, &set, instruction);
             }
         }
@@ -148,7 +146,7 @@ fn bind_representations(module: CfgModule&, types: BackendTypes&) {
     let raw = types.raw_pointers();
     for index in 0u64..set.seen.len() {
         if !set.seen[index] { continue; }
-        let type_id = TypeId(index);
+        let type_id = index;
         let representation = classify_representation(store, type_id, raw);
         module.representations.push(TypeRepresentation(type_id, representation));
     }
@@ -160,12 +158,12 @@ fn scope_needs_lock(function: CfgFunction&, types: BackendTypes&) -> Vec<bool> {
     for index in 0u64..function.scopes.len() { needs.push(false); }
     if types.raw_pointers() { return needs; }
     for block_index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(block_index)).instructions {
+        for instruction in function.block(block_index).instructions {
             match &instruction.operation {
                 Address(local = local, ..) => {
                     let record = function.local(*local);
                     function.scope(record.scope);
-                    if !types.is_zst(record.type_id) { needs[record.scope.index] = true; }
+                    if !types.is_zst(record.type_id) { needs[record.scope] = true; }
                 },
                 _ => {},
             }
@@ -187,14 +185,14 @@ fn plan_function(function: CfgFunction&, types: BackendTypes&) {
     function.fat_plan = Option<FunctionFatPlan>.Some(FunctionFatPlan(plans));
 }
 
-fn is_fat(types: BackendTypes&, type_id: TypeId) -> bool {
+fn is_fat(types: BackendTypes&, type_id: u64) -> bool {
     match types.representation(type_id) {
         FatPointer | FatReference | FatView | FatTraitObject => true,
         _ => false,
     }
 }
 
-fn is_pointer_like(types: BackendTypes&, type_id: TypeId) -> bool {
+fn is_pointer_like(types: BackendTypes&, type_id: u64) -> bool {
     match types.semantic_store().require(type_id) {
         Pointer(_) | Reference(_) | Slice(_) | Str => true,
         _ => false,
@@ -205,7 +203,7 @@ fn push_guard(guards: Vec<OperationGuard>&, kind: GuardKind, site: GuardSite) {
     guards.push(OperationGuard(kind, site));
 }
 
-fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: ValueId, result: ValueId,
+fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: u64, result: u64,
     guards: Vec<OperationGuard>&) {
     let store = types.semantic_store();
     let source = function.value(operand).type_id;
@@ -275,7 +273,7 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: ValueId, r
 }
 
 fn builtin_guards(function: CfgFunction&, types: BackendTypes&, instruction: Instruction&,
-    kind: BuiltinKind, args: Vec<ValueId>&, guards: Vec<OperationGuard>&) {
+    kind: BuiltinKind, args: Vec<u64>&, guards: Vec<OperationGuard>&) {
     match kind {
         Alloc | Realloc => {
             let result = *instruction.result.unwrap();
@@ -369,9 +367,9 @@ fn expected_guards(function: CfgFunction&, types: BackendTypes&, instruction: In
 
 fn insert_guards(module: CfgModule&, types: BackendTypes&) {
     for function_index in 0u64..module.len() {
-        let function = *module.function(FunctionId(function_index)).unwrap();
+        let function = *module.function(function_index).unwrap();
         for block_index in 0u64..function.block_count() {
-            for instruction in function.block(BlockId(block_index)).instructions {
+            for instruction in function.block(block_index).instructions {
                 let expected = expected_guards(function, types, instruction);
                 defer expected.drop();
                 instruction.guards.clear();
@@ -388,7 +386,7 @@ pub fn prepare_safety(module: CfgModule&, types: BackendTypes&) {
     }
     bind_representations(module, types);
     for function_index in 0u64..module.len() {
-        let function = *module.function(FunctionId(function_index)).unwrap();
+        let function = *module.function(function_index).unwrap();
         plan_function(function, types);
     }
     insert_checks(module, types);

@@ -12,7 +12,6 @@ from yianc.frontend.ast.node import Expr;
 from yianc.frontend.ast.operator import UnaryOperator;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
-from yianc.common.ids import HirId, TypeId, PatternId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID;
 from yianc.types.substitution import has_generic;
@@ -21,30 +20,30 @@ from yianc.types.substitution import has_generic;
 pub struct MatchBuilder {
     checker: ExprChecker&,
     span: Span,
-    target: HirId,
-    target_type: TypeId,
-    result_type: TypeId,
+    target: u64,
+    target_type: u64,
+    result_type: u64,
     pending: bool,
     open_target: bool,
     arms: Vec<HirMatchArm>,
 }
 
 impl MatchBuilder {
-    static pub fn begin(checker: ExprChecker&, span: Span, target: HirId, target_type: TypeId,
-        expected: Option<TypeId>) -> Self {
-            let pending = expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID);
+    static pub fn begin(checker: ExprChecker&, span: Span, target: u64, target_type: u64,
+        expected: Option<u64>) -> Self {
+            let pending = expected.is_some() && *expected.unwrap() == ERROR_TYPE_ID;
             let open_target = expected.is_some() && has_generic(checker.ctx.types, *expected.unwrap());
-            let result_type = if open_target { *expected.unwrap() } else { TypeId(NEVER_TYPE_ID) };
+            let result_type = if open_target { *expected.unwrap() } else { NEVER_TYPE_ID };
             MatchBuilder(checker=checker, span=span, target=target, target_type=target_type,
                 result_type=result_type, pending=pending, open_target=open_target, arms=Vec<HirMatchArm>.new())
         }
 
-    pub fn arm(origin: MatchArmOrigin, arm_span: Span, pattern: PatternId, guard: Option<HirId>,
-        body: HirId) -> Result<(), AnalysisError> {
+    pub fn arm(origin: MatchArmOrigin, arm_span: Span, pattern: u64, guard: Option<u64>,
+        body: u64) -> Result<(), AnalysisError> {
             let type_id = self.checker.type_of(body);
 
-            if self.pending && (self.result_type == TypeId(ERROR_TYPE_ID) || type_id == TypeId(ERROR_TYPE_ID)) {
-                self.result_type = TypeId(ERROR_TYPE_ID);
+            if self.pending && (self.result_type == ERROR_TYPE_ID || type_id == ERROR_TYPE_ID) {
+                self.result_type = ERROR_TYPE_ID;
             } elif self.open_target {
                 {}
             } else {
@@ -52,7 +51,7 @@ impl MatchBuilder {
                     Some(common) => self.result_type = common,
                     None => {
                         if self.pending {
-                            self.result_type = TypeId(ERROR_TYPE_ID);
+                            self.result_type = ERROR_TYPE_ID;
                         } else {
                             return Result<(), AnalysisError>.Err(self.checker.error(arm_span, "match arm types differ"));
                         }
@@ -64,8 +63,8 @@ impl MatchBuilder {
             Result<(), AnalysisError>.Ok(())
         }
 
-    pub fn finish() -> Result<HirId, AnalysisError> {
-        if self.result_type != TypeId(ERROR_TYPE_ID) && !self.open_target {
+    pub fn finish() -> Result<u64, AnalysisError> {
+        if self.result_type != ERROR_TYPE_ID && !self.open_target {
             for arm in self.arms {
                 arm.body = self.checker.coerce_direct(arm.body, self.result_type)?;
             }
@@ -76,7 +75,7 @@ impl MatchBuilder {
             _ => false,
         };
         let arms = self.arms.take();
-        Result<HirId, AnalysisError>.Ok(self.checker.node(self.span, self.result_type, false,
+        Result<u64, AnalysisError>.Ok(self.checker.node(self.span, self.result_type, false,
             HirKind.Match(HirMatch(self.target, arms, by_ref))))
     }
 }
@@ -89,12 +88,12 @@ impl Drop for MatchBuilder {
 
 impl ExprChecker {
     // Match scrutinees strip default literals and turn an address expression into its reference type.
-    pub fn match_target(value: Expr&) -> Result<(HirId, TypeId), AnalysisError> {
+    pub fn match_target(value: Expr&) -> Result<(u64, u64), AnalysisError> {
         let target = self.expression(value)?;
         self.match_target_hir(value.span, target)
     }
 
-    pub fn match_target_hir(value_span: Span, target: HirId) -> Result<(HirId, TypeId), AnalysisError> {
+    pub fn match_target_hir(value_span: Span, target: u64) -> Result<(u64, u64), AnalysisError> {
         let value = target;
         validate_value(self.ctx, self.type_of(value), self.ctx.span(self.unit, value_span))?;
         let target_type = default_type(self.ctx, self.type_of(value));
@@ -115,41 +114,41 @@ impl ExprChecker {
 
         value = self.coerce(value, target_type)?;
         match self.ctx.types.require(target_type) {
-            Pointer(_) => return Result<(HirId, TypeId), AnalysisError>.Err(self.error(value_span, "match does not accept pointer scrutinees; use '&value' or a reference")),
+            Pointer(_) => return Result<(u64, u64), AnalysisError>.Err(self.error(value_span, "match does not accept pointer scrutinees; use '&value' or a reference")),
             _ => {},
         }
-        Result<(HirId, TypeId), AnalysisError>.Ok((value, target_type))
+        Result<(u64, u64), AnalysisError>.Ok((value, target_type))
     }
 
     // Root patterns strip one reference level for matching while bindings retain that reference mode.
-    pub fn pattern_root(target_type: TypeId) -> (TypeId, bool) {
+    pub fn pattern_root(target_type: u64) -> (u64, bool) {
         match self.ctx.types.require(target_type) {
             Reference(inner) => (*inner, true),
             _ => (target_type, false),
         }
     }
 
-    pub fn root_wildcard(span: Span, target_type: TypeId) -> PatternId {
+    pub fn root_wildcard(span: Span, target_type: u64) -> u64 {
         let (inner, _) = self.pattern_root(target_type);
         self.pattern_node(span, inner, PatternKind.WildcardPattern)
     }
 
-    pub fn borrowed_bind_pattern(span: Span, target_type: TypeId, name: str) -> Result<(PatternId, SymbolId), AnalysisError> {
+    pub fn borrowed_bind_pattern(span: Span, target_type: u64, name: str) -> Result<(u64, u64), AnalysisError> {
         let inner = match self.ctx.types.require(target_type) {
             Reference(value) => *value,
-            _ => return Result<(PatternId, SymbolId), AnalysisError>.Err(self.error(span, "reference binding requires a reference target")),
+            _ => return Result<(u64, u64), AnalysisError>.Err(self.error(span, "reference binding requires a reference target")),
         };
         let symbol = self.bind(name, target_type, span, SymbolKind.Variable, false)?;
         let wildcard = self.pattern_node(span, inner, PatternKind.WildcardPattern);
-        Result<(PatternId, SymbolId), AnalysisError>.Ok((self.pattern_node(span, inner, PatternKind.BindPattern(BindPattern(symbol, wildcard))), symbol))
+        Result<(u64, u64), AnalysisError>.Ok((self.pattern_node(span, inner, PatternKind.BindPattern(BindPattern(symbol, wildcard))), symbol))
     }
 
     // Synthetic enum patterns use positional payload children and no source variant spelling.
-    pub fn enum_pattern_node(span: Span, expected: TypeId, variant: EnumVariant,
-        children: Option<Vec<PatternId>>) -> PatternId {
+    pub fn enum_pattern_node(span: Span, expected: u64, variant: EnumVariant,
+        children: Option<Vec<u64>>) -> u64 {
             match children {
                 Some(values) => {
-                    let fields = Vec<(u64, PatternId)>.new();
+                    let fields = Vec<(u64, u64)>.new();
                     let field_spans = Vec<Option<SourceSpan>>.new();
                     let index = 0u64;
                     for child in values {
@@ -158,19 +157,19 @@ impl ExprChecker {
                         index += 1;
                     }
                     self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(variant,
-                        Option<Vec<(u64, PatternId)>>.Some(fields), Option<SourceSpan>.None,
+                        Option<Vec<(u64, u64)>>.Some(fields), Option<SourceSpan>.None,
                         Option<Vec<Option<SourceSpan>>>.Some(field_spans))))
                 },
                 None => self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(variant,
-                    Option<Vec<(u64, PatternId)>>.None, Option<SourceSpan>.None,
+                    Option<Vec<(u64, u64)>>.None, Option<SourceSpan>.None,
                     Option<Vec<Option<SourceSpan>>>.None))),
             }
         }
 
-    pub fn enum_variant_info(span: Span, expected: TypeId, requested: str) -> Result<(EnumVariant, Vec<TypeId>), AnalysisError> {
+    pub fn enum_variant_info(span: Span, expected: u64, requested: str) -> Result<(EnumVariant, Vec<u64>), AnalysisError> {
         let definition = match self.ctx.types.require(expected) {
             Nominal(value, _) => *value,
-            _ => return Result<(EnumVariant, Vec<TypeId>), AnalysisError>.Err(self.error(span, "constructor pattern requires a nominal type")),
+            _ => return Result<(EnumVariant, Vec<u64>), AnalysisError>.Err(self.error(span, "constructor pattern requires a nominal type")),
         };
         let substitutions = instance_substitutions(self.ctx, expected);
         defer substitutions.drop();
@@ -183,7 +182,7 @@ impl ExprChecker {
                         continue;
                     }
 
-                    let types = Vec<TypeId>.new();
+                    let types = Vec<u64>.new();
                     let descriptors = payload_fields(self.ctx, variant.payload);
                     defer descriptors.drop();
 
@@ -191,17 +190,17 @@ impl ExprChecker {
                         types.push(self.normalize_type(substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?);
                     }
 
-                    return Result<(EnumVariant, Vec<TypeId>), AnalysisError>.Ok((*variant, types));
+                    return Result<(EnumVariant, Vec<u64>), AnalysisError>.Ok((*variant, types));
                 }
-                Result<(EnumVariant, Vec<TypeId>), AnalysisError>.Err(self.error(span, "enum variant does not exist"))
+                Result<(EnumVariant, Vec<u64>), AnalysisError>.Err(self.error(span, "enum variant does not exist"))
             },
-            _ => Result<(EnumVariant, Vec<TypeId>), AnalysisError>.Err(self.error(span, "constructor pattern requires a nominal type")),
+            _ => Result<(EnumVariant, Vec<u64>), AnalysisError>.Err(self.error(span, "constructor pattern requires a nominal type")),
         }
     }
 
-    pub fn fresh_bind_pattern(span: Span, expected: TypeId, name: str) -> Result<(PatternId, SymbolId), AnalysisError> {
+    pub fn fresh_bind_pattern(span: Span, expected: u64, name: str) -> Result<(u64, u64), AnalysisError> {
         let symbol = self.bind(name, expected, span, SymbolKind.Variable, false)?;
         let wildcard = self.pattern_node(span, expected, PatternKind.WildcardPattern);
-        Result<(PatternId, SymbolId), AnalysisError>.Ok((self.pattern_node(span, expected, PatternKind.BindPattern(BindPattern(symbol, wildcard))), symbol))
+        Result<(u64, u64), AnalysisError>.Ok((self.pattern_node(span, expected, PatternKind.BindPattern(BindPattern(symbol, wildcard))), symbol))
     }
 }

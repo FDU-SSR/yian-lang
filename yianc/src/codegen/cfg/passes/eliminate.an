@@ -1,11 +1,9 @@
-from yianc.codegen.cfg.ids import FunctionId, BlockId, ValueId, LocalId, ScopeId;
 from yianc.codegen.cfg.model import CfgModule, CfgFunction, Operation, SafetyCheck, CheckLocation,
     LiveProof, SafetyStage, Instruction, AccessKind, OperationGuard;
 from yianc.codegen.cfg.dominance import Dominance, dominators;
 from yianc.codegen.cfg.passes.checks import expected_checks;
 from yianc.codegen.cfg.passes.options import CfgPassOptions;
 from yianc.codegen.types import BackendTypes;
-from yianc.common.ids import TypeId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.atoms import BuiltinKind;
 from std.collections.hash_map import HashMap;
@@ -23,16 +21,16 @@ const PRODUCER_CHECK: u64 = 0xFFFFFFFFFFFFFFFFu64;
 // A canonical symbolic word is a frame word shared by one logical scope or one SSA value.
 derive(PartialEq)
 enum WordKey {
-    Frame { scope: ScopeId },
-    Value { value: ValueId },
+    Frame { scope: u64 },
+    Value { value: u64 },
 }
 
 
 impl Hash<Murmur3Hasher> for WordKey {
     fn hash(hasher: Murmur3Hasher&) {
         match self {
-            Frame(scope) => { 1u64.hash(hasher); scope.index.hash(hasher); },
-            Value(value) => { 2u64.hash(hasher); value.index.hash(hasher); },
+            Frame(scope) => { 1u64.hash(hasher); scope.hash(hasher); },
+            Value(value) => { 2u64.hash(hasher); value.hash(hasher); },
         }
     }
 }
@@ -62,7 +60,7 @@ fn same_witness(left: Option<CheckLocation>&, right: Option<CheckLocation>&) -> 
 }
 
 // A witness proves a later use only when it dominates that use in the same instruction order.
-fn witness_dominates(witness: CheckLocation&, dominance: Dominance&, block: BlockId, instruction: u64,
+fn witness_dominates(witness: CheckLocation&, dominance: Dominance&, block: u64, instruction: u64,
     check: u64) -> bool {
     if witness.block == block {
         if witness.instruction < instruction { return true; }
@@ -75,12 +73,12 @@ fn witness_dominates(witness: CheckLocation&, dominance: Dominance&, block: Bloc
 }
 
 // A local stored once without an address capture keeps one identity across every Load.
-fn stable_locals(function: CfgFunction&) -> HashMap<LocalId, ValueId> {
-    let counts = HashMap<LocalId, u64>.new();
-    let values = HashMap<LocalId, ValueId>.new();
-    let captured = HashSet<LocalId>.new();
+fn stable_locals(function: CfgFunction&) -> HashMap<u64, u64> {
+    let counts = HashMap<u64, u64>.new();
+    let values = HashMap<u64, u64>.new();
+    let captured = HashSet<u64>.new();
     for block_index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(block_index)).instructions {
+        for instruction in function.block(block_index).instructions {
             match &instruction.operation {
                 Store(local = local, value = value, ..) => {
                     let count = match counts.get(local) { Some(current) => *current, None => 0u64 };
@@ -92,7 +90,7 @@ fn stable_locals(function: CfgFunction&) -> HashMap<LocalId, ValueId> {
             }
         }
     }
-    let stable = HashMap<LocalId, ValueId>.new();
+    let stable = HashMap<u64, u64>.new();
     for entry in counts.entries() {
         if *entry[1] == 1u64 && !captured.contains(entry[0]) {
             match values.get(entry[0]) {
@@ -107,13 +105,13 @@ fn stable_locals(function: CfgFunction&) -> HashMap<LocalId, ValueId> {
     stable
 }
 
-fn clone_local_state(state: HashMap<LocalId, ValueId>&) -> HashMap<LocalId, ValueId> {
-    let result = HashMap<LocalId, ValueId>.new();
+fn clone_local_state(state: HashMap<u64, u64>&) -> HashMap<u64, u64> {
+    let result = HashMap<u64, u64>.new();
     for entry in state.entries() { result.insert(*entry[0], *entry[1]); }
     result
 }
 
-fn same_local_state(left: HashMap<LocalId, ValueId>&, right: HashMap<LocalId, ValueId>&) -> bool {
+fn same_local_state(left: HashMap<u64, u64>&, right: HashMap<u64, u64>&) -> bool {
     if left.len() != right.len() { return false; }
     for entry in left.entries() {
         match right.get(entry[0]) {
@@ -124,9 +122,9 @@ fn same_local_state(left: HashMap<LocalId, ValueId>&, right: HashMap<LocalId, Va
     true
 }
 
-fn merge_local_states(left: HashMap<LocalId, ValueId>&, right: HashMap<LocalId, ValueId>&)
--> HashMap<LocalId, ValueId> {
-    let result = HashMap<LocalId, ValueId>.new();
+fn merge_local_states(left: HashMap<u64, u64>&, right: HashMap<u64, u64>&)
+-> HashMap<u64, u64> {
+    let result = HashMap<u64, u64>.new();
     for entry in left.entries() {
         match right.get(entry[0]) {
             Some(value) => { if *value == *entry[1] { result.insert(*entry[0], *entry[1]); } },
@@ -136,18 +134,18 @@ fn merge_local_states(left: HashMap<LocalId, ValueId>&, right: HashMap<LocalId, 
     result
 }
 
-fn intersect_local(preds: Vec<BlockId>&, states: Vec<Option<HashMap<LocalId, ValueId>>>&)
--> Option<HashMap<LocalId, ValueId>> {
-    let current = Option<HashMap<LocalId, ValueId>>.None;
+fn intersect_local(preds: Vec<u64>&, states: Vec<Option<HashMap<u64, u64>>>&)
+-> Option<HashMap<u64, u64>> {
+    let current = Option<HashMap<u64, u64>>.None;
     for pred in *preds {
-        match &states[pred.index] {
+        match &states[pred] {
             Some(state) => match current {
                 Some(existing) => {
                     let merged = merge_local_states(&existing, state);
                     existing.drop();
-                    current = Option<HashMap<LocalId, ValueId>>.Some(merged);
+                    current = Option<HashMap<u64, u64>>.Some(merged);
                 },
-                None => { current = Option<HashMap<LocalId, ValueId>>.Some(clone_local_state(state)); },
+                None => { current = Option<HashMap<u64, u64>>.Some(clone_local_state(state)); },
             },
             None => {},
         }
@@ -156,10 +154,10 @@ fn intersect_local(preds: Vec<BlockId>&, states: Vec<Option<HashMap<LocalId, Val
 }
 
 // A must reaching-store map lets repeated Loads reuse the stored pointer value.
-fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
-    let captured = HashSet<LocalId>.new();
+fn reaching_loads(function: CfgFunction&) -> HashMap<u64, u64> {
+    let captured = HashSet<u64>.new();
     for block_index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(block_index)).instructions {
+        for instruction in function.block(block_index).instructions {
             match &instruction.operation {
                 Address(local = local, ..) => { captured.insert(*local); },
                 _ => {},
@@ -169,9 +167,9 @@ fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
     let rows = predecessors(function);
     defer rows.drop();
     let count = function.block_count();
-    let states = Vec<Option<HashMap<LocalId, ValueId>>>.new();
+    let states = Vec<Option<HashMap<u64, u64>>>.new();
     defer states.drop();
-    for index in 0u64..count { states.push(Option<HashMap<LocalId, ValueId>>.None); }
+    for index in 0u64..count { states.push(Option<HashMap<u64, u64>>.None); }
     let round = 0u64;
     let converged = false;
     while round < ITERATION_LIMIT {
@@ -179,14 +177,14 @@ fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
         let changed = false;
         for block_index in 0u64..count {
             let incoming = if block_index == 0u64 {
-                Option<HashMap<LocalId, ValueId>>.Some(HashMap<LocalId, ValueId>.new())
+                Option<HashMap<u64, u64>>.Some(HashMap<u64, u64>.new())
             } else {
                 intersect_local(&rows[block_index], &states)
             };
             match incoming {
                 Some(state) => {
                     let out = clone_local_state(&state);
-                    for instruction in function.block(BlockId(block_index)).instructions {
+                    for instruction in function.block(block_index).instructions {
                         match &instruction.operation {
                             Store(local = local, value = value, ..) => {
                                 if captured.contains(local) { out.remove(local); } else { out.insert(*local, *value); }
@@ -201,7 +199,7 @@ fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
                     };
                     if different {
                         match &states[block_index] { Some(previous) => previous.drop(), None => {}, }
-                        states[block_index] = Option<HashMap<LocalId, ValueId>>.Some(clone_local_state(&out));
+                        states[block_index] = Option<HashMap<u64, u64>>.Some(clone_local_state(&out));
                         changed = true;
                     }
                     out.drop();
@@ -212,17 +210,17 @@ fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
         }
         if !changed { converged = true; break; }
     }
-    let loads = HashMap<ValueId, ValueId>.new();
+    let loads = HashMap<u64, u64>.new();
     if !converged { captured.drop(); return loads; }
     for block_index in 0u64..count {
         let incoming = if block_index == 0u64 {
-            Option<HashMap<LocalId, ValueId>>.Some(HashMap<LocalId, ValueId>.new())
+            Option<HashMap<u64, u64>>.Some(HashMap<u64, u64>.new())
         } else {
             intersect_local(&rows[block_index], &states)
         };
         match incoming {
             Some(state) => {
-                for instruction in function.block(BlockId(block_index)).instructions {
+                for instruction in function.block(block_index).instructions {
                     match &instruction.operation {
                         Load(local = local, ..) => {
                             match state.get(local) {
@@ -252,8 +250,8 @@ fn reaching_loads(function: CfgFunction&) -> HashMap<ValueId, ValueId> {
 }
 
 // Word provenance keeps frame words and SSA identities; different provenance never merges.
-fn word_inner(function: CfgFunction&, id: ValueId, stable: HashMap<LocalId, ValueId>&,
-    loads: HashMap<ValueId, ValueId>&, visiting: Vec<ValueId>&) -> WordKey {
+fn word_inner(function: CfgFunction&, id: u64, stable: HashMap<u64, u64>&,
+    loads: HashMap<u64, u64>&, visiting: Vec<u64>&) -> WordKey {
     for current in *visiting {
         if *current == id { return WordKey.Value(id); }
     }
@@ -298,38 +296,38 @@ fn word_inner(function: CfgFunction&, id: ValueId, stable: HashMap<LocalId, Valu
     }
 }
 
-fn word_of(function: CfgFunction&, id: ValueId, stable: HashMap<LocalId, ValueId>&,
-    loads: HashMap<ValueId, ValueId>&) -> WordKey {
-    let visiting = Vec<ValueId>.new();
+fn word_of(function: CfgFunction&, id: u64, stable: HashMap<u64, u64>&,
+    loads: HashMap<u64, u64>&) -> WordKey {
+    let visiting = Vec<u64>.new();
     defer visiting.drop();
     word_inner(function, id, stable, loads, &visiting)
 }
 
-fn predecessors(function: CfgFunction&) -> Vec<Vec<BlockId>> {
-    let rows = Vec<Vec<BlockId>>.new();
-    for index in 0u64..function.block_count() { rows.push(Vec<BlockId>.new()); }
+fn predecessors(function: CfgFunction&) -> Vec<Vec<u64>> {
+    let rows = Vec<Vec<u64>>.new();
+    for index in 0u64..function.block_count() { rows.push(Vec<u64>.new()); }
     for index in 0u64..function.block_count() {
-        let origin = BlockId(index);
+        let origin = index;
         let block = function.block(origin);
-        let destinations = Vec<BlockId>.new();
+        let destinations = Vec<u64>.new();
         defer destinations.drop();
         match &block.terminator {
             Some(terminator) => {
                 terminator.for_each_successor(
-                    |destinations_in = &destinations| (destination: BlockId) -> () {
+                    |destinations_in = &destinations| (destination: u64) -> () {
                         destinations_in.push(destination);
                     });
             },
             None => @panic("CFG block has no terminator"),
         }
-        let seen_destinations = HashSet<BlockId>.new();
+        let seen_destinations = HashSet<u64>.new();
         defer seen_destinations.drop();
         let unique_count = 0u64;
         for destination in destinations { if seen_destinations.insert(*destination) { destinations[unique_count] = *destination; unique_count += 1u64; } }
         destinations.truncate(unique_count);
         for destination in destinations {
             function.block(*destination);
-            rows[destination.index].push(origin);
+            rows[*destination].push(origin);
         }
     }
     rows
@@ -381,11 +379,11 @@ fn merge_states(left: HashMap<WordKey, Option<CheckLocation>>&, right: HashMap<W
     result
 }
 
-fn intersect(preds: Vec<BlockId>&, states: Vec<Option<HashMap<WordKey, Option<CheckLocation>>>>&)
+fn intersect(preds: Vec<u64>&, states: Vec<Option<HashMap<WordKey, Option<CheckLocation>>>>&)
 -> Option<HashMap<WordKey, Option<CheckLocation>>> {
     let current = Option<HashMap<WordKey, Option<CheckLocation>>>.None;
     for pred in *preds {
-        match &states[pred.index] {
+        match &states[pred] {
             Some(state) => match current {
                 Some(existing) => {
                     let merged = merge_states(&existing, state);
@@ -400,7 +398,7 @@ fn intersect(preds: Vec<BlockId>&, states: Vec<Option<HashMap<WordKey, Option<Ch
     current
 }
 
-fn summary_kills(summaries: HashMap<TypeId, bool>&, callable: TypeId) -> bool {
+fn summary_kills(summaries: HashMap<u64, bool>&, callable: u64) -> bool {
     match summaries.get(&callable) {
         Some(value) => *value,
         None => true,
@@ -408,7 +406,7 @@ fn summary_kills(summaries: HashMap<TypeId, bool>&, callable: TypeId) -> bool {
 }
 
 // Releasing, reallocating, dynamic dispatch, unresolved Invoke and unknown calls invalidate facts.
-fn operation_kills(operation: Operation&, summaries: HashMap<TypeId, bool>&) -> bool {
+fn operation_kills(operation: Operation&, summaries: HashMap<u64, bool>&) -> bool {
     match operation {
         Delete(..) => true,
         Builtin(kind = kind, ..) => *kind == BuiltinKind.Realloc,
@@ -420,7 +418,7 @@ fn operation_kills(operation: Operation&, summaries: HashMap<TypeId, bool>&) -> 
 }
 
 // Scope exit only invalidates the frame word of the scope that leaves.
-fn apply_effects(operation: Operation&, summaries: HashMap<TypeId, bool>&,
+fn apply_effects(operation: Operation&, summaries: HashMap<u64, bool>&,
     state: HashMap<WordKey, Option<CheckLocation>>&) {
     match operation {
         ScopeExit(scope = scope, ..) => { state.remove(&WordKey.Frame(*scope)); },
@@ -428,20 +426,20 @@ fn apply_effects(operation: Operation&, summaries: HashMap<TypeId, bool>&,
     }
 }
 
-fn compute_summaries(module: CfgModule&) -> HashMap<TypeId, bool> {
-    let summaries = HashMap<TypeId, bool>.new();
-    let own = HashMap<TypeId, bool>.new();
-    let edges = HashMap<TypeId, Vec<TypeId>>.new();
+fn compute_summaries(module: CfgModule&) -> HashMap<u64, bool> {
+    let summaries = HashMap<u64, bool>.new();
+    let own = HashMap<u64, bool>.new();
+    let edges = HashMap<u64, Vec<u64>>.new();
     for index in 0u64..module.len() {
-        let function = *module.function(FunctionId(index)).unwrap();
+        let function = *module.function(index).unwrap();
         summaries.insert(function.callable, false);
         own.insert(function.callable, false);
-        edges.insert(function.callable, Vec<TypeId>.new());
+        edges.insert(function.callable, Vec<u64>.new());
     }
     for index in 0u64..module.len() {
-        let function = *module.function(FunctionId(index)).unwrap();
+        let function = *module.function(index).unwrap();
         for block_index in 0u64..function.block_count() {
-            for instruction in function.block(BlockId(block_index)).instructions {
+            for instruction in function.block(block_index).instructions {
                 match &instruction.operation {
                     Delete(..) | Invoke(..) | DynamicCall(..) => { own.insert(function.callable, true); },
                     Builtin(kind = kind, ..) => { if *kind == BuiltinKind.Realloc { own.insert(function.callable, true); } },
@@ -466,7 +464,7 @@ fn compute_summaries(module: CfgModule&) -> HashMap<TypeId, bool> {
         changed = false;
         rounds += 1u64;
         for index in 0u64..module.len() {
-            let function = *module.function(FunctionId(index)).unwrap();
+            let function = *module.function(index).unwrap();
             let kills = match own.get(&function.callable) { Some(value) => *value, None => true };
             match edges.get(&function.callable) {
                 Some(row) => for edge in *row {
@@ -483,7 +481,7 @@ fn compute_summaries(module: CfgModule&) -> HashMap<TypeId, bool> {
     }
     if changed {
         for index in 0u64..module.len() {
-            let function = *module.function(FunctionId(index)).unwrap();
+            let function = *module.function(index).unwrap();
             summaries.insert(function.callable, true);
         }
     }
@@ -497,10 +495,10 @@ fn drop_loops(loops: Vec<LoopInfo>&) {
 }
 
 struct LoopInfo {
-    header: BlockId,
-    latch: BlockId,
-    preheader: BlockId,
-    nodes: Vec<BlockId>,
+    header: u64,
+    latch: u64,
+    preheader: u64,
+    nodes: Vec<u64>,
 }
 
 fn is_pure_operation(operation: Operation&) -> bool {
@@ -510,21 +508,21 @@ fn is_pure_operation(operation: Operation&) -> bool {
     }
 }
 
-fn is_address_type(types: BackendTypes&, type_id: TypeId) -> bool {
+fn is_address_type(types: BackendTypes&, type_id: u64) -> bool {
     match types.semantic_store().require(type_id) {
         Pointer(_) | Reference(_) => true,
         _ => false,
     }
 }
 
-fn is_fat_address(types: BackendTypes&, type_id: TypeId) -> bool {
+fn is_fat_address(types: BackendTypes&, type_id: u64) -> bool {
     match types.representation(type_id) {
         FatPointer | FatReference => true,
         _ => false,
     }
 }
 
-fn value_available(function: CfgFunction&, id: ValueId, target: BlockId, dominance: Dominance&) -> bool {
+fn value_available(function: CfgFunction&, id: u64, target: u64, dominance: Dominance&) -> bool {
     match &function.value(id).kind {
         Temporary(block, _) => {
             if *block == target { return true; }
@@ -536,51 +534,51 @@ fn value_available(function: CfgFunction&, id: ValueId, target: BlockId, dominan
 }
 
 // One deterministic representative address per word that is available before the loop.
-fn build_candidates(function: CfgFunction&, types: BackendTypes&, preheader: BlockId,
-    dominance: Dominance&, stable: HashMap<LocalId, ValueId>&, loads: HashMap<ValueId, ValueId>&)
--> HashMap<WordKey, ValueId> {
-    let candidates = HashMap<WordKey, ValueId>.new();
+fn build_candidates(function: CfgFunction&, types: BackendTypes&, preheader: u64,
+    dominance: Dominance&, stable: HashMap<u64, u64>&, loads: HashMap<u64, u64>&)
+-> HashMap<WordKey, u64> {
+    let candidates = HashMap<WordKey, u64>.new();
     for index in 0u64..function.value_count() {
-        let record = function.value(ValueId(index));
+        let record = function.value(index);
         if !is_address_type(types, record.type_id) { continue; }
         if !is_fat_address(types, record.type_id) { continue; }
-        if !value_available(function, ValueId(index), preheader, dominance) { continue; }
-        let word = word_of(function, ValueId(index), stable, loads);
-        if !candidates.contains(&word) { candidates.insert(word, ValueId(index)); }
+        if !value_available(function, index, preheader, dominance) { continue; }
+        let word = word_of(function, index, stable, loads);
+        if !candidates.contains(&word) { candidates.insert(word, index); }
     }
     candidates
 }
 
-fn find_loops(function: CfgFunction&, rows: Vec<Vec<BlockId>>&, dominance: Dominance&) -> Vec<LoopInfo> {
+fn find_loops(function: CfgFunction&, rows: Vec<Vec<u64>>&, dominance: Dominance&) -> Vec<LoopInfo> {
     let loops = Vec<LoopInfo>.new();
-    let seen_headers = HashSet<BlockId>.new();
+    let seen_headers = HashSet<u64>.new();
     defer seen_headers.drop();
     for block_index in 0u64..function.block_count() {
-        let origin = BlockId(block_index);
-        let destinations = Vec<BlockId>.new();
+        let origin = block_index;
+        let destinations = Vec<u64>.new();
         defer destinations.drop();
         match &function.block(origin).terminator {
             Some(terminator) => {
                 terminator.for_each_successor(
-                    |destinations_in = &destinations| (destination: BlockId) -> () {
+                    |destinations_in = &destinations| (destination: u64) -> () {
                         destinations_in.push(destination);
                     });
             },
             None => @panic("CFG block has no terminator"),
         }
-        let seen_destinations = HashSet<BlockId>.new();
+        let seen_destinations = HashSet<u64>.new();
         defer seen_destinations.drop();
         let unique_count = 0u64;
         for destination in destinations { if seen_destinations.insert(*destination) { destinations[unique_count] = *destination; unique_count += 1u64; } }
         destinations.truncate(unique_count);
         for destination in destinations {
             let header = *destination;
-            if header.index == 0u64 { continue; }
+            if header == 0u64 { continue; }
             if seen_headers.contains(&header) { continue; }
             if !dominance.dominates(header, origin) { continue; }
-            let nodes = Vec<BlockId>.new();
-            let seen = HashSet<BlockId>.new();
-            let stack = Vec<BlockId>.new();
+            let nodes = Vec<u64>.new();
+            let seen = HashSet<u64>.new();
+            let stack = Vec<u64>.new();
             defer stack.drop();
             seen.insert(header);
             nodes.push(header);
@@ -589,7 +587,7 @@ fn find_loops(function: CfgFunction&, rows: Vec<Vec<BlockId>>&, dominance: Domin
                 let current = *stack.pop().unwrap();
                 if !seen.insert(current) { continue; }
                 nodes.push(current);
-                for pred in rows[current.index] {
+                for pred in rows[current] {
                     if !seen.contains(pred) { stack.push(*pred); }
                 }
             }
@@ -597,9 +595,9 @@ fn find_loops(function: CfgFunction&, rows: Vec<Vec<BlockId>>&, dominance: Domin
             for node in nodes {
                 if *node != header && !dominance.dominates(header, *node) { natural = false; }
             }
-            let outside = Vec<BlockId>.new();
+            let outside = Vec<u64>.new();
             defer outside.drop();
-            for pred in rows[header.index] {
+            for pred in rows[header] {
                 if !seen.contains(pred) { outside.push(*pred); }
             }
             if !natural || outside.len() != 1u64 {
@@ -620,7 +618,7 @@ fn find_loops(function: CfgFunction&, rows: Vec<Vec<BlockId>>&, dominance: Domin
 }
 
 // Hoist a header check once into the preheader when every earlier header step is pure.
-fn hoist_loops(function: CfgFunction&, types: BackendTypes&, rows: Vec<Vec<BlockId>>&,
+fn hoist_loops(function: CfgFunction&, types: BackendTypes&, rows: Vec<Vec<u64>>&,
     dominance: Dominance&) {
     let stable = stable_locals(function);
     defer stable.drop();
@@ -633,7 +631,7 @@ fn hoist_loops(function: CfgFunction&, types: BackendTypes&, rows: Vec<Vec<Block
         defer candidates.drop();
         let hoisted = HashSet<WordKey>.new();
         defer hoisted.drop();
-        let decisions = Vec<(u64, ValueId, AccessKind, SourceSpan)>.new();
+        let decisions = Vec<(u64, u64, AccessKind, SourceSpan)>.new();
         defer decisions.drop();
         let scanning = true;
         let instruction_index = 0u64;
@@ -667,7 +665,7 @@ fn hoist_loops(function: CfgFunction&, types: BackendTypes&, rows: Vec<Vec<Block
             let checks = Vec<SafetyCheck>.new();
             checks.push(SafetyCheck.Live(decision[1], decision[2]));
             function.block(loop_record.preheader).instructions.push(Instruction(decision[3],
-                Option<ValueId>.None, Operation.SafetyPoint, checks,
+                Option<u64>.None, Operation.SafetyPoint, checks,
                 Vec<OperationGuard>.new(), Vec<LiveProof>.new()));
         }
     }
@@ -686,10 +684,10 @@ impl Drop for BlockResult {
 }
 
 // Simulate one block without mutation: decide which Live checks have a dominating witness.
-fn simulate_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockId,
+fn simulate_block(function: CfgFunction&, types: BackendTypes&, block_id: u64,
     input: HashMap<WordKey, Option<CheckLocation>>&, dominance: Dominance&,
-    summaries: HashMap<TypeId, bool>&, stable: HashMap<LocalId, ValueId>&,
-    loads: HashMap<ValueId, ValueId>&) -> BlockResult {
+    summaries: HashMap<u64, bool>&, stable: HashMap<u64, u64>&,
+    loads: HashMap<u64, u64>&) -> BlockResult {
     let state = clone_state(input);
     let decisions = Vec<Vec<Option<CheckLocation>>>.new();
     let instruction_index = 0u64;
@@ -760,7 +758,7 @@ fn simulate_block(function: CfgFunction&, types: BackendTypes&, block_id: BlockI
     BlockResult(state, decisions)
 }
 
-fn apply_block_decisions(function: CfgFunction&, block_id: BlockId,
+fn apply_block_decisions(function: CfgFunction&, block_id: u64,
     decisions: Vec<Vec<Option<CheckLocation>>>&) {
     let instruction_index = 0u64;
     for instruction in function.block(block_id).instructions {
@@ -790,7 +788,7 @@ fn apply_block_decisions(function: CfgFunction&, block_id: BlockId,
 
 fn restore_function(function: CfgFunction&, types: BackendTypes&) {
     for block_index in 0u64..function.block_count() {
-        for instruction in function.block(BlockId(block_index)).instructions {
+        for instruction in function.block(block_index).instructions {
             let expected = expected_checks(function, types, instruction);
             instruction.checks.clear();
             for check_index in 0u64..expected.len() { instruction.checks.push(expected[check_index]); }
@@ -801,7 +799,7 @@ fn restore_function(function: CfgFunction&, types: BackendTypes&) {
 }
 
 fn analyze_function(function: CfgFunction&, types: BackendTypes&, dominance: Dominance&,
-    summaries: HashMap<TypeId, bool>&) -> bool {
+    summaries: HashMap<u64, bool>&) -> bool {
     let stable = stable_locals(function);
     defer stable.drop();
     let loads = reaching_loads(function);
@@ -826,7 +824,7 @@ fn analyze_function(function: CfgFunction&, types: BackendTypes&, dominance: Dom
             match incoming {
                 Some(state) => {
                     if state.len() > FACT_LIMIT { state.drop(); return false; }
-                    let result = simulate_block(function, types, BlockId(block_index), &state, dominance, summaries, &stable, &loads);
+                    let result = simulate_block(function, types, block_index, &state, dominance, summaries, &stable, &loads);
                     if result.out_state.len() > FACT_LIMIT {
                         result.drop();
                         state.drop();
@@ -859,13 +857,13 @@ fn analyze_function(function: CfgFunction&, types: BackendTypes&, dominance: Dom
         };
         match incoming {
             Some(state) => {
-                let result = simulate_block(function, types, BlockId(block_index), &state, dominance, summaries, &stable, &loads);
+                let result = simulate_block(function, types, block_index, &state, dominance, summaries, &stable, &loads);
                 if result.out_state.len() > FACT_LIMIT {
                     result.drop();
                     state.drop();
                     return false;
                 }
-                apply_block_decisions(function, BlockId(block_index), &result.decisions);
+                apply_block_decisions(function, block_index, &result.decisions);
                 result.drop();
                 state.drop();
             },
@@ -887,7 +885,7 @@ pub fn eliminate_checks(module: CfgModule&, types: BackendTypes&, options: CfgPa
         let summaries = compute_summaries(module);
         defer summaries.drop();
         for index in 0u64..module.len() {
-            let function = *module.function(FunctionId(index)).unwrap();
+            let function = *module.function(index).unwrap();
             let rows = predecessors(function);
             defer rows.drop();
             let dominance = dominators(function, &rows);

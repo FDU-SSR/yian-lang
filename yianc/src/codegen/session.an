@@ -1,7 +1,6 @@
 from yianc.analysis.session.output import ProcTable;
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.session import Session;
-from yianc.common.ids import TypeId;
 from yianc.common.text_pool import TextPool;
 from yianc.types.layout import TypeSizeProvider;
 from yianc.types.space import TypeSpace;
@@ -89,11 +88,11 @@ impl CodegenSession {
 }
 
 impl TypeSizeProvider for CodegenSession {
-    fn size_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+    fn size_of(type_id: u64) -> Result<u64, AnalysisError> {
         self.types.size_of(type_id)
     }
 
-    fn align_of(type_id: TypeId) -> Result<u64, AnalysisError> {
+    fn align_of(type_id: u64) -> Result<u64, AnalysisError> {
         self.types.align_of(type_id)
     }
 }

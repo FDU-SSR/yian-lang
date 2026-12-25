@@ -1,4 +1,3 @@
-from yianc.common.ids import HirId, PatternId, TypeId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.analysis.constant.interval import Boundary;
 from yianc.analysis.constant.value import ConstValue;
@@ -6,7 +5,7 @@ from yianc.types.model import EnumVariant;
 
 pub struct EnumPattern {
     pub variant: EnumVariant,
-    pub fields: Option<Vec<(u64, PatternId)>>,
+    pub fields: Option<Vec<(u64, u64)>>,
     // The variant name token and each named field token; positional fields have no name.
     pub variant_span: Option<SourceSpan>,
     pub field_spans: Option<Vec<Option<SourceSpan>>>,
@@ -27,8 +26,8 @@ impl Drop for EnumPattern {
 
 pub struct LiteralPattern {
     pub value: ConstValue,
-    pub condition: Option<HirId>,
-    pub condition_symbol: Option<SymbolId>,
+    pub condition: Option<u64>,
+    pub condition_symbol: Option<u64>,
 }
 
 impl Drop for LiteralPattern {
@@ -41,12 +40,12 @@ pub struct RangePattern {
 }
 
 pub struct BindPattern {
-    pub symbol_id: SymbolId,
-    pub inner: PatternId,
+    pub symbol_id: u64,
+    pub inner: u64,
 }
 
 pub struct OrPattern {
-    pub alternatives: Vec<PatternId>,
+    pub alternatives: Vec<u64>,
 }
 
 impl Drop for OrPattern {
@@ -56,7 +55,7 @@ impl Drop for OrPattern {
 }
 
 pub struct StructPattern {
-    pub fields: Vec<(u64, PatternId)>,
+    pub fields: Vec<(u64, u64)>,
     pub field_spans: Vec<Option<SourceSpan>>,
 }
 
@@ -68,7 +67,7 @@ impl Drop for StructPattern {
 }
 
 pub struct TuplePattern {
-    pub elements: Vec<PatternId>,
+    pub elements: Vec<u64>,
 }
 
 impl Drop for TuplePattern {
@@ -78,8 +77,8 @@ impl Drop for TuplePattern {
 }
 
 pub struct SequencePattern {
-    pub prefix: Vec<PatternId>,
-    pub suffix: Vec<PatternId>,
+    pub prefix: Vec<u64>,
+    pub suffix: Vec<u64>,
     pub rest: bool,
 }
 
@@ -105,7 +104,7 @@ pub enum PatternKind {
         value: BindPattern
     },
     RefPattern {
-        inner: PatternId
+        inner: u64
     },
     OrPattern {
         value: OrPattern
@@ -134,7 +133,7 @@ impl PatternKind {
 
 pub struct PatternNode {
     pub span: SourceSpan,
-    pub type_id: TypeId,
+    pub type_id: u64,
     pub kind: PatternKind,
 }
 

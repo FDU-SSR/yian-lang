@@ -7,7 +7,6 @@ from yianc.types.model import TypeData;
 from yianc.types.substitution import has_generic;
 from yianc.analysis.ty.callable import signature, schedule;
 from yianc.analysis.ty.display import type_text;
-from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.source import Span;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
@@ -16,7 +15,7 @@ from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import ERROR_TYPE_ID, FLOAT_LITERAL_TYPE_ID, INT_LITERAL_TYPE_ID, U64_TYPE_ID;
 
 impl ExprChecker {
-    fn convert_child(id: HirId, expected: TypeId, allow_deref: bool) -> Result<HirId, AnalysisError> {
+    fn convert_child(id: u64, expected: u64, allow_deref: bool) -> Result<u64, AnalysisError> {
         if allow_deref {
             self.coerce(id, expected)
         } else {
@@ -24,19 +23,19 @@ impl ExprChecker {
         }
     }
 
-    fn convert_addressed_literal(span: Span, operand: HirId, expected: TypeId,
-        allow_deref: bool) -> Result<Option<HirId>, AnalysisError> {
+    fn convert_addressed_literal(span: Span, operand: u64, expected: u64,
+        allow_deref: bool) -> Result<Option<u64>, AnalysisError> {
             let actual = self.type_of(operand);
-            if actual != TypeId(INT_LITERAL_TYPE_ID) && actual != TypeId(FLOAT_LITERAL_TYPE_ID) {
-                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None);
+            if actual != INT_LITERAL_TYPE_ID && actual != FLOAT_LITERAL_TYPE_ID {
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None);
             }
 
             let pointee = match self.ctx.types.require(expected) {
                 Pointer(inner) | Reference(inner) => *inner,
-                _ => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
+                _ => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None),
             };
             if has_generic(self.ctx.types, pointee) || !compatible(self.ctx, actual, pointee) {
-                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None);
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None);
             }
 
             let value = self.convert_child(operand, pointee, allow_deref)?;
@@ -44,18 +43,18 @@ impl ExprChecker {
             let address = self.node(span, pointer, false,
                 HirKind.Unary(Unary(UnaryOperator.AddrOf, value)));
             if pointer == expected {
-                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(address));
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(address));
             }
 
             match direct_conversion(self.ctx, pointer, expected) {
-                BitCast => Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(
+                BitCast => Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
                     self.node(span, expected, false, HirKind.BitCast(BitCast(address, expected))))),
-                _ => Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
+                _ => Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None),
             }
         }
 
     // Owning aggregate lists are copied before rewriting IDs; loop exits are finalized during construction.
-    pub(package) fn convert_direct(id: HirId, expected: TypeId, allow_deref: bool) -> Result<Option<HirId>, AnalysisError> {
+    pub(package) fn convert_direct(id: u64, expected: u64, allow_deref: bool) -> Result<Option<u64>, AnalysisError> {
         let node = *self.ctx.hir.require(id);
         let actual = self.ctx.types.require(node.type_id);
         let target = self.ctx.types.require(expected);
@@ -63,28 +62,28 @@ impl ExprChecker {
 
         match &node.kind {
             IntLiteral(integer) => {
-                if node.type_id == TypeId(INT_LITERAL_TYPE_ID) {
+                if node.type_id == INT_LITERAL_TYPE_ID {
                     match target {
                         Integer(bits, signed) => return self.literal_cast(node, *integer, expected, *bits, *signed),
                         CScalar(kind) => return self.literal_cast(node, *integer, expected, kind.bits(), kind.is_signed()),
                         Float(bits) => {
                             let value = integer_float(*integer);
                             let literal = self.node(node.span.span, expected, false, HirKind.FloatLiteral(round_float(value, *bits)));
-                            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(literal));
+                            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(literal));
                         },
                         FloatLiteral => {
                             let literal = self.node(node.span.span, expected, false, HirKind.FloatLiteral(integer_float(*integer)));
-                            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(literal));
+                            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(literal));
                         },
-                        Bool => return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, "cannot coerce integer literal to 'bool'")),
+                        Bool => return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span, "cannot coerce integer literal to 'bool'")),
                         _ => {},
                     }
                 }
             },
             FloatLiteral(value) => {
-                if node.type_id == TypeId(FLOAT_LITERAL_TYPE_ID) {
+                if node.type_id == FLOAT_LITERAL_TYPE_ID {
                     match target {
-                        Float(bits) => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.FloatLiteral(round_float(*value, *bits))))),
+                        Float(bits) => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.FloatLiteral(round_float(*value, *bits))))),
                         _ => {},
                     }
                 }
@@ -92,10 +91,10 @@ impl ExprChecker {
             Binary(binary) => {
                 // Context types operands before arithmetic, so wrapping and rounding
                 // occur at each operation rather than only at an outer cast.
-                if (node.type_id == TypeId(INT_LITERAL_TYPE_ID) || node.type_id == TypeId(FLOAT_LITERAL_TYPE_ID)) && compatible(self.ctx, node.type_id, expected) {
+                if (node.type_id == INT_LITERAL_TYPE_ID || node.type_id == FLOAT_LITERAL_TYPE_ID) && compatible(self.ctx, node.type_id, expected) {
                     let left = self.coerce(binary.left, expected)?;
                     let right = self.coerce(binary.right, expected)?;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Binary(Binary(binary.op, left, right)))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Binary(Binary(binary.op, left, right)))));
                 }
                 // Pointer differences expose the same 64-bit pattern in either integer view.
                 if binary.op == BinaryOperator.Sub {
@@ -105,12 +104,12 @@ impl ExprChecker {
                     };
                     let integer_view = match target { Integer(bits, _) => *bits == 64, _ => false };
                     if pointer_difference && integer_view {
-                        return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected)))));
+                        return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected)))));
                     }
                 }
             },
             Loop(body) => {
-                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
                     self.typed_loop(node.span.span, *body, expected, allow_deref)?));
             },
             Block(block) => {
@@ -120,14 +119,14 @@ impl ExprChecker {
                     let last = statements.len() - 1;
                     statements[last] = self.convert_child(statements[last], expected, allow_deref)?;
                     commit;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Block(Block(statements)))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Block(Block(statements)))));
                 }
             },
             If(branch) => {
                 if let Some(otherwise) = branch.else_branch {
                     let yes = self.convert_child(branch.then_branch, expected, allow_deref)?;
                     let no = self.convert_child(otherwise, expected, allow_deref)?;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.If(If(branch.cond, yes, Option<HirId>.Some(no))))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.If(If(branch.cond, yes, Option<u64>.Some(no))))));
                 }
             },
             Match(match_node) => {
@@ -140,18 +139,18 @@ impl ExprChecker {
                 }
 
                 commit;
-                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
                     self.node(node.span.span, expected, false, HirKind.Match(Match(match_node.value, arms, match_node.is_ref)))));
             },
             Unary(unary) => {
-                if (node.type_id == TypeId(INT_LITERAL_TYPE_ID) || node.type_id == TypeId(FLOAT_LITERAL_TYPE_ID)) && compatible(self.ctx, node.type_id, expected) {
+                if (node.type_id == INT_LITERAL_TYPE_ID || node.type_id == FLOAT_LITERAL_TYPE_ID) && compatible(self.ctx, node.type_id, expected) {
                     let operand = self.coerce(unary.operand, expected)?;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Unary(Unary(unary.op, operand)))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Unary(Unary(unary.op, operand)))));
                 }
                 if unary.op == UnaryOperator.AddrOf {
                     if let Some(address) = self.convert_addressed_literal(node.span.span,
                         unary.operand, expected, allow_deref)? {
-                            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(address));
+                            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(address));
                         }
                     match target {
                         FunctionPointer(parameters, result) => {
@@ -160,23 +159,23 @@ impl ExprChecker {
                                     let template = self.normalize_type(self.type_of(unary.operand),
                                         self.ctx.span(self.unit, node.span.span))?;
                                     if has_generic(self.ctx.types, template) {
-                                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span,
+                                        return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span,
                                             "generic function address requires explicit type arguments"));
                                     }
                                     let callable = signature(self.ctx, template)?;
                                     defer callable.drop();
                                     if parameters.len() != callable.parameters.len() {
-                                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span,
+                                        return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span,
                                             "function pointer parameter count mismatch"));
                                     }
                                     for index in 0u64..parameters.len() {
                                         if callable.parameters[index].type_id != parameters[index] {
-                                            return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span,
+                                            return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span,
                                                 "function pointer parameter type mismatch"));
                                         }
                                     }
                                     if callable.result != *result {
-                                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span,
+                                        return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span,
                                             "function pointer result type mismatch"));
                                     }
                                     if !callable.is_header {
@@ -185,7 +184,7 @@ impl ExprChecker {
                                     let callee = self.node(node.span.span, template, false, HirKind.Ty);
                                     let address = self.node(node.span.span, expected, false,
                                         HirKind.Unary(Unary(UnaryOperator.AddrOf, callee)));
-                                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(address));
+                                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(address));
                                 },
                                 _ => {},
                             }
@@ -198,16 +197,16 @@ impl ExprChecker {
         }
 
         match target {
-            TraitObject(trait_id) => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.make_trait_object(id, expected, *trait_id)?)), _ => {}
+            TraitObject(trait_id) => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.make_trait_object(id, expected, *trait_id)?)), _ => {}
         }
 
         match direct_conversion(self.ctx, node.type_id, expected) {
-            View => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected))))),
-            BitCast => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(id, expected))))),
+            View => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected))))),
+            BitCast => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(id, expected))))),
             Decay => {
                 let pointer = self.ctx.types.pointer(node.type_id);
                 let address = self.node(node.span.span, pointer, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, id)));
-                return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
             },
             RawSlice => {
                 let source_name = type_text(self.ctx, node.type_id);
@@ -220,7 +219,7 @@ impl ExprChecker {
                 message.push_str("' to '");
                 message.push_str(target_name.as_str());
                 message.push_str("' in raw pointer mode; implicit pointer-to-slice conversion is not supported");
-                return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
+                return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
             },
             _ => {},
         }
@@ -229,10 +228,10 @@ impl ExprChecker {
             Tuple(tuple) => match target {
                 Tuple(elements) => {
                     if tuple.field_values.len() != elements.len() {
-                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, "tuple arity mismatch"));
+                        return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span, "tuple arity mismatch"));
                     }
 
-                    let values = Vec<HirId>.new();
+                    let values = Vec<u64>.new();
                     rollback values.drop();
                     let index = 0u64;
 
@@ -242,19 +241,19 @@ impl ExprChecker {
                     }
 
                     commit;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Tuple(Tuple(values)))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Tuple(Tuple(values)))));
                 },
                 _ => {},
             },
             Array(array) => match target {
                 Array(element, length) => {
-                    let same_length = *length == self.ctx.types.literal(array.elements.len(), false, TypeId(U64_TYPE_ID));
+                    let same_length = *length == self.ctx.types.literal(array.elements.len(), false, U64_TYPE_ID);
 
                     if !same_length {
-                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, "array length mismatch"));
+                        return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span, "array length mismatch"));
                     }
 
-                    let values = Vec<HirId>.new();
+                    let values = Vec<u64>.new();
                     rollback values.drop();
 
                     for value in array.elements {
@@ -262,22 +261,22 @@ impl ExprChecker {
                     }
 
                     commit;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Array(HirArray(*element, values)))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Array(HirArray(*element, values)))));
                 },
                 Pointer(element) => {
-                    let values = Vec<HirId>.new();
+                    let values = Vec<u64>.new();
                     rollback values.drop();
                     for value in array.elements {
                         values.push(self.convert_child(*value, *element, allow_deref)?);
                     }
-                    let length = self.ctx.types.literal(values.len(), false, TypeId(U64_TYPE_ID));
+                    let length = self.ctx.types.literal(values.len(), false, U64_TYPE_ID);
                     let array_type = self.ctx.types.array(*element, length);
                     let array_value = self.node(node.span.span, array_type, false, HirKind.Array(HirArray(*element, values)));
                     let address_type = self.ctx.types.pointer(array_type);
                     let address = self.node(node.span.span, address_type, false,
                         HirKind.Unary(Unary(UnaryOperator.AddrOf, array_value)));
                     commit;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
                         self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
                 },
                 _ => {},
@@ -289,17 +288,17 @@ impl ExprChecker {
                     };
 
                     if !same_length {
-                        return Result<Option<HirId>, AnalysisError>.Err(self.error(node.span.span, "array length mismatch"));
+                        return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span, "array length mismatch"));
                     }
 
                     let value = self.convert_child(array.element, *element, allow_deref)?;
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.ArrayRepeat(ArrayRepeat(*element, value)))));
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.ArrayRepeat(ArrayRepeat(*element, value)))));
                 },
                 Pointer(element) => {
                     let value = self.convert_child(array.element, *element, allow_deref)?;
                     let length = match actual {
                         Array(_, count) => *count,
-                        _ => return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None),
+                        _ => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None),
                     };
                     let array_type = self.ctx.types.array(*element, length);
                     let array_value = self.node(node.span.span, array_type, false,
@@ -307,7 +306,7 @@ impl ExprChecker {
                     let address_type = self.ctx.types.pointer(array_type);
                     let address = self.node(node.span.span, address_type, false,
                         HirKind.Unary(Unary(UnaryOperator.AddrOf, array_value)));
-                    return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(
+                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
                         self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
                 },
                 _ => {},
@@ -315,11 +314,11 @@ impl ExprChecker {
             _ => {},
         }
 
-        Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.None)
+        Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None)
     }
 
     // The literal keeps an exact carrier; the Cast records the checked conversion at the use boundary.
-    pub fn literal_cast(node: HirNode, integer: IntegerValue, expected: TypeId, bits: u32, signed: bool) -> Result<Option<HirId>, AnalysisError> {
+    pub fn literal_cast(node: HirNode, integer: IntegerValue, expected: u64, bits: u32, signed: bool) -> Result<Option<u64>, AnalysisError> {
         let magnitude = integer.raw_bits();
         let negative = integer.is_negative();
         let carrier_bits = 32u32;
@@ -340,7 +339,7 @@ impl ExprChecker {
             } elif integer_fits(IntegerValue.untyped(magnitude, true), 64, true) {
                 carrier_bits = 64u32;
             } else {
-                return Result<Option<HirId>, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.Constant, "integer literal is out of the supported range"));
+                return Result<Option<u64>, AnalysisError>.Err(self.ctx.error(self.unit, node.span.span, DiagnosticCode.Constant, "integer literal is out of the supported range"));
             }
         }
 
@@ -350,10 +349,10 @@ impl ExprChecker {
         let carrier = self.node(node.span.span, carrier_type, false, HirKind.IntLiteral(value));
 
         if carrier_type == expected {
-            return Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(carrier));
+            return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(carrier));
         }
 
-        Result<Option<HirId>, AnalysisError>.Ok(Option<HirId>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(carrier, expected)))))
+        Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(carrier, expected)))))
     }
 
 }

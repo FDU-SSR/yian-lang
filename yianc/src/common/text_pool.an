@@ -1,4 +1,3 @@
-from yianc.common.ids import NameId;
 from std.collections.hash_map import HashMap;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
@@ -19,22 +18,22 @@ impl Deref for CText {
 // Strings own their buffers; index keys borrow those buffers across vector growth.
 pub struct TextPool {
     texts: Vec<String>,
-    index: HashMap<str, NameId>
+    index: HashMap<str, u64>
 }
 
 impl TextPool {
     static pub fn new() -> Self {
-        Self(Vec<String>.new(), HashMap<str, NameId>.new())
+        Self(Vec<String>.new(), HashMap<str, u64>.new())
     }
 
-    pub fn intern(text: str) -> NameId {
+    pub fn intern(text: str) -> u64 {
         match self.index.get(&text) {
             Some(id) => return *id,
             None => {}
         }
 
         let owned = String.from(text);
-        let id = NameId(self.texts.len());
+        let id = self.texts.len();
         self.index.insert(owned.as_str(), id);
         self.texts.push(owned);
         id
@@ -45,15 +44,15 @@ impl TextPool {
         CText(self.text(id))
     }
 
-    pub fn get(id: NameId) -> Option<str> {
-        if id.index >= self.texts.len() {
+    pub fn get(id: u64) -> Option<str> {
+        if id >= self.texts.len() {
             return Option<str>.None;
         }
 
-        Option<str>.Some(self.texts[id.index].as_str())
+        Option<str>.Some(self.texts[id].as_str())
     }
 
-    pub fn text(id: NameId) -> str {
+    pub fn text(id: u64) -> str {
         match self.get(id) {
             Some(value) => value,
             None => @panic("E599: invalid name ID")

@@ -1,7 +1,6 @@
 from yianc.analysis.resolution.context import ResolutionContext, Declaration, DeclarationState;
 from yianc.analysis.symbol.model import Symbol, SymbolKind;
 from yianc.types.model import NominalKind, DefinitionHeader, AccessMode;
-from yianc.common.ids import UnitId, ScopeId, TypeId, DefId, SymbolId;
 from yianc.common.location import SourceSpan;
 from yianc.frontend.ast.node import Item, Identifier, GenericParam, Attr;
 from yianc.frontend.ast.atoms import AttrKind;
@@ -19,7 +18,7 @@ pub fn has_attr(attrs: Attr[], kind: AttrKind) -> bool {
     false
 }
 
-fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[], function: bool, external: bool) -> Result<(), AnalysisError> {
+fn attributes(ctx: ResolutionContext&, unit: u64, item: Item&, attrs: Attr[], function: bool, external: bool) -> Result<(), AnalysisError> {
     let seen = Vec<AttrKind>.new();
     defer seen.drop();
 
@@ -33,7 +32,7 @@ fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[],
         seen.push(attr.data.kind);
 
         if attr.data.kind == AttrKind.Ffi || attr.data.kind == AttrKind.PubFfi {
-            if !ctx.permissions.get(unit.id).unwrap().allows_ffi {
+            if !ctx.permissions.get(unit).unwrap().allows_ffi {
                 return Result<(), AnalysisError>.Err(ctx.error(unit, attr.span, DiagnosticCode.Access, "FFI requires a package with ffi = true"));
             }
 
@@ -52,7 +51,7 @@ fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[],
     }
 
     if external {
-        if !ctx.permissions.get(unit.id).unwrap().allows_ffi || has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubPackage) || has_attr(attrs, AttrKind.Ffi) || has_attr(attrs, AttrKind.Static) {
+        if !ctx.permissions.get(unit).unwrap().allows_ffi || has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubPackage) || has_attr(attrs, AttrKind.Ffi) || has_attr(attrs, AttrKind.Static) {
             return Result<(), AnalysisError>.Err(ctx.error(unit, item.span, DiagnosticCode.Access, "invalid or unauthorized FFI declaration"));
         }
     } elif has_attr(attrs, AttrKind.Static) || (function && has_attr(attrs, AttrKind.PubFfi) && !has_attr(attrs, AttrKind.Ffi)) {
@@ -63,8 +62,8 @@ fn attributes(ctx: ResolutionContext&, unit: UnitId, item: Item&, attrs: Attr[],
 }
 
 // Generic names bind into a child scope before any annotation is resolved.
-pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, generics: GenericParam[]) -> Result<Vec<TypeId>, AnalysisError> {
-    let ids = Vec<TypeId>.new();
+pub fn collect_generics(ctx: ResolutionContext&, unit: u64, scope: u64, generics: GenericParam[]) -> Result<Vec<u64>, AnalysisError> {
+    let ids = Vec<u64>.new();
     rollback ids.drop();
 
     for generic in generics {
@@ -75,24 +74,24 @@ pub fn collect_generics(ctx: ResolutionContext&, unit: UnitId, scope: ScopeId, g
         let interned = ctx.names.intern(name.data.name.as_str());
         let type_id = match generic {
             Type(..) => ctx.types.generic(interned),
-            Constant(..) => ctx.types.const_generic(interned, TypeId(ERROR_TYPE_ID)),
+            Constant(..) => ctx.types.const_generic(interned, ERROR_TYPE_ID),
         };
         let symbol = ctx.symbols.add(Symbol(interned, SymbolKind.Type, type_id, unit,
             Option<SourceSpan>.Some(ctx.span(unit, name.span)), AccessMode.Private, false, false,
-            Option<SymbolId>.None, Option<DefId>.None));
+            Option<u64>.None, Option<u64>.None));
 
         if !ctx.symbols.bind(scope, interned, symbol, false) {
-            return Result<Vec<TypeId>, AnalysisError>.Err(ctx.error(unit, name.span, DiagnosticCode.Duplicate, "duplicate generic parameter"));
+            return Result<Vec<u64>, AnalysisError>.Err(ctx.error(unit, name.span, DiagnosticCode.Duplicate, "duplicate generic parameter"));
         }
 
         ids.push(type_id);
     }
 
     commit;
-    Result<Vec<TypeId>, AnalysisError>.Ok(ids)
+    Result<Vec<u64>, AnalysisError>.Ok(ids)
 }
 
-fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Identifier&, attrs: Attr[], generics: GenericParam[], kind: SymbolKind, nominal: Option<NominalKind>, external: bool) -> Result<(), AnalysisError> {
+fn collect_named(ctx: ResolutionContext&, unit: u64, item: Item&, name: Identifier&, attrs: Attr[], generics: GenericParam[], kind: SymbolKind, nominal: Option<NominalKind>, external: bool) -> Result<(), AnalysisError> {
     attributes(ctx, unit, item, attrs, kind == SymbolKind.Function, external)?;
     let name_id = ctx.names.intern(name.data.name.as_str());
 
@@ -100,13 +99,13 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
         return Result<(), AnalysisError>.Err(ctx.error(unit, name.span, DiagnosticCode.Duplicate, "declaration uses a reserved compiler name"));
     }
 
-    let parent = ctx.scopes[unit.id];
-    let scope = ctx.symbols.create_scope(Option<ScopeId>.Some(parent));
+    let parent = ctx.scopes[unit];
+    let scope = ctx.symbols.create_scope(Option<u64>.Some(parent));
     let generic_ids = collect_generics(ctx, unit, scope, generics)?;
     let ids = generic_ids.as_slice();
     let definition = match nominal {
-        Some(value) => Option<DefId>.Some(ctx.types.register(DefinitionHeader(value, name_id, ctx.span(unit, item.span), unit), generic_ids)),
-        None => Option<DefId>.None,
+        Some(value) => Option<u64>.Some(ctx.types.register(DefinitionHeader(value, name_id, ctx.span(unit, item.span), unit), generic_ids)),
+        None => Option<u64>.None,
     };
     rollback {
         if definition.is_none() {
@@ -117,7 +116,7 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
     let type_id = match definition {
         Some(id) => {
             ctx.callable_scopes.insert(id, scope);
-            let instance_ids = Vec<TypeId>.new();
+            let instance_ids = Vec<u64>.new();
             defer instance_ids.drop();
             let record = *ctx.types.definition(id).unwrap();
             let index = 0u64;
@@ -132,7 +131,7 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
         None => if external {
             ctx.types.opaque(name_id, ctx.span(unit, item.span))
         } else {
-            TypeId(ERROR_TYPE_ID)
+            ERROR_TYPE_ID
         },
     };
     let access = if has_attr(attrs, AttrKind.Pub) || has_attr(attrs, AttrKind.PubFfi) {
@@ -144,7 +143,7 @@ fn collect_named(ctx: ResolutionContext&, unit: UnitId, item: Item&, name: Ident
     };
     let symbol = ctx.symbols.add(Symbol(name_id, kind, type_id, unit,
         Option<SourceSpan>.Some(ctx.span(unit, name.span)), access, false,
-        has_attr(attrs, AttrKind.PubFfi), Option<SymbolId>.None, definition));
+        has_attr(attrs, AttrKind.PubFfi), Option<u64>.None, definition));
 
     if !ctx.symbols.bind(parent, name_id, symbol, false) {
         return Result<(), AnalysisError>.Err(AnalysisError.named(DiagnosticCode.Duplicate,
@@ -161,7 +160,7 @@ pub fn collect_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisError
     let empty_slice: GenericParam[] = empty.as_slice();
 
     while unit_index < ctx.units.len() {
-        let unit = UnitId(unit_index);
+        let unit = unit_index;
         let record = *ctx.units.get(unit).unwrap();
         let root = record.tree.root;
 
@@ -175,7 +174,7 @@ pub fn collect_declarations(ctx: ResolutionContext&) -> Result<(), AnalysisError
     Result<(), AnalysisError>.Ok(())
 }
 
-fn collect_item(ctx: ResolutionContext&, unit: UnitId, item: Item&, empty: GenericParam[]) -> Result<(), AnalysisError> {
+fn collect_item(ctx: ResolutionContext&, unit: u64, item: Item&, empty: GenericParam[]) -> Result<(), AnalysisError> {
     match &item.data {
         FuncDef(attrs = attrs, name = name, generics = generics, ..) => {
             collect_named(ctx, unit, item, *name, attrs, generics, SymbolKind.Function, Option<NominalKind>.Some(NominalKind.Function), false)?;

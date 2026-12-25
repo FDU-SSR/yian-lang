@@ -9,7 +9,6 @@ from yianc.config import Config, DebugConfig, InputConfig, OptConfig, OutputConf
 from yianc.analysis.symbol.scope import SymbolSpace;
 from yianc.types.space import TypeSpace;
 from yianc.codegen.session import CodegenSession;
-from yianc.common.ids import UnitId, HirId, PatternId;
 from yianc.diagnostics.model import AnalysisError, DiagnosticReporter, UserDiagnostic;
 from yianc.frontend.source import SourceTable;
 from yianc.frontend.unit import UnitTable;
@@ -137,7 +136,7 @@ impl Summary {
 }
 
 impl HirVisitor for Summary {
-    fn enter_expr(id: HirId, node: HirNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_expr(id: u64, node: HirNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
             If(_) => self.if_nodes += 1,
             Match(value) => {
@@ -175,7 +174,7 @@ impl HirVisitor for Summary {
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)
     }
 
-    fn enter_pattern(id: PatternId, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
+    fn enter_pattern(id: u64, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
             PatternKind.TuplePattern(_) => self.tuple_patterns += 1,
             _ => {},
@@ -187,7 +186,7 @@ impl HirVisitor for Summary {
 fn walk_all(fixture: LoweringFixture&, summary: Summary&) {
     let index = 0u64;
     while index < fixture.procedures.len() {
-        if fixture.procedures[index].unit.id == 0u64 {
+        if fixture.procedures[index].unit == 0u64 {
             fixture.procedures.walk_body(index, summary).unwrap();
         }
         index += 1;

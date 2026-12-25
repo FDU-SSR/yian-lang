@@ -1,5 +1,4 @@
 from yianc.analysis.lowering.checker import ExprChecker;
-from yianc.common.ids import TypeId, HirId;
 from yianc.frontend.source import Span;
 from yianc.analysis.hir.node import HirKind, If;
 from yianc.diagnostics.model import AnalysisError;
@@ -9,54 +8,54 @@ from std.core.iter import Iterator, IntoIterator;
 from yianc.types.space import ERROR_TYPE_ID, NEVER_TYPE_ID, UNIT_TYPE_ID;
 
 impl ExprChecker {
-    pub fn branch(span: Span, condition: HirId, yes: HirId, no: Option<HirId>, expected: Option<TypeId>) -> Result<HirId, AnalysisError> {
+    pub fn branch(span: Span, condition: u64, yes: u64, no: Option<u64>, expected: Option<u64>) -> Result<u64, AnalysisError> {
         match no {
             Some(otherwise) => {
                 let left = self.type_of(yes);
                 let right = self.type_of(otherwise);
-                let common = if expected.is_some() && *expected.unwrap() != TypeId(ERROR_TYPE_ID) {
+                let common = if expected.is_some() && *expected.unwrap() != ERROR_TYPE_ID {
                     *expected.unwrap()
                 } else {
                     match unify(self.ctx, left, right) {
                         Some(common) => common,
                         None => {
-                            if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
-                                TypeId(ERROR_TYPE_ID)
+                            if expected.is_some() && *expected.unwrap() == ERROR_TYPE_ID {
+                                ERROR_TYPE_ID
                             } else {
-                                return Result<HirId, AnalysisError>.Err(self.error(span, "branch types differ"));
+                                return Result<u64, AnalysisError>.Err(self.error(span, "branch types differ"));
                             }
                         },
                     }
                 };
                 let open = has_generic(self.ctx.types, common);
-                let then_value = if common == TypeId(ERROR_TYPE_ID) || open { yes } else { self.coerce_direct(yes, common)? };
-                let else_value = if common == TypeId(ERROR_TYPE_ID) || open { otherwise } else { self.coerce_direct(otherwise, common)? };
-                Result<HirId, AnalysisError>.Ok(self.node(span, common, false, HirKind.If(If(condition, then_value, Option<HirId>.Some(else_value)))))
+                let then_value = if common == ERROR_TYPE_ID || open { yes } else { self.coerce_direct(yes, common)? };
+                let else_value = if common == ERROR_TYPE_ID || open { otherwise } else { self.coerce_direct(otherwise, common)? };
+                Result<u64, AnalysisError>.Ok(self.node(span, common, false, HirKind.If(If(condition, then_value, Option<u64>.Some(else_value)))))
             },
-            None => Result<HirId, AnalysisError>.Ok(self.node(span, TypeId(UNIT_TYPE_ID), false, HirKind.If(If(condition, yes, no)))),
+            None => Result<u64, AnalysisError>.Ok(self.node(span, UNIT_TYPE_ID, false, HirKind.If(If(condition, yes, no)))),
         }
     }
 
-    pub fn loop_result(span: Span) -> Result<TypeId, AnalysisError> {
+    pub fn loop_result(span: Span) -> Result<u64, AnalysisError> {
         let frame = self.loops.len() - 1;
         if let Some(expected) = self.loops[frame].expected() {
-            if expected != TypeId(ERROR_TYPE_ID) && has_generic(self.ctx.types, expected) {
+            if expected != ERROR_TYPE_ID && has_generic(self.ctx.types, expected) {
                 for id in self.loops[frame].exits() {
                     if let Break(None) = &self.ctx.hir.require(*id).kind {
-                        if expected != TypeId(UNIT_TYPE_ID) {
-                            return Result<TypeId, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
+                        if expected != UNIT_TYPE_ID {
+                            return Result<u64, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
                         }
                     }
                 }
-                return Result<TypeId, AnalysisError>.Ok(expected);
+                return Result<u64, AnalysisError>.Ok(expected);
             }
         }
-        let result = TypeId(NEVER_TYPE_ID);
+        let result = NEVER_TYPE_ID;
 
         for id in self.loops[frame].exits() {
             let type_id = match &self.ctx.hir.require(*id).kind {
                 Break(value) => match value {
-                    Some(id) => self.type_of(*id), None => TypeId(UNIT_TYPE_ID)
+                    Some(id) => self.type_of(*id), None => UNIT_TYPE_ID
                 },
                 _ => @panic("invalid loop exit node"),
             };
@@ -65,29 +64,29 @@ impl ExprChecker {
                 Some(common) => result = common,
                 None => {
                     let expected = self.loops[frame].expected();
-                    if expected.is_some() && *expected.unwrap() == TypeId(ERROR_TYPE_ID) {
-                        return Result<TypeId, AnalysisError>.Ok(TypeId(ERROR_TYPE_ID));
+                    if expected.is_some() && *expected.unwrap() == ERROR_TYPE_ID {
+                        return Result<u64, AnalysisError>.Ok(ERROR_TYPE_ID);
                     }
-                    return Result<TypeId, AnalysisError>.Err(self.error(span, "loop exits have incompatible value types"));
+                    return Result<u64, AnalysisError>.Err(self.error(span, "loop exits have incompatible value types"));
                 },
             }
         }
 
-        if result == TypeId(ERROR_TYPE_ID) {
-            return Result<TypeId, AnalysisError>.Ok(result);
+        if result == ERROR_TYPE_ID {
+            return Result<u64, AnalysisError>.Ok(result);
         }
 
         for id in self.loops[frame].exits() {
             match &self.ctx.hir.require(*id).kind {
                 Break(value) => match value {
                     Some(id) => {
-                        *value = Option<HirId>.Some(self.coerce_direct(*id, result)?);
+                        *value = Option<u64>.Some(self.coerce_direct(*id, result)?);
                     }, None => {}
                 },
                 _ => {},
             }
         }
 
-        Result<TypeId, AnalysisError>.Ok(result)
+        Result<u64, AnalysisError>.Ok(result)
     }
 }

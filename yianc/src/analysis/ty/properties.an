@@ -1,9 +1,8 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.properties import store_is_zst;
-from yianc.common.ids import TypeId;
 from yianc.diagnostics.model import AnalysisError;
 
 // Finalization rejects storage cycles before these structural queries run.
-pub fn is_zst(ctx: ResolutionContext&, type_id: TypeId) -> Result<bool, AnalysisError> {
+pub fn is_zst(ctx: ResolutionContext&, type_id: u64) -> Result<bool, AnalysisError> {
     store_is_zst(ctx.types, type_id)
 }

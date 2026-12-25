@@ -1,9 +1,8 @@
 from yianc.analysis.resolution.context import ResolutionContext;
 from yianc.types.model import StructField;
-from yianc.common.ids import TypeId;
 
 // The list is caller-owned; field records borrow only analysis-local IDs and source positions.
-pub fn payload_fields(ctx: ResolutionContext&, payload: Option<TypeId>) -> Vec<StructField> {
+pub fn payload_fields(ctx: ResolutionContext&, payload: Option<u64>) -> Vec<StructField> {
     match payload {
         None => Vec<StructField>.new(),
         Some(type_id) => match ctx.types.require(type_id) {

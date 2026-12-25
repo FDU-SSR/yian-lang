@@ -1,4 +1,3 @@
-from yianc.common.ids import HirId, PatternId;
 from yianc.analysis.hir.node import HirNode;
 from yianc.analysis.hir.pattern import PatternNode;
 from std.collections.arena import Arena;
@@ -14,34 +13,34 @@ impl HirStore {
         Self(Arena<HirNode>.new(), Arena<PatternNode>.new())
     }
 
-    pub fn add(node: HirNode) -> HirId {
-        let id = HirId(self.nodes.len());
+    pub fn add(node: HirNode) -> u64 {
+        let id = self.nodes.len();
         self.nodes.alloc(node);
         id
     }
 
-    pub fn add_pattern(pattern: PatternNode) -> PatternId {
-        let id = PatternId(self.patterns.len());
+    pub fn add_pattern(pattern: PatternNode) -> u64 {
+        let id = self.patterns.len();
         self.patterns.alloc(pattern);
         id
     }
 
-    pub fn get(id: HirId) -> Option<HirNode&> {
-        self.nodes.get(id.index)
+    pub fn get(id: u64) -> Option<HirNode&> {
+        self.nodes.get(id)
     }
 
-    pub fn get_pattern(id: PatternId) -> Option<PatternNode&> {
-        self.patterns.get(id.index)
+    pub fn get_pattern(id: u64) -> Option<PatternNode&> {
+        self.patterns.get(id)
     }
 
-    pub fn require(id: HirId) -> HirNode& {
+    pub fn require(id: u64) -> HirNode& {
         match self.get(id) {
             Some(value) => value,
             None => @panic("invalid HIR ID")
         }
     }
 
-    pub fn require_pattern(id: PatternId) -> PatternNode& {
+    pub fn require_pattern(id: u64) -> PatternNode& {
         match self.get_pattern(id) {
             Some(value) => value,
             None => @panic("invalid pattern ID")

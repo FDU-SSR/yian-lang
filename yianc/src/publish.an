@@ -1,5 +1,4 @@
 from yianc.host import NativeTarget;
-from yianc.common.ids import UnitId;
 from yianc.codegen.session import Artifact;
 from yianc.config import Config, OutputKind;
 from yianc.diagnostics.model import Diagnostic;
@@ -174,7 +173,7 @@ struct PendingModule {
     path: String,
     source: String,
     bytes: Vec<u8>,
-    unit: UnitId,
+    unit: u64,
 }
 
 impl Drop for PendingModule {
@@ -198,7 +197,7 @@ fn collect_modules(info: SourceInfo&, units: UnitTable&) -> Result<Vec<PendingMo
     let root = info.root_name();
     let index: u64 = 0;
     while index < units.len() {
-        let unit = UnitId(index);
+        let unit = index;
         let path = units.file(unit).path().as_str();
         match info.owner(path) {
             Some(owner) => if owner.name.as_str() == root {

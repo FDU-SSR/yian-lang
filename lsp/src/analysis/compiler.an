@@ -17,7 +17,6 @@ from yianc.package.libraries import Libraries;
 from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageMap, PackageSpec;
 from yianc.package.source_info import SourceInfo;
 from yianc.package.provenance import within;
-from yianc.common.ids import UnitId;
 from lsp.analysis.diagnostic import LspDiagnostic;
 from std.collections.hash_set import HashSet;
 from std.core.convert import From;
@@ -176,7 +175,7 @@ fn check_dependencies(input_sources: SourceTable&, units: UnitTable&, names: Tex
         let config = analysis_config(raw_pointers, OutputKind.Lib);
         defer config.drop();
         for name in order {
-            // Reuse the parsed sources and their UnitIds. Each library check has
+            // Reuse the parsed sources and their unit keys. Each library check has
             // its own semantic tables and no selected program entry.
             let source_info = library_source_info(project, *name);
             defer source_info.drop();
@@ -252,11 +251,11 @@ pub fn analyze(input_sources: SourceTable&, names: TextPool&, source_info: Sourc
                 return Result<CompilerAnalysis, CompilerFailure>.Err(CompilerFailure.single(&error, input_sources));
             },
         };
-        // Copy source permissions in UnitId order before releasing their middle-end owner.
+        // Copy source permissions in u64 order before releasing their middle-end owner.
         let stdlib = Vec<bool>.with_capacity(units.len());
         let source_cursor = 0u64;
         while source_cursor < units.len() {
-            let path = units.file(UnitId(source_cursor)).path().as_str();
+            let path = units.file(source_cursor).path().as_str();
             stdlib.push(within(path, std_root));
             source_cursor += 1u64;
         }

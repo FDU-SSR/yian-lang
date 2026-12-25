@@ -1,7 +1,6 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.hir.node import HirKind;
 from yianc.analysis.ty.coercion import loop_exits;
-from yianc.common.ids import HirId, TypeId;
 from yianc.frontend.source import Span;
 from yianc.diagnostics.model import AnalysisError;
 from std.core.iter import Iterator, IntoIterator;
@@ -10,8 +9,8 @@ from yianc.types.space import UNIT_TYPE_ID;
 impl ExprChecker {
     // This runs during HIR construction, before any analysis result exposes the body.
     // Child links are finalized after the read-only walk has released its traversal state.
-    pub(package) fn typed_loop(span: Span, body: HirId, expected: TypeId,
-        allow_deref: bool) -> Result<HirId, AnalysisError> {
+    pub(package) fn typed_loop(span: Span, body: u64, expected: u64,
+        allow_deref: bool) -> Result<u64, AnalysisError> {
             let exits = loop_exits(self.ctx, body)?;
             defer exits.drop();
 
@@ -24,17 +23,17 @@ impl ExprChecker {
                             } else {
                                 self.coerce_direct(*inner, expected)?
                             };
-                            *value = Option<HirId>.Some(adjusted);
+                            *value = Option<u64>.Some(adjusted);
                         },
                         None => {
-                            if expected != TypeId(UNIT_TYPE_ID) {
-                                return Result<HirId, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
+                            if expected != UNIT_TYPE_ID {
+                                return Result<u64, AnalysisError>.Err(self.error(span, "loop exit requires a value"));
                             }
                         },
                     },
                     _ => @panic("collected loop exit is not a break"),
                 }
             }
-            Result<HirId, AnalysisError>.Ok(self.node(span, expected, false, HirKind.Loop(body)))
+            Result<u64, AnalysisError>.Ok(self.node(span, expected, false, HirKind.Loop(body)))
         }
 }

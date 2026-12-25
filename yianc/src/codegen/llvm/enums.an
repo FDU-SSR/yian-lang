@@ -1,20 +1,18 @@
 from yianc.codegen.llvm.module import FunctionLowering;
-from yianc.codegen.cfg.ids import ValueId;
 from yianc.types.queries import enum_variants;
-from yianc.common.ids import TypeId;
 from llvm.ir import IrValue, IntCompare;
 from std.core.iter import Iterator, IntoIterator;
 
 impl FunctionLowering {
     // Packed enum payloads begin after the four-byte tag. Access alignment is conservative.
-    pub fn enum_address(enumeration: TypeId, address: IrValue) -> IrValue {
+    pub fn enum_address(enumeration: u64, address: IrValue) -> IrValue {
         if self.owner.types.niche_payload(enumeration).is_some() { return address; }
         let module = self.owner.module;
         let indices = [module.const_int(module.int_type(32u32), 0u64), module.const_int(module.int_type(32u32), 1u64)];
         self.builder.gep(self.owner.types.value_type(enumeration), address, indices.as_slice(), false, "")
     }
 
-    pub fn enum_construct(type_id: TypeId, discriminant: u64, payload: Option<ValueId>, result: ValueId) -> IrValue {
+    pub fn enum_construct(type_id: u64, discriminant: u64, payload: Option<u64>, result: u64) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
         let native = types.value_type(type_id);
@@ -43,7 +41,7 @@ impl FunctionLowering {
         aggregate
     }
 
-    pub fn enum_tag(value: ValueId) -> IrValue {
+    pub fn enum_tag(value: u64) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
         let type_id = self.cfg.value(value).type_id;
@@ -74,7 +72,7 @@ impl FunctionLowering {
         }
     }
 
-    pub fn enum_payload(type_id: TypeId, value: ValueId) -> IrValue {
+    pub fn enum_payload(type_id: u64, value: u64) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
         let native = types.value_type(type_id);
@@ -91,7 +89,7 @@ impl FunctionLowering {
         loaded
     }
 
-    fn payload_type(enumeration: TypeId, discriminant: u64) -> Option<TypeId> {
+    fn payload_type(enumeration: u64, discriminant: u64) -> Option<u64> {
         let variants = self.owner.types.variants_of(enumeration);
         for variant in variants {
             if variant.discriminant == discriminant {
@@ -102,7 +100,7 @@ impl FunctionLowering {
     }
 
     // The tag word and the inactive payload area keep their previous zero initialization.
-    pub fn enum_init_at(address: ValueId, enumeration: TypeId, discriminant: u64, fields: Vec<ValueId>&) {
+    pub fn enum_init_at(address: u64, enumeration: u64, discriminant: u64, fields: Vec<u64>&) {
         let types = self.owner.types;
         let module = self.owner.module;
         let native = types.value_type(enumeration);
@@ -139,7 +137,7 @@ impl FunctionLowering {
         }
     }
 
-    pub fn enum_tag_at(address: ValueId, enumeration: TypeId) -> IrValue {
+    pub fn enum_tag_at(address: u64, enumeration: u64) -> IrValue {
         let module = self.owner.module;
         let source = self.cfg.value(address).type_id;
         let base = self.memory_address(source, self.get(address));
@@ -148,7 +146,7 @@ impl FunctionLowering {
         self.builder.load(module.int_type(32u32), pointer, "")
     }
 
-    pub fn enum_field_at(result: ValueId, address: ValueId, enumeration: TypeId, discriminant: u64, field: u64) -> IrValue {
+    pub fn enum_field_at(result: u64, address: u64, enumeration: u64, discriminant: u64, field: u64) -> IrValue {
         let types = self.owner.types;
         let module = self.owner.module;
         let type_id = self.cfg.value(result).type_id;
@@ -171,7 +169,7 @@ impl FunctionLowering {
     }
 
     // A byte copy preserves shallow value semantics and tolerates source/destination overlap.
-    pub fn enum_copy_at(destination: ValueId, source: ValueId, enumeration: TypeId) {
+    pub fn enum_copy_at(destination: u64, source: u64, enumeration: u64) {
         let module = self.owner.module;
         let size = module.abi_size(self.owner.types.value_type(enumeration));
         if size == 0u64 { return; }

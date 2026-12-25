@@ -8,25 +8,24 @@ from yianc.analysis.hir.traversal import HirVisitor, walk_expr;
 from yianc.common.integer_value import IntegerValue, IntegerWidth;
 from yianc.common.integer import cast_integer;
 from yianc.analysis.constant.floating import round_float;
-from yianc.common.ids import HirId, PatternId, SymbolId, TypeId;
 from yianc.common.traversal import WalkControl;
 from yianc.diagnostics.model import AnalysisError;
 from yianc.types.space import INT_LITERAL_TYPE_ID, FLOAT_LITERAL_TYPE_ID, I32_TYPE_ID, F64_TYPE_ID;
 
 // Context-free literals use the language defaults only after all contextual typing has run.
-fn concrete(type_id: TypeId) -> TypeId {
-    if type_id.index == INT_LITERAL_TYPE_ID {
-        return TypeId(I32_TYPE_ID);
+fn concrete(type_id: u64) -> u64 {
+    if type_id == INT_LITERAL_TYPE_ID {
+        return I32_TYPE_ID;
     }
 
-    if type_id.index == FLOAT_LITERAL_TYPE_ID {
-        return TypeId(F64_TYPE_ID);
+    if type_id == FLOAT_LITERAL_TYPE_ID {
+        return F64_TYPE_ID;
     }
 
     type_id
 }
 
-fn finalize_symbol(ctx: ResolutionContext&, symbol: SymbolId) {
+fn finalize_symbol(ctx: ResolutionContext&, symbol: u64) {
     match ctx.symbols.get(symbol) {
         Some(value) => { value.type_id = concrete(value.type_id); },
         None => {},
@@ -39,7 +38,7 @@ struct TypeFinalizer {
 }
 
 impl HirVisitor for TypeFinalizer {
-    fn leave_expr(id: HirId, node: HirNode&) -> Result<(), AnalysisError> {
+    fn leave_expr(id: u64, node: HirNode&) -> Result<(), AnalysisError> {
         if has_empty_array_element(self.ctx.types, node.type_id) {
             validate_value(self.ctx, node.type_id, node.span)?;
         }
@@ -53,19 +52,19 @@ impl HirVisitor for TypeFinalizer {
             _ => false,
         };
 
-        if integer_literal && node.type_id.index == INT_LITERAL_TYPE_ID {
+        if integer_literal && node.type_id == INT_LITERAL_TYPE_ID {
             let value = match &node.kind {
                 IntLiteral(inner) => *inner,
                 _ => IntegerValue.untyped(0, false),
             };
-            node.type_id = TypeId(I32_TYPE_ID);
+            node.type_id = I32_TYPE_ID;
             node.kind = HirKind.IntLiteral(cast_integer(value, IntegerWidth.W32, true));
-        } elif float_literal && node.type_id.index == FLOAT_LITERAL_TYPE_ID {
+        } elif float_literal && node.type_id == FLOAT_LITERAL_TYPE_ID {
             let value = match &node.kind {
                 FloatLiteral(inner) => *inner,
                 _ => 0.0,
             };
-            node.type_id = TypeId(F64_TYPE_ID);
+            node.type_id = F64_TYPE_ID;
             node.kind = HirKind.FloatLiteral(round_float(value, 64));
         } else {
             node.type_id = concrete(node.type_id);
@@ -82,7 +81,7 @@ impl HirVisitor for TypeFinalizer {
         Result<(), AnalysisError>.Ok(())
     }
 
-    fn leave_pattern(id: PatternId, node: PatternNode&) -> Result<(), AnalysisError> {
+    fn leave_pattern(id: u64, node: PatternNode&) -> Result<(), AnalysisError> {
         node.type_id = concrete(node.type_id);
         Result<(), AnalysisError>.Ok(())
     }
