@@ -138,6 +138,7 @@ fn displayable_type(types: TypeSpace&, type_id: TypeId, depth: u64) -> bool {
         Str => true,
         IntLiteral => false,
         FloatLiteral => false,
+        EmptyArrayElement => false,
         SelfType(_) => false,
         ConstGeneric(_, _) => false,
         LiteralValue(_, _, _) => false,
