@@ -26,9 +26,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(os.environ.get("YIAN_ROOT") or Path(__file__).resolve().parents[2]).resolve()
-if (ROOT / "yianc").is_dir():
+if (ROOT / "toolchain" / "yianc").is_dir():
     PROJECT_ROOT = ROOT
-elif (ROOT.parent / "yianc").is_dir():
+elif (ROOT.parent / "toolchain" / "yianc").is_dir():
     PROJECT_ROOT = ROOT.parent
 else:
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,7 @@ LIB_OBJECT = BUILD_DIR / "libyian_rt.o"
 LIB_ARCHIVE = BUILD_DIR / "libyian_rt.a"
 SELFTEST_BIN = BUILD_DIR / "selftest"
 SELFTEST_ASAN_BIN = BUILD_DIR / "selftest-asan"
-ABI_SOURCE = PROJECT_ROOT / "yianc" / "src" / "codegen" / "abi" / "runtime.an"
+ABI_SOURCE = PROJECT_ROOT / "toolchain" / "yianc" / "src" / "codegen" / "abi" / "runtime.an"
 
 CC = "clang"
 CFLAGS = ["-O2", "-fno-strict-aliasing", f"-I{RUNTIME_DIR / 'include'}"]

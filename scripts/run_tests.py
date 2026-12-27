@@ -67,11 +67,11 @@ TESTS_DIR = ROOT_DIR / "verification" / "language"
 
 SUITES = ("basic", "safety", "package", "bootstrap")
 BOOTSTRAP_PACKAGES = (
-    "yianc",
-    "toolchain/third_party/json",
-    "toolchain/third_party/toml",
-    "toolchain/third_party/jsonrpc",
-    "toolchain/third_party/lsp_protocol",
+    ("yianc", "toolchain/yianc"),
+    ("json", "toolchain/third_party/json"),
+    ("toml", "toolchain/third_party/toml"),
+    ("jsonrpc", "toolchain/third_party/jsonrpc"),
+    ("lsp_protocol", "toolchain/third_party/lsp_protocol"),
 )
 _suite_name = "basic"
 _source_dir = TESTS_DIR / _suite_name
@@ -1202,7 +1202,7 @@ def __run_bootstrap_suite(args: argparse.Namespace, toolchain: Toolchain) -> int
     """Run the existing bootstrap package tests through the shared native anx."""
     selected: list[TestCase] = []
     command = "check" if args.no_run else "test"
-    for package in BOOTSTRAP_PACKAGES:
+    for package, relative_root in BOOTSTRAP_PACKAGES:
         for mode in __selected_modes(args.pointer_mode):
             name = f"{package}@{mode}"
             if args.filter_str and args.filter_str not in name:
@@ -1212,7 +1212,7 @@ def __run_bootstrap_suite(args: argparse.Namespace, toolchain: Toolchain) -> int
                 source_files=[],
                 expect_error=False,
                 expected_substring="",
-                package_root=ROOT_DIR / package,
+                package_root=ROOT_DIR / relative_root,
                 anx_command=command,
                 anx_args=(
                     ["--pointer-mode", mode]

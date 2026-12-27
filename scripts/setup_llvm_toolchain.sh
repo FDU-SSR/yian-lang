@@ -56,8 +56,7 @@ Typical fresh setup:
   python -m pip install -r python/requirements.txt
   scripts/setup_llvm_toolchain.sh
   export YIAN_CC="/usr/lib/llvm-${LLVM_MAJOR}/bin/clang"
-  scripts/bootstrap_toolchain.sh --python "\$CONDA_PREFIX/bin/python"
-  scripts/refresh_toolchain.sh --anx "\$HOME/.local/bin/anx" --yianc "\$HOME/.local/bin/yianc"
+  scripts/bootstrap_toolchain.sh
   python3 scripts/run_tests.py --all -q
 
 Select the compiler for YIAN explicitly with YIAN_CC, for example:
@@ -246,7 +245,7 @@ report_state
 
 note ""
 note "Next:"
-note "  scripts/bootstrap_toolchain.sh  # uses python3 by default"
+note "  scripts/bootstrap_toolchain.sh  # installs the complete toolchain with python3"
 note "  scripts/refresh_toolchain.sh --anx \"\$HOME/.local/bin/anx\" --yianc \"\$HOME/.local/bin/yianc\"  # full native refresh, including LSP"
 note "  python3 scripts/run_tests.py --all -q"
 note "  PYRIGHT_PYTHON_FORCE_VERSION=latest pyright   # strict, from the project root"

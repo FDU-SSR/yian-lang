@@ -39,7 +39,7 @@ PACKAGES = {
         "anx", "toolchain/anx", "hybrid", ("json", "toml", "trace", "yianc"), entry="src/main.an"
     ),
     "yianc": PackageRecipe(
-        "yianc", "yianc", "hybrid", ("json", "llvm", "toml", "trace"), ffi=True,
+        "yianc", "toolchain/yianc", "hybrid", ("json", "llvm", "toml", "trace"), ffi=True,
         entry="src/main.an", llvm_major=22, llvm_components=("core",),
         llvm_sources=("native/host.c",),
     ),

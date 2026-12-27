@@ -21,12 +21,12 @@
 | [03](03.cli.md) | 命令行 | 七个子命令、选项、退出码、构建产物 |
 | [04](04.testing.md) | 项目测试 | `tests/` 布局、期望文件、用例怎么编译 |
 | [05](05.diagnostics.md) | 诊断目录 | 当前 anx `AX` 码与 compiler `E` 码的边界 |
-| [06](06.install.md) | 安装与环境 | 原生 `yianc`/`anx`/`yian-fmt` 工具链、独立 LSP 安装与共享资源 |
+| [06](06.install.md) | 安装与环境 | 完整原生工具链与共享资源 |
 
 ## 快速上手
 
 ```bash
-scripts/bootstrap_toolchain.sh # Build native yianc/anx/yian-fmt and install shared resources.
+scripts/bootstrap_toolchain.sh # Build native yianc/anx/yian-fmt/yian-lsp and install shared resources.
 
 anx new demo              # Create a bin project skeleton.
 cd demo

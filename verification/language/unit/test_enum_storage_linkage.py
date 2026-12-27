@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 ENUM_FIXTURE = ROOT / "verification" / "language" / "basic" / "enum" / "storage_access.an"
-CFG_FIXTURE = ROOT / "yianc" / "tests" / "unit" / "codegen" / "enum_storage.an"
+CFG_FIXTURE = ROOT / "toolchain" / "yianc" / "tests" / "unit" / "codegen" / "enum_storage.an"
 
 ENUM_PROBE = """\
 enum Packet {
@@ -386,7 +386,7 @@ class EnumStorageTests(NativeProbe):
         (project / "src").mkdir(parents=True)
         (project / "package.anx").write_text(
             '[package]\nname = "enum_storage_probe"\nkind = "bin"\nversion = "0.1.0"\n\n'
-            f'[dependencies]\nyianc = {{ path = "{ROOT / "yianc"}" }}\n'
+            f'[dependencies]\nyianc = {{ path = "{ROOT / "toolchain" / "yianc"}" }}\n'
             f'llvm = {{ path = "{ROOT / "toolchain" / "third_party" / "llvm"}" }}\n',
             encoding="utf-8",
         )

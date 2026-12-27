@@ -44,13 +44,13 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             yianc_recipe = build_recipe(checkout, root_package="yianc")
             anx_recipe = build_recipe(checkout, root_package="anx")
 
-            self.assertEqual(PACKAGES["yianc"].root, "yianc")
+            self.assertEqual(PACKAGES["yianc"].root, "toolchain/yianc")
             self.assertEqual(PACKAGES["anx"].root, "toolchain/anx")
             self.assertNotIn("fmt", PACKAGES)
             self.assertNotIn("fmt", PACKAGE_ORDERS)
             self.assertEqual(
                 anx_recipe.package_map["packages"]["yianc"]["sourceRoot"],
-                str(checkout / "yianc/src"),
+                str(checkout / "toolchain/yianc/src"),
             )
             self.assertEqual(yianc_recipe.package_map["root"], "yianc")
             self.assertEqual(tuple(yianc_recipe.package_map["packages"]), PACKAGE_ORDERS["yianc"])
@@ -100,7 +100,14 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 checkout / "toolchain" / "fmt",
                 ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
             )
-            for relative in ("toolchain/runtime/src", "toolchain/runtime/include", "python/yianc"):
+            for relative in (
+                "toolchain/lsp",
+                "toolchain/third_party/jsonrpc",
+                "toolchain/third_party/lsp_protocol",
+                "toolchain/runtime/src",
+                "toolchain/runtime/include",
+                "python/yianc",
+            ):
                 shutil.copytree(
                     ROOT / relative,
                     checkout / relative,
@@ -111,7 +118,7 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 build = checkout / PACKAGES[package].root / "build"
                 build.mkdir(parents=True)
                 (build / "app").write_text(f"stale {package} artifact\n", encoding="utf-8")
-            old_yianc = checkout / "yianc/build/app"
+            old_yianc = checkout / "toolchain/yianc/build/app"
             old_anx = checkout / "toolchain/anx/build/app"
 
             fake_tools = workspace / "fake LLVM tools"
@@ -180,22 +187,32 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 "    cp \"$0\" \"$project/build/app\"\n"
                 "    chmod 0755 \"$project/build/app\"\n"
                 "    exit 0 ;;\n"
-                "  --version) printf 'yian-fmt 0.1.0\\n'; exit 0 ;;\n"
+                "  --version) if [[ \"${0##*/}\" == yian-lsp ]]; then printf 'yian-lsp 0.1.0\\n'; else printf 'yian-fmt 0.1.0\\n'; fi; exit 0 ;;\n"
                 "  --help) printf 'Usage: yian-fmt [options] [PATH...]\\n'; exit 0 ;;\n"
                 "  --stdin) cat >/dev/null; printf 'fn main() { let (a, b) = (1, 2); }\\n'; exit 0 ;;\n"
+                "  --stdio) cat >/dev/null; if [[ \"${FAIL_LSP_HANDSHAKE:-0}\" == 1 ]]; then printf '{}'; else "
+                "first='{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{}}}'\n"
+                "second='{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null}'\n"
+                "printf 'Content-Length: %s\\r\\n\\r\\n%sContent-Length: %s\\r\\n\\r\\n%s' \"${#first}\" \"$first\" \"${#second}\" \"$second\"; fi; exit 0 ;;\n"
                 "esac\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
             fake_final.chmod(0o755)
 
-            def run_install(prefix: Path, *, fail_package: str | None = None) -> subprocess.CompletedProcess[str]:
+            def run_install(
+                prefix: Path,
+                *,
+                fail_package: str | None = None,
+                fail_lsp_handshake: bool = False,
+            ) -> subprocess.CompletedProcess[str]:
                 environment = os.environ.copy()
                 environment.update(
                     {
                         "CALL_LOG": str(call_log),
                         "CHECKOUT": str(checkout),
                         "FAIL_PACKAGE": fail_package or "",
+                        "FAIL_LSP_HANDSHAKE": "1" if fail_lsp_handshake else "0",
                         "FAKE_FINAL": str(fake_final),
                         "PATH": f"{fake_tools}{os.pathsep}{os.environ['PATH']}",
                     }
@@ -221,10 +238,13 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             installed_yianc = successful_prefix / "bin/yianc"
             installed_anx = successful_prefix / "bin/anx"
             installed_fmt = successful_prefix / "bin/yian-fmt"
+            installed_lsp = successful_prefix / "bin/yian-lsp"
             self.assertTrue(installed_yianc.is_file())
             self.assertTrue(installed_anx.is_file())
             self.assertTrue(installed_fmt.is_file())
+            self.assertTrue(installed_lsp.is_file())
             self.assertTrue(os.access(installed_fmt, os.X_OK))
+            self.assertTrue(os.access(installed_lsp, os.X_OK))
             self.assertTrue((successful_prefix / "share/yian/lib/src").is_dir())
             self.assertEqual(old_yianc.read_text(encoding="utf-8"), "stale yianc artifact\n")
             self.assertEqual(old_anx.read_text(encoding="utf-8"), "stale anx artifact\n")
@@ -232,12 +252,13 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             events = [json.loads(line) for line in call_log.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(
                 [event["kind"] for event in events],
-                ["python-yianc", "python-yianc", "native-anx-build"],
+                ["python-yianc", "python-yianc", "native-anx-build", "native-anx-build"],
             )
-            python_event, anx_event, fmt_event = events
+            python_event, anx_event, fmt_event, lsp_event = events
             self.assertEqual(python_event["root"], "yianc")
             self.assertEqual(anx_event["root"], "anx")
             self.assertEqual(fmt_event["root"], "fmt")
+            self.assertEqual(lsp_event["root"], "lsp")
             yianc_output = Path(python_event["argv"][python_event["argv"].index("-o") + 1])
             anx_output = Path(anx_event["argv"][anx_event["argv"].index("-o") + 1])
             self.assertEqual(yianc_output.name, "yianc")
@@ -258,24 +279,38 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             self.assertEqual(Path(anx_event["argv"][anx_event["argv"].index("--packages") + 1]).name, "anx.json")
             self.assertIn("--raw-pointers", fmt_event["options"])
             self.assertIn("-O2", fmt_event["options"])
+            self.assertEqual(Path(lsp_event["yianc"]), yianc_output)
+            self.assertIn("--raw-pointers", lsp_event["options"])
+            self.assertIn("-O2", lsp_event["options"])
             self.assertEqual(installed_fmt.read_bytes(), fake_final.read_bytes())
+            self.assertEqual(installed_lsp.read_bytes(), fake_final.read_bytes())
 
             build_info = json.loads((successful_prefix / "share/yian/.build-info").read_text(encoding="utf-8"))
             components = build_info["components"]
             self.assertEqual(components["yianc"]["builder"], "python-recovery")
             self.assertEqual(components["anx"]["builder"], "python-recovery")
             self.assertEqual(components["yian-fmt"]["builder"], "seed-anx")
+            self.assertEqual(components["yian-lsp"]["builder"], "seed-anx")
             self.assertEqual(components["yianc"]["build_mode"], "raw")
             self.assertEqual(components["anx"]["build_mode"], "raw")
             self.assertEqual(components["yianc"]["optimization"], 2)
             self.assertEqual(components["anx"]["optimization"], 2)
             self.assertEqual(components["yian-fmt"]["artifact_sha256"], file_sha256(installed_fmt))
+            self.assertEqual(components["yian-lsp"]["artifact_sha256"], file_sha256(installed_lsp))
             self.assertEqual(
                 components["yian-fmt"]["builder_inputs"]["yianc_sha256"],
                 file_sha256(installed_yianc),
             )
             self.assertEqual(
                 components["yian-fmt"]["builder_inputs"]["anx_sha256"],
+                file_sha256(installed_anx),
+            )
+            self.assertEqual(
+                components["yian-lsp"]["builder_inputs"]["yianc_sha256"],
+                file_sha256(installed_yianc),
+            )
+            self.assertEqual(
+                components["yian-lsp"]["builder_inputs"]["anx_sha256"],
                 file_sha256(installed_anx),
             )
             self.assertEqual(
@@ -295,8 +330,19 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             self.assertIn("yianc_build_mode=raw\n", marker)
             self.assertIn("anx_build_mode=raw\n", marker)
             self.assertIn("fmt_build_mode=raw\n", marker)
+            self.assertEqual(build_info["build_options"]["lsp_pointer_mode"], "raw")
             self.assertIn(f"yian-fmt={file_sha256(installed_fmt)}\n", marker)
+            lsp_marker = (successful_prefix / "share/yian-lsp/.native-install").read_text(encoding="utf-8")
+            self.assertIn("yian-lsp-install-v1\n", lsp_marker)
+            self.assertIn(f"sha256={file_sha256(installed_lsp)}\n", lsp_marker)
             self.assertIn("pointer_mode=raw\n", marker)
+
+            managed_reinstall = run_install(successful_prefix)
+            self.assertEqual(
+                managed_reinstall.returncode,
+                0,
+                f"{managed_reinstall.stdout}\n{managed_reinstall.stderr}",
+            )
 
             call_log.unlink()
             failing_prefix = workspace / "existing prefix"
@@ -308,11 +354,15 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             (old_bin / "yianc").write_text("old yianc\n", encoding="utf-8")
             (old_bin / "anx").write_text("old anx\n", encoding="utf-8")
             (old_bin / "yian-fmt").write_text("old yian-fmt\n", encoding="utf-8")
+            old_lsp = old_bin / "yian-lsp"
+            old_lsp.write_text("#!/bin/sh\nprintf 'yian-lsp 0.0.0\\n'\n", encoding="utf-8")
+            old_lsp.chmod(0o755)
             (old_data / ".native-install").write_text(
                 "yian-native-install-v1\n"
                 f"yianc={file_sha256(old_bin / 'yianc')}\n"
                 f"anx={file_sha256(old_bin / 'anx')}\n"
-                f"yian-fmt={file_sha256(old_bin / 'yian-fmt')}\n",
+                f"yian-fmt={file_sha256(old_bin / 'yian-fmt')}\n"
+                f"yian-lsp={file_sha256(old_lsp)}\n",
                 encoding="utf-8",
             )
 
@@ -343,6 +393,29 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 ["python-yianc", "python-yianc", "native-anx-build"],
             )
             self.assertEqual([event["root"] for event in fmt_failure_events], ["yianc", "anx", "fmt"])
+
+            call_log.unlink()
+            lsp_build_failed = run_install(failing_prefix, fail_package="lsp")
+            self.assertNotEqual(lsp_build_failed.returncode, 0)
+            self.assertIn("build-yian-lsp-seed-anx failed", lsp_build_failed.stderr)
+            self.assertEqual((old_bin / "yian-lsp").read_text(encoding="utf-8"), "#!/bin/sh\nprintf 'yian-lsp 0.0.0\\n'\n")
+            lsp_failure_events = [json.loads(line) for line in call_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(
+                [event["root"] for event in lsp_failure_events if event["kind"] == "native-anx-build"],
+                ["fmt", "lsp"],
+            )
+
+            call_log.unlink()
+            handshake_failed = run_install(failing_prefix, fail_lsp_handshake=True)
+            self.assertNotEqual(handshake_failed.returncode, 0)
+            self.assertIn("handshake response is missing serverInfo", handshake_failed.stderr)
+            self.assertEqual((old_bin / "yian-lsp").read_text(encoding="utf-8"), "#!/bin/sh\nprintf 'yian-lsp 0.0.0\\n'\n")
+
+            call_log.unlink()
+            replaced_legacy = run_install(failing_prefix)
+            self.assertEqual(replaced_legacy.returncode, 0, f"{replaced_legacy.stdout}\n{replaced_legacy.stderr}")
+            self.assertEqual((failing_prefix / "bin/yian-lsp").read_bytes(), fake_final.read_bytes())
+            self.assertTrue((failing_prefix / "share/yian-lsp/.native-install").is_file())
 
     def test_refresh_uses_staged_native_toolchain(self) -> None:
         with tempfile.TemporaryDirectory(prefix="native refresh with spaces ") as temporary:
@@ -461,7 +534,7 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             old_apps = {
                 project: (project / "build/app").read_bytes()
                 for project in (
-                    ROOT / "yianc", ROOT / "toolchain/anx", ROOT / "toolchain/fmt", ROOT / "toolchain/lsp"
+                    ROOT / "toolchain/yianc", ROOT / "toolchain/anx", ROOT / "toolchain/fmt", ROOT / "toolchain/lsp"
                 )
                 if (project / "build/app").is_file()
             }
@@ -484,14 +557,14 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             for event in events[2:]:
                 self.assertEqual(Path(event[0]).resolve(), staged_anx.resolve())
                 self.assertEqual(Path(event[2]), staged_yianc)
-            self.assertIn(str(ROOT / "yianc"), events[0][3])
+            self.assertIn(str(ROOT / "toolchain/yianc"), events[0][3])
             self.assertIn(str(ROOT / "toolchain/anx"), events[1][3])
             self.assertIn(str(ROOT / "toolchain/fmt"), events[2][3])
             self.assertIn(str(ROOT / "toolchain/lsp"), events[3][3])
             for event in events:
                 self.assertIn("--raw-pointers", event[3])
             for project in (
-                ROOT / "yianc", ROOT / "toolchain/anx", ROOT / "toolchain/fmt", ROOT / "toolchain/lsp"
+                ROOT / "toolchain/yianc", ROOT / "toolchain/anx", ROOT / "toolchain/fmt", ROOT / "toolchain/lsp"
             ):
                 if project in old_apps:
                     self.assertEqual((project / "build/app").read_bytes(), old_apps[project])
@@ -755,7 +828,7 @@ class NativeAnxBootstrapTests(unittest.TestCase):
         for expected in (
             ROOT / "toolchain/fmt/package.anx",
             ROOT / "toolchain/fmt/src/main.an",
-            ROOT / "yianc/package.anx",
+            ROOT / "toolchain/yianc/package.anx",
             ROOT / "toolchain/lib/src/core/string.an",
         ):
             self.assertIn(expected.resolve(), sources)
@@ -947,10 +1020,10 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             )
 
             source_root = root / "source checkout"
-            package = source_root / "yianc"
+            package = source_root / "toolchain/yianc"
             dependency = source_root / "toolchain/third_party/json"
             for package_root, name, dependency_text in (
-                (package, "yianc", 'json = { path = "../toolchain/third_party/json" }\n'),
+                (package, "yianc", 'json = { path = "../third_party/json" }\n'),
                 (dependency, "json", ""),
             ):
                 (package_root / "src").mkdir(parents=True)

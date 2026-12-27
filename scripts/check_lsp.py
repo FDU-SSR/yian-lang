@@ -356,8 +356,8 @@ def __make_scenario(name: str, parent: Path) -> Scenario:
         return Scenario(name, root, source, text, True)
     if name == "compiler-project":
         shutil.copytree(
-            ROOT / "yianc",
-            root / "yianc",
+            ROOT / "toolchain" / "yianc",
+            root / "toolchain" / "yianc",
             ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
         )
         package_parent = root / "toolchain" / "third_party"
@@ -368,7 +368,7 @@ def __make_scenario(name: str, parent: Path) -> Scenario:
                 package_parent / package,
                 ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
             )
-        project_root = root / "yianc"
+        project_root = root / "toolchain" / "yianc"
         source = project_root / "src" / "lsp_probe.an"
         text = __sample_source()
         source.write_text(text, encoding="utf-8", newline="")
@@ -649,7 +649,7 @@ def __replace_artifact_paths(value: Json, replacements: dict[str, str]) -> Json:
 def __source_fingerprint() -> dict[str, Json]:
     files = [
         *sorted((ROOT / "toolchain" / "lsp").rglob("*.an")),
-        *sorted((ROOT / "yianc" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "yianc" / "src").rglob("*.an")),
         *sorted((ROOT / "toolchain" / "anx" / "src").rglob("*.an")),
         *sorted((ROOT / "toolchain" / "third_party" / "json" / "src").rglob("*.an")),
         *sorted((ROOT / "toolchain" / "third_party" / "jsonrpc" / "src").rglob("*.an")),
@@ -658,7 +658,7 @@ def __source_fingerprint() -> dict[str, Json]:
         *sorted((ROOT / "toolchain" / "lib" / "src").rglob("*.an")),
         *sorted((ROOT / "toolchain" / "runtime" / "src").rglob("*.c")),
         ROOT / "toolchain" / "lsp" / "package.anx",
-        ROOT / "yianc" / "package.anx",
+        ROOT / "toolchain" / "yianc" / "package.anx",
         ROOT / "toolchain" / "anx" / "package.anx",
         ROOT / "toolchain" / "third_party" / "json" / "package.anx",
         ROOT / "toolchain" / "third_party" / "jsonrpc" / "package.anx",
@@ -1488,10 +1488,7 @@ def __run_infrastructure(args: argparse.Namespace) -> int:
             )
         else:
             recovery = (
-                f"scripts/bootstrap_toolchain.sh --prefix {shlex.quote(str(prefix))} "
-                f"--python <Python 3.12+ path>, then scripts/refresh_toolchain.sh "
-                f"--prefix {shlex.quote(str(prefix))} --anx {shlex.quote(str(required[1]))} "
-                f"--yianc {shlex.quote(str(required[0]))}"
+                f"scripts/bootstrap_toolchain.sh --prefix {shlex.quote(str(prefix))}"
             )
         print(
             "error: LSP infrastructure requires an existing native yianc/anx/yian-lsp installation "
@@ -1522,7 +1519,7 @@ def __run_infrastructure(args: argparse.Namespace) -> int:
             "-q",
         ],
         [sys.executable, "-m", "unittest", "discover", "-s", "verification/language/unit", "-v"],
-        [str(native_tools["anx"]), "fmt", "--check", str(ROOT / "yianc/src")],
+        [str(native_tools["anx"]), "fmt", "--check", str(ROOT / "toolchain/yianc/src")],
         [str(native_bin / "anx"), "fmt", "--check", str(ROOT / "toolchain" / "lsp")],
         [sys.executable, "toolchain/runtime/build.py", "--check"],
         [sys.executable, "toolchain/runtime/build.py", "--asan"],

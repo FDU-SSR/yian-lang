@@ -7,13 +7,12 @@ source "$SCRIPT_DIR/identity.sh"
 
 PREFIX=""
 BUNDLE=""
-LEGACY_LSP_MARKER=""
 
 usage() {
     cat <<'EOF'
 Internal toolchain publisher.
 
-Usage: publish.sh --prefix PATH --bundle DIR [--legacy-lsp-marker FILE]
+Usage: publish.sh --prefix PATH --bundle DIR
 EOF
 }
 
@@ -32,11 +31,6 @@ while [[ $# -gt 0 ]]; do
         --bundle)
             [[ $# -ge 2 ]] || die '--bundle requires a path'
             BUNDLE="$2"
-            shift 2
-            ;;
-        --legacy-lsp-marker)
-            [[ $# -ge 2 ]] || die '--legacy-lsp-marker requires a path'
-            LEGACY_LSP_MARKER="$2"
             shift 2
             ;;
         -h|--help)
@@ -160,6 +154,11 @@ if [[ -e "$DATA_DIR" ]]; then
     fi
 fi
 
+legacy_lsp_hash=""
+if [[ -n "$old_marker_values" ]]; then
+    legacy_lsp_hash="$(awk -F= '$1 == "yian-lsp" { print $2; exit }' "$old_marker_values")"
+fi
+
 is_legacy_python_entrypoint() {
     local path="$1" name="$2" first import_line
     [[ -f "$path" && ! -L "$path" ]] || return 1
@@ -191,47 +190,47 @@ done
 if [[ "$HAS_LSP" -eq 1 ]]; then
     [[ ! -L "$LSP_DATA_DIR" && ! -L "$LSP_BIN" ]] || die 'refusing a symlinked language-server target'
     if [[ -e "$LSP_DATA_DIR" ]]; then
-        [[ -d "$LSP_DATA_DIR" && -f "$LSP_MARKER" && ! -L "$LSP_MARKER" ]] || die "refusing to replace unmanaged language-server data: $LSP_DATA_DIR"
-        grep -Fxq 'yian-lsp-install-v1' "$LSP_MARKER" || die "unrecognized language-server install record: $LSP_MARKER"
-        if [[ -n "$(find "$LSP_DATA_DIR" -type l -print -quit)" ]]; then
-            die "refusing to replace language-server metadata containing symlinks: $LSP_DATA_DIR"
+        if [[ -f "$LSP_MARKER" && ! -L "$LSP_MARKER" ]]; then
+            grep -Fxq 'yian-lsp-install-v1' "$LSP_MARKER" || die "unrecognized language-server install record: $LSP_MARKER"
+            if [[ -n "$(find "$LSP_DATA_DIR" -type l -print -quit)" ]]; then
+                die "refusing to replace language-server metadata containing symlinks: $LSP_DATA_DIR"
+            fi
+            expected_lsp_info="$(awk -F= '$1 == "build_info_sha256" { print $2; exit }' "$LSP_MARKER")"
+            if [[ -n "$expected_lsp_info" ]]; then
+                [[ -f "$LSP_DATA_DIR/.build-info" && ! -L "$LSP_DATA_DIR/.build-info" ]] || die "managed language-server build-info is missing or symlinked: $LSP_DATA_DIR/.build-info"
+                actual_lsp_info="$(sha256sum -- "$LSP_DATA_DIR/.build-info")"
+                actual_lsp_info="${actual_lsp_info%% *}"
+                [[ "$actual_lsp_info" == "$expected_lsp_info" ]] \
+                    || die "refusing to replace modified language-server build-info: $LSP_DATA_DIR/.build-info"
+            fi
+            while IFS= read -r -d '' entry; do
+                case "${entry##*/}" in
+                    .native-install|.build-info) [[ -f "$entry" && ! -L "$entry" ]] || die "refusing unsafe language-server metadata: $entry" ;;
+                    *) die "refusing to remove unmanaged language-server metadata: $entry" ;;
+                esac
+            done < <(find "$LSP_DATA_DIR" -mindepth 1 -maxdepth 1 -print0)
+        else
+            [[ -n "$legacy_lsp_hash" ]] || die "refusing to replace unmanaged language-server data: $LSP_DATA_DIR"
+            [[ -d "$LSP_DATA_DIR" ]] || die "refusing to replace non-directory language-server data: $LSP_DATA_DIR"
+            [[ -z "$(find "$LSP_DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]] \
+                || die "refusing to replace unmanaged language-server metadata: $LSP_DATA_DIR"
         fi
-        expected_lsp_info="$(awk -F= '$1 == "build_info_sha256" { print $2; exit }' "$LSP_MARKER")"
-        if [[ -n "$expected_lsp_info" ]]; then
-            [[ -f "$LSP_DATA_DIR/.build-info" && ! -L "$LSP_DATA_DIR/.build-info" ]] || die "managed language-server build-info is missing or symlinked: $LSP_DATA_DIR/.build-info"
-            actual_lsp_info="$(sha256sum -- "$LSP_DATA_DIR/.build-info")"
-            actual_lsp_info="${actual_lsp_info%% *}"
-            [[ "$actual_lsp_info" == "$expected_lsp_info" ]] \
-                || die "refusing to replace modified language-server build-info: $LSP_DATA_DIR/.build-info"
-        fi
-        while IFS= read -r -d '' entry; do
-            case "${entry##*/}" in
-                .native-install|.build-info) [[ -f "$entry" && ! -L "$entry" ]] || die "refusing unsafe language-server metadata: $entry" ;;
-                *) die "refusing to remove unmanaged language-server metadata: $entry" ;;
-            esac
-        done < <(find "$LSP_DATA_DIR" -mindepth 1 -maxdepth 1 -print0)
     fi
     if [[ -e "$LSP_BIN" ]]; then
-        [[ -f "$LSP_BIN" && -f "$LSP_MARKER" ]] || die "refusing to replace unmanaged language server: $LSP_BIN"
-        expected="$(awk -F= '$1 == "sha256" { print $2; exit }' "$LSP_MARKER")"
+        [[ -f "$LSP_BIN" ]] || die "refusing to replace unmanaged language server: $LSP_BIN"
+        if [[ -f "$LSP_MARKER" && ! -L "$LSP_MARKER" ]]; then
+            expected="$(awk -F= '$1 == "sha256" { print $2; exit }' "$LSP_MARKER")"
+        else
+            expected="$legacy_lsp_hash"
+        fi
         actual="$(sha256sum -- "$LSP_BIN")"
         actual="${actual%% *}"
         [[ -n "$expected" && "$actual" == "$expected" ]] \
             || die "refusing to replace a modified language server: $LSP_BIN"
-    fi
-fi
-
-if [[ -n "$LEGACY_LSP_MARKER" ]]; then
-    [[ -f "$LEGACY_LSP_MARKER" && ! -L "$LEGACY_LSP_MARKER" ]] || die "legacy LSP marker is missing: $LEGACY_LSP_MARKER"
-    [[ "$HAS_LSP" -eq 0 ]] || die 'cannot mix legacy LSP marker transfer with a staged LSP bundle'
-    if [[ -e "$LSP_MARKER" || -L "$LSP_MARKER" ]]; then
-        die "refusing to replace an existing language-server record: $LSP_MARKER"
-    fi
-    [[ ! -L "$LSP_DATA_DIR" ]] || die "refusing a symlinked language-server data directory: $LSP_DATA_DIR"
-    if [[ -e "$LSP_DATA_DIR" ]]; then
-        [[ -d "$LSP_DATA_DIR" ]] || die "refusing to add a legacy language-server record under a non-directory: $LSP_DATA_DIR"
-        if [[ -n "$(find "$LSP_DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-            die "refusing to add a legacy language-server record to nonempty metadata: $LSP_DATA_DIR"
+        if [[ ! -f "$LSP_MARKER" ]]; then
+            legacy_version="$("$LSP_BIN" --version 2>&1)" \
+                || die "legacy language-server version check failed: $LSP_BIN"
+            [[ "$legacy_version" == yian-lsp\ * ]] || die "legacy language-server version output is unrecognized: $LSP_BIN"
         fi
     fi
 fi
@@ -256,10 +255,6 @@ if [[ "$HAS_LSP" -eq 1 ]]; then
     add_replacement "$STAGED_LSP_DATA" "$LSP_DATA_DIR"
     add_replacement "$STAGED_LSP_BIN" "$LSP_BIN"
 fi
-if [[ -n "$LEGACY_LSP_MARKER" ]]; then
-    add_replacement "$LEGACY_LSP_MARKER" "$LSP_MARKER"
-fi
-
 rollback_transaction() {
     local index restore_error=0
     set +e

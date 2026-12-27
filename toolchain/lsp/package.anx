@@ -6,7 +6,7 @@ entry = "src/main.an"
 
 [dependencies]
 anx = { path = "../anx" }
-yianc = { path = "../../yianc" }
+yianc = { path = "../yianc" }
 json = { path = "../third_party/json" }
 jsonrpc = { path = "../third_party/jsonrpc" }
 lsp_protocol = { path = "../third_party/lsp_protocol" }

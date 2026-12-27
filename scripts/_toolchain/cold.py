@@ -1,4 +1,4 @@
-"""Cold bootstrap and transactionally install the native compiler tools."""
+"""Cold bootstrap and transactionally install the complete native toolchain."""
 
 from __future__ import annotations
 
@@ -134,50 +134,12 @@ def _lock(root: Path, prefix: Path):
     return stream
 
 
-def _prepare_legacy_lsp_marker(prefix: Path, stage: Path) -> tuple[Path, Path] | None:
-    data_dir = prefix / "share" / "yian"
-    old_marker = data_dir / ".native-install"
-    lsp_binary = prefix / "bin" / "yian-lsp"
-    lsp_marker = prefix / "share" / "yian-lsp" / ".native-install"
-    if lsp_marker.exists() or not old_marker.is_file():
-        return None
-    try:
-        values = {}
-        for line in old_marker.read_text(encoding="utf-8").splitlines():
-            key, separator, value = line.partition("=")
-            if separator:
-                values[key] = value
-        expected = values.get("yian-lsp", "")
-        if not expected:
-            return None
-        if lsp_binary.is_symlink() or not lsp_binary.is_file():
-            raise ColdInstallError(f"legacy install record refers to a missing or symlinked LSP binary: {lsp_binary}")
-        if file_sha256(lsp_binary) != expected:
-            raise ColdInstallError(f"legacy LSP binary no longer matches its install record: {lsp_binary}")
-        version = subprocess.run(
-            [str(lsp_binary), "--version"], check=False, capture_output=True, text=True
-        )
-        if version.returncode != 0 or not version.stdout.startswith("yian-lsp "):
-            raise ColdInstallError(f"legacy LSP binary failed its version check: {lsp_binary}")
-    except ColdInstallError:
-        raise
-    except OSError:
-        raise ColdInstallError(f"could not inspect the recorded legacy LSP binary: {lsp_binary}") from None
-    marker_stage = stage / "legacy-lsp-marker"
-    marker_stage.write_text(
-        "yian-lsp-install-v1\n"
-        + f"version={version.stdout.rstrip()}\n"
-        + f"\nsha256={expected}\n",
-        encoding="utf-8",
-    )
-    return lsp_marker, marker_stage
-
-
 def _source_snapshot(root: Path) -> dict[str, str]:
     return {
         "yianc": component_source_sha256(root, "yianc"),
         "anx": component_source_sha256(root, "anx"),
         "yian-fmt": component_source_sha256(root, "yian-fmt"),
+        "yian-lsp": component_source_sha256(root, "yian-lsp"),
         "resources": resources_source_sha256(root),
     }
 
@@ -217,6 +179,58 @@ def _smoke_formatter(formatter: Path, *, cwd: Path, environment: dict[str, str],
         raise ColdInstallError(f"staged yian-fmt failed its stdin smoke check: {formatter}")
 
 
+def _smoke_lsp(
+    lsp: Path,
+    *,
+    cwd: Path,
+    environment: dict[str, str],
+    journal: Path,
+) -> str:
+    version = subprocess.run(
+        [str(lsp), "--version"], cwd=cwd, env=environment, check=False, capture_output=True, text=True
+    )
+    _record_command(journal, label="version-yian-lsp", argv=[str(lsp), "--version"], cwd=cwd, code=version.returncode)
+    if version.returncode != 0 or not version.stdout.startswith("yian-lsp "):
+        raise ColdInstallError(f"staged yian-lsp failed its version check: {lsp}")
+
+    messages = (
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "capabilities": {}}},
+        {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None},
+        {"jsonrpc": "2.0", "method": "exit", "params": None},
+    )
+    request = bytearray()
+    for message in messages:
+        body = json.dumps(message, separators=(",", ":")).encode("utf-8")
+        request.extend(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
+        request.extend(body)
+
+    argv = [str(lsp), "--stdio"]
+    try:
+        handshake = subprocess.run(
+            argv,
+            cwd=cwd,
+            env=environment,
+            input=bytes(request),
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+    except subprocess.TimeoutExpired as error:
+        _record_command(journal, label="stdio-yian-lsp", argv=argv, cwd=cwd, code=-1)
+        raise ColdInstallError(f"staged yian-lsp handshake timed out: {lsp}") from error
+    _record_command(
+        journal, label="stdio-yian-lsp", argv=argv, cwd=cwd, code=handshake.returncode
+    )
+    response = handshake.stdout.decode("utf-8", errors="replace")
+    if handshake.returncode != 0:
+        raise ColdInstallError(f"staged yian-lsp handshake failed with exit code {handshake.returncode}: {lsp}")
+    for expected in ("serverInfo", '"id":1', '"id":2'):
+        if expected not in response:
+            raise ColdInstallError(f"staged yian-lsp handshake response is missing {expected}: {lsp}")
+    return version.stdout.rstrip()
+
+
 def _build(args: argparse.Namespace) -> None:
     root = args.root.resolve()
     python = _resolve_executable(Path("python3"))
@@ -241,9 +255,9 @@ def _build(args: argparse.Namespace) -> None:
         bundle = stage / "bundle"
         binaries = bundle / "bin"
         data = bundle / "share" / "yian"
-        bootstrap = stage / "bootstrap"
         binaries.mkdir(parents=True)
-        bootstrap.mkdir(parents=True)
+        lsp_data = bundle / "share" / "yian-lsp"
+        lsp_data.mkdir(parents=True)
         (data / "lib").mkdir(parents=True)
         (data / "runtime").mkdir(parents=True)
 
@@ -269,7 +283,8 @@ def _build(args: argparse.Namespace) -> None:
         for variable in ("YIANC", "YIAN_ROOT", "YIAN_FMT", "PYTHONPATH"):
             clean_environment.pop(variable, None)
         build_environment = clean_environment.copy()
-        build_environment["YIAN_ROOT"] = str(root)
+        build_environment["YIAN_ROOT"] = str(root / "toolchain")
+        build_environment["YIAN_CC"] = tools["clang"]["path"]
         python_environment = build_environment.copy()
         python_environment["PYTHONPATH"] = str(root / "python")
 
@@ -323,6 +338,22 @@ def _build(args: argparse.Namespace) -> None:
             raise ColdInstallError(f"seed anx did not create an executable yian-fmt: {built_fmt}")
         shutil.copy2(built_fmt, staged_fmt)
 
+        staged_lsp = binaries / "yian-lsp"
+        print("Building raw native yian-lsp with the seed anx...", flush=True)
+        lsp_environment = build_environment.copy()
+        lsp_environment["YIANC"] = str(staged_yianc)
+        _run(
+            [str(staged_anx), "build", str(root / "toolchain" / "lsp"), "--raw-pointers", "-O2"],
+            cwd=root,
+            environment=lsp_environment,
+            journal=journal,
+            label="build-yian-lsp-seed-anx",
+        )
+        built_lsp = root / "toolchain" / "lsp" / "build" / "app"
+        if not built_lsp.is_file() or not os.access(built_lsp, os.X_OK):
+            raise ColdInstallError(f"seed anx did not create an executable yian-lsp: {built_lsp}")
+        shutil.copy2(built_lsp, staged_lsp)
+
         if _source_snapshot(root) != initial_sources:
             raise ColdInstallError("toolchain source inputs changed during the cold build; refusing publication")
 
@@ -343,6 +374,16 @@ def _build(args: argparse.Namespace) -> None:
         shutil.copy2(root / "toolchain" / "lib" / "package.anx", data / "lib" / "package.anx")
         shutil.copytree(root / "toolchain" / "runtime" / "src", data / "runtime" / "src")
         shutil.copytree(root / "toolchain" / "runtime" / "include", data / "runtime" / "include")
+        lsp_runtime_environment = clean_environment.copy()
+        lsp_runtime_environment.pop("YIAN_LSP_TRACE_FILE", None)
+        lsp_runtime_environment.pop("YIAN_LSP_PROFILE_FILE", None)
+        lsp_runtime_environment["YIAN_FMT"] = str(staged_fmt)
+        lsp_version = _smoke_lsp(
+            staged_lsp,
+            cwd=root,
+            environment=lsp_runtime_environment,
+            journal=journal,
+        )
         if _source_snapshot(root) != initial_sources:
             raise ColdInstallError("toolchain source inputs changed during the cold build; refusing publication")
 
@@ -351,8 +392,14 @@ def _build(args: argparse.Namespace) -> None:
             yianc=staged_yianc,
             anx=staged_anx,
             formatter=staged_fmt,
+            lsp=staged_lsp,
             python=python,
-            build_options={"optimization": "-O2", "pointer_mode": "raw", "workflow": "cold"},
+            build_options={
+                "optimization": "-O2",
+                "pointer_mode": "raw",
+                "lsp_pointer_mode": "raw",
+                "workflow": "cold",
+            },
             build_tools=tools,
             resource_stage=data,
         )
@@ -377,26 +424,46 @@ def _build(args: argparse.Namespace) -> None:
         with (data / ".native-install").open("a", encoding="utf-8") as stream:
             stream.write(f"build_info_sha256={build_info_hash}\n")
 
-        additional = _prepare_legacy_lsp_marker(prefix, bootstrap)
-        publish_command = [
-            "bash",
-            str(root / "scripts" / "_toolchain" / "publish.sh"),
-            "--prefix",
-            str(prefix),
-            "--bundle",
-            str(bundle),
-        ]
-        if additional is not None:
-            _target, staged_marker = additional
-            publish_command.extend(("--legacy-lsp-marker", str(staged_marker)))
+        lsp_build_info = {
+            "format": 1,
+            "component": "yian-lsp",
+            "source_sha256": initial_sources["yian-lsp"],
+            "artifact_sha256": file_sha256(staged_lsp),
+            "seed_sha256": file_sha256(staged_anx),
+            "build_mode": "raw",
+            "optimization": 2,
+            "resources_source_sha256": initial_sources["resources"],
+            "resources_artifact_sha256": resource_hash,
+        }
+        dump_build_info(lsp_data / ".build-info", lsp_build_info)
+        lsp_build_info_hash = file_sha256(lsp_data / ".build-info")
+        lsp_hash = file_sha256(staged_lsp)
+        (lsp_data / ".native-install").write_text(
+            "yian-lsp-install-v1\n"
+            f"version={lsp_version}\n"
+            f"sha256={lsp_hash}\n"
+            f"build_info_sha256={lsp_build_info_hash}\n"
+            "build_mode=raw\n"
+            "optimization=2\n"
+            f"shared_resources_sha256={resource_hash}\n",
+            encoding="utf-8",
+        )
+
         _run(
-            publish_command,
+            [
+                "bash",
+                str(root / "scripts" / "_toolchain" / "publish.sh"),
+                "--prefix",
+                str(prefix),
+                "--bundle",
+                str(bundle),
+            ],
             cwd=root,
             environment=clean_environment,
             journal=journal,
             label="publish-toolchain",
         )
-        print(f"Installed native yianc, anx and yian-fmt under {prefix}", flush=True)
+        print(f"Installed native yianc, anx, yian-fmt and yian-lsp under {prefix}", flush=True)
         shutil.rmtree(run_dir)
     finally:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)

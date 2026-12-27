@@ -39,9 +39,9 @@ def class_index_for_payload(payload: int) -> int | None:
 def __ensure_built(root: Path) -> Path:
     runtime = resource_root_of(root) / "runtime"
     script = Path(__file__).resolve().parents[2] / "toolchain" / "runtime" / "build.py"
-    if (root / "yianc").is_dir():
+    if (root / "toolchain" / "yianc").is_dir():
         project_root = root
-    elif (root.parent / "yianc").is_dir():
+    elif (root.parent / "toolchain" / "yianc").is_dir():
         project_root = root.parent
     else:
         project_root = Path(__file__).resolve().parents[2]

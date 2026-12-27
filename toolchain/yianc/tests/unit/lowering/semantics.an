@@ -31,9 +31,9 @@ fn resource_root() -> PathBuf {
     match env_var("YIAN_ROOT") {
         Ok(value) => match value {
             Some(text) => PathBuf.from(text.as_str()),
-            None => PathBuf.from("../../../../"),
+            None => PathBuf.from("../../../../../"),
         },
-        Err(_) => PathBuf.from("../../../../"),
+        Err(_) => PathBuf.from("../../../../../"),
     }
 }
 

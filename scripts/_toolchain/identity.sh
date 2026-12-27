@@ -3,7 +3,7 @@
 
 yian_component_root() {
     case "$1" in
-        yianc) printf '%s\n' 'yianc' ;;
+        yianc) printf '%s\n' 'toolchain/yianc' ;;
         anx) printf '%s\n' 'toolchain/anx' ;;
         yian-fmt) printf '%s\n' 'toolchain/fmt' ;;
         yian-lsp) printf '%s\n' 'toolchain/lsp' ;;

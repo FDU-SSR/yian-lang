@@ -250,7 +250,7 @@ initial_resources_source="$(yian_resource_sha256 "$ROOT_DIR")" || die 'could not
 seed_anx_sha="$(sha256sum -- "$ANX_SEED")"; seed_anx_sha="${seed_anx_sha%% *}"
 seed_yianc_sha="$(sha256sum -- "$YIANC_SEED")"; seed_yianc_sha="${seed_yianc_sha%% *}"
 
-build_component yianc "$ROOT_DIR/yianc" "$YIANC_SEED" "$ANX_SEED"
+build_component yianc "$ROOT_DIR/toolchain/yianc" "$YIANC_SEED" "$ANX_SEED"
 staged_yianc="$BUNDLE/bin/yianc"
 build_component anx "$ROOT_DIR/toolchain/anx" "$YIANC_SEED" "$ANX_SEED"
 staged_anx="$BUNDLE/bin/anx"
