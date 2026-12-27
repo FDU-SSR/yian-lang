@@ -971,7 +971,7 @@ def run_watch_roots(native: Path, timeout: float) -> dict[str, Any]:
                 (dependency / "src").as_uri(),
                 (project).as_uri(),
                 (dependency).as_uri(),
-                (ROOT / "lib" / "src").as_uri(),
+                (ROOT / "toolchain" / "lib" / "src").as_uri(),
             }
             require(expected_roots <= relative_roots,
                     f"watcher roots omitted actual project/dependency/manifest/std roots: "
@@ -1440,7 +1440,7 @@ def run_cache_primitives(native: Path, timeout: float) -> dict[str, Any]:
             leftovers = sorted(path.name for path in cache_path.parent.iterdir()
                                if ".tmp-" in path.name)
             require(not leftovers, f"atomic cache publication left temporary files: {leftovers!r}")
-            manifest_text = (ROOT / "lsp" / "package.anx").read_text()
+            manifest_text = (ROOT / "toolchain" / "lsp" / "package.anx").read_text()
             require("ffi = true" not in manifest_text,
                     "the language-server manifest enables FFI")
             require(diagnostics["params"].get("diagnostics") == [] or

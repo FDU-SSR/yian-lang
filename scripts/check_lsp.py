@@ -360,11 +360,11 @@ def __make_scenario(name: str, parent: Path) -> Scenario:
             root / "yianc",
             ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
         )
-        package_parent = root / "bootstrap"
-        package_parent.mkdir()
-        for package in ("json", "llvm", "ffi"):
+        package_parent = root / "toolchain" / "third_party"
+        package_parent.mkdir(parents=True)
+        for package in ("json", "llvm", "ffi", "toml", "trace"):
             shutil.copytree(
-                ROOT / "bootstrap" / package,
+                ROOT / "toolchain" / "third_party" / package,
                 package_parent / package,
                 ignore=shutil.ignore_patterns("build", "__pycache__", ".pytest_cache"),
             )
@@ -648,25 +648,25 @@ def __replace_artifact_paths(value: Json, replacements: dict[str, str]) -> Json:
 
 def __source_fingerprint() -> dict[str, Json]:
     files = [
-        *sorted((ROOT / "lsp").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "lsp").rglob("*.an")),
         *sorted((ROOT / "yianc" / "src").rglob("*.an")),
-        *sorted((ROOT / "anx" / "src").rglob("*.an")),
-        *sorted((ROOT / "bootstrap" / "json" / "src").rglob("*.an")),
-        *sorted((ROOT / "bootstrap" / "jsonrpc" / "src").rglob("*.an")),
-        *sorted((ROOT / "bootstrap" / "trace" / "src").rglob("*.an")),
-        *sorted((ROOT / "bootstrap" / "lsp_protocol" / "src").rglob("*.an")),
-        *sorted((ROOT / "lib" / "src").rglob("*.an")),
-        *sorted((ROOT / "runtime" / "src").rglob("*.c")),
-        ROOT / "lsp" / "package.anx",
+        *sorted((ROOT / "toolchain" / "anx" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "third_party" / "json" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "third_party" / "jsonrpc" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "third_party" / "trace" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "third_party" / "lsp_protocol" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "lib" / "src").rglob("*.an")),
+        *sorted((ROOT / "toolchain" / "runtime" / "src").rglob("*.c")),
+        ROOT / "toolchain" / "lsp" / "package.anx",
         ROOT / "yianc" / "package.anx",
-        ROOT / "anx" / "package.anx",
-        ROOT / "bootstrap" / "json" / "package.anx",
-        ROOT / "bootstrap" / "jsonrpc" / "package.anx",
-        ROOT / "bootstrap" / "trace" / "package.anx",
-        ROOT / "bootstrap" / "lsp_protocol" / "package.anx",
+        ROOT / "toolchain" / "anx" / "package.anx",
+        ROOT / "toolchain" / "third_party" / "json" / "package.anx",
+        ROOT / "toolchain" / "third_party" / "jsonrpc" / "package.anx",
+        ROOT / "toolchain" / "third_party" / "trace" / "package.anx",
+        ROOT / "toolchain" / "third_party" / "lsp_protocol" / "package.anx",
         ROOT / "scripts" / "check_lsp.py",
         ROOT / "scripts" / "probe_lsp_navigation.py",
-        *sorted((ROOT / "tests" / "unit").glob("test_lsp_*.py")),
+        *sorted((ROOT / "verification" / "language" / "unit").glob("test_lsp_*.py")),
     ]
     digest = hashlib.sha256()
     relative_paths: list[Json] = []
@@ -1521,11 +1521,11 @@ def __run_infrastructure(args: argparse.Namespace) -> int:
             str(prefix),
             "-q",
         ],
-        [sys.executable, "-m", "unittest", "discover", "-s", "tests/unit", "-v"],
+        [sys.executable, "-m", "unittest", "discover", "-s", "verification/language/unit", "-v"],
         [str(native_tools["anx"]), "fmt", "--check", str(ROOT / "yianc/src")],
-        [str(native_bin / "anx"), "fmt", "--check", str(ROOT / "lsp")],
-        [sys.executable, "runtime/build.py", "--check"],
-        [sys.executable, "runtime/build.py", "--asan"],
+        [str(native_bin / "anx"), "fmt", "--check", str(ROOT / "toolchain" / "lsp")],
+        [sys.executable, "toolchain/runtime/build.py", "--check"],
+        [sys.executable, "toolchain/runtime/build.py", "--asan"],
     ]
     results: list[dict[str, Json]] = []
     failures = 0

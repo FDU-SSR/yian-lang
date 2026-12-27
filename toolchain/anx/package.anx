@@ -1,0 +1,10 @@
+[package]
+name = "anx"
+kind = "hybrid"
+version = "0.1.0"
+
+[dependencies]
+yianc = { path = "../../yianc" }
+json = { path = "../third_party/json" }
+toml = { path = "../third_party/toml" }
+trace = { path = "../third_party/trace" }

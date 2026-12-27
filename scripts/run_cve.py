@@ -20,7 +20,7 @@ from typing import NotRequired, TypedDict, cast
 from _toolchain.native import NativeToolError, resolve_native
 
 __ROOT = Path(__file__).resolve().parent.parent
-__DATASET = __ROOT / "cve"
+__DATASET = __ROOT / "verification" / "security"
 
 
 class __Index(TypedDict):

@@ -36,7 +36,7 @@ class Case:
     source: str
     arguments: tuple[str, ...]
     run_program: bool = False
-    fixture: str = "tests/package/std_usage"
+    fixture: str = "verification/language/package/std_usage"
     project_directory_name: str = "project"
 
 
@@ -44,33 +44,33 @@ DEFAULT_CASES: dict[str, Case] = {
     "compiler/analysis/unicode-range": Case(
         "compiler/analysis/unicode-range",
         "analyze",
-        "tests/compiler_parity/unicode_error.an",
+        "verification/language/compiler_parity/unicode_error.an",
         ("--check",),
     ),
     "compiler/analysis/restricted-bitcast": Case(
         "compiler/analysis/restricted-bitcast",
         "analyze",
-        "tests/basic/error/restricted_bitcast.err.an",
+        "verification/language/basic/error/restricted_bitcast.err.an",
         ("--check",),
     ),
     "compiler/native/array-access": Case(
         "compiler/native/array-access",
         "compile",
-        "tests/basic/array/access.an",
+        "verification/language/basic/array/access.an",
         ("-O2", "--output-dir", ".", "-o", "result"),
         run_program=True,
     ),
     "package/std_usage": Case(
         "package/std_usage",
         "package",
-        "tests/package/std_usage/src/main.an",
+        "verification/language/package/std_usage/src/main.an",
         (),
         run_program=True,
     ),
     "package/external-cwd": Case(
         "package/external-cwd",
         "package",
-        "tests/package/std_usage/src/main.an",
+        "verification/language/package/std_usage/src/main.an",
         (),
         run_program=True,
         project_directory_name="package path 中文",

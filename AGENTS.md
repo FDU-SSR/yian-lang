@@ -1,144 +1,126 @@
-# YIAN Agent Guide
+# YIAN 智能体指南
 
-## Scope and daily workflow
+## 范围与日常工作
 
-YIAN is a statically typed language with a native compiler, package manager,
-formatter, language server, standard library and C runtime. Native `yianc` is
-the daily compiler authority. The Python compiler supports explicit cold
-recovery; maintain only the compatibility that recovery needs.
+YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式化工具、语言服务器、标准库和 C 运行时。日常编译以原生 `yianc` 为准。Python 编译器用于显式冷恢复；只维护冷恢复所需的兼容性。
 
-- Run compiler, package, test and benchmark commands from this repository root in the `yian-env` conda environment. Python orchestrates native tools.
-- Inspect tracked and untracked changes before editing; preserve unrelated work. Use `apply_patch` for local edits when practical.
-- Before writing or modifying `.an` files, read the [YIAN writing skill](.agents/skills/yian-writing/SKILL.md).
-- Inventory and inspect Git-tracked project documentation for every task. Investigate task-related facts and synchronize every affected document, including related modules; do not expand into unrelated business changes.
-- Complete authorized work through its user-visible boundary and required local acceptance. Follow affected callers and error paths. “Continue” resumes that feature without repeated permission; do not stop at scaffolding or a passing low-level slice.
-- Explain YIAN code in terms of the behavior the user asked about. Discuss ownership or lifetimes only when the user asks or when a specific operation makes them relevant to the answer. In that case, identify the operation and its observable consequence using YIAN semantics.
-- Keep `CLAUDE.md` a relative symbolic link to `AGENTS.md`. Do not modify `bak/` or `.conda/` without explicit authorization. Regenerate `build/` artifacts through tools; do not hand-edit or commit them as source.
-- Changes to confirmed requirements, semantics, core design, public contracts, compatibility or acceptance standards require user confirmation. Make ordinary engineering choices within the established contract autonomously; do not ask again about choices already authorized.
+- 在仓库根目录的 `yian-env` conda 环境中运行编译器、包管理、测试和基准命令。Python 负责编排原生工具。
+- 编辑前检查 Git 已跟踪和未跟踪的改动，保留无关改动。适合时使用 `apply_patch` 编辑本地文件。
+- 编写或修改 `.an` 文件前，先阅读 [YIAN 写作规范](.agents/skills/yian-writing/SKILL.md)。
+- 每项任务都要盘点并检查 Git 跟踪的项目文档，调查任务相关事实；只有用户明确要求修改文档时，才同步受影响的文档，包括相关模块文档。不要扩展到无关的业务改动。
+- 按授权范围完成工作，直到满足用户可见的完成条件和必要的本地验收。跟进受影响的调用方和错误路径。“继续”表示继续当前功能，无需重复申请授权；不要停在脚手架或只通过低层检查的阶段。
+- 按用户询问的行为解释 YIAN 代码。只有用户询问所有权或生命周期，或具体操作会影响答案时，才讨论这些内容；此时要根据 YIAN 语义说明操作及其可观察结果。
+- 保持 `CLAUDE.md` 是指向 `AGENTS.md` 的相对符号链接。未经明确授权，不要修改 `bak/` 或 `.conda/`。通过工具重新生成 `build/` 产物，不要手工编辑或提交这些产物。
+- 更改已确认的需求、语义、核心设计、公开契约、兼容性或验收标准前，必须获得用户确认。在既定契约内，普通工程选择由开发者自主决定；对于已经授权的选择，不要再次询问。
 
-## Standard library safety
+## 标准库安全
 
-- The standard library is responsible for the safety of every capability it exposes to ordinary code. Apply the [standard library safety rule](docs/security.md#stdlib-safety) when designing, implementing or reviewing library APIs, their internal helpers and compiler-generated calls.
-- Ordinary callers and callbacks may use any operation the language permits. Memory safety must hold even when they violate a documented functional contract. Check what they can observe on entry, what they can change through aliases or reentry, and what the library uses after success or failure. Establish each safety condition from enforced rules or actual code before the unsafe effect.
-- Treat an unmet obligation as a library safety issue. Report the affected path and block acceptance of that safety claim until resolved. Never shift the obligation to ordinary callers through documentation or proof assumptions.
+- 标准库必须保障其向普通代码开放的每项能力安全。设计、实现或审查库 API、内部辅助函数和编译器生成的调用时，遵循[标准库安全规则](docs/security.md#stdlib-safety)。
+- 普通调用方和回调可以使用语言允许的任意操作。即使它们违反文档中的功能约定，也必须保证内存安全。检查它们入口处能观察到什么、能通过别名或重入修改什么，以及操作成功或失败后库还会使用什么。在执行不安全操作前，每项安全条件都必须由实际强制执行的规则或代码保证。
+- 将未满足的义务视为标准库安全问题。报告受影响的路径；在解决前，不得接受相关安全结论。不要通过文档或证明假设把义务转嫁给普通调用方。
 
-## Strict Local Verification Policy
+## 严格的本地验证策略
 
-This policy applies to investigation, planning experiments, implementation,
-diagnosis, recovery and every acceptance level. It overrides conflicting plans,
-templates and engineering rules unless the user explicitly authorizes the
-broader operation. Command examples describe capabilities, not authorization.
+本策略适用于调查、计划试验、实现、诊断、恢复和各级验收。除非用户明确授权更广范围的操作，本策略优先于冲突的计划、模板和工程规则。命令示例只说明可执行的操作，不代表已获授权。
 
-- Default to a minimal probe, one or a few directly relevant existing tests, or low-cost local static checks. Before each run, identify the property, minimal input, expected result and pass condition; inspect actual selection and indirect setup, build and test effects.
-- Select an exact file, function or case. A module/package selector, substring filter, `--no-run`, or wrapper can still perform broad or expensive work. Use the smallest integration probe for cross-module behavior. Reuse fixtures and valid evidence; keep probes fast, independent and proportional to risk.
-- Project-wide suites, full module/package/workspace tests, full regressions, batch integration/end-to-end tests, large unrelated selections and long project-wide builds/checks need explicit user authorization. This includes equivalent scripts, CI commands and collections of independent probes.
-- “Continue,” “complete acceptance,” passing/failing local checks and multiple affected modules do not themselves authorize batch work. Separate local verification from extended verification; record the user's specific authorization and scope before an extended operation.
-- Follow implement → local probe/test → analyze → fix → record the result. Reduce failures and rerun affected checks; do not broaden testing for diagnosis or repeat unaffected passing checks. Reuse still-valid evidence when closing the task; no automatic fresh run is required.
-- If extended verification is indispensable, explain the need and request authorization once. Pending authorization, record it as unexecuted, disclose the risk and continue independent work. Unrun batch checks do not fail default local acceptance unless the user explicitly requires them.
-- Never weaken assertions, bless outputs or change expectations merely to pass. Expected runtime failures are not necessarily analysis rejections. A declaration that builds without instantiation is not runtime evidence for its generic instances; Python success does not verify native behavior.
+- 默认只运行最小探针、一个或少量直接相关的现有测试，或低成本本地静态检查。每次运行前，说明要检查的属性、最小输入、预期结果和通过条件；检查命令的实际选择范围，以及间接触发的设置、构建和测试操作。
+- 精确选择文件、函数或用例。模块/包选择器、子串筛选、`--no-run` 或封装脚本仍可能触发大范围或高成本操作。跨模块改动使用覆盖必要交互的最小集成探针。复用夹具和仍然有效的证据；探针应快速、相互独立且与风险相称。
+- 项目级套件、完整模块/包/工作区测试、全面回归、批量集成/端到端测试、大量无关用例以及耗时的项目级构建/检查，都需要用户明确授权。等价脚本、CI 命令和一组独立探针也适用此规则。
+- “继续”“完成验收”、本地检查通过或失败以及涉及多个模块，都不代表已获批量验证授权。将默认本地验证和扩展验证分开；运行扩展操作前，记录用户授权的具体范围。
+- 按“实现 → 本地探针/测试 → 分析 → 修复 → 记录结果”的流程工作。缩小失败复现并重跑受影响的检查；不要为诊断而扩大测试范围，也不要重复运行未受影响且已通过的检查。关闭任务时复用仍有效的证据；不要求自动重新运行检查。
+- 若扩展验证不可或缺，说明具体需要并一次性请求授权。在获得授权前，将其记录为未运行，说明风险，并继续独立工作。除非用户明确要求，未运行的批量检查不会使默认本地验收失败。
+- 不要为了通过检查而削弱断言、认可输出或更改预期结果。预期的运行时失败不一定代表语义分析应拒绝程序。泛型声明未实例化时能构建，不代表运行时验证了其所有实例；Python 检查通过不能证明原生实现正确。
 
-Record implementation and verification separately:
+实现状态和验证状态必须分开记录：
 
-| Status             | Meaning                                                                                                                 |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `IMPLEMENTED`      | Implementation is complete.                                                                                             |
-| `LOCALLY_VERIFIED` | The defined local checks passed.                                                                                        |
-| `FULLY_VERIFIED`   | Every explicitly user-required acceptance item passed within its stated scope; this does not imply exhaustive coverage. |
-| `UNVERIFIED`       | Necessary verification is missing or invalid.                                                                           |
-| `BLOCKED`          | Work cannot proceed; record the cause and release condition.                                                            |
+| 状态 | 含义 |
+| --- | --- |
+| `IMPLEMENTED` | 实现已完成。 |
+| `LOCALLY_VERIFIED` | 已定义的本地检查全部通过。 |
+| `FULLY_VERIFIED` | 在明确范围内，所有用户明确要求的验收项均已通过；这不代表覆盖了所有可能情况。 |
+| `UNVERIFIED` | 必要验证缺失或证据无效。 |
+| `BLOCKED` | 工作无法继续；记录原因和解除阻塞的条件。 |
 
-Check the user's acceptance conditions before closure and before the final
-commit or report. Report executed checks, static review, required gaps and
-unrun extended verification separately. Local evidence never establishes
-full-regression success.
+关闭任务前、提交最终报告或提交前，检查用户的验收条件。分别报告已运行的检查、静态审查、必需但未完成的事项和未运行的扩展验证。本地证据不能证明全面回归成功。
 
-## Environment and tool identity
+## 环境与工具身份
 
-The supported environment is Linux, Python 3.12+ and LLVM 22: clang and LLVM
-tools plus llvmlite 0.49 for cold recovery. Dependencies are declared in
-`python/requirements.txt` and `python/pyproject.toml`. Installation, toolchain
-setup, refresh and uninstall are documented in the
-[bootstrap manual](yianc/docs/dev/21.bootstrap.md) and
-[installation guide](docs/anx/06.install.md).
+支持环境为 Linux、Python 3.12+ 和 LLVM 22：冷恢复需要 clang、LLVM 工具和 llvmlite 0.49。依赖列在 `python/requirements.txt` 和 `python/pyproject.toml` 中。安装、工具链设置、刷新和卸载说明见[引导手册](yianc/docs/dev/21.bootstrap.md)和[安装指南](docs/anx/06.install.md)。
 
-- Native verification must use binaries matching the relevant sources, environment and install prefix. Verify identity before treating results as evidence. Reuse a verified current binary; do not reinstall unnecessarily. Missing prerequisites may be reported to the user for setup; record checks that could not run.
-- Native linking and package C-shim compilation select `YIAN_CC`, then `clang`, then `cc`. `runtime/build.py` independently uses `clang` and `llvm-ar` on PATH. LLVM consumer packages validate their native requirements.
-- Installed tools use associated resources and need no Python/source checkout at runtime.
-- `YIAN_ROOT` selects the shared resource root for lib/src and runtime. Native runtime lookup uses `--compiler-root`, nonempty `YIAN_ROOT`, then installation resources. Native `anx` resolves standard-library resources from this resource root or its installation and has no `--compiler-root` flag.
-- Package ownership uses canonical source roots and path-component boundaries, never a directory merely named `lib`, `std` or `tests`. Restricted-operation and FFI permissions are distinct; raw-pointer mode grants neither.
+- 原生验证必须使用与相关源码、环境和安装前缀匹配的二进制文件。确认其身份后，才能将结果作为证据。复用已确认仍匹配的工具，不要无故重新安装。缺少前置条件时，可以请用户配置环境，并记录未能运行的检查。
+- 原生链接和包 C shim 编译依次选择 `YIAN_CC`、`clang`、`cc`。`toolchain/runtime/build.py` 独立使用 `PATH` 上的 `clang` 和 `llvm-ar`。LLVM 消费包会验证其原生工具链要求。
+- 已安装工具通过关联资源运行，运行时不需要 Python 或源码检出目录。
+- `YIAN_ROOT` 选择 `toolchain/lib/src` 和运行时共享资源根目录。原生运行时依次通过 `--compiler-root`、非空的 `YIAN_ROOT` 和安装资源查找。原生 `anx` 从该资源根目录或安装资源解析标准库，并且没有 `--compiler-root` 参数。
+- 包所有权依据规范化后的源码根目录及路径组件边界判断，不依据目录是否仅仅名为 `lib`、`std` 或 `tests`。受限操作权限和 FFI 权限彼此独立；原始指针模式不会授予任一权限。
 
-## Daily commands and recovery boundary
+## 日常命令与恢复边界
 
-- Use the installed native `yianc`, `anx` and `yian-fmt`. Compiler, package-manager and formatter options are documented in the [compiler CLI](yianc/docs/compile_script.md), [anx CLI](docs/anx/03.cli.md) and [formatter contracts](docs/manual/28.formatter.md).
-- Use `--compiler-root .` for checkout-local compiler resources. Standalone checks and compilation accept exactly one `.an` file and add the standard library implicitly from the configured resource roots; `--unit` descriptors select dependency artifacts, including the standard library. `anx` adds std from the resource manifest as an ordinary dependency.
-- `anx` selects nonempty `YIANC`, otherwise PATH `yianc`; the canonical file must be an executable ELF. Preserve the private package-graph protocol used by cold recovery.
-- Use `scripts/bootstrap_toolchain.sh` for explicit cold recovery and `scripts/refresh_toolchain.sh` for normal native refresh. Both are expensive and require authorization.
-- `anx build --profile` records compiler statistics. Do not persist machine-local result files.
+- 使用已安装的原生 `yianc`、`anx` 和 `yian-fmt`。编译器、包管理器和格式化工具的选项分别见[编译器 CLI](yianc/docs/compile_script.md)、[anx CLI](docs/anx/03.cli.md)和[格式化器契约](docs/manual/28.formatter.md)。
+- 使用 `--compiler-root .` 指定当前检出目录的编译器资源。独立程序的检查和编译只接收一个 `.an` 文件，并从配置的资源根目录自动加入标准库；`--unit` 描述符选择依赖产物，其中包括标准库。`anx` 会根据资源清单把标准库作为普通依赖加入。
+- `anx` 优先使用非空的 `YIANC`，否则使用 `PATH` 中的 `yianc`；规范路径必须指向可执行的 ELF 文件。保持冷恢复所需的私有包图协议不变。
+- 显式冷恢复使用 `scripts/bootstrap_toolchain.sh`，常规原生工具链刷新使用 `scripts/refresh_toolchain.sh`。两者成本都较高，运行前需要授权。
+- `anx build --profile` 会记录编译器统计信息。不要持久化仅适用于本机的结果文件。
 
-## Source map
+## 源码结构索引
 
-Native pipeline:
-`.an → tokens → AST → HIR → address-storage normalization → CFG → LLVM IR → native output`.
+原生流水线：
+`.an → tokens → AST → HIR → 地址存储归一化 → CFG → LLVM IR → 原生输出`。
 
-| Path                                                        | Responsibility                                                            |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `yianc/src/`                                                | Native compiler CLI and compilation stages.                               |
-| `anx/`, `fmt/`, `lsp/`, `ide-support/`                      | Package manager, formatter, language server and editor integration.       |
-| `lib/src/`, `runtime/`, `bootstrap/`                        | Standard library, C runtime and support packages.                         |
-| `tests/`, `scripts/`, `bench/`, `cve/`                      | Compiler fixtures, orchestration, benchmarks and vulnerability witnesses. |
-| `python/`                                                   | Explicit cold-recovery toolchain.                                         |
-| `yianc/docs/`, `docs/grammar/`, `docs/manual/`, `docs/anx/` | Compiler, language, toolchain and package-manager documentation.          |
+| 路径 | 职责 |
+| --- | --- |
+| `yianc/src/` | 原生编译器 CLI 和编译阶段。 |
+| `toolchain/anx/`、`toolchain/fmt/`、`toolchain/lsp/`、`ide-support/` | 包管理器、格式化器、语言服务器和编辑器集成。 |
+| `toolchain/lib/src/`、`toolchain/runtime/`、`toolchain/third_party/` | 标准库、C 运行时和支持包。 |
+| `verification/language/`、`scripts/`、`verification/performance/`、`verification/security/` | 编译器夹具、编排脚本、基准和漏洞见证用例。 |
+| `python/` | 显式冷恢复工具链。 |
+| `yianc/docs/`、`docs/grammar/`、`docs/manual/`、`docs/anx/` | 编译器、语言、工具链和包管理器文档。 |
 
-## Tests and evidence
+## 测试与证据
 
-- Do not write tests of tests or automate validation of test logic itself, including test/benchmark runners, case selection, assertions, expected-result handling and result-reporting logic. Review this logic manually; the local-verification and fixture-extension rules do not authorize meta-tests.
-- If such an automated probe is indispensable, keep its code and generated files in a temporary directory outside the repository and delete them after use. Never place, stage or commit these meta-tests or their artifacts in the repository, including ignored paths, fixtures, scripts, CI configuration or embedded checks added solely to test test logic.
-- `scripts/run_tests.py` runs the selected suite with installed native tools and never refreshes them. Full suites, parity runs, LSP protocol matrices and runtime self-test builds need explicit authorization.
-- `-f` is a substring filter, not an exact selector. Inspect selected cases and nested package tests before running; `--no-run` still performs analysis.
-- Fixture layout, expected outputs, compile variants, pointer modes and runner semantics are documented in [fixture contracts](docs/manual/25.anx_tests.md).
-- For product regression tests, prefer extending an existing relevant fixture/compilation unit. Create a separate file for incompatible expectations, distinct diagnostics or setup; do not mask failures by combining cases. Product tests may accompany implementation/documentation in the same scoped commit.
+- 不要编写用于测试测试逻辑的测试，也不要自动化验证测试逻辑本身，包括测试/基准运行器、用例选择、断言、预期结果处理和结果报告逻辑。手动审查这些逻辑；本地验证和扩展夹具的规则不授权此类元测试。
+- 如果此类自动化探针不可或缺，将其代码和生成文件放在仓库外的临时目录中，并在使用后删除。不要在仓库中放置、暂存或提交这些元测试或其产物，包括忽略路径、夹具、脚本、CI 配置和仅用于测试测试逻辑而添加的内嵌检查。
+- `scripts/run_tests.py` 使用已安装的原生工具运行选定套件，绝不刷新工具。完整套件、实现对比运行、LSP 协议矩阵和运行时自测构建都需要明确授权。
+- `-f` 是子串筛选器，不是精确选择器。运行前检查选中的用例和嵌套包测试；`--no-run` 仍然会执行分析。
+- 夹具布局、预期输出、编译变体、指针模式和运行器语义见[夹具契约](docs/manual/25.anx_tests.md)。
+- 产品回归测试优先扩展相关的现有夹具/编译单元。预期不兼容、诊断不同或设置独立时，另建文件；不要把多个用例组合到一起以掩盖失败。产品测试可以与实现、文档和其他同范围改动一并提交。
 
-## CVE witnesses and benchmarks
+## CVE 见证用例与基准
 
-- Translation/equivalence review uses [docs/c-to-yian.md](docs/c-to-yian.md) as the sole translation specification. Keep general rules there and concrete mappings, differences and evidence in case READMEs. Earlier audits do not establish conformance to the current rules.
-- `cve/` and `bench/` are separate from compiler self-tests. Provenance, case counts, runner semantics, benchmark sets and result-file rules are documented in [cve/README.md](cve/README.md) and [bench/README.md](bench/README.md).
-- `--all` for CVE runs and benchmark measurement require explicit batch authorization. `bench/results/` is machine-local, Git-ignored output; do not force-add result files or persist source/tool/environment metadata, sidecars or logs.
+- 翻译/等价性审查以 [docs/c-to-yian.md](docs/c-to-yian.md) 作为唯一翻译规范。通用规则放在该文档，具体映射、差异和证据放在各用例的 README 中。早期审计不能证明符合当前规则。
+- `verification/security/` 和 `verification/performance/` 与编译器自测分开。来源、用例数量、运行器语义、基准集合和结果文件规则见[security/README.md](verification/security/README.md)和[performance/README.md](verification/performance/README.md)。
+- 运行 CVE 的 `--all` 和测量基准都需要明确的批量授权。`verification/performance/results/` 是由 Git 忽略、仅供本机使用的输出目录；不要强制添加结果文件，也不要持久化源码/工具/环境元数据、旁置文件或日志。
 
-## Plans and design proposals
+## 计划与设计提案
 
-A plan is the review unit. It settles the requirement and the model before
-code exists: what each consumer needs, which single mechanism provides it,
-what the call sites read like, what the change breaks, and how it will be
-verified. Revising a plan is cheap; patching an incoherent implementation is
-not, so a plan that feels unnatural is rewritten, not implemented and
-adjusted.
+计划是评审单元。代码开始前，计划要敲定需求和模型：每个消费者需要什么、由哪个单一机制提供、调用点如何使用、会破坏什么，以及如何验证。修改计划的成本很低；实现不自洽的设计再补丁修修补补则成本很高。因此觉得计划不自然时，应重写计划，而不是先实现再调整。
 
-- Start from the requirement, and shorten it. State the consumer's needs in a few sentences and design against that list alone. A requirement that no single coherent model can satisfy is negotiable: narrowing or dropping it is a legitimate plan outcome and a better one than a mechanism that reconciles both.
-- Aim for one model and one artifact. A plan that needs a second layer to reconcile two shapes — a recorder and a reporter, a per-call tree and an aggregate table, an old and a new schema — has the wrong requirement or the wrong boundary; rewrite the plan instead of adding the layer.
-- Show the call sites. For every affected consumer, the plan contains the code it would write and the artifact it would read, including failure branches, before any type declaration. A path that needs a paragraph of setup before its first useful call is not planned yet.
-- Measure simplification in concepts, not options. Progress removes what the caller must know: identifiers it must invent, clocks it must read, modes it must select, errors it can only pass along, aliases it must keep straight. Extra parameters, paired fields and suffixes are regressions even when they are cheap.
-- Treat formats as cheap and compatibility as a choice. Output shapes, readers, scripts and documents may change as one unit. Do not preserve an old shape unless the user has asked for compatibility; when breakage is accepted, replace it rather than keep both.
-- State the cost and the boundary. Each version names what becomes impossible, which consumers and documents must change, what the library deliberately does not do, and which responsibility stays with the caller. The clean design comes first, with its cost, before any conservative fallback.
-- Position the plan against existing practice. Where comparable designs exist, say what this one does differently and why, instead of inventing in isolation.
-- Diagnose discomfort before explaining it. A report that the design still feels wrong means the requirement, boundary or model is wrong; identify which one, change it, and rewrite the affected part. More explanation is not a fix.
-- Keep the plan executable. Decisions, tasks and acceptance criteria are numbered and current; each version records its status, the authorization it already has and the verification it leaves unrun.
+- 从需求出发，并缩短描述。用几句话说明消费者需要什么，只围绕这些需求设计。若没有一种连贯模型能满足全部要求，可协商缩小或删除要求；这通常优于增加协调两套模型的机制。
+- 力求一个模型和一种产物。若计划需要第二层来协调两种形状——例如记录器和报告器、按调用生成的树和聚合表、旧模式和新模式——说明需求或边界不正确；应重写，而不是增加这一层。
+- 展示调用点。每个受影响的消费者都要在类型声明之前给出它会写的调用代码和会读取的产物，包括失败分支。若首次有效调用前需要一整段准备说明，计划还不够具体。
+- 按概念而非选项衡量简化。好的进展会减少调用方必须了解的内容：自行生成的标识符、需要读取的时钟、需要选择的模式、只能透传的错误、必须区分的别名。即使额外参数、成对字段和后缀开销很低，它们仍可能增加复杂度。
+- 将格式视为低成本选择，将兼容性视为明确决策。输出形状、读取方、脚本和文档可以一起修改。除非用户要求兼容，否则不要保留旧形状；接受破坏时就替换它，不要两种形状并存。
+- 说明成本和边界。每个版本都要指出哪些事情会变得不可能、哪些消费者和文档需要改动、库有意不做什么，以及哪些责任留给调用方。先写清洁设计和代价，再讨论保守备选方案。
+- 结合现有实践定位计划。存在可比设计时，说明本设计有何不同、原因是什么，不要凭空设计。
+- 先诊断不适感，再解释。若评审反馈设计仍然别扭，说明需求、边界或模型有误；找出问题、修正并重写相关部分。增加说明不是修复。
+- 保证计划可执行。决策、任务和验收标准需要编号且保持最新；每个版本都记录状态、已有授权和未运行的验证。
 
-## Coding, navigation and documentation
+## 编码、导航与文档
 
-- Do not add interfaces, data structures, fields, methods, or abstraction layers for requirements that do not exist. Implement only what a current call path or confirmed contract requires, and remove declarations when their last caller disappears; do not keep unused parameters, variants, wrappers, or adapters for hypothetical future use.
-- Tests and external consumers such as the LSP do not justify adding a dedicated interface to a core module; adapt within the consumer's own boundary.
-- Organize modules by responsibility and dependency direction. Split functions at meaningful interfaces, use guard clauses and blank lines for logical blocks. Comments explain prerequisites and behavior that a reader cannot infer from the code.
-- Keep user errors distinct from internal invariant failures. Preserve source identity/locations; do not infer analysis error categories from message text outside the frontend compatibility boundary.
-- For Python structure/references, use available language-server symbol tools; inspect callers before modifying functions/classes and use semantic rename where applicable. Fall back to `rg` and source reading when semantic tools cannot answer. Use targeted diagnostics under the local-verification policy.
-- Python follows strict Pyright (`python/pyproject.toml`): avoid `Any`, `object` and `hasattr()`, keep imports at file top and preserve handler-map dispatch in type checking/LLVM translation. Private functions, constants, methods, attributes and nested helpers use `__`. A module-level private referenced inside a class uses `_` when name mangling would break lookup; names defined/used within that class still use `__`.
-- User-facing language documentation is Chinese; this guide is English. Code comments/docstrings are English, including tests/examples. Keep user-visible text/test data in their intended language, with this directory rule: **all text in `cve/` and `bench/` is English**, including READMEs, comments, docstrings, messages and JSON notes; do not add Chinese text there.
-- Compiler documentation describes native `yianc` only. Omit the Python recovery compiler's CLI, APIs and implementation from product and developer documentation. Installation guides may describe the cold bootstrap script and its prerequisites.
-- Product/implementation docs, comments, docstrings and commit messages state current facts in a neutral voice. No change history, defect stories, plans, promises or comparisons with an earlier state. Explain hazards as properties of the current design.
-- Product docs/comments must stand alone: no dependency on temporary plans, proposals, TODO/bug/review notes or their rule numbers. State the fact directly; links to persistent documentation are allowed. Fix existing violations when touching their surrounding text.
-- Verify documentation against source, manifests and command semantics. Documented/planned features are not implementation evidence. There is no repository CI or installed project pre-commit hook.
+- 未经用户明确要求，不要修改文档、注释、文档字符串或 CLI 帮助/用法说明；即使代码变更使其过时，也不要自行同步。
+- 不要为不存在的需求增加接口、数据结构、字段、方法或抽象层。只实现当前调用路径或已确认契约需要的内容；最后一个调用方消失后，删除相应声明。不要为假想的未来保留未使用参数、变体、包装器或适配器。
+- 测试和 LSP 等外部消费者不足以成为在核心模块中增加专用接口的理由；应在消费者边界内适配。
+- 按职责和依赖方向组织模块。在有意义的接口处分拆函数；适当使用提前返回，并用空行划分逻辑块。注释说明读者不能从代码直接看出的前置条件和行为。
+- 用户错误必须与内部不变量失效区分。保留源码身份和位置；除前端兼容边界外，不要从消息文本推断分析错误类别。
+- Python 结构和引用查询优先使用可用的语言服务器符号工具；修改函数/类前检查调用方，适用时使用语义重命名。如果语言服务器无法回答，再用 `rg` 和源码阅读。按本地验证策略运行针对性诊断。
+- Python 使用严格 Pyright 检查（`python/pyproject.toml`）：避免 `Any`、`object` 和 `hasattr()`；导入放在文件顶部；类型检查器和 LLVM 转换器沿用处理器映射分派风格。私有函数、常量、方法、属性和嵌套辅助函数使用 `__` 前缀。类体中引用模块级私有名时，若名称改写会导致查找失败，则使用 `_` 前缀；在同一个类中定义并使用的名称仍使用 `__` 前缀。
+- 面向用户的语言文档和本指南均使用中文。代码注释和文档字符串（包括测试和示例）使用英文。用户可见文本和测试数据按目标语言编写；`verification/security/` 和 `verification/performance/` 下的所有文本必须使用英文，包括 README、注释、文档字符串、消息和 JSON 备注，不要加入中文。
+- 编译器文档只描述原生 `yianc`。产品文档和开发文档不写 Python 恢复编译器的 CLI、API 或实现；安装指南可以介绍冷启动引导脚本及其前置条件。
+- 产品/实现文档、注释、文档字符串和提交消息陈述当前事实，保持中性。不要叙述历史、缺陷故事、计划、承诺，也不要与先前状态比较。将风险写成当前设计的性质。
+- 产品文档和注释必须能独立理解：不得依赖临时计划、提案、TODO/缺陷/评审记录或其中的规则编号。直接写出事实；可以链接到持久文档。修改相关文档时，顺便修正已有违规内容。
+- 根据源码、清单和命令语义核实文档。计划或文档中描述的功能不能作为实现证据。仓库没有 CI，也没有已安装的项目级 pre-commit hook。
 
-## Git delivery
+## Git 交付
 
-- Commit only when requested; push only when separately authorized. Review all tracked/untracked changes and stage only task scope. Run `git diff --check` and `git diff --cached --check` for that scope before committing.
-- Use independently useful end-to-end features/fixes as review units. Multiple scoped commits are allowed; do not commit unfinished scaffolding, partially wired features or progress checkpoints. Test-only commits are not required.
-- Report modified files/behavior, evidence, remaining limitations, commit hashes when applicable, push state and unrelated worktree changes. When delivering changes through the paper repository, commit this submodule first and follow the parent's instructions for its Git link, anonymity and artifact freeze.
+- 只有用户要求时才提交；推送需要单独授权。审查所有已跟踪和未跟踪的改动，并只暂存任务范围内的文件。提交前对该范围运行 `git diff --check` 和 `git diff --cached --check`。
+- 以可独立使用的端到端功能或修复作为评审单元。允许分多个范围明确的提交；不要提交未完成的脚手架、未接通的功能或进度检查点。测试专用提交不是必需的。
+- 报告修改的文件和行为、验证证据、限制、适用时的提交哈希、推送状态以及无关工作区改动。通过论文仓库交付时，先提交该子模块，再遵循父仓库对 Git 链接、匿名性和产物冻结的要求。

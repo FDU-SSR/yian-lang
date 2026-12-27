@@ -15,7 +15,7 @@ namespaces = true
 
 [tool.pyright]
 include = ["yianc"]
-exclude = ["bak", "tests", "docs", "**/node_modules", "**/__pycache__", "**/.*"]
+exclude = ["bak", "verification", "docs", "**/node_modules", "**/__pycache__", "**/.*"]
 typeCheckingMode = "strict"
 useLibraryCodeForTypes = true
 reportMissingTypeStubs = false

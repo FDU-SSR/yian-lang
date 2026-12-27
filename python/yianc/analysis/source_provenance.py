@@ -29,12 +29,20 @@ class SourceTrust:
 
 def default_stdlib_root() -> Path:
     """Return the standard library source root shipped with this checkout."""
-    return Path(__file__).resolve().parents[3] / "lib" / "src"
+    return resource_root_of(Path(__file__).resolve().parents[3]) / "lib" / "src"
+
+
+def resource_root_of(compiler_root: Path) -> Path:
+    root = compiler_root.resolve()
+    nested = root / "toolchain"
+    if (nested / "lib" / "src").is_dir():
+        return nested
+    return root
 
 
 def stdlib_root_of(compiler_root: Path) -> Path:
     """The standard library source root inside *compiler_root*."""
-    return (compiler_root / "lib" / "src").resolve()
+    return (resource_root_of(compiler_root) / "lib" / "src").resolve()
 
 
 def resolve_compiler_root(compiler_root: Path | None = None) -> Path:

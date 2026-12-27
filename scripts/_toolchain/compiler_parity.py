@@ -68,62 +68,62 @@ class __Arguments(argparse.Namespace):
 
 def __cases() -> list[Case]:
     cases = [
-        Case("untyped-integer", "analyze", ("tests/basic/control_flow/comptime_untyped_integer.an",), ("--check",)),
-        Case("untyped-type-argument", "analyze", ("tests/basic/type/comptime_untyped_argument.an",), ("--check",)),
-        Case("integer-conversion", "analyze", ("tests/basic/control_flow/comptime_untyped_integer.an",), ("--check",)),
-        Case("float-conversion", "analyze", ("tests/basic/control_flow/comptime_untyped_integer.an",), ("--check",)),
-        Case("nonfinite-cast", "analyze", ("tests/basic/diagnostics/comptime_nonfinite_cast.err.an",), ("--check",)),
-        Case("bool-float-cast", "analyze", ("tests/basic/diagnostics/comptime_bool_float_cast.err.an",), ("--check",)),
-        Case("bool-integer-constant-error", "analyze", ("tests/basic/diagnostics/comptime_bool_integer_cast.err.an",), ("--check",)),
-        Case("bool-integer-casts", "analyze", ("tests/compiler_parity/bool_conversion.an",), ("--check",), expected_error="cannot convert bool to an integer", expected_error_count=10),
-        Case("division-by-zero", "analyze", ("tests/basic/error/comptime_if_div_zero.err.an",), ("--check",), expected_error_code="E503", expected_error_count=1),
-        Case("defer-uninitialized", "analyze", ("tests/basic/error/defer_uninitialized.err.an",), ("--check",), expected_error_code="E502", expected_error_count=1),
-        Case("referenced-concrete-definition", "analyze", ("tests/basic/error/referenced_concrete_definition.err.an",), ("--check",), expected_error_code="E502", expected_error_count=1),
-        Case("referenced-comptime-condition", "analyze", ("tests/basic/error/referenced_comptime_condition.err.an",), ("--check",), expected_error_code="E503", expected_error_count=1),
-        Case("negative-shift", "analyze", ("tests/basic/error/comptime_if_negative_shift.err.an",), ("--check",)),
-        Case("multiple-errors", "analyze", ("tests/compiler_parity/multiple_errors.an",), ("--check",)),
-        Case("strict-partial-input", "analyze", ("tests/compiler_parity/partial_analysis_invalid.an",), ("--check",), expected_error="Unknown identifier 'missing'", expected_error_code="E301", expected_error_count=1),
-        Case("stage-error-order", "analyze", ("tests/compiler_parity/parse_before_lex.an", "tests/compiler_parity/later_lex_error.an"), ("--check",), package_sources=True),
-        Case("syntax-error", "analyze", ("tests/compiler_parity/parse_before_lex.an",), ("--check",)),
-        Case("entry-errors", "analyze", ("tests/compiler_parity/entry_error_order.an",), ("--check",)),
-        Case("strict-entry-first", "cli", ("tests/compiler_parity/entry_error_order.an",), ("--check",), expected_error="Unknown identifier 'missing_called'"),
-        Case("unicode-range", "analyze", ("tests/compiler_parity/unicode_error.an",), ("--check",)),
-        Case("pattern-warnings", "analyze", ("tests/compiler_parity/irrefutable_else.an",), ("--check",)),
-        Case("existing-warning", "analyze", ("tests/basic/match/unreachable.an",), ("--check",)),
-        Case("pattern-condition", "analyze", ("tests/basic/pattern/positions.an",), ("--check",)),
-        Case("nested-witness", "analyze", ("tests/basic/diagnostics/non_exhaustive_nested.err.an",), ("--check",)),
-        Case("character-witness", "analyze", ("tests/basic/diagnostics/non_exhaustive_char.err.an",), ("--check",)),
-        Case("multiple-standalone-inputs", "cli", ("tests/basic/array/access.an", "tests/basic/literal/str.an"), ("--check",), expected_error="requires one .an file"),
-        Case("default-roots", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False),
-        Case("explicit-root-precedence", "cli", ("tests/basic/array/access.an",), ("--check",), environment=(("YIAN_ROOT", "/nonexistent/checkout"),)),
-        Case("analysis-observation-flags", "cli", ("tests/basic/array/access.an",), ("--check", "--profile", "--dump")),
-        Case("missing-package-entry", "cli", ("tests/basic/array/access.an",), ("--check",), package=True),
-        Case("profile", "observability", ("tests/basic/array/access.an",), ("--check", "--profile"), observability="profile"),
-        Case("log-file", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG"), observability="log"),
-        Case("log-off", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "all=OFF"), observability="off"),
-        Case("log-empty-spec", "observability", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", ""), observability="off"),
-        Case("log-invalid-spec", "cli", ("tests/basic/array/access.an",), ("--check", "--log", "--log-spec", "OFF")),
-        Case("empty-output-dir", "cli", ("tests/basic/array/access.an",), ("--check", "--output-dir", "")),
-        Case("dump-none", "observability", ("tests/basic/array/access.an",), ("--check", "--dump"), observability="dump"),
-        Case("dump-parse-failure", "observability", ("tests/compiler_parity/parse_before_lex.an",), ("--check", "--dump"), observability="dump"),
-        Case("empty-root-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", ""),)),
-        Case("checkout-environment", "cli", ("tests/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", str(__ROOT)),)),
-        Case("restricted-bitcast", "analyze", ("tests/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' requires package permission allow_restricted", expected_error_code="E501", expected_error_count=1),
+        Case("untyped-integer", "analyze", ("verification/language/basic/control_flow/comptime_untyped_integer.an",), ("--check",)),
+        Case("untyped-type-argument", "analyze", ("verification/language/basic/type/comptime_untyped_argument.an",), ("--check",)),
+        Case("integer-conversion", "analyze", ("verification/language/basic/control_flow/comptime_untyped_integer.an",), ("--check",)),
+        Case("float-conversion", "analyze", ("verification/language/basic/control_flow/comptime_untyped_integer.an",), ("--check",)),
+        Case("nonfinite-cast", "analyze", ("verification/language/basic/diagnostics/comptime_nonfinite_cast.err.an",), ("--check",)),
+        Case("bool-float-cast", "analyze", ("verification/language/basic/diagnostics/comptime_bool_float_cast.err.an",), ("--check",)),
+        Case("bool-integer-constant-error", "analyze", ("verification/language/basic/diagnostics/comptime_bool_integer_cast.err.an",), ("--check",)),
+        Case("bool-integer-casts", "analyze", ("verification/language/compiler_parity/bool_conversion.an",), ("--check",), expected_error="cannot convert bool to an integer", expected_error_count=10),
+        Case("division-by-zero", "analyze", ("verification/language/basic/error/comptime_if_div_zero.err.an",), ("--check",), expected_error_code="E503", expected_error_count=1),
+        Case("defer-uninitialized", "analyze", ("verification/language/basic/error/defer_uninitialized.err.an",), ("--check",), expected_error_code="E502", expected_error_count=1),
+        Case("referenced-concrete-definition", "analyze", ("verification/language/basic/error/referenced_concrete_definition.err.an",), ("--check",), expected_error_code="E502", expected_error_count=1),
+        Case("referenced-comptime-condition", "analyze", ("verification/language/basic/error/referenced_comptime_condition.err.an",), ("--check",), expected_error_code="E503", expected_error_count=1),
+        Case("negative-shift", "analyze", ("verification/language/basic/error/comptime_if_negative_shift.err.an",), ("--check",)),
+        Case("multiple-errors", "analyze", ("verification/language/compiler_parity/multiple_errors.an",), ("--check",)),
+        Case("strict-partial-input", "analyze", ("verification/language/compiler_parity/partial_analysis_invalid.an",), ("--check",), expected_error="Unknown identifier 'missing'", expected_error_code="E301", expected_error_count=1),
+        Case("stage-error-order", "analyze", ("verification/language/compiler_parity/parse_before_lex.an", "verification/language/compiler_parity/later_lex_error.an"), ("--check",), package_sources=True),
+        Case("syntax-error", "analyze", ("verification/language/compiler_parity/parse_before_lex.an",), ("--check",)),
+        Case("entry-errors", "analyze", ("verification/language/compiler_parity/entry_error_order.an",), ("--check",)),
+        Case("strict-entry-first", "cli", ("verification/language/compiler_parity/entry_error_order.an",), ("--check",), expected_error="Unknown identifier 'missing_called'"),
+        Case("unicode-range", "analyze", ("verification/language/compiler_parity/unicode_error.an",), ("--check",)),
+        Case("pattern-warnings", "analyze", ("verification/language/compiler_parity/irrefutable_else.an",), ("--check",)),
+        Case("existing-warning", "analyze", ("verification/language/basic/match/unreachable.an",), ("--check",)),
+        Case("pattern-condition", "analyze", ("verification/language/basic/pattern/positions.an",), ("--check",)),
+        Case("nested-witness", "analyze", ("verification/language/basic/diagnostics/non_exhaustive_nested.err.an",), ("--check",)),
+        Case("character-witness", "analyze", ("verification/language/basic/diagnostics/non_exhaustive_char.err.an",), ("--check",)),
+        Case("multiple-standalone-inputs", "cli", ("verification/language/basic/array/access.an", "verification/language/basic/literal/str.an"), ("--check",), expected_error="requires one .an file"),
+        Case("default-roots", "cli", ("verification/language/basic/array/access.an",), ("--check",), root_option=False),
+        Case("explicit-root-precedence", "cli", ("verification/language/basic/array/access.an",), ("--check",), environment=(("YIAN_ROOT", "/nonexistent/checkout"),)),
+        Case("analysis-observation-flags", "cli", ("verification/language/basic/array/access.an",), ("--check", "--profile", "--dump")),
+        Case("missing-package-entry", "cli", ("verification/language/basic/array/access.an",), ("--check",), package=True),
+        Case("profile", "observability", ("verification/language/basic/array/access.an",), ("--check", "--profile"), observability="profile"),
+        Case("log-file", "observability", ("verification/language/basic/array/access.an",), ("--check", "--log", "--log-spec", "main=DEBUG"), observability="log"),
+        Case("log-off", "observability", ("verification/language/basic/array/access.an",), ("--check", "--log", "--log-spec", "all=OFF"), observability="off"),
+        Case("log-empty-spec", "observability", ("verification/language/basic/array/access.an",), ("--check", "--log", "--log-spec", ""), observability="off"),
+        Case("log-invalid-spec", "cli", ("verification/language/basic/array/access.an",), ("--check", "--log", "--log-spec", "OFF")),
+        Case("empty-output-dir", "cli", ("verification/language/basic/array/access.an",), ("--check", "--output-dir", "")),
+        Case("dump-none", "observability", ("verification/language/basic/array/access.an",), ("--check", "--dump"), observability="dump"),
+        Case("dump-parse-failure", "observability", ("verification/language/compiler_parity/parse_before_lex.an",), ("--check", "--dump"), observability="dump"),
+        Case("empty-root-environment", "cli", ("verification/language/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", ""),)),
+        Case("checkout-environment", "cli", ("verification/language/basic/array/access.an",), ("--check",), root_option=False, environment=(("YIAN_ROOT", str(__ROOT)),)),
+        Case("restricted-bitcast", "analyze", ("verification/language/basic/error/restricted_bitcast.err.an",), ("--check",), expected_error="restricted operation '@bitcast' requires package permission allow_restricted", expected_error_code="E501", expected_error_count=1),
         Case("no-input", "cli", (), ("--check",)),
         Case("invalid-option", "cli", (), ("--unknown-option",)),
         Case("invalid-optimization", "cli", (), ("-O4",)),
         Case("invalid-unit", "cli", (), ("--check", "--unit", "unit.json"), expected_error="unknown unit field", preexisting=(("unit.json", '{"bad": 1}'),)),
-        Case("blocked-output-directory", "native", ("tests/basic/array/access.an",), ("--output-dir", "result", "-o", "app"), preexisting=(("result", "preserved output"),)),
-        Case("invalid-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "bad/name")),
-        Case("empty-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "")),
-        Case("unicode-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "中²")),
-        Case("nonalnum-library", "cli", ("tests/basic/array/access.an",), ("-o", "result", "--link-lib", "bad😀")),
-        Case("input-separator", "cli", ("tests/basic/array/access.an",), ("--check",), separator=True),
-        Case("interleaved-options", "cli", ("tests/basic/array/access.an",), ("--check",), interleave=True),
-        Case("unicode-source-path", "analyze", ("tests/compiler_parity/unicode_error.an",), ("--check",), source_prefix="source space 中文"),
-        Case("attached-options", "native", ("tests/basic/array/access.an",), ("-texe", "-O2", "-oresult"), run=True),
-        Case("output-space", "native", ("tests/basic/array/access.an",), ("-O2", "-o", "result with space"), run=True, executable="result with space"),
-        Case("output-extension", "native", ("tests/basic/array/access.an",), ("-t", "ll", "-o", "result.old")),
+        Case("blocked-output-directory", "native", ("verification/language/basic/array/access.an",), ("--output-dir", "result", "-o", "app"), preexisting=(("result", "preserved output"),)),
+        Case("invalid-library", "cli", ("verification/language/basic/array/access.an",), ("-o", "result", "--link-lib", "bad/name")),
+        Case("empty-library", "cli", ("verification/language/basic/array/access.an",), ("-o", "result", "--link-lib", "")),
+        Case("unicode-library", "cli", ("verification/language/basic/array/access.an",), ("-o", "result", "--link-lib", "中²")),
+        Case("nonalnum-library", "cli", ("verification/language/basic/array/access.an",), ("-o", "result", "--link-lib", "bad😀")),
+        Case("input-separator", "cli", ("verification/language/basic/array/access.an",), ("--check",), separator=True),
+        Case("interleaved-options", "cli", ("verification/language/basic/array/access.an",), ("--check",), interleave=True),
+        Case("unicode-source-path", "analyze", ("verification/language/compiler_parity/unicode_error.an",), ("--check",), source_prefix="source space 中文"),
+        Case("attached-options", "native", ("verification/language/basic/array/access.an",), ("-texe", "-O2", "-oresult"), run=True),
+        Case("output-space", "native", ("verification/language/basic/array/access.an",), ("-O2", "-o", "result with space"), run=True, executable="result with space"),
+        Case("output-extension", "native", ("verification/language/basic/array/access.an",), ("-t", "ll", "-o", "result.old")),
     ]
     for name, flags in (("analyze", ("--check",)), ("compile", ("--check",))):
         cases.append(Case("missing-input-" + name, "cli", (), (*flags, "missing.an"), expected_error="error[E399]"))
@@ -131,43 +131,43 @@ def __cases() -> list[Case]:
     # Formatting belongs to yian-fmt. The compiler must reject its former options.
     for old_option in ("--format", "--format-check", "--write", "-w"):
         cases.append(Case(
-            "removed-" + old_option.strip("-"), "cli", ("tests/basic/array/access.an",), (old_option,),
+            "removed-" + old_option.strip("-"), "cli", ("verification/language/basic/array/access.an",), (old_option,),
             expected_error="unknown option",
         ))
     for flags, name in ((("--check",), "check"), (("--write",), "write"), ((), "stdout")):
-        cases.append(Case("crlf-format-" + name, "format", ("tests/format/fixtures/comments/mixed.an",), flags, newlines="\r\n"))
+        cases.append(Case("crlf-format-" + name, "format", ("verification/language/format/fixtures/comments/mixed.an",), flags, newlines="\r\n"))
     for name, flags in (("format-stdout", ()), ("format-check", ("--check",)), ("format-write", ("--write",))):
-        cases.append(Case(name, "format", ("tests/format/fixtures/comments/mixed.an",), flags))
-    format_fixtures = __ROOT / "tests/format/fixtures"
+        cases.append(Case(name, "format", ("verification/language/format/fixtures/comments/mixed.an",), flags))
+    format_fixtures = __ROOT / "verification/language/format/fixtures"
     for fixture in sorted(format_fixtures.rglob("*.an")):
         if not fixture.name.endswith(".expected.an"):
             cases.append(Case("fixture-" + fixture.relative_to(format_fixtures).as_posix(), "format", (fixture.relative_to(__ROOT).as_posix(),), ()))
     for name in ("mixed", "only"):
         for flag in ("--write", "--check"):
-            cases.append(Case(f"comments-{name}-{flag[2:]}", "format", (f"tests/format/fixtures/comments/{name}.an",), (flag,)))
+            cases.append(Case(f"comments-{name}-{flag[2:]}", "format", (f"verification/language/format/fixtures/comments/{name}.an",), (flag,)))
     for target in ("exe", "ll", "bc"):
-        cases.append(Case("no-main-" + target, "cli", ("tests/compiler_parity/no_main.an",), ("-t", target, "-o", "result")))
-        cases.append(Case("output-" + target, "native", ("tests/basic/type/sizeof_full.an",), ("-t", target, "-o", "result"), run=target == "exe"))
-        cases.append(Case("default-output-" + target, "native", ("tests/basic/array/access.an",), ("-t", target), run=target == "exe", executable="build/a.out", artifact_patterns=("build/a.out", "build/*.o", "build/*.ll", "build/*.bc", "*.s")))
-    cases.append(Case("repeated-target", "native", ("tests/basic/array/access.an",), ("-t", "ll", "--target", "exe", "-o", "result"), run=True))
-    cases.append(Case("missing-native-tool", "native", ("tests/basic/array/access.an",), ("-o", "result"), environment=(("YIAN_CC", "/missing/yian-compiler-cc"),)))
-    cases.append(Case("empty-native-tool", "native", ("tests/basic/array/access.an",), ("-o", "result"), run=True, environment=(("YIAN_CC", ""),)))
-    cases.append(Case("failed-native-tool", "native", ("tests/basic/array/access.an",), ("-o", "result"), environment=(("YIAN_CC", "/bin/false"),)))
-    cases.append(Case("untyped-run", "native", ("tests/basic/control_flow/comptime_untyped_integer.an",), ("-O3", "-o", "result"), run=True))
-    cases.append(Case("untyped-type-run", "native", ("tests/basic/type/comptime_untyped_argument.an",), ("-O3", "-o", "result"), run=True))
-    cases.append(Case("integer-conversion-run", "native", ("tests/basic/control_flow/comptime_untyped_integer.an",), ("-O3", "-o", "result"), run=True))
-    cases.append(Case("float-conversion-run", "native", ("tests/basic/control_flow/comptime_untyped_integer.an",), ("-O3", "-o", "result"), run=True))
-    cases.append(Case("untyped-runtime-comparison", "native", ("tests/basic/control_flow/assert.an",), ("-O3", "-o", "result"), run=True))
-    cases.append(Case("boolean-conversion", "native", ("tests/compiler_parity/bool_conversion.an",), ("-O0", "-o", "result"), expected_error="cannot convert bool to an integer"))
-    cases.append(Case("boolean-integer-conversion", "native", ("tests/basic/type/bool_integer_cast.err.an",), ("-O0", "-o", "result"), expected_error="cannot convert bool to an integer"))
-    cases.append(Case("llvm-consumer", "native", ("tests/package/ffi_llvm/src/main.an",), ("-O2", "-o", "result"), run=True, fixture="tests/package/ffi_llvm"))
+        cases.append(Case("no-main-" + target, "cli", ("verification/language/compiler_parity/no_main.an",), ("-t", target, "-o", "result")))
+        cases.append(Case("output-" + target, "native", ("verification/language/basic/type/sizeof_full.an",), ("-t", target, "-o", "result"), run=target == "exe"))
+        cases.append(Case("default-output-" + target, "native", ("verification/language/basic/array/access.an",), ("-t", target), run=target == "exe", executable="build/a.out", artifact_patterns=("build/a.out", "build/*.o", "build/*.ll", "build/*.bc", "*.s")))
+    cases.append(Case("repeated-target", "native", ("verification/language/basic/array/access.an",), ("-t", "ll", "--target", "exe", "-o", "result"), run=True))
+    cases.append(Case("missing-native-tool", "native", ("verification/language/basic/array/access.an",), ("-o", "result"), environment=(("YIAN_CC", "/missing/yian-compiler-cc"),)))
+    cases.append(Case("empty-native-tool", "native", ("verification/language/basic/array/access.an",), ("-o", "result"), run=True, environment=(("YIAN_CC", ""),)))
+    cases.append(Case("failed-native-tool", "native", ("verification/language/basic/array/access.an",), ("-o", "result"), environment=(("YIAN_CC", "/bin/false"),)))
+    cases.append(Case("untyped-run", "native", ("verification/language/basic/control_flow/comptime_untyped_integer.an",), ("-O3", "-o", "result"), run=True))
+    cases.append(Case("untyped-type-run", "native", ("verification/language/basic/type/comptime_untyped_argument.an",), ("-O3", "-o", "result"), run=True))
+    cases.append(Case("integer-conversion-run", "native", ("verification/language/basic/control_flow/comptime_untyped_integer.an",), ("-O3", "-o", "result"), run=True))
+    cases.append(Case("float-conversion-run", "native", ("verification/language/basic/control_flow/comptime_untyped_integer.an",), ("-O3", "-o", "result"), run=True))
+    cases.append(Case("untyped-runtime-comparison", "native", ("verification/language/basic/control_flow/assert.an",), ("-O3", "-o", "result"), run=True))
+    cases.append(Case("boolean-conversion", "native", ("verification/language/compiler_parity/bool_conversion.an",), ("-O0", "-o", "result"), expected_error="cannot convert bool to an integer"))
+    cases.append(Case("boolean-integer-conversion", "native", ("verification/language/basic/type/bool_integer_cast.err.an",), ("-O0", "-o", "result"), expected_error="cannot convert bool to an integer"))
+    cases.append(Case("llvm-consumer", "native", ("verification/language/package/ffi_llvm/src/main.an",), ("-O2", "-o", "result"), run=True, fixture="verification/language/package/ffi_llvm"))
     # Dangling and out-of-bounds programs have defined failure behavior only in fat mode.
     for source in (
         "fat_stack_dangle.an", "pool_reuse_uaf.an", "fat_oob_read_one_past.an",
         "pointer/frame_lock_shadow_stack_nested.an", "pointer/fat_one_past_end.an", "pointer/del_slice_whole.an",
     ):
         for optimization in (0, 3):
-            cases.append(Case(f"safety-{source}-O{optimization}", "native", ("tests/safety/" + source,), (f"-O{optimization}", "-o", "result"), run=True, target_modes=(False,)))
+            cases.append(Case(f"safety-{source}-O{optimization}", "native", ("verification/language/safety/" + source,), (f"-O{optimization}", "-o", "result"), run=True, target_modes=(False,)))
     return cases
 
 
@@ -226,7 +226,7 @@ def __run_format(
     }
     return {
         "command": [str(value) for value in command],
-        "observation": __normalize(result, directory, __ROOT / "lib/src"),
+        "observation": __normalize(result, directory, __ROOT / "toolchain/lib/src"),
         "raw_stdout": process.stdout,
         "raw_stderr": process.stderr,
     }
@@ -542,7 +542,7 @@ def __run_format(
     }
     return {
         "command": [str(value) for value in command],
-        "observation": __normalize(result, directory, __ROOT / "lib/src"),
+        "observation": __normalize(result, directory, __ROOT / "toolchain/lib/src"),
         "raw_stdout": process.stdout,
         "raw_stderr": process.stderr,
     }
@@ -813,11 +813,11 @@ def __expected_error_text(case: Case) -> str:
         return case.expected_error
     for source in case.sources:
         path = Path(source)
-        if path.parts[:2] != ("tests", "basic") or not path.name.endswith(".err.an"):
+        if path.parts[:3] != ("verification", "language", "basic") or not path.name.endswith(".err.an"):
             continue
-        relative = Path(*path.parts[2:])
+        relative = Path(*path.parts[3:])
         expected_name = relative.with_name(relative.name[:-7] + ".an.ans")
-        expected = __ROOT / "tests/output/basic" / expected_name
+        expected = __ROOT / "verification/language/output/basic" / expected_name
         if expected.is_file():
             return expected.read_text(encoding="utf-8").rstrip("\n")
     return ""
@@ -825,14 +825,14 @@ def __expected_error_text(case: Case) -> str:
 
 def __output_expectation(source: str) -> tuple[int, str] | None:
     path = Path(source)
-    if path.parts[:2] == ("tests", "basic"):
-        relative = Path(*path.parts[2:])
+    if path.parts[:3] == ("verification", "language", "basic"):
+        relative = Path(*path.parts[3:])
         if relative.name.endswith(".err.an"):
             relative = relative.with_name(relative.name[:-7] + ".an")
-        expected = __ROOT / "tests/output/basic" / (relative.as_posix() + ".ans")
-    elif path.parts[:2] == ("tests", "safety"):
-        relative = Path(*path.parts[2:])
-        expected = __ROOT / "tests/output/safety" / (relative.as_posix() + ".ans")
+        expected = __ROOT / "verification/language/output/basic" / (relative.as_posix() + ".ans")
+    elif path.parts[:3] == ("verification", "language", "safety"):
+        relative = Path(*path.parts[3:])
+        expected = __ROOT / "verification/language/output/safety" / (relative.as_posix() + ".ans")
     else:
         return None
     if not expected.is_file():
@@ -1050,7 +1050,7 @@ def main() -> int:
     installed_root = native_path.parent.parent / "share/yian"
     native_library = installed_root / "lib/src"
     if not native_library.is_dir():
-        native_library = __ROOT / "lib/src"
+        native_library = __ROOT / "toolchain/lib/src"
 
     available = __cases()
     if args.full_analysis:
@@ -1069,7 +1069,7 @@ def main() -> int:
                 expected_output=test.expected_output,
             ))
     if args.full_corpus:
-        for source in sorted((__ROOT / "tests/basic").rglob("*.an")):
+        for source in sorted((__ROOT / "verification/language/basic").rglob("*.an")):
             if "experimental" in source.parts or source.name.endswith(".err.an"):
                 continue
             name = source.relative_to(__ROOT).as_posix()

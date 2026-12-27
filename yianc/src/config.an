@@ -3,7 +3,7 @@ from std.cli import ArgumentParser, Nargs, ArgMatches, Action;
 from std.core.path import Path, PathBuf;
 from yianc.diagnostics.model import DiagnosticCode, DiagnosticLocation, UserDiagnostic;
 from yianc.frontend.text import is_alphanumeric;
-from yianc.host import associated_root;
+from yianc.host import associated_root, resolve_resource_root;
 from yianc.telemetry.log import LogRule;
 from std.core.convert import From;
 from std.core.iter import Iterator, IntoIterator;
@@ -375,7 +375,7 @@ impl Config {
         if print_compatibility {
             Config.reject_query_options(arg_matches)?;
         }
-        let root = if let Ok(Some(path)) = arg_matches.get_string("compiler-root") {
+        let selected_root = if let Ok(Some(path)) = arg_matches.get_string("compiler-root") {
             PathBuf.from(path)
         } else {
             match associated_root() {
@@ -387,6 +387,7 @@ impl Config {
                 },
             }
         };
+        let root = resolve_resource_root(selected_root);
         rollback root.drop();
         let input = InputConfig.from_matches(arg_matches)?;
         rollback input.drop();

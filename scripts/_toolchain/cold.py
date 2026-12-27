@@ -47,7 +47,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--prefix", required=True, type=Path)
-    parser.add_argument("--python", required=True, type=Path)
     return parser.parse_args(argv)
 
 
@@ -220,7 +219,7 @@ def _smoke_formatter(formatter: Path, *, cwd: Path, environment: dict[str, str],
 
 def _build(args: argparse.Namespace) -> None:
     root = args.root.resolve()
-    python = _resolve_executable(args.python)
+    python = _resolve_executable(Path("python3"))
     prefix_input = args.prefix
     if prefix_input.is_symlink():
         raise ColdInstallError(f"refusing to use a symlinked installation prefix: {prefix_input}")
@@ -313,13 +312,13 @@ def _build(args: argparse.Namespace) -> None:
         fmt_environment = build_environment.copy()
         fmt_environment["YIANC"] = str(staged_yianc)
         _run(
-            [str(staged_anx), "build", str(root / "fmt"), "--raw-pointers", "-O2"],
+            [str(staged_anx), "build", str(root / "toolchain" / "fmt"), "--raw-pointers", "-O2"],
             cwd=root,
             environment=fmt_environment,
             journal=journal,
             label="build-yian-fmt-seed-anx",
         )
-        built_fmt = root / "fmt" / "build" / "app"
+        built_fmt = root / "toolchain" / "fmt" / "build" / "app"
         if not built_fmt.is_file() or not os.access(built_fmt, os.X_OK):
             raise ColdInstallError(f"seed anx did not create an executable yian-fmt: {built_fmt}")
         shutil.copy2(built_fmt, staged_fmt)
@@ -340,10 +339,10 @@ def _build(args: argparse.Namespace) -> None:
             )
         _smoke_formatter(staged_fmt, cwd=root, environment=clean_environment, journal=journal)
 
-        shutil.copytree(root / "lib" / "src", data / "lib" / "src")
-        shutil.copy2(root / "lib" / "package.anx", data / "lib" / "package.anx")
-        shutil.copytree(root / "runtime" / "src", data / "runtime" / "src")
-        shutil.copytree(root / "runtime" / "include", data / "runtime" / "include")
+        shutil.copytree(root / "toolchain" / "lib" / "src", data / "lib" / "src")
+        shutil.copy2(root / "toolchain" / "lib" / "package.anx", data / "lib" / "package.anx")
+        shutil.copytree(root / "toolchain" / "runtime" / "src", data / "runtime" / "src")
+        shutil.copytree(root / "toolchain" / "runtime" / "include", data / "runtime" / "include")
         if _source_snapshot(root) != initial_sources:
             raise ColdInstallError("toolchain source inputs changed during the cold build; refusing publication")
 

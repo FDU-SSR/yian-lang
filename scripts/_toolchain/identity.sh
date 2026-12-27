@@ -4,9 +4,9 @@
 yian_component_root() {
     case "$1" in
         yianc) printf '%s\n' 'yianc' ;;
-        anx) printf '%s\n' 'anx' ;;
-        yian-fmt) printf '%s\n' 'fmt' ;;
-        yian-lsp) printf '%s\n' 'lsp' ;;
+        anx) printf '%s\n' 'toolchain/anx' ;;
+        yian-fmt) printf '%s\n' 'toolchain/fmt' ;;
+        yian-lsp) printf '%s\n' 'toolchain/lsp' ;;
         *) printf 'unknown toolchain component: %s\n' "$1" >&2; return 1 ;;
     esac
 }
@@ -51,13 +51,13 @@ yian_component_files() {
         ' "$manifest")
     done
 
-    if [[ ! -d "$root/lib/src" ]]; then
-        printf 'standard library sources are missing: %s/lib/src\n' "$root" >&2
+    if [[ ! -d "$root/toolchain/lib/src" ]]; then
+        printf 'standard library sources are missing: %s/toolchain/lib/src\n' "$root" >&2
         rm -f -- "$list_file"
         return 1
     fi
     while IFS= read -r -d '' dependency; do files+=("$dependency"); done \
-        < <(find "$root/lib/src" -type f -name '*.an' -print0)
+        < <(find "$root/toolchain/lib/src" -type f -name '*.an' -print0)
     printf '%s\0' "${files[@]}" | while IFS= read -r -d '' dependency; do
         realpath -z -e -- "$dependency"
     done | LC_ALL=C sort -zu >"$list_file"
@@ -110,12 +110,12 @@ yian_component_sha256() {
 yian_resource_sha256() {
     local root="$1" list_file relative path
     list_file="$(mktemp "${TMPDIR:-/tmp}/yian-resource-files.XXXXXX")" || return 1
-    for relative in lib/src runtime/src runtime/include; do
+    for relative in toolchain/lib/src toolchain/runtime/src toolchain/runtime/include; do
         [[ -d "$root/$relative" ]] || { printf 'resource source is missing: %s/%s\n' "$root" "$relative" >&2; rm -f -- "$list_file"; return 1; }
         find "$root/$relative" -type f -print0 >>"$list_file"
     done
-    [[ -f "$root/lib/package.anx" ]] || { printf 'resource source is missing: %s/lib/package.anx\n' "$root" >&2; rm -f -- "$list_file"; return 1; }
-    printf '%s\0' "$root/lib/package.anx" >>"$list_file"
+    [[ -f "$root/toolchain/lib/package.anx" ]] || { printf 'resource source is missing: %s/toolchain/lib/package.anx\n' "$root" >&2; rm -f -- "$list_file"; return 1; }
+    printf '%s\0' "$root/toolchain/lib/package.anx" >>"$list_file"
     local -a files=()
     while IFS= read -r -d '' path; do files+=("$path"); done <"$list_file"
     rm -f -- "$list_file"

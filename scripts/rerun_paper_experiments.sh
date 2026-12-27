@@ -88,19 +88,19 @@ fi
 
 if ((SKIP_PERF == 0)); then
     echo "== three-state performance (C / raw / fat) =="
-    "$PYTHON_BIN" bench/bench_three_way.py --set paper "${PIN_ARG[@]}" "${BENCH_ARG[@]}"
+    "$PYTHON_BIN" verification/performance/bench_three_way.py --set paper "${PIN_ARG[@]}" "${BENCH_ARG[@]}"
     echo
 fi
 
 if ((SKIP_ASAN == 0)); then
     echo "== ASan cross-comparison (C plain / C ASan / YIAN) =="
-    "$PYTHON_BIN" bench/bench_asan.py --set paper \
+    "$PYTHON_BIN" verification/performance/bench_asan.py --set paper \
         "${PIN_ARG[@]}" "${BENCH_ARG[@]}"
     echo
 fi
 
 echo "== summary =="
-for artifact in bench/results/paper.csv bench/results/partial.csv bench/results/asan.csv; do
+for artifact in verification/performance/results/paper.csv verification/performance/results/partial.csv verification/performance/results/asan.csv; do
     if [[ -f "$artifact" ]]; then
         echo "wrote $artifact"
     fi
@@ -117,4 +117,4 @@ if ((REFRESH_DATA)); then
 fi
 
 echo
-echo "next: inspect bench/results/*.csv and update the numbers quoted in the paper"
+echo "next: inspect verification/performance/results/*.csv and update the numbers quoted in the paper"

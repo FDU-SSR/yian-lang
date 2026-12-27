@@ -4,8 +4,8 @@ from yianc.package.source_info import SourceInfo;
 from std.core.path import Path, PathBuf;
 
 fn main() {
-    let std_source = Path.new("../../../../lib/src/core/slice.an").canonicalize().unwrap();
-    let fixture = Path.new("../../../../tests/basic/std/core/slice_prim.an").canonicalize().unwrap();
+    let std_source = Path.new("../../../../toolchain/lib/src/core/slice.an").canonicalize().unwrap();
+    let fixture = Path.new("../../../../verification/language/basic/std/core/slice_prim.an").canonicalize().unwrap();
 
     let map = PackageMap.new("app");
     let app_dependencies = Vec<String>.new();

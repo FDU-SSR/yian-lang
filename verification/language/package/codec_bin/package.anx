@@ -1,0 +1,8 @@
+[package]
+name = "codec_bin"
+kind = "bin"
+version = "0.1.0"
+
+[dependencies]
+codec = { path = "../../../../toolchain/third_party/codec" }
+codec_shared = { path = "../codec_shared" }

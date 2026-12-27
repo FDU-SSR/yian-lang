@@ -1,0 +1,2260 @@
+from anx.manifest.model import PackageKind;
+from anx.project.load import discover, load;
+from anx.project.model import Project;
+from anx.project.paths import standard_library_package_root;
+from json.parse import parse;
+from json.value import Number, Object, Value;
+from json.write import JsonWriter;
+from lsp.analysis.snapshot import Snapshot;
+from lsp.analysis.cache import CacheIdentity, cache_path, gather_identity, load as cache_load, publish as cache_publish;
+from std.core.sha256 import sha256;
+from lsp.analysis.inputs import SourceDocument;
+from lsp.analysis.query_index import QuerySnapshot;
+from lsp.analysis.rename import rename as rename_symbol;
+from lsp.analysis.source_index import DeclKind;
+from lsp.config import Config;
+from lsp.line_index import LineIndex;
+from lsp.workspace.units import WorkspaceUnits, RouteUnit;
+from lsp_protocol.types import Position, Range, ReferenceParams, TextDocumentIdentifier, TextDocumentPositionParams;
+from lsp_protocol.uri import path_to_uri, uri_to_path;
+from std.collections.hash_map import HashMap;
+from std.core.fs import canonicalize, read_to_string, resolve, try_exists;
+from std.core.ops import Index;
+from std.core.path import Path, PathBuf;
+from std.time import monotonic_nanos;
+from trace.tracer import measure_ns;
+from yianc.diagnostics.model import Severity;
+from lsp.analysis.diagnostic import LspDiagnostic;
+from yianc.common.text_pool import TextPool;
+from yianc.frontend.source import Position as SourcePosition, SourceTable, Span, collect_sources;
+from yianc.package.libraries import Libraries;
+from yianc.package.model import ModuleLocation, NativeC, NativeLLVM, PackageMap, PackageSpec;
+from yianc.package.model import PackageKind as TargetPackageKind;
+from yianc.package.unit import UnitInput;
+from yianc.preprocess.resource import ResourceResolver;
+from yianc.preprocess.unit import build_packages;
+from yianc.package.source_info import SourceInfo;
+from yianc.frontend.lex.token import KeywordKind, TokenPayload;
+
+const NANOS_PER_MILLISECOND: u64 = 1000000;
+
+fn package_kind_name(kind: PackageKind) -> str {
+    match kind { Bin => "bin", Lib => "lib", Hybrid => "hybrid" }
+}
+
+fn project_module_name(root: str, path: str) -> Option<String> {
+    let relative = match Path.new(path).strip_prefix(Path.new(root)) {
+        Some(value) => value.as_str(),
+        None => return Option<String>.None,
+    };
+    match relative.strip_suffix(".an") {
+        Some(value) => Option<String>.Some(String.from(value)),
+        None => Option<String>.None,
+    }
+}
+
+// The worker owns the analysis graph; the compiler receives the same records.
+fn package_map_from_project(project: Project&) -> PackageMap {
+    let map = PackageMap.new(project.root_package());
+    let index = 0u64;
+    while index < project.package_count() {
+        let package = project.package(index);
+        index += 1u64;
+        let dependencies = Vec<String>.new();
+        let dependency_index = 0u64;
+        while dependency_index < package.dependency_count() {
+            dependencies.push(String.from(package.dependency(dependency_index)));
+            dependency_index += 1u64;
+        }
+        let entry = match package.entry() {
+            Some(value) => project_module_name(package.source_root(), value),
+            None => Option<String>.None,
+        };
+        let kind = match package.kind() {
+            Bin => TargetPackageKind.Bin,
+            Lib => TargetPackageKind.Lib,
+            Hybrid => TargetPackageKind.Hybrid,
+        };
+        map.add_package(PackageSpec(String.from(package.name()), kind, entry,
+            dependencies, package.allows_ffi(), package.allows_restricted(),
+            Option<NativeLLVM>.None, Option<NativeC>.None));
+    }
+    let file_index = 0u64;
+    while file_index < project.file_count() {
+        let file = project.file(file_index);
+        file_index += 1u64;
+        let name = String.new();
+        defer name.drop();
+        let segment_index = 0u64;
+        while segment_index < file.module_len() {
+            if segment_index != 0u64 { name.push('/'); }
+            name.push_str(file.module_segment(segment_index));
+            segment_index += 1u64;
+        }
+        map.declare_module(file.package(), name.as_str(),
+            ModuleLocation.Local(PathBuf.from(file.path())));
+    }
+    map
+}
+
+fn append_flag(text: String&, enabled: bool) {
+    if enabled { text.push('1'); } else { text.push('0'); }
+}
+
+fn package_identity_text(project: Project&) -> String {
+    let text = String.new();
+    text.push_str(project.root_package());
+    text.push('\n');
+    let index = 0u64;
+    while index < project.package_count() {
+        let package = project.package(index);
+        text.push_str(package.name());
+        text.push('\t');
+        text.push_str(package.source_root());
+        text.push('\t');
+        text.push_str(package_kind_name(package.kind()));
+        match package.entry() {
+            Some(value) => { text.push('\t'); text.push_str(value); },
+            None => {},
+        }
+        text.push_str("\tdeps=");
+        let dependency_index = 0u64;
+        while dependency_index < package.dependency_count() {
+            if dependency_index > 0u64 { text.push(','); }
+            text.push_str(package.dependency(dependency_index));
+            dependency_index += 1u64;
+        }
+        text.push_str("\tffi=");
+        append_flag(&text, package.allows_ffi());
+        text.push_str("\trestricted=");
+        append_flag(&text, package.allows_restricted());
+        text.push('\n');
+        index += 1u64;
+    }
+    text
+}
+
+fn standard_library_package_root_from_source(std_root: str) -> PathBuf {
+    let source = Path.new(std_root);
+    let package = match source.parent() {
+        Some(value) => value,
+        None => source,
+    };
+    PathBuf.from(package.as_str())
+}
+
+fn resource_root_from_source(std_root: str) -> PathBuf {
+    let package = standard_library_package_root_from_source(std_root);
+    let root = match package.parent() {
+        Some(value) => PathBuf.from(value.as_str()),
+        None => PathBuf.from(package.as_str()),
+    };
+    package.drop();
+    root
+}
+
+struct StandaloneSnapshot {
+    path: String,
+    snapshot: Option<Snapshot>,
+}
+
+impl Drop for StandaloneSnapshot {
+    fn drop() {
+        self.path.drop();
+        match self.snapshot.take() {
+            Some(snapshot) => snapshot.drop(),
+            None => {},
+        }
+    }
+}
+
+fn failure(message: str) -> String { String.from(message) }
+
+fn timing_now() -> Option<u64> {
+    match monotonic_nanos() {
+        Ok(value) => Option<u64>.Some(value),
+        Err(problem) => { problem.drop(); Option<u64>.None },
+    }
+}
+
+fn record_timing(timings: Object&, name: str, started: Option<u64>, finished: Option<u64>) {
+    let from = match started { Some(value) => value, None => { return; } };
+    let to = match finished { Some(value) => value, None => { return; } };
+    if let Some(duration) = measure_ns(from, to) {
+        if duration <= u64(i64.max()) {
+            timings.insert(name, Value.Number(Number.Float(f64(duration) / f64(NANOS_PER_MILLISECOND))));
+        }
+    }
+}
+
+fn field_string(object: Object&, key: str) -> Option<str> {
+    match object.get(key) {
+        Some(value) => value.as_string(),
+        None => Option<str>.None,
+    }
+}
+
+fn semantic_input_identity(unit_key: str, mode: str, raw_pointers: bool,
+    std_root: str, package_map: str, manifests: Vec<String>&) -> Result<String, String> {
+        let writer = JsonWriter.new();
+        defer writer.drop();
+        writer.begin_object();
+        writer.key("unit_key");
+        writer.write_string(unit_key);
+        writer.key("mode");
+        writer.write_string(mode);
+        writer.key("pointer_mode");
+        writer.write_string(if raw_pointers { "raw" } else { "fat" });
+        writer.key("standard_library_root");
+        writer.write_string(std_root);
+        writer.key("package_map");
+        writer.write_string(package_map);
+        writer.key("manifests");
+        writer.begin_array();
+        for path in *manifests {
+            let text = match read_to_string(Path.new(path.as_str())) {
+                Ok(value) => value,
+                Err(problem) => {
+                    problem.drop();
+                    return Result<String, String>.Err(failure(
+                        "could not freeze a package manifest for input identity"));
+                },
+            };
+            writer.begin_object();
+            writer.key("path");
+            writer.write_string(path.as_str());
+            writer.key("text");
+            writer.write_string(text.as_str());
+            writer.end_object();
+            text.drop();
+        }
+        writer.end_array();
+        writer.end_object();
+        match writer.finish() {
+            Ok(value) => Result<String, String>.Ok(value),
+            Err(_) => {
+                Result<String, String>.Err(failure("could not encode semantic input identity"))
+            },
+        }
+    }
+
+fn field_u64(object: Object&, key: str) -> Option<u64> {
+    match object.get(key) {
+        Some(value) => match value {
+            Number(number) => match number {
+                Unsigned(number) => Option<u64>.Some(*number),
+                Signed(number) if *number >= 0i64 => Option<u64>.Some(u64(*number)),
+                _ => Option<u64>.None,
+            },
+            _ => Option<u64>.None,
+        },
+        None => Option<u64>.None,
+    }
+}
+
+fn field_bool(object: Object&, key: str) -> Option<bool> {
+    match object.get(key) {
+        Some(Boolean(value)) => Option<bool>.Some(*value),
+        _ => Option<bool>.None,
+    }
+}
+
+fn json_put(object: Object&, key: str, value: Value) {
+    if let Some(previous) = object.insert(key, value) { previous.drop(); }
+}
+
+fn empty_object() -> Value { Value.Object(Object.new()) }
+fn empty_array() -> Value { Value.Array(Vec<Value>.new()) }
+
+fn empty_semantic_tokens() -> Value {
+    let result = Object.new();
+    json_put(&result, "data", empty_array());
+    Value.Object(result)
+}
+
+pub struct WorkerFailure { pub code: i64, pub message: String }
+
+impl WorkerFailure {
+    static fn new(code: i64, message: str) -> Self {
+        Self(code=code, message=String.from(message))
+    }
+}
+
+impl Drop for WorkerFailure {
+    fn drop() { self.message.drop(); }
+}
+
+fn protocol_position(position: Position) -> Value {
+    let value = Object.new();
+    json_put(&value, "line", Value.Number(Number.Unsigned(position.line)));
+    json_put(&value, "character", Value.Number(Number.Unsigned(position.character)));
+    Value.Object(value)
+}
+
+fn protocol_range(query: QuerySnapshot&, file: u64, span: Span) -> Value {
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => return Value.Null,
+    };
+    let start = Position(line=span.start.row,
+        character=source.utf16_column(span.start.row, span.start.column));
+    let end = Position(line=span.end.row,
+        character=source.utf16_column(span.end.row, span.end.column));
+    let result = Object.new();
+    json_put(&result, "start", protocol_position(start));
+    json_put(&result, "end", protocol_position(end));
+    Value.Object(result)
+}
+
+fn protocol_cursor_range(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => return Value.Null,
+    };
+    let start = Position(line=row, character=source.utf16_column(row, column));
+    let end = Position(line=row, character=source.utf16_column(row, column + 1u64));
+    let result = Object.new();
+    json_put(&result, "start", protocol_position(start));
+    json_put(&result, "end", protocol_position(end));
+    Value.Object(result)
+}
+
+fn query_file(query: QuerySnapshot&, uri: str) -> Result<u64, WorkerFailure> {
+    let path = match uri_to_path(uri) {
+        Ok(value) => value,
+        Err(_) => return Result<u64, WorkerFailure>.Err(
+            WorkerFailure.new(-32602i64, "text document URI is invalid")),
+    };
+    defer path.drop();
+    let target = match resolve(Path.new(path.as_str())) {
+        Ok(value) => value,
+        Err(problem) => {
+            problem.drop();
+            return Result<u64, WorkerFailure>.Err(
+                WorkerFailure.new(-32602i64, "text document URI cannot be resolved"));
+        },
+    };
+    defer target.drop();
+    match query.file_for_path(target.as_str()) {
+        Some(file) => Result<u64, WorkerFailure>.Ok(file),
+        None => Result<u64, WorkerFailure>.Err(
+            WorkerFailure.new(-32801i64, "document is not part of the current analysis snapshot")),
+    }
+}
+
+fn position_column(query: QuerySnapshot&, file: u64, position: Position) -> u64 {
+    match query.file(file) {
+        Some(source) => source.scalar_column(position.line, position.character),
+        None => 0u64,
+    }
+}
+
+fn location_value(query: QuerySnapshot&, file: u64, span: Span) -> Value {
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => return Value.Null,
+    };
+    let uri = match path_to_uri(source.path.as_str()) {
+        Ok(value) => value,
+        Err(_) => return Value.Null,
+    };
+    defer uri.drop();
+    let result = Object.new();
+    json_put(&result, "uri", Value.String(String.from(uri.as_str())));
+    json_put(&result, "range", protocol_range(query, file, span));
+    Value.Object(result)
+}
+
+fn dedup_key(file: u64, span: Span) -> String {
+    let text = String.new();
+    let number = file.to_string_radix(10);
+    text.push_str(number.as_str());
+    number.drop();
+    for value in [span.start.row, span.start.column, span.end.row, span.end.column] {
+        text.push(':');
+        let part = value.to_string_radix(10);
+        text.push_str(part.as_str());
+        part.drop();
+    }
+    text
+}
+
+fn targets_at(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Vec<u64> {
+    let result = Vec<u64>.new();
+    let occurrences = query.occurrences_at(file, row, column);
+    defer occurrences.drop();
+    for occurrence_id in occurrences {
+        let occurrence = match query.occurrence(*occurrence_id) {
+            Some(value) => value,
+            None => continue,
+        };
+        match occurrence.target {
+            Some(target) => {
+                let known = false;
+                for previous in result { if *previous == target { known = true; break; } }
+                if !known { result.push(target); }
+            },
+            None => {},
+        }
+    }
+    if result.len() == 0u64 {
+        match query.declaration_at(file, row, column) {
+            Some(value) => result.push(value),
+            None => {},
+        }
+    }
+    result
+}
+
+fn target_kind(query: QuerySnapshot&, target: u64) -> DeclKind {
+    match query.decl(target) {
+        Some(value) => value.kind,
+        None => DeclKind.Type,
+    }
+}
+
+fn append_location(dedup: HashMap<String, bool>&, values: Vec<Value>&, query: QuerySnapshot&,
+    file: u64, span: Span) {
+        let key = dedup_key(file, span);
+        if dedup.contains(&key) { key.drop(); return; }
+        dedup.insert(key, true);
+        let value = location_value(query, file, span);
+        match value { Value.Null => {}, _ => values.push(value), }
+    }
+
+fn definition_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
+    let targets = targets_at(query, file, row, column);
+    defer targets.drop();
+    let dedup = HashMap<String, bool>.new();
+    defer dedup.drop();
+    let values = Vec<Value>.new();
+    for target in targets {
+        let declaration = match query.decl(*target) {
+            Some(value) => value,
+            None => continue,
+        };
+        append_location(&dedup, &values, query, declaration.file, declaration.span);
+    }
+    if values.len() == 0u64 { values.drop(); return Value.Null; }
+    if values.len() == 1u64 {
+        let single = values.remove(0u64);
+        values.drop();
+        return single;
+    }
+    Value.Array(values)
+}
+
+fn hover_kind_label(kind: DeclKind) -> str {
+    match kind {
+        Module => "module", Type => "type", Struct => "struct", Enum => "enum", Trait => "trait",
+        TypeParameter => "type parameter", Function => "fn", Method => "fn", Field => "field",
+        Variant => "variant", Variable => "let", Parameter => "parameter", Alias => "type",
+        Constant => "const",
+    }
+}
+
+fn symbol_kind_value(kind: DeclKind) -> u64 {
+    match kind {
+        Function => 12u64,
+        Method => 6u64,
+        Struct => 23u64,
+        Enum => 10u64,
+        Trait => 11u64,
+        Alias | Type => 5u64,
+        Field => 8u64,
+        Variant => 22u64,
+        Constant => 14u64,
+        Module => 2u64,
+        _ => 13u64,
+    }
+}
+
+fn append_hover_origin(query: QuerySnapshot&, contents: String&, file: u64) {
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => { return; },
+    };
+    if source.stdlib {
+        contents.push_str("\n\n*declared in the standard library*");
+        return;
+    }
+    match &source.module_name {
+        Some(module) => {
+            contents.push_str("\n\n*declared in ");
+            contents.push_str(module.as_str());
+            contents.push('*');
+        },
+        None => {},
+    }
+}
+
+fn hover_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
+    let targets = targets_at(query, file, row, column);
+    defer targets.drop();
+    let contents = String.new();
+    let seen = HashMap<String, bool>.new();
+    defer seen.drop();
+    for target in targets {
+        let declaration = match query.decl(*target) {
+            Some(value) => value,
+            None => continue,
+        };
+        let header = String.new();
+        let label = String.from(hover_kind_label(declaration.kind));
+        header.push_str(label.as_str());
+        label.drop();
+        header.push(' ');
+        header.push_str(declaration.name.as_str());
+        match &declaration.detail {
+            Some(detail) => {
+                if declaration.kind == DeclKind.Function || declaration.kind == DeclKind.Method {
+                    header.drop();
+                    header.push_str(detail.as_str());
+                }
+            },
+            None => {},
+        }
+        match &declaration.type_text {
+            Some(text) => {
+                if declaration.kind != DeclKind.Function && declaration.kind != DeclKind.Method &&
+                declaration.kind != DeclKind.Struct && declaration.kind != DeclKind.Enum &&
+                declaration.kind != DeclKind.Trait {
+                    header.push_str(": ");
+                    header.push_str(text.as_str());
+                }
+            },
+            None => {},
+        }
+        let key = String.from(header.as_str());
+        if !seen.contains(&key) {
+            seen.insert(String.from(header.as_str()), true);
+            if contents.as_slice().len() != 0u64 { contents.push_str("\n\n"); }
+            contents.push_str("```yian\n\n");
+            contents.push_str(header.as_str());
+            contents.push_str("\n\n```");
+            append_hover_origin(query, &contents, declaration.file);
+        }
+        key.drop();
+        header.drop();
+    }
+
+    let occurrences = query.occurrences_at(file, row, column);
+    defer occurrences.drop();
+    for occurrence_id in occurrences {
+        let occurrence = match query.occurrence(*occurrence_id) {
+            Some(value) => value,
+            None => continue,
+        };
+        let context = match &occurrence.signature {
+            Some(value) => Option<String>.Some(String.from(value.as_str())),
+            None => match &occurrence.type_text {
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
+                None => Option<String>.None,
+            },
+        };
+        match &context {
+            Some(text) => {
+                if !seen.contains(text) {
+                    seen.insert(String.from(text.as_str()), true);
+                    if contents.as_slice().len() != 0u64 { contents.push_str("\n\n"); }
+                    contents.push_str("```yian\n\n");
+                    contents.push_str(text.as_str());
+                    contents.push_str("\n\n```");
+                }
+                text.drop();
+            },
+            None => {},
+        }
+    }
+
+    if contents.as_slice().len() == 0u64 {
+        contents.drop();
+        return Value.Null;
+    }
+    let markup = Object.new();
+    json_put(&markup, "kind", Value.String(String.from("markdown")));
+    json_put(&markup, "value", Value.String(String.from(contents.as_str())));
+    let result = Object.new();
+    json_put(&result, "contents", Value.Object(markup));
+    json_put(&result, "range", protocol_cursor_range(query, file, row, column));
+    contents.drop();
+    Value.Object(result)
+}
+
+fn references_value(query: QuerySnapshot&, file: u64, row: u64, column: u64,
+    include_declaration: bool) -> Value {
+        let targets = targets_at(query, file, row, column);
+        defer targets.drop();
+        let dedup = HashMap<String, bool>.new();
+        defer dedup.drop();
+        let values = Vec<Value>.new();
+        for target in targets {
+            let occurrences = query.occurrences_of(*target);
+            defer occurrences.drop();
+            for occurrence_id in occurrences {
+                let occurrence = match query.occurrence(*occurrence_id) {
+                    Some(value) => value,
+                    None => continue,
+                };
+                if !include_declaration && occurrence.is_declaration { continue; }
+                append_location(&dedup, &values, query, occurrence.file, occurrence.span);
+            }
+        }
+        Value.Array(values)
+    }
+
+fn highlight_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
+    let targets = targets_at(query, file, row, column);
+    defer targets.drop();
+    let dedup = HashMap<String, bool>.new();
+    defer dedup.drop();
+    let values = Vec<Value>.new();
+    for target in targets {
+        let occurrences = query.occurrences_of(*target);
+        defer occurrences.drop();
+        for occurrence_id in occurrences {
+            let occurrence = match query.occurrence(*occurrence_id) {
+                Some(value) => value,
+                None => continue,
+            };
+            if occurrence.file != file { continue; }
+            let key = dedup_key(file, occurrence.span);
+            if dedup.contains(&key) { key.drop(); continue; }
+            dedup.insert(key, true);
+            let item = Object.new();
+            json_put(&item, "range", protocol_range(query, file, occurrence.span));
+            json_put(&item, "kind", Value.Number(Number.Unsigned(
+                if occurrence.is_declaration { 3u64 } else { 2u64 })));
+            values.push(Value.Object(item));
+        }
+    }
+    Value.Array(values)
+}
+
+fn document_symbols_value(query: QuerySnapshot&, file: u64) -> Value {
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => return empty_array(),
+    };
+    let ids = source.declarations();
+    let values = Vec<Value>.new();
+    for id in *ids {
+        let declaration = match query.decl(*id) {
+            Some(value) => value,
+            None => continue,
+        };
+        let include = match declaration.kind {
+            Function | Method | Struct | Enum | Trait | Alias | Field | Variant | Constant => true,
+            _ => false,
+        };
+        if !include { continue; }
+        let rendered = protocol_range(query, file, declaration.span);
+        let object = Object.new();
+        json_put(&object, "name", Value.String(String.from(declaration.name.as_str())));
+        json_put(&object, "kind", Value.Number(Number.Unsigned(symbol_kind_value(declaration.kind))));
+        json_put(&object, "range", rendered.clone());
+        json_put(&object, "selectionRange", rendered);
+        let detail = match &declaration.detail {
+            Some(value) => Option<String>.Some(String.from(value.as_str())),
+            None => match &declaration.type_text {
+                Some(value) => Option<String>.Some(String.from(value.as_str())),
+                None => Option<String>.None,
+            },
+        };
+        match &detail {
+            Some(value) => json_put(&object, "detail", Value.String(String.from(value.as_str()))),
+            None => {},
+        }
+        match detail { Some(value) => value.drop(), None => {}, }
+        values.push(Value.Object(object));
+    }
+    Value.Array(values)
+}
+
+fn decoration_value(text: str, value: Value) -> Value {
+    let result = Object.new();
+    json_put(&result, "source_sha256", Value.String(sha256(text.as_slice())));
+    json_put(&result, "value", value);
+    Value.Object(result)
+}
+
+fn semantic_tokens_value(query: QuerySnapshot&, file: u64) -> Value {
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => return empty_semantic_tokens(),
+    };
+    let data = source.tokens();
+    let values = Vec<Value>.new();
+    for value in *data {
+        values.push(Value.Number(Number.Unsigned(*value)));
+    }
+    let result = Object.new();
+    json_put(&result, "data", Value.Array(values));
+    decoration_value(source.text.as_str(), Value.Object(result))
+}
+
+fn position_in_range(range: Range&, line: u64, character: u64) -> bool {
+    let after_start = range.start.line < line ||
+    (range.start.line == line && range.start.character <= character);
+    let before_end = line < range.end.line ||
+    (line == range.end.line && character <= range.end.character);
+    after_start && before_end
+}
+
+fn inlay_hint_value(query: QuerySnapshot&, file: u64, range: Range) -> Value {
+    let values = Vec<Value>.new();
+    let source = match query.file(file) {
+        Some(value) => value,
+        None => return Value.Array(values),
+    };
+    for declaration_id in source.declarations_in_source_order() {
+        let declaration = match query.decl(*declaration_id) {
+            Some(value) => value,
+            None => continue,
+        };
+        let hint = match &declaration.type_hint {
+            Some(value) => value,
+            None => continue,
+        };
+        let end = declaration.span.end;
+        let character = source.utf16_column(end.row, end.column);
+        if !position_in_range(&range, end.row, character) { continue; }
+        let label = String.from(": ");
+        label.push_str(hint.as_str());
+        let item = Object.new();
+        json_put(&item, "position", protocol_position(Position(line=end.row, character=character)));
+        json_put(&item, "label", Value.String(label));
+        json_put(&item, "kind", Value.Number(Number.Unsigned(1u64)));
+        values.push(Value.Object(item));
+    }
+    decoration_value(source.text.as_str(), Value.Array(values))
+}
+
+fn stdlib_path(config: Config&) -> Result<PathBuf, String> {
+    match &config.compiler_root {
+        Some(root) => {
+            let nested = Path.new(root.as_str()).join("toolchain/lib/src");
+            defer nested.drop();
+            match canonicalize(&nested) {
+                Ok(path) => Result<PathBuf, String>.Ok(path),
+                Err(problem) => {
+                    problem.drop();
+                    let candidate = Path.new(root.as_str()).join("lib/src");
+                    defer candidate.drop();
+                    match canonicalize(&candidate) {
+                        Ok(path) => Result<PathBuf, String>.Ok(path),
+                        Err(problem) => {
+                            let message = String.from("cannot locate standard library: ");
+                            message.push_str(problem.msg());
+                            problem.drop();
+                            Result<PathBuf, String>.Err(message)
+                        },
+                    }
+                },
+            }
+        },
+        None => match standard_library_package_root() {
+            Ok(package) => {
+                defer package.drop();
+                let candidate = package.join("src");
+                defer candidate.drop();
+                match canonicalize(&candidate) {
+                    Ok(path) => Result<PathBuf, String>.Ok(path),
+                    Err(problem) => {
+                        let message = String.from("cannot locate standard library: ");
+                        message.push_str(problem.msg());
+                        problem.drop();
+                        Result<PathBuf, String>.Err(message)
+                    },
+                }
+            },
+            Err(message) => Result<PathBuf, String>.Err(message),
+        },
+    }
+}
+
+fn parse_open_paths(value: Value&) -> Result<Vec<PathBuf>, String> {
+    let array = match value.as_array() {
+        Some(value) => value,
+        None => return Result<Vec<PathBuf>, String>.Err(failure("open_uris must be an array")),
+    };
+    let paths = Vec<PathBuf>.new();
+    rollback paths.drop();
+
+    for item in *array {
+        let uri = match item {
+            String(value) => value.as_str(),
+            _ => return Result<Vec<PathBuf>, String>.Err(failure("open document URI must be a string")),
+        };
+        let path = match uri_to_path(uri) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        defer path.drop();
+        let resolved = match resolve(Path.new(path.as_str())) {
+            Ok(value) => value,
+            Err(problem) => { problem.drop(); return Result<Vec<PathBuf>, String>.Err(failure("could not resolve document path")); },
+        };
+        paths.push(resolved);
+    }
+
+    commit;
+    Result<Vec<PathBuf>, String>.Ok(paths)
+}
+
+fn collect_standalone_paths(std_root: str, source_path: str) -> Result<Vec<PathBuf>, String> {
+    let root = PathBuf.from(std_root);
+    defer root.drop();
+    let roots = [root];
+    match collect_sources(roots.as_slice()) {
+        Ok(paths) => {
+            paths.push(PathBuf.from(source_path));
+            Result<Vec<PathBuf>, String>.Ok(paths)
+        },
+        Err(problem) => {
+            let message = String.from("could not collect standard-library sources: ");
+            message.push_str(problem.error.msg());
+            problem.drop();
+            Result<Vec<PathBuf>, String>.Err(message)
+        },
+    }
+}
+
+fn string_contains(values: Vec<String>&, value: str) -> bool {
+    for item in *values { if item.as_str() == value { return true; } }
+    false
+}
+
+fn project_roots(project: Project&) -> Vec<String> {
+    let roots = Vec<String>.new();
+    let pending = Vec<String>.new();
+    let visited = Vec<String>.new();
+    pending.push(String.from(project.root_package()));
+    pending.push(String.from(project.std_package()));
+    while pending.len() != 0u64 {
+        let name = match pending.pop() { Some(value) => value, None => break };
+        if string_contains(&visited, name.as_str()) { name.drop(); continue; }
+        visited.push(String.from(name.as_str()));
+        match project.package_by_name(name.as_str()) {
+            Some(package) => {
+                let root = package.source_root();
+                if !string_contains(&roots, root) { roots.push(String.from(root)); }
+                let dependency = 0u64;
+                while dependency < package.dependency_count() {
+                    pending.push(String.from(package.dependency(dependency)));
+                    dependency += 1u64;
+                }
+            },
+            None => {},
+        }
+        name.drop();
+    }
+    pending.drop();
+    visited.drop();
+    roots
+}
+
+fn project_manifests(project: Project&) -> Vec<String> {
+    let paths = Vec<String>.new();
+    let pending = Vec<String>.new();
+    let visited = Vec<String>.new();
+    pending.push(String.from(project.root_package()));
+    pending.push(String.from(project.std_package()));
+    while pending.len() != 0u64 {
+        let name = match pending.pop() { Some(value) => value, None => break };
+        if string_contains(&visited, name.as_str()) { name.drop(); continue; }
+        visited.push(String.from(name.as_str()));
+        match project.package_by_name(name.as_str()) {
+            Some(package) => {
+                let manifest = package.manifest_path();
+                if !string_contains(&paths, manifest) { paths.push(String.from(manifest)); }
+                let dependency = 0u64;
+                while dependency < package.dependency_count() {
+                    pending.push(String.from(package.dependency(dependency)));
+                    dependency += 1u64;
+                }
+            },
+            None => {},
+        }
+        name.drop();
+    }
+    pending.drop();
+    visited.drop();
+    paths
+}
+
+fn project_files(project: Project&) -> Vec<String> {
+    let paths = Vec<String>.new();
+    let files = project.build_files();
+    for path in files {
+        if !string_contains(&paths, path.as_str()) { paths.push(String.from(path.as_str())); }
+    }
+    files.drop();
+    paths
+}
+
+fn load_sources(paths: Vec<PathBuf>&, names: TextPool&) -> Result<SourceTable, String> {
+    match SourceTable.from_paths(paths.as_slice(), names) {
+        Ok(sources) => Result<SourceTable, String>.Ok(sources),
+        Err(problem) => {
+            let message = String.from(problem.error.msg());
+            problem.drop();
+            Result<SourceTable, String>.Err(message)
+        },
+    }
+}
+
+fn snapshot_documents(sources: SourceTable&) -> Vec<SourceDocument> {
+    let documents = Vec<SourceDocument>.with_capacity(sources.len());
+    let index = 0u64;
+    while index < sources.len() {
+        let source = sources.file(index);
+        documents.push(SourceDocument(path=String.from(source.path().as_str()),
+            text=String.from(source.text())));
+        index += 1u64;
+    }
+    documents
+}
+
+fn unit_revision(revisions: Object&, key: str, fallback: u64) -> u64 {
+    match field_u64(revisions, key) {
+        Some(value) => value,
+        None => fallback,
+    }
+}
+
+fn string_array(values: Vec<String>&) -> Value {
+    let result = Vec<Value>.with_capacity(values.len());
+    for value in *values { result.push(Value.String(String.from(value.as_str()))); }
+    Value.Array(result)
+}
+
+fn unit_result(key: str, revision: u64, ready: bool, full_analysis: bool,
+    reuse_kind: str, strict_analysis_ns: i64, source_index_ns: i64,
+    semantic_index_ns: i64, query_index_ns: i64, cache_state: str, diagnostics: Object&) -> Value {
+        let result = Object.new();
+        json_put(&result, "key", Value.String(String.from(key)));
+        json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
+        json_put(&result, "analysis_ready", Value.Boolean(ready));
+        json_put(&result, "full_analysis", Value.Boolean(full_analysis));
+        json_put(&result, "reuse_kind", Value.String(String.from(reuse_kind)));
+        json_put(&result, "cache_state", Value.String(String.from(cache_state)));
+        json_put(&result, "session_released", Value.Boolean(ready));
+        json_put(&result, "strict_analysis_count",
+            Value.Number(Number.Unsigned(if full_analysis { 1u64 } else { 0u64 })));
+        let indexes_built = full_analysis && ready;
+        json_put(&result, "source_index_build_count",
+            Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
+        json_put(&result, "semantic_index_build_count",
+            Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
+        json_put(&result, "query_index_build_count",
+            Value.Number(Number.Unsigned(if indexes_built { 1u64 } else { 0u64 })));
+        let timings = Object.new();
+        timings.insert("strict_analysis_ms",
+            Value.Number(Number.Float(f64(strict_analysis_ns) / f64(NANOS_PER_MILLISECOND))));
+        timings.insert("source_index_ms",
+            Value.Number(Number.Float(f64(source_index_ns) / f64(NANOS_PER_MILLISECOND))));
+        timings.insert("semantic_index_ms",
+            Value.Number(Number.Float(f64(semantic_index_ns) / f64(NANOS_PER_MILLISECOND))));
+        timings.insert("query_index_ms",
+            Value.Number(Number.Float(f64(query_index_ns) / f64(NANOS_PER_MILLISECOND))));
+        json_put(&result, "analysis_timings", Value.Object(timings));
+        json_put(&result, "diagnostics", Value.Object(diagnostics.clone()));
+        Value.Object(result)
+    }
+
+fn query_document_uri(params: Value&) -> Option<String> {
+    let object = match params.as_object() {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    let document = match object.get("textDocument") {
+        Some(value) => match value.as_object() {
+            Some(value) => value,
+            None => return Option<String>.None,
+        },
+        None => return Option<String>.None,
+    };
+    match field_string(document, "uri") {
+        Some(uri) => Option<String>.Some(String.from(uri)),
+        None => Option<String>.None,
+    }
+}
+
+fn empty_query_result(method: str) -> Value {
+    match method {
+        "textDocument/definition" | "textDocument/hover" |
+        "textDocument/prepareRename" | "textDocument/rename" => Value.Null,
+        "textDocument/semanticTokens/full" => empty_semantic_tokens(),
+        _ => empty_array(),
+    }
+}
+
+fn append_diagnostic_groups(target: Object&, source: Object&) {
+    let iterator = source.iter();
+    while let Some((uri, values)) = iterator.next() {
+        match values.as_array() {
+            Some(items) => {
+                if items.len() == 0u64 {
+                    let present = {
+                        let found = false;
+                        let existing = target.iter();
+                        while let Some((key, _)) = existing.next() {
+                            if key == uri { found = true; break; }
+                        }
+                        found
+                    };
+                    if !present {
+                        json_put(target, uri, empty_array());
+                    }
+                }
+                for item in *items { append_grouped(target, uri, item.clone()); }
+            },
+            None => {},
+        }
+    }
+}
+
+fn json_diagnostic(path: String, span: Span, code: str, severity: u64,
+    source: str, message: str, text: str) -> Value {
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(problem) => { let _ = problem.kind; path.drop(); return Value.Null; },
+        };
+        defer { uri.drop(); path.drop(); };
+        let index = LineIndex.new(text);
+        defer index.drop();
+        let range = Object.new();
+        let start = Object.new();
+        json_put(&start, "line", Value.Number(Number.Unsigned(span.start.row)));
+        json_put(&start, "character", Value.Number(Number.Unsigned(index.utf16_column(span.start.row, span.start.column))));
+        json_put(&range, "start", Value.Object(start));
+        let end = Object.new();
+        json_put(&end, "line", Value.Number(Number.Unsigned(span.end.row)));
+        json_put(&end, "character", Value.Number(Number.Unsigned(index.utf16_column(span.end.row, span.end.column))));
+        json_put(&range, "end", Value.Object(end));
+
+        let result = Object.new();
+        json_put(&result, "range", Value.Object(range));
+        json_put(&result, "severity", Value.Number(Number.Unsigned(severity)));
+        json_put(&result, "code", Value.String(String.from(code)));
+        json_put(&result, "source", Value.String(String.from(source)));
+        json_put(&result, "message", Value.String(String.from(message)));
+        Value.Object(result)
+    }
+
+fn append_grouped(groups: Object&, uri: str, diagnostic: Value) {
+    match groups.get(uri) {
+        Some(existing) => match existing.as_array() {
+            Some(items) => items.push(diagnostic),
+            None => diagnostic.drop(),
+        },
+        None => {
+            let values = Vec<Value>.new();
+            values.push(diagnostic);
+            json_put(groups, uri, Value.Array(values));
+        },
+    }
+}
+
+fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, groups: Object&,
+    global_path: Option<str>) {
+        let (source_path, span) = match &diagnostic.path {
+            Some(path) => match &diagnostic.span {
+                Some(span) => (path.as_str(), *span),
+                None => { return; },
+            },
+            None => match global_path {
+                Some(path) => (path, Span(SourcePosition(0, 0), SourcePosition(0, 0))),
+                None => { return; },
+            },
+        };
+        let path = String.from(source_path);
+        let text = match snapshot.text_for_path(source_path) {
+            Some(value) => String.from(value),
+            None => String.new(),
+        };
+        let severity = match diagnostic.code.severity() {
+            Severity.Error => 1u64,
+            Severity.Warning => 2u64,
+            Severity.Note => 3u64,
+        };
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(problem) => { let _ = problem.kind; path.drop(); text.drop(); return; },
+        };
+        let item = json_diagnostic(path, span, diagnostic.code.text(), severity, "yian",
+            diagnostic.message.as_str(), text.as_str());
+        text.drop();
+        if let Value.Null = item { uri.drop(); return; }
+        append_grouped(groups, uri.as_str(), item);
+        uri.drop();
+    }
+
+fn snapshot_diagnostics(snapshot: Snapshot&, open: PathBuf[], project_diagnostics: Value,
+    global_path: Option<str>) -> Value {
+        let groups = Object.new();
+        let failure_index = 0u64;
+        while failure_index < snapshot.failure_count() {
+            match snapshot.failure_diagnostic(failure_index) {
+                Some(diagnostic) => add_analysis_diagnostic(snapshot, diagnostic, &groups, global_path),
+                None => {},
+            }
+            failure_index += 1u64;
+        }
+        match snapshot.query() {
+            Some(query) => {
+                let warning_index = 0u64;
+                while warning_index < query.warnings_len() {
+                    match query.warning(warning_index) {
+                        Some(warning) => add_analysis_diagnostic(snapshot, warning, &groups, Option<str>.None),
+                        None => {},
+                    }
+                    warning_index += 1u64;
+                }
+            },
+            None => {},
+        }
+        for path in open {
+            let uri = match path_to_uri(path.as_str()) {
+                Ok(value) => value,
+                Err(problem) => { let _ = problem.kind; continue; },
+            };
+            if groups.get(uri.as_str()).is_none() { json_put(&groups, uri.as_str(), empty_array()); }
+            uri.drop();
+        }
+        if let Some(project_items) = project_diagnostics.as_array() {
+            for record in *project_items {
+                if let Some(fields) = record.as_object() {
+                    match (field_string(fields, "uri"), fields.get("diagnostic")) {
+                        (Some(uri), Some(diagnostic)) => append_grouped(&groups, uri, diagnostic.clone()),
+                        _ => {},
+                    }
+                }
+            }
+        }
+        let result = Object.new();
+        json_put(&result, "diagnostics", Value.Object(groups));
+        json_put(&result, "project_diagnostics", project_diagnostics);
+        Value.Object(result)
+    }
+
+fn project_diagnostic_groups(open: Vec<PathBuf>&, project_diagnostics: Value&) -> Object {
+    let groups = Object.new();
+    for path in *open {
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(problem) => { let _ = problem.kind; continue; },
+        };
+        if groups.get(uri.as_str()).is_none() { json_put(&groups, uri.as_str(), empty_array()); }
+        uri.drop();
+    }
+    if let Some(project_items) = project_diagnostics.as_array() {
+        for record in *project_items {
+            if let Some(fields) = record.as_object() {
+                match (field_string(fields, "uri"), fields.get("diagnostic")) {
+                    (Some(uri), Some(diagnostic)) => append_grouped(&groups, uri, diagnostic.clone()),
+                    _ => {},
+                }
+            }
+        }
+    }
+    groups
+}
+
+fn diagnostics_from_result(result: Value) -> Object {
+    let groups = match result.as_object() {
+        Some(object) => match object.get("diagnostics") {
+            Some(value) => match value.as_object() {
+                Some(groups) => groups.clone(),
+                None => Object.new(),
+            },
+            None => Object.new(),
+        },
+        None => Object.new(),
+    };
+    result.drop();
+    groups
+}
+
+struct ProjectUnit {
+    root: String,
+    key: String,
+    project: Option<Project>,
+    invalid: bool,
+    diagnostics: Value,
+    files: Vec<String>,
+    roots: Vec<String>,
+    manifests: Vec<String>,
+    snapshot: Option<Snapshot>,
+}
+
+impl ProjectUnit {
+    fn route_unit() -> RouteUnit {
+        let files = Vec<String>.new();
+        for path in self.files { files.push(String.from(path.as_str())); }
+        let roots = Vec<String>.new();
+        for path in self.roots { roots.push(String.from(path.as_str())); }
+        let manifests = Vec<String>.new();
+        for path in self.manifests { manifests.push(String.from(path.as_str())); }
+        RouteUnit.new(self.key.as_str(), self.root.as_str(), files, roots, manifests)
+    }
+
+    fn take_snapshot() -> Option<Snapshot> { self.snapshot.take() }
+}
+
+impl Drop for ProjectUnit {
+    fn drop() {
+        self.root.drop();
+        self.key.drop();
+        match self.project.take() { Some(value) => value.drop(), None => {}, }
+        self.diagnostics.drop();
+        self.files.drop();
+        self.roots.drop();
+        self.manifests.drop();
+        match self.snapshot.take() { Some(value) => value.drop(), None => {}, }
+    }
+}
+
+fn project_key(root: str) -> String {
+    let key = String.from("project:");
+    key.push_str(root);
+    key
+}
+
+fn is_project_path(path: str) -> bool {
+    path.ends_with(".an") || path.ends_with("/package.anx") || path == "package.anx"
+}
+
+fn project_root_for_path(path: str) -> Option<String> {
+    let source = Path.new(path);
+    let parent = match source.parent() {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    match discover(parent.as_str()) {
+        Some(found) => {
+            let text = String.from(found.as_str());
+            found.drop();
+            Option<String>.Some(text)
+        },
+        None => Option<String>.None,
+    }
+}
+
+fn open_project_roots(open: Vec<PathBuf>&) -> Vec<String> {
+    let roots = Vec<String>.new();
+    for path in *open {
+        if !is_project_path(path.as_str()) { continue; }
+        let candidate = match project_root_for_path(path.as_str()) {
+            Some(value) => value,
+            None => continue,
+        };
+        if !string_contains(&roots, candidate.as_str()) {
+            roots.push(candidate);
+        } else {
+            candidate.drop();
+        }
+    }
+    roots
+}
+
+fn find_project_root(units: Vec<ProjectUnit>&, root: str) -> Option<u64> {
+    let index = 0u64;
+    while index < units.len() {
+        if units[index].root.as_str() == root { return Option<u64>.Some(index); }
+        index += 1u64;
+    }
+    Option<u64>.None
+}
+
+fn project_open_paths(open: Vec<PathBuf>&, key: str, routes: WorkspaceUnits&) -> Vec<PathBuf> {
+    let result = Vec<PathBuf>.new();
+    for path in *open {
+        let routed = routes.key_for_path(path.as_str());
+        defer routed.drop();
+        if routed.as_str() == key { result.push(PathBuf.from(path.as_str())); }
+    }
+    result
+}
+
+fn filter_unit_diagnostics(groups: Object&, unit_key: str, routes: WorkspaceUnits&) {
+    let removals = Vec<String>.new();
+    let iterator = groups.iter();
+    while let Some((uri, _)) = iterator.next() {
+        match uri_to_path(uri) {
+            Ok(path) => {
+                let owner = routes.key_for_path(path.as_str());
+                if routes.is_route_key(owner.as_str()) && owner.as_str() != unit_key {
+                    removals.push(String.from(uri));
+                }
+                owner.drop();
+                path.drop();
+            },
+            Err(problem) => { let _ = problem.kind; },
+        }
+    }
+    for uri in removals {
+        match groups.remove(uri.as_str()) {
+            Some(value) => value.drop(),
+            None => {},
+        }
+    }
+    removals.drop();
+}
+
+fn load_project_unit(root: str, std_root: str, previous_snapshot: Option<Snapshot>) -> Result<ProjectUnit, String> {
+    let key = project_key(root);
+    let std_package_root = standard_library_package_root_from_source(std_root);
+    defer std_package_root.drop();
+    let report = match load(root, &std_package_root) {
+        Ok(value) => value,
+        Err(problem) => {
+            defer problem.drop();
+            key.drop();
+            match previous_snapshot { Some(value) => value.drop(), None => {}, }
+            return Result<ProjectUnit, String>.Err(f"Could not load project {root}: {problem.msg()}");
+        },
+    };
+    let diagnostics = Vec<Value>.new();
+    for problem in report.diagnostics() {
+        let path = match problem.path() {
+            Some(value) => String.from(value),
+            None => String.from(root),
+        };
+        let uri = match path_to_uri(path.as_str()) {
+            Ok(value) => value,
+            Err(error) => { let _ = error.kind; path.drop(); continue; },
+        };
+        let range = Object.new();
+        let zero = Object.new();
+        json_put(&zero, "line", Value.Number(Number.Unsigned(0u64)));
+        json_put(&zero, "character", Value.Number(Number.Unsigned(0u64)));
+        json_put(&range, "start", Value.Object(zero.clone()));
+        json_put(&range, "end", Value.Object(zero));
+        let item = Object.new();
+        json_put(&item, "range", Value.Object(range));
+        json_put(&item, "severity", Value.Number(Number.Unsigned(1u64)));
+        json_put(&item, "code", Value.String(String.from(problem.code())));
+        json_put(&item, "source", Value.String(String.from("anx")));
+        json_put(&item, "message", Value.String(String.from(problem.message())));
+        let record = Object.new();
+        json_put(&record, "uri", Value.String(uri));
+        json_put(&record, "diagnostic", Value.Object(item));
+        diagnostics.push(Value.Object(record));
+        path.drop();
+    }
+    let invalid = !report.clean();
+    let project = report.take_project();
+    let files = match &project {
+        Some(value) => project_files(value),
+        None => Vec<String>.new(),
+    };
+    let roots = match &project {
+        Some(value) => project_roots(value),
+        None => {
+            let fallback = Vec<String>.new();
+            let source = Path.new(root).join("src");
+            fallback.push(String.from(source.as_str()));
+            source.drop();
+            fallback
+        },
+    };
+    let manifests = match &project {
+        Some(value) => project_manifests(value),
+        None => {
+            let fallback = Vec<String>.new();
+            let manifest = Path.new(root).join("package.anx");
+            fallback.push(String.from(manifest.as_str()));
+            manifest.drop();
+            fallback
+        },
+    };
+    report.drop();
+    let snapshot = if invalid {
+        match previous_snapshot { Some(value) => value.drop(), None => {}, }
+        Option<Snapshot>.None
+    } else {
+        previous_snapshot
+    };
+    Result<ProjectUnit, String>.Ok(ProjectUnit(root=String.from(root), key=key,
+        project=project, invalid=invalid, diagnostics=Value.Array(diagnostics),
+        files=files, roots=roots, manifests=manifests, snapshot=snapshot))
+}
+
+struct UnitAnalysis {
+    result: Value,
+    groups: Object,
+    ready: bool,
+    full_analysis: bool,
+}
+
+fn project_cache_path(project: Project&) -> Option<String> {
+    let package = match project.package_by_name(project.root_package()) {
+        Some(value) => value,
+        None => return Option<String>.None,
+    };
+    match cache_path(package.root()) {
+        Ok(value) => Option<String>.Some(value),
+        Err(message) => { message.drop(); Option<String>.None },
+    }
+}
+
+fn analyze_project_unit(unit: ProjectUnit&, open: Vec<PathBuf>&, routes: WorkspaceUnits&,
+    raw_pointers: bool, std_root: str, cache_identity: Option<CacheIdentity&>,
+    revisions: Option<Object&>, topology: u64) -> Result<UnitAnalysis, String> {
+        let open_paths = project_open_paths(open, unit.key.as_str(), routes);
+        defer open_paths.drop();
+        let unit_revision_value = match revisions {
+            Some(values) => unit_revision(values, unit.key.as_str(), 0u64),
+            None => 0u64,
+        };
+        if unit.invalid || unit.project.is_none() {
+            match unit.snapshot.take() { Some(previous) => previous.drop(), None => {}, }
+            let groups = project_diagnostic_groups(&open_paths, &unit.diagnostics);
+            filter_unit_diagnostics(&groups, unit.key.as_str(), routes);
+            let result = unit_result(unit.key.as_str(), unit_revision_value, false, false,
+                "failed", 0i64, 0i64, 0i64, 0i64, "disabled", &groups);
+            return Result<UnitAnalysis, String>.Ok(UnitAnalysis(result=result, groups=groups,
+                ready=false, full_analysis=false));
+        }
+
+        let project = match &unit.project { Some(value) => value, None => @panic("project analysis requires a project") };
+        let project_paths = project.build_files();
+        defer project_paths.drop();
+        let names = TextPool.new();
+        defer names.drop();
+        let sources = load_sources(&project_paths, &names)?;
+        defer sources.drop();
+        let project_documents = snapshot_documents(&sources);
+        defer project_documents.drop();
+        let package_identity = String.new();
+        defer package_identity.drop();
+        let identity_text = package_identity_text(project);
+        defer identity_text.drop();
+        package_identity.push_str(identity_text.as_str());
+        let package_map = package_map_from_project(project);
+        let manifest_paths = Vec<String>.new();
+        for path in unit.manifests { manifest_paths.push(String.from(path.as_str())); }
+        defer manifest_paths.drop();
+        let configuration_identity = match semantic_input_identity(unit.key.as_str(), "project",
+            raw_pointers, std_root, package_identity.as_str(), &manifest_paths) {
+                Ok(value) => value,
+                Err(message) => {
+                    package_map.drop();
+                    return Result<UnitAnalysis, String>.Err(message);
+                },
+            };
+        defer configuration_identity.drop();
+        let config_digest = sha256(configuration_identity.as_str().as_slice());
+        defer config_digest.drop();
+        let cache_path_value = project_cache_path(project);
+        defer { match &cache_path_value { Some(value) => value.drop(), None => {}, } };
+        let strict_analysis = false;
+        let ready = false;
+        let cache_state = "disabled";
+        let reuse_kind = "failed";
+        let strict_ns = 0i64;
+        let source_ns = 0i64;
+        let semantic_ns = 0i64;
+        let query_ns = 0i64;
+
+        let previous = unit.snapshot.take();
+        let reused = match &previous {
+            Some(snapshot) => snapshot.same_inputs(configuration_identity.as_str(), &project_documents),
+            None => false,
+        };
+        let snapshot = if reused {
+            package_map.drop();
+            match previous {
+                Some(value) => {
+                    value.rebind_revision(unit_revision_value, topology);
+                    value
+                },
+                None => return Result<UnitAnalysis, String>.Err(failure("reusable project snapshot disappeared")),
+            }
+        } else {
+            match previous { Some(value) => value.drop(), None => {}, }
+            let loaded = match cache_identity {
+                Some(identity) => match &cache_path_value {
+                    Some(path) => {
+                        match cache_load(path.as_str(), identity, config_digest.as_str(), &project_documents) {
+                            Some(query) => { cache_state = "disk"; Option<QuerySnapshot>.Some(query) },
+                            None => { cache_state = "miss"; Option<QuerySnapshot>.None },
+                        }
+                    },
+                    None => Option<QuerySnapshot>.None,
+                },
+                None => Option<QuerySnapshot>.None,
+            };
+            match loaded {
+                Some(query) => {
+                    package_map.drop();
+                    Snapshot.restored(unit_revision_value, topology, configuration_identity.as_str(),
+                        &project_documents, query)
+                },
+                None => {
+                    let source_info = match SourceInfo.new(package_map, Libraries.new()) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            return Result<UnitAnalysis, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    match Snapshot.analyze(unit_revision_value, topology, configuration_identity.as_str(),
+                        &project_documents, &sources, &names, source_info, raw_pointers, std_root, true) {
+                            Ok(value) => value,
+                            Err(message) => return Result<UnitAnalysis, String>.Err(message),
+                        }
+                },
+            }
+        };
+        if reused {
+            reuse_kind = if snapshot.ready() { "memory" } else { "failed_memory" };
+        } elif cache_state == "disk" {
+            reuse_kind = "disk";
+        } else {
+            strict_analysis = true;
+            reuse_kind = "analyzed";
+        }
+        let global_path = match project.package_by_name(project.root_package()) {
+            Some(root) => match root.entry() {
+                Some(path) => Option<str>.Some(path),
+                None => Option<str>.Some(root.manifest_path()),
+            },
+            _ => Option<str>.None,
+        };
+        let result_value = snapshot_diagnostics(&snapshot, open_paths.as_slice(),
+            unit.diagnostics.clone(), global_path);
+        let groups = diagnostics_from_result(result_value);
+        filter_unit_diagnostics(&groups, unit.key.as_str(), routes);
+        ready = snapshot.ready();
+        strict_ns = if strict_analysis { snapshot.strict_analysis_ns() } else { 0i64 };
+        source_ns = if strict_analysis && ready { snapshot.source_index_ns() } else { 0i64 };
+        semantic_ns = if strict_analysis && ready { snapshot.semantic_index_ns() } else { 0i64 };
+        query_ns = if strict_analysis && ready { snapshot.query_index_ns() } else { 0i64 };
+        if ready && !unit.invalid && cache_state != "disk" {
+            match &cache_path_value {
+                Some(path) => match cache_identity {
+                    Some(identity) => match snapshot.query() {
+                        Some(query) => {
+                            match cache_publish(path.as_str(), identity, config_digest.as_str(),
+                                &project_documents, query) {
+                                    Ok(_) => { cache_state = "published"; },
+                                    Err(message) => {
+                                        report_cache_error(message.as_str());
+                                        message.drop();
+                                        cache_state = "write_failed";
+                                    },
+                                }
+                        },
+                        None => {},
+                    },
+                    None => {},
+                },
+                None => {},
+            }
+        }
+        if !ready && reused { reuse_kind = "failed_memory"; }
+        unit.snapshot = Option<Snapshot>.Some(snapshot);
+        let result = unit_result(unit.key.as_str(), unit_revision_value, ready, strict_analysis,
+            reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, cache_state, &groups);
+        Result<UnitAnalysis, String>.Ok(UnitAnalysis(result=result, groups=groups,
+            ready=ready, full_analysis=strict_analysis))
+    }
+
+pub struct WorkerState {
+    std_root: String,
+    raw_pointers: bool,
+    projects: Vec<ProjectUnit>,
+    routes: WorkspaceUnits,
+    standalone_snapshots: Vec<StandaloneSnapshot>,
+    cache_identity: Option<CacheIdentity>,
+}
+
+impl WorkerState {
+    static pub fn new(config: Config&) -> Result<Self, String> {
+        let std_root = stdlib_path(config)?;
+        let routes = WorkspaceUnits.new();
+        routes.set_standard_library_root(std_root.as_str());
+        let cache_identity = match gather_identity(config.raw_pointers) {
+            Ok(value) => Option<CacheIdentity>.Some(value),
+            Err(message) => {
+                report_cache_error(message.as_str());
+                message.drop();
+                Option<CacheIdentity>.None
+            },
+        };
+        let state = Self(
+            std_root=String.from(std_root.as_str()),
+            raw_pointers=config.raw_pointers,
+            projects=Vec<ProjectUnit>.new(),
+            routes=routes,
+            standalone_snapshots=Vec<StandaloneSnapshot>.new(),
+            cache_identity=cache_identity,
+        );
+        std_root.drop();
+        Result<Self, String>.Ok(state)
+    }
+
+    fn refresh_projects(open: Vec<PathBuf>&, reload: bool) -> Result<(), String> {
+        let roots = open_project_roots(open);
+        defer roots.drop();
+        let next = Vec<ProjectUnit>.new();
+        rollback next.drop();
+        for root in *roots {
+            let old_index = find_project_root(&self.projects, root.as_str());
+            let previous = Option<ProjectUnit>.None;
+            if let Some(found) = old_index {
+                previous = Option<ProjectUnit>.Some(self.projects.remove(found));
+            }
+            if !reload {
+                match previous.take() {
+                    Some(unit) => { next.push(unit); continue; },
+                    None => {},
+                }
+            }
+            let previous_snapshot = Option<Snapshot>.None;
+            match previous.take() {
+                Some(unit) => {
+                    if reload { previous_snapshot = unit.take_snapshot(); }
+                    unit.drop();
+                },
+                None => {},
+            }
+            let loaded = load_project_unit(root.as_str(), self.std_root.as_str(), previous_snapshot)?;
+            next.push(loaded);
+        }
+        self.projects.drop();
+        self.projects = next;
+        commit;
+        Result<(), String>.Ok(())
+    }
+
+    fn rebuild_routes() {
+        let units = Vec<RouteUnit>.new();
+        for project in self.projects { units.push(project.route_unit()); }
+        self.routes.set_units(units);
+    }
+
+    fn project_index_for_key(key: str) -> Option<u64> {
+        let index = 0u64;
+        while index < self.projects.len() {
+            if self.projects[index].key.as_str() == key { return Option<u64>.Some(index); }
+            index += 1u64;
+        }
+        Option<u64>.None
+    }
+
+    fn snapshot_for_path(path: str) -> Option<Snapshot&> {
+        let key = self.routes.key_for_path(path);
+        defer key.drop();
+        if let Some(index) = self.project_index_for_key(key.as_str()) {
+            return match &self.projects[index].snapshot {
+                Some(snapshot) => Option<Snapshot&>.Some(snapshot),
+                None => Option<Snapshot&>.None,
+            };
+        }
+        for item in self.standalone_snapshots {
+            if item.path.as_str() == path {
+                match &item.snapshot {
+                    Some(snapshot) => return Option<Snapshot&>.Some(snapshot),
+                    None => return Option<Snapshot&>.None,
+                }
+            }
+        }
+        Option<Snapshot&>.None
+    }
+
+    fn take_standalone_snapshot(path: str) -> Option<Snapshot> {
+        for item in self.standalone_snapshots {
+            if item.path.as_str() == path { return item.snapshot.take(); }
+        }
+        Option<Snapshot>.None
+    }
+
+    fn store_standalone_snapshot(path: str, snapshot: Snapshot) {
+        for item in self.standalone_snapshots {
+            if item.path.as_str() == path {
+                match item.snapshot.take() { Some(previous) => previous.drop(), None => {}, }
+                item.snapshot = Option<Snapshot>.Some(snapshot);
+                return;
+            }
+        }
+        self.standalone_snapshots.push(StandaloneSnapshot(
+            path=String.from(path), snapshot=Option<Snapshot>.Some(snapshot)));
+    }
+
+    fn remove_standalone_unit(unit_key: str) {
+        let index = self.standalone_snapshots.len();
+        while index != 0u64 {
+            index -= 1u64;
+            let key = self.routes.key_for_path(self.standalone_snapshots[index].path.as_str());
+            let remove = key.as_str() == unit_key;
+            key.drop();
+            if remove {
+                let previous = self.standalone_snapshots.remove(index);
+                previous.drop();
+            }
+        }
+    }
+
+    fn prune_standalone_snapshots(open: Vec<PathBuf>&) {
+        let index = self.standalone_snapshots.len();
+        while index != 0u64 {
+            index -= 1u64;
+            let path = self.standalone_snapshots[index].path.as_str();
+            let keep = false;
+            let key = self.routes.key_for_path(path);
+            let routed = self.routes.is_route_key(key.as_str());
+            key.drop();
+            if !routed {
+                for input in *open {
+                    if input.as_str() == path { keep = true; break; }
+                }
+            }
+            if !keep {
+                let previous = self.standalone_snapshots.remove(index);
+                previous.drop();
+            }
+        }
+    }
+
+    pub fn synchronize(params: Option<Value>) -> Result<Value, String> {
+        let sync_started = timing_now();
+        let value = match params {
+            Some(value) => value,
+            None => return Result<Value, String>.Err(failure("worker/sync is missing params")),
+        };
+        defer value.drop();
+        let object = match value.as_object() {
+            Some(value) => value,
+            None => return Result<Value, String>.Err(failure("worker/sync params must be an object")),
+        };
+        let revision = match field_u64(object, "revision") {
+            Some(value) => value,
+            None => return Result<Value, String>.Err(failure("worker/sync revision must be an integer")),
+        };
+        let topology = match field_u64(object, "topology_revision") {
+            Some(value) => value,
+            None => return Result<Value, String>.Err(failure("worker/sync topology_revision must be an integer")),
+        };
+        let selected_unit = match field_string(object, "unit_key") {
+            Some(value) => String.from(value),
+            None => String.new(),
+        };
+        defer selected_unit.drop();
+        let refresh_all = match field_bool(object, "refresh_all") {
+            Some(value) => value,
+            None => false,
+        };
+        let unit_revisions = match object.get("unit_revisions") {
+            Some(value) => value.as_object(),
+            None => Option<Object&>.None,
+        };
+        let open_uris = match object.get("open_uris") {
+            Some(value) => value,
+            None => return Result<Value, String>.Err(failure("worker/sync open_uris are missing")),
+        };
+        let open = parse_open_paths(open_uris)?;
+        defer open.drop();
+
+        let project_started = timing_now();
+        self.refresh_projects(&open, refresh_all)?;
+        self.rebuild_routes();
+        let project_finished = timing_now();
+        let paths_started = timing_now();
+        let paths_finished = timing_now();
+        let freeze_finished = timing_now();
+
+        let unit_results = Vec<Value>.new();
+        let all_diagnostics = Object.new();
+        let all_ready = true;
+        let full_analysis = false;
+        let analysis_started = timing_now();
+        let cache_ref = match &self.cache_identity {
+            Some(value) => Option<CacheIdentity&>.Some(value),
+            None => Option<CacheIdentity&>.None,
+        };
+
+        let index = 0u64;
+        while index < self.projects.len() {
+            let key = String.from(self.projects[index].key.as_str());
+            let selected = key.as_str() == selected_unit.as_str();
+            if !refresh_all && !selected {
+                key.drop();
+                index += 1u64;
+                continue;
+            }
+            let outcome = match analyze_project_unit(&self.projects[index], &open,
+                &self.routes, self.raw_pointers, self.std_root.as_str(), cache_ref,
+                unit_revisions, topology) {
+                    Ok(value) => value,
+                    Err(message) => { key.drop(); return Result<Value, String>.Err(message); },
+                };
+            if !outcome.ready { all_ready = false; }
+            if outcome.full_analysis { full_analysis = true; }
+            append_diagnostic_groups(&all_diagnostics, &outcome.groups);
+            outcome.groups.drop();
+            unit_results.push(outcome.result);
+            key.drop();
+            index += 1u64;
+        }
+
+        let analyze_standalone = refresh_all || selected_unit.as_str().starts_with("file:");
+        if analyze_standalone {
+            if refresh_all { self.prune_standalone_snapshots(&open); }
+            let selected_standalone_found = false;
+            for input in *open {
+                if !input.as_str().ends_with(".an") { continue; }
+                let unit_key = self.routes.key_for_path(input.as_str());
+                defer unit_key.drop();
+                let key = unit_key.as_str();
+                if self.routes.is_route_key(key) { continue; }
+                if !refresh_all && key != selected_unit.as_str() { continue; }
+                selected_standalone_found = true;
+                let unit_revision_value = match unit_revisions {
+                    Some(values) => unit_revision(values, key, 0u64),
+                    None => 0u64,
+                };
+                let exists = match try_exists(&input) {
+                    Ok(value) => value,
+                    Err(problem) => {
+                        let message = String.from(problem.msg());
+                        problem.drop();
+                        return Result<Value, String>.Err(message);
+                    },
+                };
+                if !exists {
+                    self.remove_standalone_unit(key);
+                    let diagnostics = Object.new();
+                    defer diagnostics.drop();
+                    if let Ok(uri) = path_to_uri(input.as_str()) {
+                        json_put(&diagnostics, uri.as_str(), empty_array());
+                        uri.drop();
+                    }
+                    append_diagnostic_groups(&all_diagnostics, &diagnostics);
+                    unit_results.push(unit_result(key, unit_revision_value, false, false,
+                        "missing", 0i64, 0i64, 0i64, 0i64, "disabled", &diagnostics));
+                    all_ready = false;
+                    continue;
+                }
+                let paths = match collect_standalone_paths(self.std_root.as_str(), input.as_str()) {
+                    Ok(value) => value,
+                    Err(message) => return Result<Value, String>.Err(message),
+                };
+                defer paths.drop();
+                let names = TextPool.new();
+                defer names.drop();
+                let sources = load_sources(&paths, &names)?;
+                defer sources.drop();
+                let documents = snapshot_documents(&sources);
+                defer documents.drop();
+                let no_manifests = Vec<String>.new();
+                let identity_result = semantic_input_identity(key, "standalone", self.raw_pointers,
+                    self.std_root.as_str(), "", &no_manifests);
+                no_manifests.drop();
+                let identity = match identity_result {
+                    Ok(value) => value,
+                    Err(message) => return Result<Value, String>.Err(message),
+                };
+                let previous = self.take_standalone_snapshot(input.as_str());
+                let reused = match &previous {
+                    Some(snapshot) => snapshot.same_inputs(identity.as_str(), &documents),
+                    None => false,
+                };
+                let snapshot = if reused {
+                    match previous {
+                        Some(value) => {
+                            value.rebind_revision(unit_revision_value, topology);
+                            value
+                        },
+                        None => {
+                            identity.drop();
+                            return Result<Value, String>.Err(failure("reusable standalone snapshot disappeared"));
+                        },
+                    }
+                } else {
+                    match previous { Some(value) => value.drop(), None => {}, }
+                    let entry = PathBuf.from(input.as_str());
+                    let resource_root = resource_root_from_source(self.std_root.as_str());
+                    defer resource_root.drop();
+                    let resolver = match ResourceResolver.load(&resource_root) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    defer resolver.drop();
+                    let single = Vec<PathBuf>.new();
+                    single.push(PathBuf.from(input.as_str()));
+                    defer {
+                        single.drop();
+                    };
+                    let unit = match UnitInput.from_sources(&single, resolver.root_name()) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    defer unit.drop();
+                    let libraries = Libraries.new();
+                    let packages = match build_packages(&unit, &libraries, &resolver) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    let source_info = match SourceInfo.new(packages, libraries) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let message = String.from(error.message.as_str());
+                            error.drop();
+                            identity.drop();
+                            return Result<Value, String>.Err(failure(message.as_str()));
+                        },
+                    };
+                    match Snapshot.analyze(unit_revision_value, topology, identity.as_str(),
+                        &documents, &sources, &names, source_info, self.raw_pointers,
+                        self.std_root.as_str(), false) {
+                            Ok(value) => value,
+                            Err(message) => { identity.drop(); return Result<Value, String>.Err(message); },
+                        }
+                };
+                identity.drop();
+                let standalone_open = [*input];
+                let result = snapshot_diagnostics(&snapshot, standalone_open.as_slice(), empty_array(), Option<str>.Some(input.as_str()));
+                let diagnostics = diagnostics_from_result(result);
+                append_diagnostic_groups(&all_diagnostics, &diagnostics);
+                let ready = snapshot.ready();
+                if !ready { all_ready = false; }
+                let reuse_kind = if reused {
+                    if ready { "memory" } else { "failed_memory" }
+                } else { "analyzed" };
+                let strict_ns = if reused { 0i64 } else { snapshot.strict_analysis_ns() };
+                let source_ns = if !reused && ready { snapshot.source_index_ns() } else { 0i64 };
+                let semantic_ns = if !reused && ready { snapshot.semantic_index_ns() } else { 0i64 };
+                let query_ns = if !reused && ready { snapshot.query_index_ns() } else { 0i64 };
+                unit_results.push(unit_result(key, unit_revision_value, ready, !reused,
+                    reuse_kind, strict_ns, source_ns, semantic_ns, query_ns, "disabled", &diagnostics));
+                diagnostics.drop();
+                self.store_standalone_snapshot(input.as_str(), snapshot);
+                if !reused { full_analysis = true; }
+            }
+            if !refresh_all && !selected_standalone_found &&
+            selected_unit.as_str().starts_with("file:") {
+                self.remove_standalone_unit(selected_unit.as_str());
+            }
+        }
+        let analysis_finished = timing_now();
+
+        let diagnostics_finished = timing_now();
+        let result = Object.new();
+        json_put(&result, "revision", Value.Number(Number.Unsigned(revision)));
+        json_put(&result, "analysis_ready", Value.Boolean(all_ready));
+        json_put(&result, "full_analysis", Value.Boolean(full_analysis));
+        json_put(&result, "diagnostics", Value.Object(all_diagnostics));
+        json_put(&result, "unit_results", Value.Array(unit_results));
+        let routes = Vec<Value>.new();
+        for project in self.projects {
+            let item = Object.new();
+            json_put(&item, "key", Value.String(String.from(project.key.as_str())));
+            json_put(&item, "root", Value.String(String.from(project.root.as_str())));
+            json_put(&item, "files", string_array(&project.files));
+            json_put(&item, "roots", string_array(&project.roots));
+            json_put(&item, "manifests", string_array(&project.manifests));
+            routes.push(Value.Object(item));
+        }
+        json_put(&result, "route_units", Value.Array(routes));
+        let stdlib = self.routes.standard_library_path();
+        json_put(&result, "standard_library_root", Value.String(String.from(stdlib.as_str())));
+        stdlib.drop();
+        let timings = Object.new();
+        record_timing(&timings, "project_load_ms", project_started, project_finished);
+        record_timing(&timings, "input_path_collection_ms", paths_started, paths_finished);
+        record_timing(&timings, "input_freeze_ms", paths_finished, freeze_finished);
+        record_timing(&timings, "editor_analyze_ms", analysis_started, analysis_finished);
+        record_timing(&timings, "diagnostic_render_ms", analysis_finished, diagnostics_finished);
+        record_timing(&timings, "sync_total_ms", sync_started, diagnostics_finished);
+        json_put(&result, "analysis_timings", Value.Object(timings));
+        Result<Value, String>.Ok(Value.Object(result))
+    }
+
+    pub fn query(params: Option<Value>) -> Result<Value, WorkerFailure> {
+        let payload = match params {
+            Some(value) => value,
+            None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "query payload is missing")),
+        };
+        defer payload.drop();
+        let object = match payload.as_object() {
+            Some(value) => value,
+            None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "query payload must be an object")),
+        };
+        let method = match field_string(object, "method") {
+            Some(value) => value,
+            None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "query method must be a string")),
+        };
+        let query_params = match object.get("params") {
+            Some(value) => value,
+            None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "query params are missing")),
+        };
+        let uri = match query_document_uri(query_params) {
+            Some(value) => value,
+            None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "textDocument.uri is invalid")),
+        };
+        defer uri.drop();
+        let path = match uri_to_path(uri.as_str()) {
+            Ok(value) => value,
+            Err(_) => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "text document URI is invalid")),
+        };
+        defer path.drop();
+        let normalized = match resolve(Path.new(path.as_str())) {
+            Ok(value) => value,
+            Err(problem) => {
+                problem.drop();
+                return Result<Value, WorkerFailure>.Err(
+                    WorkerFailure.new(-32602i64, "text document URI cannot be resolved"));
+            },
+        };
+        defer normalized.drop();
+        let unit_key = self.routes.key_for_path(normalized.as_str());
+        defer unit_key.drop();
+        let routed = self.routes.is_route_key(unit_key.as_str());
+        let snapshot = match self.snapshot_for_path(normalized.as_str()) {
+            Some(value) => value,
+            None => {
+                if routed { return Result<Value, WorkerFailure>.Ok(empty_query_result(method)); }
+                match try_exists(&normalized) {
+                    Ok(false) => return Result<Value, WorkerFailure>.Ok(empty_query_result(method)),
+                    Ok(true) => {},
+                    Err(problem) => problem.drop(),
+                }
+                return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32801i64, "no current analysis snapshot for this document"));
+            },
+        };
+        if let Some(query) = snapshot.query() {
+            if query.file_for_path(normalized.as_str()).is_none() {
+                return Result<Value, WorkerFailure>.Ok(empty_query_result(method));
+            }
+        }
+        let ready = snapshot.ready();
+
+        match method {
+            "textDocument/definition" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(Value.Null); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let position = position_params(query, query_params)?;
+                Result<Value, WorkerFailure>.Ok(definition_value(query, position.file,
+                    position.row, position.column))
+            },
+            "textDocument/hover" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(Value.Null); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let position = position_params(query, query_params)?;
+                Result<Value, WorkerFailure>.Ok(hover_value(query, position.file,
+                    position.row, position.column))
+            },
+            "textDocument/documentSymbol" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(empty_array()); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let object = match query_params.as_object() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "document symbol params must be an object")),
+                };
+                let document_value = match object.get("textDocument") {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "textDocument is missing")),
+                };
+                let document = match TextDocumentIdentifier.from_json(document_value) {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "textDocument.uri is invalid")),
+                };
+                defer document.drop();
+                let file = query_file(query, document.uri.as_str())?;
+                Result<Value, WorkerFailure>.Ok(document_symbols_value(query, file))
+            },
+            "textDocument/semanticTokens/full" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(empty_semantic_tokens()); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let object = match query_params.as_object() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "semantic token params must be an object")),
+                };
+                let document_value = match object.get("textDocument") {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "textDocument is missing")),
+                };
+                let document = match TextDocumentIdentifier.from_json(document_value) {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "textDocument.uri is invalid")),
+                };
+                defer document.drop();
+                let file = query_file(query, document.uri.as_str())?;
+                Result<Value, WorkerFailure>.Ok(semantic_tokens_value(query, file))
+            },
+            "textDocument/references" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(empty_array()); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let decoded = match ReferenceParams.from_json(query_params) {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "invalid reference params")),
+                };
+                defer decoded.drop();
+                let file = query_file(query, decoded.text_document.uri.as_str())?;
+                let row = decoded.position.line;
+                let column = position_column(query, file, decoded.position);
+                Result<Value, WorkerFailure>.Ok(references_value(query, file, row, column,
+                    decoded.context.include_declaration))
+            },
+            "textDocument/prepareRename" | "textDocument/rename" => {
+                if !ready {
+                    return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32803i64, "rename requires a successful analysis of the saved sources"));
+                }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let position = position_params(query, query_params)?;
+                let new_name = Option<str>.None;
+                if method == "textDocument/rename" {
+                    new_name = field_string(query_params.as_object().unwrap(), "newName");
+                    if new_name.is_none() {
+                        return Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32602i64, "newName must be a string"));
+                    }
+                }
+                let package = if routed {
+                    match self.project_index_for_key(unit_key.as_str()) {
+                        Some(index) => match &self.projects[index].project {
+                            Some(project) => Option<str>.Some(project.root_package()),
+                            None => Option<str>.None,
+                        },
+                        None => Option<str>.None,
+                    }
+                } else {
+                    Option<str>.None
+                };
+                match rename_symbol(query, position.file, SourcePosition(position.row, position.column), package, new_name) {
+                    Ok(value) => Result<Value, WorkerFailure>.Ok(value),
+                    Err(message) => Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32803i64, message)),
+                }
+            },
+            "textDocument/documentHighlight" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(empty_array()); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let position = position_params(query, query_params)?;
+                Result<Value, WorkerFailure>.Ok(highlight_value(query, position.file,
+                    position.row, position.column))
+            },
+            "textDocument/inlayHint" => {
+                if !ready { return Result<Value, WorkerFailure>.Ok(empty_array()); }
+                let query = match snapshot.query() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "analysis snapshot is unavailable")),
+                };
+                let object = match query_params.as_object() {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "inlay hint params must be an object")),
+                };
+                let range_value = match object.get("range") {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "inlay hint range is missing")),
+                };
+                let range = match Range.from_json(range_value) {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32602i64, "inlay hint range is invalid")),
+                };
+                let file = match query.file_for_path(normalized.as_str()) {
+                    Some(value) => value,
+                    None => return Result<Value, WorkerFailure>.Err(WorkerFailure.new(
+                        -32801i64, "document is not part of the current analysis snapshot")),
+                };
+                Result<Value, WorkerFailure>.Ok(inlay_hint_value(query, file, range))
+            },
+            _ => Result<Value, WorkerFailure>.Err(WorkerFailure.new(-32601i64, "unsupported LSP query")),
+        }
+    }
+}
+
+fn position_params(query: QuerySnapshot&, value: Value&) -> Result<QueryPosition, WorkerFailure> {
+    let decoded = match TextDocumentPositionParams.from_json(value) {
+        Some(value) => value,
+        None => return Result<QueryPosition, WorkerFailure>.Err(
+            WorkerFailure.new(-32602i64, "invalid text document position params")),
+    };
+    defer decoded.drop();
+    let file = match query_file(query, decoded.text_document.uri.as_str()) {
+        Ok(value) => value,
+        Err(problem) => return Result<QueryPosition, WorkerFailure>.Err(problem),
+    };
+    let row = decoded.position.line;
+    let column = position_column(query, file, decoded.position);
+    Result<QueryPosition, WorkerFailure>.Ok(QueryPosition(file=file, row=row, column=column))
+}
+
+struct QueryPosition {
+    file: u64,
+    row: u64,
+    column: u64,
+}
+
+fn report_cache_error(message: str) {
+    let text = String.from("[yian-lsp ERROR] ");
+    defer text.drop();
+    text.push_str(message);
+    text.push('\n');
+    @eprint(f"{text.as_str()}");
+}
+
+impl Drop for WorkerState {
+    fn drop() {
+        self.projects.drop();
+        self.standalone_snapshots.drop();
+        match self.cache_identity.take() { Some(value) => value.drop(), None => {}, }
+        self.std_root.drop();
+        self.routes.drop();
+    }
+}

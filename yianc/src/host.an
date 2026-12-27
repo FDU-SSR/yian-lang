@@ -61,11 +61,28 @@ fn find_associated_root() -> Result<Option<PathBuf>, IoError> {
     installed_root(&executable)
 }
 
+pub fn resolve_resource_root(root: PathBuf) -> PathBuf {
+    let candidate = root.join("toolchain/lib/src");
+    defer candidate.drop();
+    match metadata(&candidate) {
+        Ok(info) => {
+            if info.is_dir() {
+                let resolved = root.join("toolchain");
+                root.drop();
+                resolved
+            } else {
+                root
+            }
+        },
+        Err(problem) => { problem.drop(); root },
+    }
+}
+
 // Uses nonempty YIAN_ROOT first, then looks for share/yian in the executable's installation prefix.
 // Missing resources and errors while locating resources use distinct diagnostic codes.
 pub fn associated_root() -> Result<PathBuf, Diagnostic> {
     match find_associated_root() {
-        Ok(Some(root)) => Result<PathBuf, Diagnostic>.Ok(root),
+        Ok(Some(root)) => Result<PathBuf, Diagnostic>.Ok(resolve_resource_root(root)),
         Ok(None) => Result<PathBuf, Diagnostic>.Err(Diagnostic.input(DiagnosticLocation.Global, "cannot locate compiler resources")),
         Err(problem) => {
             defer problem.drop();

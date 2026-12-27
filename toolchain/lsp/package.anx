@@ -1,0 +1,13 @@
+[package]
+name = "lsp"
+kind = "hybrid"
+version = "0.1.0"
+entry = "src/main.an"
+
+[dependencies]
+anx = { path = "../anx" }
+yianc = { path = "../../yianc" }
+json = { path = "../third_party/json" }
+jsonrpc = { path = "../third_party/jsonrpc" }
+lsp_protocol = { path = "../third_party/lsp_protocol" }
+trace = { path = "../third_party/trace" }

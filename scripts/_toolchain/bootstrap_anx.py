@@ -36,23 +36,23 @@ PACKAGE_ORDERS = {
 }
 PACKAGES = {
     "anx": PackageRecipe(
-        "anx", "anx", "hybrid", ("json", "toml", "trace", "yianc"), entry="src/main.an"
+        "anx", "toolchain/anx", "hybrid", ("json", "toml", "trace", "yianc"), entry="src/main.an"
     ),
     "yianc": PackageRecipe(
         "yianc", "yianc", "hybrid", ("json", "llvm", "toml", "trace"), ffi=True,
         entry="src/main.an", llvm_major=22, llvm_components=("core",),
         llvm_sources=("native/host.c",),
     ),
-    "json": PackageRecipe("json", "bootstrap/json", "lib"),
+    "json": PackageRecipe("json", "toolchain/third_party/json", "lib"),
     "llvm": PackageRecipe(
-        "llvm", "bootstrap/llvm", "lib", ("ffi",), ffi=True, llvm_major=22,
+        "llvm", "toolchain/third_party/llvm", "lib", ("ffi",), ffi=True, llvm_major=22,
         llvm_components=("core", "analysis", "bitwriter", "target", "nativecodegen", "passes"),
         llvm_sources=("native/target.c",),
     ),
-    "ffi": PackageRecipe("ffi", "bootstrap/ffi", "lib", ffi=True),
-    "toml": PackageRecipe("toml", "bootstrap/toml", "lib"),
-    "trace": PackageRecipe("trace", "bootstrap/trace", "lib", ("json",)),
-    "std": PackageRecipe("std", "lib", "lib", ffi=True, allow_restricted=True),
+    "ffi": PackageRecipe("ffi", "toolchain/third_party/ffi", "lib", ffi=True),
+    "toml": PackageRecipe("toml", "toolchain/third_party/toml", "lib"),
+    "trace": PackageRecipe("trace", "toolchain/third_party/trace", "lib", ("json",)),
+    "std": PackageRecipe("std", "toolchain/lib", "lib", ffi=True, allow_restricted=True),
 }
 
 

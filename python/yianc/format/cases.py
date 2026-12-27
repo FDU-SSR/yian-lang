@@ -21,7 +21,7 @@ from yianc.format.selfcheck import Problem
 __all__ = ["FIXTURES", "bless_cases", "case_files", "run_cases"]
 
 #: Neutral fixture location shared with native formatter tests.
-FIXTURES = Path(__file__).resolve().parents[3] / "tests" / "format" / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[3] / "verification" / "language" / "format" / "fixtures"
 
 
 def case_files() -> list[Path]:

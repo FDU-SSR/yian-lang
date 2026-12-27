@@ -63,15 +63,15 @@ from typing import TextIO, cast
 from _toolchain.native import NativeToolError, resolve_native
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-TESTS_DIR = ROOT_DIR / "tests"
+TESTS_DIR = ROOT_DIR / "verification" / "language"
 
 SUITES = ("basic", "safety", "package", "bootstrap")
 BOOTSTRAP_PACKAGES = (
     "yianc",
-    "bootstrap/json",
-    "bootstrap/toml",
-    "bootstrap/jsonrpc",
-    "bootstrap/lsp_protocol",
+    "toolchain/third_party/json",
+    "toolchain/third_party/toml",
+    "toolchain/third_party/jsonrpc",
+    "toolchain/third_party/lsp_protocol",
 )
 _suite_name = "basic"
 _source_dir = TESTS_DIR / _suite_name
@@ -681,7 +681,7 @@ def __restricted_std_artifact(toolchain: "Toolchain", raw: bool, linkable: bool,
     mode = "raw" if raw else "fat"
     stem = f"std-{mode}-O{optimization}"
     descriptor = directory / f"{stem}.json"
-    std_root = ROOT_DIR / "lib" / "src"
+    std_root = ROOT_DIR / "toolchain" / "lib" / "src"
     sources = [str(path) for path in sorted(std_root.rglob("*.an"))]
     modules = [
         {"name": path.relative_to(std_root).as_posix()[:-3], "path": str(path)}

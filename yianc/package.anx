@@ -5,10 +5,10 @@ version = "0.1.0"
 ffi = true
 
 [dependencies]
-json = { path = "../bootstrap/json" }
-llvm = { path = "../bootstrap/llvm" }
-toml = { path = "../bootstrap/toml" }
-trace = { path = "../bootstrap/trace" }
+json = { path = "../toolchain/third_party/json" }
+llvm = { path = "../toolchain/third_party/llvm" }
+toml = { path = "../toolchain/third_party/toml" }
+trace = { path = "../toolchain/third_party/trace" }
 
 [native.llvm]
 major = 22

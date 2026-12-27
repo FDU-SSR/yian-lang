@@ -297,7 +297,7 @@ gitconfig
 
 scripts/grammar.js
 scripts/tree-sitter-langs
-tests/temp
+verification/language/temp
 
 /lian_workspace/
 lian_workspace/
@@ -365,37 +365,37 @@ ide-support/vscode/node_modules/
 !ide-support/vscode/.vscode/
 
 # Benchmark measurements belong to the machine that produced them.
-/bench/results/
+/verification/performance/results/
 
 # Fixed source and license inputs stay in the tree after clone; native archives
 # and configured headers are rebuilt locally and are not tracked.
-!bench/native/
-!bench/native/README.md
-!bench/native/manifest.json
-!bench/native/rebuild.sh
-!bench/native/record_manifest.py
-!bench/native/gmp/
-!bench/native/gmp/package.anx
-!bench/native/pcre2/
-!bench/native/pcre2/package.anx
-!bench/native/licenses/
-!bench/native/licenses/gmp/
-!bench/native/licenses/gmp/COPYING
-!bench/native/licenses/gmp/COPYINGv2
-!bench/native/licenses/gmp/COPYINGv3
-!bench/native/licenses/gmp/COPYING.LESSERv3
-!bench/native/licenses/pcre2/
-!bench/native/licenses/pcre2/LICENCE.md
-!bench/native/sources/
-!bench/native/sources/gmp-6.3.0.tar.xz
-!bench/native/sources/gmp-6.3.0.tar.xz.sig
-!bench/native/sources/pcre2-10.47.tar.gz
-!bench/native/sources/pcre2-10.47.tar.gz.sig
+!verification/performance/native/
+!verification/performance/native/README.md
+!verification/performance/native/manifest.json
+!verification/performance/native/rebuild.sh
+!verification/performance/native/record_manifest.py
+!verification/performance/native/gmp/
+!verification/performance/native/gmp/package.anx
+!verification/performance/native/pcre2/
+!verification/performance/native/pcre2/package.anx
+!verification/performance/native/licenses/
+!verification/performance/native/licenses/gmp/
+!verification/performance/native/licenses/gmp/COPYING
+!verification/performance/native/licenses/gmp/COPYINGv2
+!verification/performance/native/licenses/gmp/COPYINGv3
+!verification/performance/native/licenses/gmp/COPYING.LESSERv3
+!verification/performance/native/licenses/pcre2/
+!verification/performance/native/licenses/pcre2/LICENCE.md
+!verification/performance/native/sources/
+!verification/performance/native/sources/gmp-6.3.0.tar.xz
+!verification/performance/native/sources/gmp-6.3.0.tar.xz.sig
+!verification/performance/native/sources/pcre2-10.47.tar.gz
+!verification/performance/native/sources/pcre2-10.47.tar.gz.sig
 
 # Native build outputs and fixture archives are local artifacts.
-bench/native/*/include/
-bench/native/*/lib/
-tests/fixtures/native_c_chain/vendor/*/lib/
+verification/performance/native/*/include/
+verification/performance/native/*/lib/
+verification/language/fixtures/native_c_chain/vendor/*/lib/
 
 # Local editor/agent configuration.
 .codebuddy/

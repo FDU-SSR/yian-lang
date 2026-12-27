@@ -12,13 +12,13 @@ from typing import Any
 BUILD_INFO_FORMAT = 1
 COMPONENT_ROOTS = {
     "yianc": "yianc",
-    "anx": "anx",
-    "yian-fmt": "fmt",
-    "yian-lsp": "lsp",
+    "anx": "toolchain/anx",
+    "yian-fmt": "toolchain/fmt",
+    "yian-lsp": "toolchain/lsp",
 }
 SOURCE_SUFFIXES = {".an", ".c", ".h"}
-RESOURCE_ROOTS = ("lib/src", "runtime/src", "runtime/include")
-RESOURCE_FILES = ("lib/package.anx",)
+RESOURCE_ROOTS = ("toolchain/lib/src", "toolchain/runtime/src", "toolchain/runtime/include")
+RESOURCE_FILES = ("toolchain/lib/package.anx",)
 
 
 class IdentityError(Exception):
@@ -125,7 +125,7 @@ def component_source_files(root: Path, component: str) -> tuple[Path, ...]:
                     files.add(path.resolve())
     # The language standard library is implicitly compiled by anx builds and
     # therefore participates in each native component's source identity.
-    std_root = root / "lib" / "src"
+    std_root = root / "toolchain" / "lib" / "src"
     if not std_root.is_dir():
         raise IdentityError(f"standard library sources are missing: {std_root}")
     files.update(path.resolve() for path in std_root.rglob("*.an") if path.is_file())

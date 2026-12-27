@@ -3,7 +3,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_PYTHON="${PYTHON:-}"
 PREFIX="${PREFIX:-}"
 
 usage() {
@@ -14,13 +13,13 @@ Usage: scripts/bootstrap_toolchain.sh [options]
 
 Options:
   --prefix PATH  Installation prefix (default: $HOME/.local; PREFIX is honored).
-  --python PATH  Python 3.12+ with llvmlite 0.49+ and LLVM 22 (default: python3).
   -h, --help     Show this help.
 
-Requires llvm-config, clang and llvm-ar from LLVM 22. The Python recovery
-compiler builds raw yianc and anx from their fixed package closures; the seed
-anx then builds raw yian-fmt. The workflow does not use installed
-yianc/anx/yian-fmt commands and does not install the language server.
+Requires Python 3.12+ available as python3, llvmlite 0.49+ linked to LLVM 22,
+and llvm-config, clang and llvm-ar from LLVM 22. The Python recovery compiler
+builds raw yianc and anx from their fixed package closures; the seed anx then
+builds raw yian-fmt. The workflow does not use installed yianc/anx/yian-fmt
+commands and does not install the language server.
 EOF
 }
 
@@ -36,11 +35,6 @@ while [[ $# -gt 0 ]]; do
             PREFIX="$2"
             shift 2
             ;;
-        --python)
-            [[ $# -ge 2 ]] || die "--python requires a path"
-            BUILD_PYTHON="$2"
-            shift 2
-            ;;
         -h|--help)
             usage
             exit 0
@@ -51,11 +45,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -z "$BUILD_PYTHON" ]]; then
-    BUILD_PYTHON="python3"
-fi
-command -v "$BUILD_PYTHON" >/dev/null 2>&1 || die "Python was not found: $BUILD_PYTHON"
-BUILD_PYTHON="$(command -v "$BUILD_PYTHON")"
+command -v python3 >/dev/null 2>&1 || die "Python 3 was not found: python3"
+BUILD_PYTHON="$(command -v python3)"
 
 if [[ -z "$PREFIX" ]]; then
     [[ -n "${HOME:-}" ]] || die "HOME is unset; pass --prefix PATH"
@@ -66,4 +57,4 @@ if [[ "$PREFIX" != /* ]]; then
 fi
 
 exec "$BUILD_PYTHON" "$ROOT_DIR/scripts/_toolchain/cold.py" \
-    --root "$ROOT_DIR" --prefix "$PREFIX" --python "$BUILD_PYTHON"
+    --root "$ROOT_DIR" --prefix "$PREFIX"

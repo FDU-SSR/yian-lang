@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from yianc.analysis.source_provenance import resource_root_of
+
 
 class RuntimeBuildError(Exception):
     """Runtime build failure due to missing sources or clang errors."""
@@ -35,9 +37,15 @@ def class_index_for_payload(payload: int) -> int | None:
 
 
 def __ensure_built(root: Path) -> Path:
-    runtime = root / "runtime"
-    script = Path(__file__).resolve().parents[2] / "runtime" / "build.py"
-    build = root / "build" / "runtime"
+    runtime = resource_root_of(root) / "runtime"
+    script = Path(__file__).resolve().parents[2] / "toolchain" / "runtime" / "build.py"
+    if (root / "yianc").is_dir():
+        project_root = root
+    elif (root.parent / "yianc").is_dir():
+        project_root = root.parent
+    else:
+        project_root = Path(__file__).resolve().parents[2]
+    build = project_root / "build" / "runtime"
     archive = build / "libyian_rt.a"
     obj = build / "libyian_rt.o"
     if not (runtime / "include/yian_rt.h").is_file() or not any((runtime / "src").glob("*.c")):
@@ -51,7 +59,7 @@ def __ensure_built(root: Path) -> Path:
             return build
     proc = subprocess.run(
         [sys.executable, str(script), "--quiet"],
-        capture_output=True, text=True, cwd=root, check=False,
+        capture_output=True, text=True, cwd=project_root, check=False,
         env={**os.environ, "YIAN_ROOT": str(root)},
     )
     if proc.returncode != 0:

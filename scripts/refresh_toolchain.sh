@@ -225,7 +225,7 @@ build_component() {
     fi
     local -a arguments=("$builder" build "$project" -O2 --raw-pointers)
     printf 'Building %s with %s and %s...\n' "$label" "$builder" "$compiler"
-    (cd "$ROOT_DIR" && env -u PYTHONPATH YIAN_ROOT="$ROOT_DIR" YIANC="$compiler" YIAN_CC="$CLANG_BIN" "${arguments[@]}") || code=$?
+    (cd "$ROOT_DIR" && env -u PYTHONPATH YIAN_ROOT="$ROOT_DIR/toolchain" YIANC="$compiler" YIAN_CC="$CLANG_BIN" "${arguments[@]}") || code=$?
     record_command "build-$label" "$code" "${arguments[@]}"
     if [[ "$code" -ne 0 ]]; then
         restore_active_build || { KEEP_RUN_DIR=1; die "previous build output could not be restored; backup remains at $backup"; }
@@ -252,11 +252,11 @@ seed_yianc_sha="$(sha256sum -- "$YIANC_SEED")"; seed_yianc_sha="${seed_yianc_sha
 
 build_component yianc "$ROOT_DIR/yianc" "$YIANC_SEED" "$ANX_SEED"
 staged_yianc="$BUNDLE/bin/yianc"
-build_component anx "$ROOT_DIR/anx" "$YIANC_SEED" "$ANX_SEED"
+build_component anx "$ROOT_DIR/toolchain/anx" "$YIANC_SEED" "$ANX_SEED"
 staged_anx="$BUNDLE/bin/anx"
-build_component yian-fmt "$ROOT_DIR/fmt" "$staged_yianc" "$staged_anx"
+build_component yian-fmt "$ROOT_DIR/toolchain/fmt" "$staged_yianc" "$staged_anx"
 staged_fmt="$BUNDLE/bin/yian-fmt"
-build_component yian-lsp "$ROOT_DIR/lsp" "$staged_yianc" "$staged_anx"
+build_component yian-lsp "$ROOT_DIR/toolchain/lsp" "$staged_yianc" "$staged_anx"
 staged_lsp="$BUNDLE/bin/yian-lsp"
 
 for command_name in yianc anx; do
@@ -283,10 +283,10 @@ require_elf yian-lsp "$staged_lsp"
 lsp_version="$("$staged_lsp" --version 2>&1)" || die 'staged yian-lsp failed its version check'
 [[ "$lsp_version" == yian-lsp\ * ]] || die "unexpected yian-lsp version output: $lsp_version"
 
-cp -a -- "$ROOT_DIR/lib/src" "$BUNDLE/share/yian/lib/src"
-cp -a -- "$ROOT_DIR/lib/package.anx" "$BUNDLE/share/yian/lib/package.anx"
-cp -a -- "$ROOT_DIR/runtime/src" "$BUNDLE/share/yian/runtime/src"
-cp -a -- "$ROOT_DIR/runtime/include" "$BUNDLE/share/yian/runtime/include"
+cp -a -- "$ROOT_DIR/toolchain/lib/src" "$BUNDLE/share/yian/lib/src"
+cp -a -- "$ROOT_DIR/toolchain/lib/package.anx" "$BUNDLE/share/yian/lib/package.anx"
+cp -a -- "$ROOT_DIR/toolchain/runtime/src" "$BUNDLE/share/yian/runtime/src"
+cp -a -- "$ROOT_DIR/toolchain/runtime/include" "$BUNDLE/share/yian/runtime/include"
 
 initialize_body='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}'
 initialized_body='{"jsonrpc":"2.0","method":"initialized","params":{}}'
