@@ -25,8 +25,8 @@
 
 ## 相关文档
 
-- [anx 命令行使用文档](../README.md)
 - [yianc 开发文档](../../yianc/docs/index.md)
 - [yianc 命令行使用文档](../../yianc/README.md)
 - [YIAN 语法参考](../../../docs/grammar/index.md)
-- [语言服务器与格式化器开发文档](../../../docs/manual/index.md)
+- [yian-lsp 开发文档](../../lsp/docs/index.md)
+- [yian-fmt 开发文档](../../fmt/docs/index.md)

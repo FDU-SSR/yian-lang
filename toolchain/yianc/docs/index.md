@@ -2,7 +2,7 @@
 
 `yianc` 是以 YIAN 编写的原生编译器，负责源码准备、语义分析、HIR 到 CFG 的下降、LLVM 代码生成和原生链接。编译器源码与 C 辅助代码位于 `toolchain/yianc/`。
 
-命令行用法见 [yianc 命令行使用文档](../README.md)。本文档索引编译器实现说明；工具链构建、刷新和安装见[自举编译器与原生工具链](21.bootstrap.md)。
+命令行用法见 [yianc 命令行使用文档](../README.md)。本文档索引编译器实现说明；工具链构建、刷新和安装见下方自举文档。
 
 ## 编译管线
 
@@ -54,8 +54,7 @@
 - [项目总览](../../../README.md)
 - [语言参考](../../../docs/grammar/index.md)
 - [anx 文档](../../anx/docs/index.md)
-- [anx、语言服务器与格式化器开发文档](../../../docs/manual/index.md)
-- [语言服务器](../../../docs/manual/27.language_server.md)
-- [格式化器](../../../docs/manual/28.formatter.md)
+- [语言服务器开发文档](../../lsp/docs/index.md)
+- [格式化器开发文档](../../fmt/docs/index.md)
 - [anx 依赖图与编译器交接](../../anx/docs/04.graph.md)
 - [内存安全机制概述](../../../docs/security.md)

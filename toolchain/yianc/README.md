@@ -271,7 +271,7 @@ yian-fmt --stdin --stdin-filepath label.an < main.an
 `yian-fmt` 只做词法与语法分析，再按规范化空白、换行与注释位置重新发射。文件模式无法格式化的文件
 打印 `skip <path>: cannot be formatted` 并继续处理；语法失败退出 3，参数错误退出 2，差异检查退出 1。I/O 失败以 panic 终止并退出 1。stdin 模式只
 输出格式化文本。`anx fmt` 与语言服务器通过子进程调用同一命令。完整契约见
-[格式化器](../../docs/manual/28.formatter.md)。
+[格式化器](../fmt/README.md)。
 
 ### 2.14 `--link-lib` / `--link-search` — 原生链接
 

@@ -55,7 +55,7 @@ YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式
 
 ## 日常命令与恢复边界
 
-- 使用已安装的原生 `yianc`、`anx` 和 `yian-fmt`。编译器、包管理器和格式化工具的选项分别见[编译器 CLI](toolchain/yianc/README.md)、[anx CLI](toolchain/anx/README.md)和[格式化器契约](docs/manual/28.formatter.md)。
+- 使用已安装的原生 `yianc`、`anx` 和 `yian-fmt`。编译器、包管理器和格式化工具的选项分别见[编译器 CLI](toolchain/yianc/README.md)、[anx CLI](toolchain/anx/README.md)和[格式化器契约](toolchain/fmt/docs/01.formatter.md)。
 - 使用 `--compiler-root .` 指定当前检出目录的编译器资源。独立程序的检查和编译只接收一个 `.an` 文件，并从配置的资源根目录自动加入标准库；`--unit` 描述符选择依赖产物，其中包括标准库。`anx` 会根据资源清单把标准库作为普通依赖加入。
 - `anx` 优先使用非空的 `YIANC`，否则使用 `PATH` 中的 `yianc`；规范路径必须指向可执行的 ELF 文件。保持冷恢复所需的私有包图协议不变。
 - 显式冷恢复使用 `scripts/bootstrap_toolchain.sh`，常规原生工具链刷新使用 `scripts/refresh_toolchain.sh`。两者成本都较高，运行前需要授权。
@@ -73,7 +73,7 @@ YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式
 | `toolchain/lib/src/`、`toolchain/runtime/`、`toolchain/third_party/` | 标准库、C 运行时和支持包。 |
 | `verification/language/`、`scripts/`、`verification/performance/`、`verification/security/` | 编译器夹具、编排脚本、基准和漏洞见证用例。 |
 | `python/` | 显式冷恢复工具链。 |
-| `toolchain/anx/docs/`、`toolchain/yianc/docs/`、`docs/grammar/`、`docs/manual/` | anx、编译器、语言和其他工具文档。 |
+| `toolchain/anx/docs/`、`toolchain/yianc/docs/`、`toolchain/fmt/docs/`、`toolchain/lsp/docs/`、`docs/grammar/`、`docs/index.md` | anx、编译器、格式化器、语言服务器和语言参考文档。 |
 
 ## 测试与证据
 

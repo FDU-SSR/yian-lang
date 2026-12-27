@@ -113,12 +113,4 @@ YIAN 包通过 `package.anx` 中声明依赖并配置项目。
 
 ## 文档
 
-- [C 到 YIAN 的语法改写规则](docs/c-to-yian.md)
-- [语言参考](docs/grammar/index.md)
-- [anx 文档](toolchain/anx/docs/index.md)
-- [编译器开发手册](toolchain/yianc/docs/index.md)
-- [工具链开发手册](docs/manual/index.md)
-- [语言服务器安装与手动验证](docs/manual/27.language_server.md)
-- [快速入门](docs/grammar/00.quick_start.md)
-- [内存安全模型](docs/security.md)
-- [Lean 4 内存安全证明](proof/README.md)
+[YIAN 文档索引](docs/index.md)

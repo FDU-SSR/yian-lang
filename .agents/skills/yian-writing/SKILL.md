@@ -88,7 +88,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 ## 注释、排版与测试
 
 - 注释说明声明的前置条件、资源归属、有效期或跨模块契约，放在声明上方。行尾注释只作简短的局部说明。用空行组织代码，省略横幅和模板文件头。产品注释和文档描述当前行为，引用稳定的相对路径。仓库内代码注释使用英文。
-- 排版以 [yian-fmt](../../../docs/manual/28.formatter.md) 为准。用 `yian-fmt --check FILE.an` 检查具体文件，需写回时用 `yian-fmt -w FILE.an`。工具处理缩进、空白和标点间距；导入分组和长表达式的断行由作者按语义选择。
+- 排版以 [yian-fmt](../../../toolchain/fmt/docs/01.formatter.md) 为准。用 `yian-fmt --check FILE.an` 检查具体文件，需写回时用 `yian-fmt -w FILE.an`。工具处理缩进、空白和标点间距；导入分组和长表达式的断行由作者按语义选择。
 - 测试文件聚焦一组相关行为，断言消息说明期望的行为。错误路径用 `match` 断言具体类别或消息。用 `defer` 清理夹具；若提前释放本身就是测试步骤，注明要观察的行为。测试源码遵循相同的命名、资源和注释规则，测试数据按被测输入选择语言。
 
 ## 局部验证
