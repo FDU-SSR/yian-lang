@@ -619,7 +619,7 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             self.assertEqual((prefix / "share/yian/.native-install").read_bytes(), previous_marker)
             self.assertFalse(python_called.exists())
 
-    def test_lsp_uninstall_allows_reinstall(self) -> None:
+    def test_uninstall_allows_reinstall(self) -> None:
         with tempfile.TemporaryDirectory(prefix="native lsp reinstall ") as temporary:
             root = Path(temporary)
             prefix = root / "installed prefix"
@@ -664,12 +664,12 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 self.assertEqual(process.returncode, 0, f"{process.stdout}\n{process.stderr}")
 
             run_script("_toolchain/publish.sh", "--bundle", str(bundle))
-            run_script("uninstall.sh", "--lsp-only")
+            run_script("uninstall.sh")
             self.assertFalse((prefix / "bin/yian-lsp").exists())
             self.assertFalse((prefix / "share/yian-lsp").exists())
+            self.assertFalse((prefix / "share/yian").exists())
             for name in ("yianc", "anx", "yian-fmt"):
-                self.assertEqual((prefix / "bin" / name).read_bytes(), (binaries / name).read_bytes())
-            self.assertEqual((prefix / "share/yian/resource").read_text(), "shared resources\n")
+                self.assertFalse((prefix / "bin" / name).exists())
 
             run_script("_toolchain/publish.sh", "--bundle", str(bundle))
             self.assertEqual(
@@ -683,7 +683,7 @@ class NativeAnxBootstrapTests(unittest.TestCase):
             for name in ("yianc", "anx", "yian-fmt", "yian-lsp"):
                 self.assertFalse((prefix / "bin" / name).exists())
 
-    def test_lsp_uninstall_preserves_unmatched_build_info(self) -> None:
+    def test_uninstall_preserves_unmatched_lsp_build_info(self) -> None:
         for kind in ("modified", "unrecorded", "symlink"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="lsp metadata ") as temporary:
                 prefix = Path(temporary) / "prefix"
@@ -703,7 +703,7 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 marker.write_text(marker_text, encoding="utf-8")
                 previous_info = info.read_bytes()
                 process = subprocess.run(
-                    ["bash", str(ROOT / "scripts/uninstall.sh"), "--lsp-only", "--prefix", str(prefix)],
+                    ["bash", str(ROOT / "scripts/uninstall.sh"), "--prefix", str(prefix)],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(process.returncode, 1, f"{process.stdout}\n{process.stderr}")
@@ -775,12 +775,16 @@ class NativeAnxBootstrapTests(unittest.TestCase):
                 self.assertFalse((managed / "bin" / command).exists())
             self.assertFalse((managed / "share/yian").exists())
 
-            lsp_only = prepare("lsp only", lsp=True)
-            kept = run_uninstall(lsp_only, "--lsp-only")
-            self.assertEqual(kept.returncode, 0, f"{kept.stdout}\n{kept.stderr}")
-            for command in ("yianc", "anx", "yian-fmt"):
-                self.assertTrue((lsp_only / "bin" / command).is_file())
-            self.assertTrue((lsp_only / "share/yian/resource").is_file())
+            with_lsp = prepare("managed with lsp", lsp=True)
+            unsupported = run_uninstall(with_lsp, "--lsp-only")
+            self.assertNotEqual(unsupported.returncode, 0)
+            self.assertIn("unknown option: --lsp-only", unsupported.stderr)
+            removed_with_lsp = run_uninstall(with_lsp)
+            self.assertEqual(removed_with_lsp.returncode, 0, f"{removed_with_lsp.stdout}\n{removed_with_lsp.stderr}")
+            for command in ("yianc", "anx", "yian-fmt", "yian-lsp"):
+                self.assertFalse((with_lsp / "bin" / command).exists())
+            self.assertFalse((with_lsp / "share/yian").exists())
+            self.assertFalse((with_lsp / "share/yian-lsp").exists())
 
             modified = prepare("modified formatter", formatter="modified")
             preserved = run_uninstall(modified)

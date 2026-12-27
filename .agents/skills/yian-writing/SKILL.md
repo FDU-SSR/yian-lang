@@ -40,10 +40,10 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 
 ## 语法与接口
 
-- 查语法时，从[语言参考](../../../docs/grammar/index.md)定位章节。独立程序参考[快速入门](../../../docs/grammar/00.quick_start.md)，具体用法可对照 [tests/basic](../../../tests/basic) 中最近似的用例。循环用 `while`、`loop` 或 `for ... in`，变量声明用 `let`。
+- 查语法时，从[语言参考](../../../docs/grammar/index.md)定位章节。独立程序参考[快速入门](../../../docs/grammar/00.quick_start.md)，具体用法可对照 [verification/language/basic](../../../verification/language/basic) 中最近似的用例。循环用 `while`、`loop` 或 `for ... in`，变量声明用 `let`。
 - 类型由上下文决定时的隐式转换、视图解引用与方法接收者查找见[上下文协调与自动解引用](#上下文协调与自动解引用)；显式转换只用于上下文无法表达类型的场合。
 - 字面量非必要不加类型后缀：类型标注、字段、参数、返回值或相邻已定型操作数已确定类型时写 `0`、`1000`，不写 `0u64`、`1000i32`，例如 `const ID: u64 = 0;` 和 `Duration.from_millis(1000)`。仅在上下文确实无法确定类型或语义依赖宽度、有符号性时保留后缀；需要固定类型但初始化表达式不带上下文时，优先写显式标注而不是后缀，例如 `let seconds: i64 = 0;`。类型转换的操作数需要保留原类型时保留其后缀，例如 `u64(9223372036854775807i64)`。
-- 调用标准库时，在 [lib/src](../../../lib/src) 查实际签名、导入路径、返回类型和资源约定。涉及包内或跨包导入时，先看项目的 `package.anx` 和[模块规则](../../../docs/grammar/13.modules.md)。
+- 调用标准库时，在 [toolchain/lib/src](../../../toolchain/lib/src) 查实际签名、导入路径、返回类型和资源约定。涉及包内或跨包导入时，先看项目的 `package.anx` 和[模块规则](../../../docs/grammar/13.modules.md)。
 - 遇到编译诊断，先定位报错对应的源表达式，按当前语法和类型修正。使用默认的指针检查模式。涉及外部 C 接口时，查阅 [FFI](../../../docs/grammar/17.ffi.md) 中的权限、类型和资源边界。
 
 ### 模式、派生与回调
@@ -95,13 +95,13 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 
 默认系统已安装完整的 YIAN 工具链，直接使用 PATH 中的原生 `anx` 和 `yianc`。
 
-- **包项目**：在含 `package.anx` 的项目目录执行 `anx check` 检查项目。`bin` 和 `hybrid` 根包需要有效的程序入口。纯库可以独立检查，从各模块中有函数体的非泛型顶层 `pub fn` 出发。`anx build` 为纯库生成库产物，为可运行项目生成可执行文件。`anx run` 构建并运行可运行项目。见 [anx CLI](../../../docs/anx/03.cli.md)。
-- **独立程序**：使用 `yianc` 编译单个 `.an` 文件；标准库按配置的资源根自动加入。多文件程序使用 `anx build`；手工交接使用 `yianc --unit` 单包描述和 `--link`，依赖产物（含 std）由描述列出。下面的示例从 YIAN 仓库根目录编译并运行一个现有程序。见[编译器 CLI](../../../yianc/docs/compile_script.md)。
+- **包项目**：在含 `package.anx` 的项目目录执行 `anx check` 检查项目。`bin` 和 `hybrid` 根包需要有效的程序入口。纯库可以独立检查，从各模块中有函数体的非泛型顶层 `pub fn` 出发。`anx build` 为纯库生成库产物，为可运行项目生成可执行文件。`anx run` 构建并运行可运行项目。见 [anx CLI](../../../toolchain/anx/README.md)。
+- **独立程序**：使用 `yianc` 编译单个 `.an` 文件；标准库按配置的资源根自动加入。多文件程序使用 `anx build`；手工交接使用 `yianc --unit` 单包描述和 `--link`，依赖产物（含 std）由描述列出。下面的示例从 YIAN 仓库根目录编译并运行一个现有程序。见[编译器 CLI](../../../toolchain/yianc/README.md)。
 - `yianc --unit` 的包源码由描述文件的 `modules` 声明，命令行不再附加 `.an` 位置参数（会报 `E601`）；`--link` 同样不接受源码参数。
 
 ```bash
-yianc --compiler-root . -o access tests/basic/array/access.an
+yianc --compiler-root . -o access verification/language/basic/array/access.an
 ./build/access
 ```
 
-仅需检查独立源码时，使用 `yianc --check --compiler-root . tests/basic/array/access.an`。按仓库局部验证规则选择最小用例，核对工具与源码的匹配情况，并说明实际完成了语义检查、编译或运行中的哪些步骤。
+仅需检查独立源码时，使用 `yianc --check --compiler-root . verification/language/basic/array/access.an`。按仓库局部验证规则选择最小用例，核对工具与源码的匹配情况，并说明实际完成了语义检查、编译或运行中的哪些步骤。

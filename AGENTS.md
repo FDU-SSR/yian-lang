@@ -45,7 +45,7 @@ YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式
 
 ## 环境与工具身份
 
-支持环境为 Linux、Python 3.12+ 和 LLVM 22：冷恢复需要 clang、LLVM 工具和 llvmlite 0.49。依赖列在 `python/requirements.txt` 和 `python/pyproject.toml` 中。安装、工具链设置、刷新和卸载说明见[引导手册](yianc/docs/dev/21.bootstrap.md)和[安装指南](docs/anx/06.install.md)。
+支持环境为 Linux、Python 3.12+ 和 LLVM 22：冷恢复需要 clang、LLVM 工具和 llvmlite 0.49。依赖列在 `python/requirements.txt` 和 `python/pyproject.toml` 中。安装、工具链设置、刷新和卸载说明见[引导手册](toolchain/yianc/docs/21.bootstrap.md)和[安装指南](toolchain/anx/docs/guide/05.install.md)。
 
 - 原生验证必须使用与相关源码、环境和安装前缀匹配的二进制文件。确认其身份后，才能将结果作为证据。复用已确认仍匹配的工具，不要无故重新安装。缺少前置条件时，可以请用户配置环境，并记录未能运行的检查。
 - 原生链接和包 C shim 编译依次选择 `YIAN_CC`、`clang`、`cc`。`toolchain/runtime/build.py` 独立使用 `PATH` 上的 `clang` 和 `llvm-ar`。LLVM 消费包会验证其原生工具链要求。
@@ -55,7 +55,7 @@ YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式
 
 ## 日常命令与恢复边界
 
-- 使用已安装的原生 `yianc`、`anx` 和 `yian-fmt`。编译器、包管理器和格式化工具的选项分别见[编译器 CLI](yianc/docs/compile_script.md)、[anx CLI](docs/anx/03.cli.md)和[格式化器契约](docs/manual/28.formatter.md)。
+- 使用已安装的原生 `yianc`、`anx` 和 `yian-fmt`。编译器、包管理器和格式化工具的选项分别见[编译器 CLI](toolchain/yianc/README.md)、[anx CLI](toolchain/anx/README.md)和[格式化器契约](docs/manual/28.formatter.md)。
 - 使用 `--compiler-root .` 指定当前检出目录的编译器资源。独立程序的检查和编译只接收一个 `.an` 文件，并从配置的资源根目录自动加入标准库；`--unit` 描述符选择依赖产物，其中包括标准库。`anx` 会根据资源清单把标准库作为普通依赖加入。
 - `anx` 优先使用非空的 `YIANC`，否则使用 `PATH` 中的 `yianc`；规范路径必须指向可执行的 ELF 文件。保持冷恢复所需的私有包图协议不变。
 - 显式冷恢复使用 `scripts/bootstrap_toolchain.sh`，常规原生工具链刷新使用 `scripts/refresh_toolchain.sh`。两者成本都较高，运行前需要授权。
@@ -68,12 +68,12 @@ YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式
 
 | 路径 | 职责 |
 | --- | --- |
-| `yianc/src/` | 原生编译器 CLI 和编译阶段。 |
+| `toolchain/yianc/src/` | 原生编译器 CLI 和编译阶段。 |
 | `toolchain/anx/`、`toolchain/fmt/`、`toolchain/lsp/`、`ide-support/` | 包管理器、格式化器、语言服务器和编辑器集成。 |
 | `toolchain/lib/src/`、`toolchain/runtime/`、`toolchain/third_party/` | 标准库、C 运行时和支持包。 |
 | `verification/language/`、`scripts/`、`verification/performance/`、`verification/security/` | 编译器夹具、编排脚本、基准和漏洞见证用例。 |
 | `python/` | 显式冷恢复工具链。 |
-| `yianc/docs/`、`docs/grammar/`、`docs/manual/`、`docs/anx/` | 编译器、语言、工具链和包管理器文档。 |
+| `toolchain/anx/docs/`、`toolchain/yianc/docs/`、`docs/grammar/`、`docs/manual/` | anx、编译器、语言和其他工具文档。 |
 
 ## 测试与证据
 
@@ -81,7 +81,7 @@ YIAN 是一种静态类型语言，配有原生编译器、包管理器、格式
 - 如果此类自动化探针不可或缺，将其代码和生成文件放在仓库外的临时目录中，并在使用后删除。不要在仓库中放置、暂存或提交这些元测试或其产物，包括忽略路径、夹具、脚本、CI 配置和仅用于测试测试逻辑而添加的内嵌检查。
 - `scripts/run_tests.py` 使用已安装的原生工具运行选定套件，绝不刷新工具。完整套件、实现对比运行、LSP 协议矩阵和运行时自测构建都需要明确授权。
 - `-f` 是子串筛选器，不是精确选择器。运行前检查选中的用例和嵌套包测试；`--no-run` 仍然会执行分析。
-- 夹具布局、预期输出、编译变体、指针模式和运行器语义见[夹具契约](docs/manual/25.anx_tests.md)。
+- 仓库 package fixture 与项目测试驱动语义见[anx 测试实现](toolchain/anx/docs/06.tests.md)。
 - 产品回归测试优先扩展相关的现有夹具/编译单元。预期不兼容、诊断不同或设置独立时，另建文件；不要把多个用例组合到一起以掩盖失败。产品测试可以与实现、文档和其他同范围改动一并提交。
 
 ## CVE 见证用例与基准
