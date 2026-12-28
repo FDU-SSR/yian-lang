@@ -504,8 +504,6 @@ fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
     defer restore_query_depth(query, base_depth);
     let inputs = MethodInputs.Checked(checker);
     let deref_scope = new_deref_scope(query);
-    let receiver_chain = Vec<(u64, u64)>.new();
-    defer receiver_chain.drop();
     let visited = HashSet<u64>.new();
     defer visited.drop();
     let candidates = Vec<MethodCandidate>.new();
@@ -525,7 +523,6 @@ fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
             return Result<u64, AnalysisError>.Err(AnalysisError.user(
                 DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
         }
-        receiver_chain.push((current, steps.len()));
 
         if required.is_none() {
             match dynamic_object_method(ctx, current, name)? {
@@ -539,7 +536,7 @@ fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
         let description = method_description(ctx, current, name, required);
         defer description.drop();
         let (method, hidden, causes, incomplete) = collect_method_round(ctx, current, name, required,
-            inputs, explicit, span, &candidates, false, expected, description.as_str(), query)?;
+            inputs, explicit, span, &candidates, true, expected, description.as_str(), query)?;
         if let Some(selected) = method {
             causes.drop();
             if let Some(problem) = incomplete { problem.drop(); }
@@ -609,70 +606,6 @@ fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
                 steps.push(DerefStep.Call(method));
             },
         }
-    }
-
-    let receiver_index = 0u64;
-    while receiver_index < receiver_chain.len() {
-        let receiver = receiver_chain[receiver_index];
-        restore_query_depth(query, base_depth);
-        let prefix = 1u64;
-        while prefix <= receiver_index {
-            match enter_query(query, QueryKind.Deref(target=receiver_chain[prefix][0], scope=deref_scope)) {
-                Entered => {},
-                Cycle => @panic("stored receiver path repeats a dereference target"),
-                Exhausted => @panic("stored receiver path exceeds its original query budget"),
-            }
-            prefix += 1u64;
-        }
-        let description = method_description(ctx, receiver[0], name, required);
-        defer description.drop();
-        let (method, hidden, causes, incomplete) = collect_method_round(ctx, receiver[0], name, required,
-            inputs, explicit, span, &candidates, true, expected, description.as_str(), query)?;
-        if let Some(selected) = method {
-            causes.drop();
-            if let Some(problem) = incomplete { problem.drop(); }
-            steps.truncate(receiver[1]);
-            return Result<u64, AnalysisError>.Ok(selected);
-        }
-        let has_details = hidden.is_some() || causes.len() != 0u64 || incomplete.is_some();
-        if receiver[1] == 0u64 {
-            if failure_target != target && has_details {
-                root_causes.drop();
-                if let Some(problem) = root_incomplete {
-                    root_incomplete = Option<AnalysisError>.None;
-                    problem.drop();
-                }
-                root_hidden = hidden;
-                root_causes = causes;
-                root_incomplete = incomplete;
-                failure_target = target;
-                failure_details = true;
-            } else {
-                if root_hidden.is_none() { root_hidden = hidden; }
-                if root_causes.len() == 0u64 { root_causes = causes; } else { causes.drop(); }
-                if root_incomplete.is_none() {
-                    root_incomplete = incomplete;
-                } else {
-                    if let Some(problem) = incomplete { problem.drop(); }
-                }
-                if has_details {
-                    failure_target = target;
-                    failure_details = true;
-                }
-            }
-        } else {
-            if !failure_details && has_details {
-                root_hidden = hidden;
-                root_causes = causes;
-                root_incomplete = incomplete;
-                failure_target = receiver[0];
-                failure_details = true;
-            } else {
-                causes.drop();
-                if let Some(problem) = incomplete { problem.drop(); }
-            }
-        }
-        receiver_index += 1u64;
     }
 
     let problem = method_lookup_failure(ctx, failure_target, name, required, span,
@@ -776,25 +709,12 @@ fn lookup_method_candidates(ctx: ResolutionContext&, target: u64, name: u64, req
         }
         let candidates = Vec<MethodCandidate>.new();
         defer candidates.drop();
-        let (direct, hidden, causes, incomplete) = collect_method_round(ctx, target, name, required, arguments,
-            explicit, span, &candidates, false, expected, description.as_str(), query)?;
+        let (selected, hidden, causes, incomplete) = collect_method_round(ctx, target, name, required, arguments,
+            explicit, span, &candidates, allow_deref, expected, description.as_str(), query)?;
         defer causes.drop();
         defer if let Some(problem) = &incomplete { problem.drop(); };
-        if let Some(method) = direct {
+        if let Some(method) = selected {
             return Result<u64, AnalysisError>.Ok(method);
-        }
-        if allow_deref && !(arguments matches MethodInputs.Unspecified) {
-            let (converted, converted_hidden, converted_causes, converted_incomplete) = collect_method_round(ctx, target, name,
-                required, arguments, explicit, span, &candidates, true, expected, description.as_str(), query)?;
-            if let Some(method) = converted {
-                if let Some(problem) = converted_incomplete { problem.drop(); }
-                return Result<u64, AnalysisError>.Ok(method);
-            }
-            if hidden.is_none() { hidden = converted_hidden; }
-            if causes.len() == 0u64 { causes = converted_causes; } else { converted_causes.drop(); }
-            if let Some(problem) = converted_incomplete {
-                if incomplete.is_none() { incomplete = Option<AnalysisError>.Some(problem); } else { problem.drop(); }
-            }
         }
 
         {

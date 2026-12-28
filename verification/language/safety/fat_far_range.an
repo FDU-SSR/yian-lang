@@ -1,5 +1,5 @@
 // A range with an out-of-bounds start fails the slice constructor's source
-// check with S004 even when the requested length is zero.
+// check with S001 even when the requested length is zero.
 
 fn main() {
     let p: u64* = dyn[10] 0u64;

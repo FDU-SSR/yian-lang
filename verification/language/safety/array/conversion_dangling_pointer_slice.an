@@ -1,5 +1,5 @@
 // Converting a dangling array pointer to a slice checks the source lifetime at
-// the conversion and terminates with S002.
+// the conversion and terminates with S003.
 //
 // The returned u64[4]* carries the expired frame word of the function that
 // produced it. T[N]* -> T[] requires the source pointer to be live for the

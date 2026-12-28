@@ -3,7 +3,7 @@
 //
 // `pointer += 1` moves the u64[4]* to one-past: offset == extent, which is a
 // valid pointer value. The T[N]* -> T[] conversion runs the full-array access
-// check before building the view and terminates with S002 instead of forming
+// check before building the view and terminates with S001 instead of forming
 // a slice at an invalid address.
 //
 // Expected exit code: 1

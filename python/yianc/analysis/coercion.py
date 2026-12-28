@@ -93,7 +93,6 @@ def view_conversions(ctx: TypeCtx, actual: int) -> tuple[tuple[int, Conversion],
         choices: list[tuple[int, Conversion]] = []
         if isinstance(pointee, Type.ArrayType):
             choices.append((ctx.alloc_pointer(pointee.element_type), Conversion.ARRAY_VIEW))
-            choices.append((ctx.alloc_slice(pointee.element_type), Conversion.ARRAY_VIEW))
         if isinstance(source, Type.PointerType) and not isinstance(pointee, Type.TraitType):
             choices.append((ctx.alloc_ref(source.pointee_type), Conversion.POINTER_TO_REF))
         return tuple(choices)

@@ -88,7 +88,7 @@ pub fn direct_conversion(ctx: ResolutionContext&, actual: u64, expected: u64) ->
             if let Array(element, _) = ctx.types.require(*inner) {
                 match target {
                     Pointer(value) if *element == *value && pointer => return DirectConversion.BitCast,
-                    Pointer(value) | Slice(value) if *element == *value => return DirectConversion.View,
+                    Pointer(value) if *element == *value => return DirectConversion.View,
                     _ => {},
                 }
             }

@@ -1,5 +1,5 @@
 // Re-anchoring a dangling array pointer to T* checks the source lifetime and
-// terminates with S002.
+// terminates with S003.
 //
 // The returned u64[4]* carries the expired frame word of the function that
 // produced it. T[N]* -> T* requires a live source covering the complete array

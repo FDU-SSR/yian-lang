@@ -280,12 +280,6 @@ pub enum AccessKind {
     Reference,
 }
 
-impl AccessKind {
-    pub fn code() -> str {
-        match self { Pointer => "S002", Reference => "S003", }
-    }
-}
-
 derive(SerializeValue)
 pub enum SafetyCheck {
     Access { address: u64, kind: AccessKind },

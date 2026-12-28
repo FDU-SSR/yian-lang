@@ -508,28 +508,14 @@ class FatSafety:
         cond = self.__builder.icmp_unsigned("<", index, size)  # type: ignore
         return LLValue(self.__type_ctx.bool_id, cond)  # type: ignore
 
-    def __check_live_and(self, word: ir.Value, data: ir.Value, other: ir.Value) -> ir.Value:
-        """Combine live(p) with other, an i1 value."""
-        live_val = self.__check_live(word, data)
-        return self.__builder.and_(live_val.ir_val, other)  # type: ignore
-
     def check_safe_access(self, ptr: LLValue, live: bool = True) -> None:
-        """safe_access(p,1) = live(p) and in_bounds(p,1).
-
-        live=False means the call site knows the slot matches the pointer's key (current-frame address),
-        so emit only bounds checks, preserving error codes and remaining failure conditions.
-        """
+        """Check liveness and bounds for a single element access."""
         if not self.is_fat(ptr):
             return
-        if not live:
-            index = self.extract_fat_field(ptr, ABI.FAT_INDEX).ir_val
-            size = self.extract_fat_field(ptr, ABI.FAT_SIZE).ir_val
-            self.__core.flow.emit_check(self.__check_in_bounds_cond(index, size), RuntimeErrorCode.S002, "safe")
-            return
         data, word, index, size = self.__extract_check_fields(ptr)
-        in_bounds = self.__check_in_bounds_cond(index, size)
-        cond = self.__check_live_and(word, data, in_bounds.ir_val)
-        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, cond), RuntimeErrorCode.S002, "safe")
+        if live:
+            self.__core.flow.emit_check(self.__check_live(word, data), RuntimeErrorCode.S003, "safe-live")
+        self.__core.flow.emit_check(self.__check_in_bounds_cond(index, size), RuntimeErrorCode.S001, "safe")
 
     def check_view_access(self, view: LLValue, live: bool = True) -> None:
         """Validate a slice/str before passing its span to a syscall."""
@@ -557,6 +543,10 @@ class FatSafety:
         data_ok = self.__builder.or_(  # type: ignore
             self.__builder.not_(nonempty), nonnull  # type: ignore
         )
+
+        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, cast(ir.Value, data_ok)), RuntimeErrorCode.S008, "view-null")
+        if live:
+            self.__core.flow.emit_check(live_ok, RuntimeErrorCode.S003, "view-live")
 
         # Heap views can be checked against the allocation header. Stack and
         # literal views have no allocation header; their constructors establish
@@ -609,10 +599,7 @@ class FatSafety:
         span_ok = self.__builder.or_(  # type: ignore
             self.__builder.not_(heap), heap_span_ok  # type: ignore
         )
-        cond: ir.Value = self.__builder.and_(  # type: ignore
-            live_ok.ir_val, self.__builder.and_(data_ok, span_ok)  # type: ignore
-        )  # type: ignore
-        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, cond), RuntimeErrorCode.S002, "view")
+        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, cast(ir.Value, span_ok)), RuntimeErrorCode.S001, "view")
 
     def check_in_bounds(self, ptr: LLValue) -> None:
         """in_bounds(p_s,1), the re-anchoring precondition."""
@@ -684,11 +671,9 @@ class FatSafety:
         if live:
             ev_data = self.extract_fat_field(ptr, ABI.FAT_DATA).ir_val
             ev_word = self.extract_fat_field(ptr, ABI.FAT_WORD).ir_val
-            live_ok = self.__check_live(ev_word, ev_data)
-            cond: ir.Value = self.__builder.and_(self.__builder.and_(elarith_cond, ib_cond), live_ok.ir_val)  # type: ignore
-        else:
-            cond = self.__builder.and_(elarith_cond, ib_cond)  # type: ignore
-        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, cond), RuntimeErrorCode.S002, "eacc")
+            self.__core.flow.emit_check(self.__check_live(ev_word, ev_data), RuntimeErrorCode.S003, "eacc-live")
+        cond = self.__builder.and_(elarith_cond, ib_cond)  # type: ignore
+        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, cast(ir.Value, cond)), RuntimeErrorCode.S001, "eacc")
 
     def check_raw_bounds(self, index: LLValue, length: int) -> None:
         """Lazy lvalue raw-array bounds check: 0 <= index < compile-time length.

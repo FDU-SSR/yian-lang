@@ -91,7 +91,7 @@ impl FunctionLowering {
                     self.require_guard(GuardKind.ByteExtent, GuardSite.Before);
                     let span = self.checked_byte_extent(length, stride, FAT_MAX_EXTENT_BYTES, "R001");
                     self.require_guard(GuardKind.ViewParts, GuardSite.Before);
-                    self.check_pointer_span(source, span, "S004");
+                    self.check_pointer_span(source, span, "S001");
                 }
                 self.make_view(type_id, self.pointer_data(source_type, source), self.pointer_word(source_type, source), length)
             },
@@ -178,7 +178,7 @@ impl FunctionLowering {
                 let data = self.builder.load(pointer, slot, "");
                 let nonnull = self.builder.icmp(IntCompare.Ne, data, module.const_null(pointer), "");
                 self.require_guard(GuardKind.ArgumentData, GuardSite.AfterArgumentLoad);
-                self.checked(nonnull, "S002");
+                self.checked(nonnull, "S008");
                 let parameters = [pointer];
                 let arguments = [data];
                 let length = self.external_call("strlen", i64_type, parameters.as_slice(), arguments.as_slice());

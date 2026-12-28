@@ -935,9 +935,9 @@ class TypeCtx(IntrinsicIds):
             result = self.__method_lookup_cache[cache_key]
         else:
             chain = self.deref_chain(receiver_type_id)
-            result = self.__search_methods(chain, receiver_span, method_name, generic_args, arguments, allow_contextual=False)
-            if result is None and arguments:
-                result = self.__search_methods(chain, receiver_span, method_name, generic_args, arguments, allow_contextual=True)
+            result = self.__search_methods(
+                chain, receiver_span, method_name, generic_args, arguments, allow_contextual=True,
+            )
             if cacheable:
                 self.__method_lookup_cache[cache_key] = result
 

@@ -48,7 +48,7 @@ impl<K, V> HashMap<K, V> {
 
     pub fn insert(key: K, value: V) {
         if self.raw.capacity == 0 {
-            @runtime_fail("S002");
+            @runtime_fail("S003");
         }
         if self.raw.growth_left == 0 {
             self.grow();
@@ -169,7 +169,7 @@ impl<K, V> HashMap<K, V> {
 
     // The caller has already excluded an equal key; no duplicate-key policy applies.
     fn insert_absent(key: K, value: V) -> u64 {
-        if self.raw.capacity == 0 { @runtime_fail("S002"); }
+        if self.raw.capacity == 0 { @runtime_fail("S003"); }
         if self.raw.growth_left == 0 { self.grow(); }
 
         let hash = self.hash_key(&key);
@@ -256,7 +256,7 @@ impl<K, V> Clone for HashMap<K, V> {
     // implement Clone; otherwise copy them bitwise.
     fn clone() -> Self {
         if self.raw.capacity == 0u64 {
-            @runtime_fail("S002");
+            @runtime_fail("S003");
         }
         let result = Self.with_capacity_and_hasher(self.raw.capacity, self.hasher_builder);
         let buckets = self.typed_buckets();

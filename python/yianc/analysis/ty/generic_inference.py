@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
 from yianc.analysis.coercion import (
-    Conversion, ConversionPlan, aggregate_elements, needs_context, plan_conversion,
+    ConversionPlan, aggregate_elements, needs_context, plan_conversion,
     result_sites, result_value, view_conversions,
 )
 from yianc.analysis.error import AnalysisError
@@ -203,14 +203,17 @@ class GenericInference:
         target = ctx[pattern]
         if not isinstance(target, (Type.PointerType, Type.SliceType)):
             return []
-        views = view_conversions(ctx, actual)
-        targets = [
-            candidate for candidate, kind in views
-            if kind == Conversion.ARRAY_VIEW and type(ctx[candidate]) is type(target)
-        ]
-        if not targets:
+        source = ctx[actual]
+        if not isinstance(source, (Type.PointerType, Type.RefType)):
             return []
-        if isinstance(ctx[actual], Type.PointerType) and isinstance(target, Type.PointerType):
+        array = ctx[source.pointee_type]
+        if not isinstance(array, Type.ArrayType):
+            return []
+
+        # Infer the element type here. Conversion planning checks the Deref path.
+        targets = [ctx.alloc_slice(array.element_type) if isinstance(target, Type.SliceType)
+                   else ctx.alloc_pointer(array.element_type)]
+        if isinstance(source, Type.PointerType) and isinstance(target, Type.PointerType):
             if isinstance(ctx[target.pointee_type], Type.ArrayType):
                 targets.insert(0, actual)
             else:

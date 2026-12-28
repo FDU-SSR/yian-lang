@@ -46,6 +46,7 @@ class BuiltinDispatcher:
             BuiltinKind.RuntimeFail: _BuiltinSpec(0, 1, self.__lower_runtime_fail),
             BuiltinKind.AssumeInit: _BuiltinSpec(0, 1, self.__lower_assume_init),
             BuiltinKind.MemCopy: _BuiltinSpec(0, 3, self.__lower_mem_copy),
+            BuiltinKind.SliceRange: _BuiltinSpec(0, 2, self.__lower_slice_range),
             BuiltinKind.SliceFromParts: _BuiltinSpec(0, 2, self.__lower_slice_from_parts),
             BuiltinKind.SliceGetPtr: _BuiltinSpec(0, 1, self.__lower_slice_get_ptr),
             BuiltinKind.SliceGetLen: _BuiltinSpec(0, 1, self.__lower_slice_get_len),
@@ -241,6 +242,14 @@ class BuiltinDispatcher:
             raise AnalysisError(f"'@slice_from_parts' expects a pointer as its first argument, got '{self.__ctx.type_ctx.get_name(ptr.type_id)}'", node.span)
         size = self.__coerced_arg(node, 1, self.__ctx.type_ctx.u64_id)
         return self.__builtin(node, types, [ptr, size], self.__ctx.type_ctx.alloc_slice(ptr_ty.pointee_type))
+
+    def __lower_slice_range(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
+        ctx = self.__ctx.type_ctx
+        value = self.__arg(node, 0)
+        if not isinstance(ctx[value.type_id], Type.SliceType):
+            raise AnalysisError("'@slice_range' requires a slice", node.span)
+        bounds = self.__coerced_arg(node, 1, ctx.alloc_range(ctx.u64_id))
+        return self.__builtin(node, types, [value, bounds], value.type_id)
 
     def __lower_slice_get_ptr(self, node: AST.Builtin, types: list[int]) -> HIR.Builtin:
         value = self.__arg(node, 0)

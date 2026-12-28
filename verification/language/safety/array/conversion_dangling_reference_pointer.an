@@ -2,7 +2,7 @@
 //
 // The T[N]& -> T* conversion copies the reference's data address and stale
 // lifetime word into a full pointer. Dereferencing the pointer checks that
-// word and terminates with S002.
+// word and terminates with S003.
 //
 // Expected exit code: 1
 

@@ -224,7 +224,7 @@ impl ExprChecker {
                     _ => "",
                 };
 
-                if code != "S001" && code != "S002" && code != "S003" && code != "S004" && code != "S005" && code != "S006" && code != "S007" && code != "R001" && code != "R002" && code != "R003" {
+                if code != "S001" && code != "S002" && code != "S003" && code != "S004" && code != "S005" && code != "S006" && code != "S007" && code != "S008" && code != "R001" && code != "R002" && code != "R003" {
                     return Result<u64, AnalysisError>.Err(self.error(span, "runtime_fail requires a known runtime error code literal"));
                 }
 

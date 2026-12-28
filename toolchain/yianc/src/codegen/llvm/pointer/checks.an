@@ -5,23 +5,13 @@ from llvm.ir import IntCompare;
 impl FunctionLowering {
     pub fn safety_check(check: SafetyCheck&) {
         match check {
-            Access(address=address, kind=kind, ..) => self.check_access_as(self.cfg.value(*address).type_id, self.get(*address), kind.code()),
-            Live(address=address, kind=kind, ..) => self.check_live(self.cfg.value(*address).type_id, self.get(*address), kind.code()),
-            AccessBounds(address=address, kind=kind, ..) => self.check_access_bounds(self.cfg.value(*address).type_id, self.get(*address), kind.code()),
+            Access(address=address, ..) => self.check_access(self.cfg.value(*address).type_id, self.get(*address)),
+            Live(address=address, ..) => self.check_live(self.cfg.value(*address).type_id, self.get(*address), "S003"),
+            AccessBounds(address=address, ..) => self.check_access_bounds(self.cfg.value(*address).type_id, self.get(*address), "S001"),
             InBounds(pointer=pointer, ..) => self.check_in_bounds(self.cfg.value(*pointer).type_id, self.get(*pointer)),
             View(value=value, ..) => self.check_view(self.cfg.value(*value).type_id, self.get(*value)),
             Index(index=index, bounds=bounds, ..) => {
-                if !self.owner.types.raw_pointers() {
-                    match bounds {
-                        Slice(..) => { self.checked(self.builder.icmp(IntCompare.Ule, self.get(*index), self.get(bounds.limit()), ""), "S004"); },
-                        _ => {},
-                    }
-                }
-                let code = match bounds {
-                    Array(..) => "S001",
-                    Slice(..) => if self.owner.types.raw_pointers() { "S001" } else { "S002" },
-                };
-                self.checked(self.builder.icmp(IntCompare.Ult, self.get(*index), self.get(bounds.limit()), ""), code)
+                self.checked(self.builder.icmp(IntCompare.Ult, self.get(*index), self.get(bounds.limit()), ""), "S001")
             },
             Copy(destination=destination, source=source, count=count, ..) => {
                 if self.owner.types.raw_pointers() { return; }
@@ -34,10 +24,10 @@ impl FunctionLowering {
                 self.builder.position_at_end(inspect);
                 let target = self.get(*destination);
                 let origin = self.get(*source);
-                self.check_live(self.cfg.value(*destination).type_id, target, "S002");
-                self.check_live(self.cfg.value(*source).type_id, origin, "S002");
-                self.check_pointer_span(target, bytes, "S002");
-                self.check_pointer_span(origin, bytes, "S002");
+                self.check_live(self.cfg.value(*destination).type_id, target, "S003");
+                self.check_live(self.cfg.value(*source).type_id, origin, "S003");
+                self.check_pointer_span(target, bytes, "S001");
+                self.check_pointer_span(origin, bytes, "S001");
                 self.builder.br(done);
                 self.builder.position_at_end(done);
             },

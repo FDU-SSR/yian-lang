@@ -19,6 +19,7 @@ class BuiltinKind(Enum):
     AssumeInit = "assume_init"
     MemCopy = "memcpy"
     SliceFromParts = "slice_from_parts"
+    SliceRange = "slice_range"
     SliceGetPtr = "slice_get_ptr"
     SliceGetLen = "slice_get_len"
     StrFromParts = "str_from_parts"

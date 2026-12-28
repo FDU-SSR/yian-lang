@@ -3,7 +3,7 @@
 // The T[N]& -> T[] conversion preserves the reference's lifetime word and does
 // not check it by itself. The returned reference outlives its frame, so the
 // view inherits a stale word; reading an element runs the view's lifetime
-// check and terminates with S002.
+// check and terminates with S003.
 //
 // Expected exit code: 1
 

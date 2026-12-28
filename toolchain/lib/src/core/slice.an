@@ -241,12 +241,7 @@ impl<T> Index<u64> for T[] {
 impl<T> Index<Range<u64>> for T[] {
     typedef Target = T[];
     fn index(range: Range<u64>&) -> T[] {
-        if range.start > range.end || range.end > self.len() {
-            @runtime_fail("S001");
-        }
-        let start_ptr = self.ptr() + range.start;
-        let len = range.end - range.start;
-        @slice_from_parts(start_ptr, len)
+        @slice_range(*self, *range)
     }
 }
 

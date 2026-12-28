@@ -18,6 +18,7 @@ from yianc.codegen.cfg.lower.stmts import StmtLowerer
 from yianc.codegen.cfg.lower.sys import SysLowerer
 from yianc.codegen.cfg.lower.values import ValueLowerer
 from yianc.codegen.error import CodegenError
+from yianc.runtime_error import RuntimeErrorCode
 from yianc.utils.log import CompilerLog
 
 
@@ -49,6 +50,7 @@ class ExprLowerer:
             BuiltinKind.RuntimeFail: self.__resolve_runtime_fail,
             BuiltinKind.AssumeInit: self.__resolve_assume_init,
             BuiltinKind.MemCopy: self.__resolve_mem_copy,
+            BuiltinKind.SliceRange: self.__resolve_slice_range,
             BuiltinKind.SliceFromParts: self.__resolve_slice_from_parts,
             BuiltinKind.SliceGetPtr: self.__resolve_slice_get_ptr,
             BuiltinKind.SliceGetLen: self.__resolve_slice_get_len,
@@ -381,6 +383,35 @@ class ExprLowerer:
     def __resolve_slice_from_parts(self, expr: HIR.Builtin) -> IR.Value:
         aggregate = HIR.Tuple(span=expr.span, field_values=expr.args, type_id=expr.type_id, is_place=False)
         return self.__values.resolve_tuple(aggregate)
+
+    def __resolve_slice_range(self, expr: HIR.Builtin) -> IR.Value:
+        ctx = self.__state.session.type_ctx
+        view = self.resolve_val(expr.args[0])
+        bounds = self.resolve_val(expr.args[1])
+        start = self.__memory.build_extract_value(bounds, 0, ctx.u64_id)
+        end = self.__memory.build_extract_value(bounds, 1, ctx.u64_id)
+        length = self.__memory.build_extract_value(view, 3, ctx.u64_id)
+
+        emitter = self.__state.emitter
+        check_end = emitter.new_block("slice.range.end")
+        valid = emitter.new_block("slice.range.valid")
+        invalid = emitter.new_block("slice.range.invalid")
+        ordered = self.__scalar.build_binary(BinaryOperator.Leq, start, end, ctx.bool_id)
+        emitter.terminate(IR.CondBr(ordered, check_end, invalid))
+        emitter.position(check_end)
+        bounded = self.__scalar.build_binary(BinaryOperator.Leq, end, length, ctx.bool_id)
+        emitter.terminate(IR.CondBr(bounded, valid, invalid))
+        emitter.position(invalid)
+        emitter.terminate(IR.RuntimeFail(RuntimeErrorCode.S001))
+        emitter.position(valid)
+
+        slice_type = ctx[view.type_id]
+        assert isinstance(slice_type, Type.SliceType)
+        pointer_type = ctx.alloc_pointer(slice_type.element_type)
+        pointer = self.__memory.build_extract_value(view, 0, pointer_type)
+        data = self.__memory.build_element_ptr(pointer, start, pointer_type)
+        size = self.__scalar.build_binary(BinaryOperator.Sub, end, start, ctx.u64_id)
+        return self.__values.build_aggregate_construct(expr.type_id, [data, size])
 
     def __resolve_slice_get_ptr(self, expr: HIR.Builtin) -> IR.Value:
         value = self.resolve_val(expr.args[0])

@@ -97,9 +97,9 @@ impl FunctionLowering {
         if full_source && result_pointer {
             self.require_guard(GuardKind.IndexOffset, GuardSite.Before);
             let stride = self.owner.module.abi_size(self.owner.types.value_type(element));
-            let delta = self.checked_byte_extent(self.get(index), stride, FAT_MAX_EXTENT_BYTES, "S002");
-            let result = self.offset_full_pointer(source, delta, false, "S002");
-            self.check_access_bounds(type_id, result, "S002");
+            let delta = self.checked_byte_extent(self.get(index), stride, FAT_MAX_EXTENT_BYTES, "S001");
+            let result = self.offset_full_pointer(source, delta, false, "S001");
+            self.check_access_bounds(type_id, result, "S001");
             return result;
         }
         let indices = [self.get(index)];
@@ -173,8 +173,8 @@ impl FunctionLowering {
         let native_element = self.owner.types.value_type(self.cfg.value(element).type_id);
         let length = self.get(count);
         if self.fat(destination_type) {
-            let span = self.checked_byte_extent(length, module.abi_size(native_element), FAT_MAX_EXTENT_BYTES, "S002");
-            self.check_pointer_span(target, span, "S002");
+            let span = self.checked_byte_extent(length, module.abi_size(native_element), FAT_MAX_EXTENT_BYTES, "S001");
+            self.check_pointer_span(target, span, "S001");
         }
         let base = self.pointer_data(destination_type, target);
         let origin = self.builder.insertion_block();

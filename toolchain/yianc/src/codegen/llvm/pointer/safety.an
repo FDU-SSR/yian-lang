@@ -48,13 +48,8 @@ impl FunctionLowering {
     }
 
     pub fn check_access(type_id: u64, value: IrValue) {
-        let code = match self.owner.types.semantic_store().require(type_id) { Reference(_) => "S003", _ => "S002", };
-        self.check_access_as(type_id, value, code)
-    }
-
-    pub fn check_access_as(type_id: u64, value: IrValue, code: str) {
-        self.check_live(type_id, value, code);
-        self.check_access_bounds(type_id, value, code)
+        self.check_live(type_id, value, "S003");
+        self.check_access_bounds(type_id, value, "S001")
     }
 
     // A live check consumes only the lock word identity and its code decides the failure.
@@ -184,19 +179,19 @@ impl FunctionLowering {
         let module = self.owner.module;
         let data = self.builder.extract_value(value, 0u32, "");
         let word = self.pointer_word(type_id, value);
-        self.checked(self.live(word, "S002"), "S002");
         let element = match self.owner.types.semantic_store().require(type_id) {
             Slice(element) => self.owner.types.value_type(*element),
             Str => module.int_type(8u32),
             _ => @panic("view check has no element type"),
         };
-        let span = self.checked_byte_extent(self.view_length(value), module.abi_size(element), 0xFFFFFFFFFFFFFFFFu64, "S002");
+        let span = self.checked_byte_extent(self.view_length(value), module.abi_size(element), 0xFFFFFFFFFFFFFFFFu64, "S001");
         let empty = self.builder.icmp(IntCompare.Eq, span, self.integer(0u64), "");
         let nonnull = self.builder.icmp(IntCompare.Ne, data, module.const_null(module.pointer_type(0u32)), "");
-        self.checked(self.builder.binary(BinaryOp.Or, empty, nonnull, ""), "S002");
+        self.checked(self.builder.binary(BinaryOp.Or, empty, nonnull, ""), "S008");
+        self.checked(self.live(word, "S003"), "S003");
         let start = self.builder.cast(CastOp.Ptrtoint, data, module.int_type(64u32), "");
         let end = self.builder.binary(BinaryOp.Add, start, span, "");
-        self.checked(self.builder.icmp(IntCompare.Uge, end, start, ""), "S002");
+        self.checked(self.builder.icmp(IntCompare.Uge, end, start, ""), "S001");
 
         let index = self.builder.binary(BinaryOp.And, word, self.integer(LOCK_MASK), "");
         let heap = self.builder.icmp(IntCompare.Uge, index, self.integer(HEAP_LOCK_BASE), "");
@@ -214,7 +209,7 @@ impl FunctionLowering {
             self.builder.binary(BinaryOp.And,
                 self.builder.icmp(IntCompare.Ule, offset, extent, ""),
                 self.builder.icmp(IntCompare.Ule, span, remaining, ""), ""), "");
-        self.checked(valid, "S002");
+        self.checked(valid, "S001");
         self.builder.br(done);
         self.builder.position_at_end(done);
     }

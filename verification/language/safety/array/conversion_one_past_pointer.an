@@ -2,7 +2,7 @@
 //
 // `pointer += 1` leaves the u64[4]* at one-past, where offset == extent. The
 // T[N]* -> T* conversion performs the array re-anchor access check and
-// terminates with S002 rather than producing a pointer past the array.
+// terminates with S001 rather than producing a pointer past the array.
 //
 // Expected exit code: 1
 

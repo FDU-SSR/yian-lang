@@ -17,11 +17,12 @@ pub fn failure_message(code: str) -> str {
     match code {
         "S001" => "yian: safety error [S001]: out-of-bounds memory access\n",
         "S002" => "yian: safety error [S002]: invalid memory access\n",
-        "S003" => "yian: safety error [S003]: dangling reference access\n",
+        "S003" => "yian: safety error [S003]: dangling memory access\n",
         "S004" => "yian: safety error [S004]: invalid pointer arithmetic\n",
         "S005" => "yian: safety error [S005]: invalid cross-object pointer operation\n",
         "S006" => "yian: safety error [S006]: invalid deallocation\n",
         "S007" => "yian: safety error [S007]: empty slice cannot form a reference\n",
+        "S008" => "yian: safety error [S008]: null pointer access\n",
         "R001" => "yian: runtime error [R001]: allocation size overflow\n",
         "R002" => "yian: runtime error [R002]: memory allocation failed\n",
         "R003" => "yian: runtime error [R003]: safety metadata exhausted\n",

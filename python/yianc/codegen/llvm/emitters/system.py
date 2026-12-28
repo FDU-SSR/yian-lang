@@ -61,7 +61,7 @@ class SystemEmitter:
             "!=", ptr_ir, cast(ir.Value, ir.Constant(ptr_ir.type, None))  # type: ignore
         )  # type: ignore
         self.__core.flow.emit_check(
-            LLValue(self.__type_ctx.bool_id, nonnull), RuntimeErrorCode.S002, "argv-null"
+            LLValue(self.__type_ctx.bool_id, nonnull), RuntimeErrorCode.S008, "argv-null"
         )
 
         length = self.__core.ir.call_intrinsic(IntrinsicKind.StrLen, [ptr])

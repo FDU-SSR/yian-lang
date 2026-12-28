@@ -1,5 +1,5 @@
 // A saved root releases the allocation while another pointer is moved out;
-// moving back does not revive the stale credential, so reading fails S002.
+// moving back does not revive the stale credential, so reading fails S003.
 
 fn main() {
     let p: u64* = dyn[10] 0u64;

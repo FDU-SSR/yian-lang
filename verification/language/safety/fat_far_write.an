@@ -1,5 +1,5 @@
 // A live allocation with a pointer moved beyond the extent still rejects a
-// write through that pointer with S002.
+// write through that pointer with S001.
 
 fn main() {
     let p: u64* = dyn[10] 0u64;

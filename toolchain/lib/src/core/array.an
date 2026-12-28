@@ -1,21 +1,18 @@
-from std.core.hash import Hash, Murmur3Hasher;
-from std.core.ops import Index;
+from std.core.ops import Deref, Index;
 from std.core.range import Range;
-from std.core.vec import Vec;
-from std.core.slice import SliceIter;
-from std.core.iter import IntoIterator;
 
 impl<T, const N: u64> T[N] {
     pub fn as_slice() -> T[] {
-        self
+        Deref.deref<T[N]>(self)
     }
+}
 
-    pub fn to_vec() -> Vec<T> {
-        self.as_slice().to_vec()
-    }
+impl<T, const N: u64> Deref for T[N] {
+    typedef Target = T[];
 
-    pub fn ptr() -> T* {
-        self
+    fn deref() -> T[] {
+        let data: T* = self;
+        @slice_from_parts(data, N)
     }
 }
 
@@ -25,7 +22,7 @@ impl<T, const N: u64> Index<u64> for T[N] {
         if *index >= N {
             @runtime_fail("S001");
         }
-        let view: T[] = self;
+        let view = self.as_slice();
         view.ptr() + *index
     }
 }
@@ -33,24 +30,6 @@ impl<T, const N: u64> Index<u64> for T[N] {
 impl<T, const N: u64> Index<Range<u64>> for T[N] {
     typedef Target = T[];
     fn index(range: Range<u64>&) -> T[] {
-        if (*range).start > (*range).end || (*range).end > N {
-            @runtime_fail("S001");
-        }
-        let start = (*range).start;
-        let end = (*range).end;
-        let view: T[] = self;
-        return view[start..end];
+        self.as_slice()[*range]
     }
-}
-
-impl<T, const N: u64> IntoIterator for T[N] {
-    typedef IntoIter = SliceIter<T>;
-    fn into_iter() -> SliceIter<T> {
-        let view: T[] = self;
-        view.into_iter()
-    }
-}
-
-impl<T, const N: u64> Hash<Murmur3Hasher> for T[N] {
-    fn hash(hasher: Murmur3Hasher&) { self.as_slice().hash(hasher); }
 }

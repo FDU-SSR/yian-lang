@@ -221,7 +221,6 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: u64, resul
     if !source_pointer || !target_pointer { return; }
     if types.is_zst(target) { return; }
     let array_rebind = false;
-    let array_view = false;
     match store.require(source) {
         Pointer(inner) | Reference(inner) => match store.require(*inner) {
             Array(element, length) => {
@@ -233,9 +232,6 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: u64, resul
                     match store.require(target) {
                         Pointer(target_element) | Reference(target_element) => {
                             if *element == *target_element { array_rebind = true; }
-                        },
-                        Slice(target_element) => {
-                            if *element == *target_element { array_view = true; }
                         },
                         _ => {},
                     }
@@ -259,10 +255,6 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: u64, resul
         (Str, Reference(_)) => {
             push_guard(guards, GuardKind.CastNonempty, GuardSite.Before);
             push_guard(guards, GuardKind.CastView, GuardSite.Before);
-        },
-        (Pointer(_), Slice(_)) if array_view => {
-            push_guard(guards, GuardKind.ByteExtent, GuardSite.Before);
-            push_guard(guards, GuardKind.CastAccess, GuardSite.Before);
         },
         _ => {},
     }
