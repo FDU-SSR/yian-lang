@@ -49,7 +49,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 ### 模式、派生与回调
 
 - 模式解构默认要求字段数完全一致；只绑定部分字段或为将来新增字段留余地时，写命名字段加尾部 `..`：`Variant(first = a, second = b, ..)`、无绑定时 `Variant(..)`，嵌套如 `Return(value = Some(v), ..)`。命名字段模式须列全字段或使用 `..`。
-- 位置前缀加 `..`（`Variant(a, b, ..)`）会丢弃 `..` 前的位置值，需要绑定就写命名字段。`|` 备选项绑定相同局部名时可写在同一分支；消费者不依赖全部字段时避免精确位置模式，防止新增普通字段后逐处同步。见[模式匹配](../../../docs/grammar/07.match.md)。
+- 位置前缀加 `..`（`Variant(a, b, ..)`）会丢弃 `..` 前的位置值，需要绑定就写命名字段。`|` 备选项绑定相同局部名时可写在同一分支；消费者不依赖全部字段时避免精确位置模式，防止新增普通字段后逐处同步。见[模式匹配](../../../docs/grammar/07.pattern_matching.md)。
 - 闭包用显式捕获列表，如 `|targets_in = &targets| (value: Item) -> () { ... }`，前缀 `&` 捕获引用。只需为单个 ID 或类型适配回调时，可用私有泛型适配器实现访问者 trait，不必引入 trait object 或临时 `Vec`；回调不应修改结构时按值传参。
 - 派生配方可写泛型方法，签名与 trait 中的方法声明一致（含方法泛型与参数），如 `derive struct fn visit_ids<V>(visitor: V&) { $(self.$field.visit_ids(visitor);)* }`；配方生成无条件 impl，需要按字段类型选择行为时在配方体内用 `comptime if @implements<$type, Trait>() { ... } else { ... }`（标准 `Clone`/`Drop` 即如此），需要为整个实例增加条件约束时手写 `impl<...> Trait for Type if T: Trait`。
 - 配方体内按对应重复层可用 `$field`、`$variant`、`$index`、`$tag`、`$stringify`、`$fresh` 和 `Self`；struct 字段与当前枚举变体字段按声明顺序处理，重复最多两层，字段绑定不能脱离字段层使用。

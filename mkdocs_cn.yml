@@ -44,7 +44,7 @@ nav:
   - 函数: 04.functions.md
   - 方法: 05.methods.md
   - 控制流: 06.control_flow.md
-  - 模式匹配: 07.match.md
+  - 模式匹配: 07.pattern_matching.md
   - 表达式: 08.expressions.md
   - 运算符重载: 09.operators.md
   - 泛型: 10.generics.md
