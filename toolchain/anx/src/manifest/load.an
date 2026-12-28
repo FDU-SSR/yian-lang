@@ -56,7 +56,7 @@ fn within_directory(root: str, path: str) -> bool {
 
 fn is_array(document: Document&, id: NodeId) -> bool {
     match node_kind(document, id) {
-        Some(NodeKind.Array) => true,
+        Some(Array()) => true,
         _ => false,
     }
 }
@@ -113,7 +113,7 @@ fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manife
             None => return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None),
         };
         match node_kind(document, native_id) {
-            Some(NodeKind.Table) => {},
+            Some(Table()) => {},
             _ => {
                 diagnostic(diagnostics, AX_BAD_MANIFEST, "[native] must be a table", manifest_path, Option<str>.None);
                 return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None);
@@ -140,7 +140,7 @@ fn read_native_llvm(document: Document&, root: NodeId, package_root: str, manife
             None => return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None),
         };
         match node_kind(document, llvm_id) {
-            Some(NodeKind.Table) => {},
+            Some(Table()) => {},
             _ => {
                 diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.llvm] must be a table", manifest_path, Option<str>.None);
                 return Result<Option<NativeLLVM>, IoError>.Ok(Option<NativeLLVM>.None);
@@ -338,7 +338,7 @@ fn read_native_c(document: Document&, root: NodeId, package_root: str, manifest_
             None => return Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.None),
         };
         match node_kind(document, native_c_id) {
-            Some(NodeKind.Table) => {},
+            Some(Table()) => {},
             _ => {
                 diagnostic(diagnostics, AX_BAD_MANIFEST, "[native.c] must be a table", manifest_path, Option<str>.None);
                 return Result<Option<NativeC>, IoError>.Ok(Option<NativeC>.None);
@@ -442,7 +442,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
             None => return dependencies,
         };
         match node_kind(document, table_id) {
-            Some(NodeKind.Table) => {},
+            Some(Table()) => {},
             _ => {
                 let message = String.from("[");
                 message.push_str(table_name);
@@ -472,7 +472,7 @@ fn read_dependencies(document: Document&, root: NodeId, table_name: str, manifes
             }
 
             let dependency_table = match node_kind(document, value_id) {
-                Some(NodeKind.Table) => table_child(document, value_id, "path"),
+                Some(Table()) => table_child(document, value_id, "path"),
                 _ => Option<NodeId>.None,
             };
             let path_id = match dependency_table {
@@ -573,7 +573,7 @@ pub fn read_manifest(path: str) -> Result<ManifestReport, IoError> {
         },
     };
     let package_is_table = match node_kind(&document, package_id) {
-        Some(NodeKind.Table) => true,
+        Some(Table()) => true,
         _ => false,
     };
     if !package_is_table {

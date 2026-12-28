@@ -149,7 +149,7 @@ fn build_command(argv: Vec<String>&, command: str, start: u64, end: u64, program
             let raw = argument_bool(&arg_matches, "raw-pointers");
             let options = CompileOptions(level, release, raw, log, log_spec, log_file);
             let kind = project_kind(project.as_str());
-            let library = match kind { Some(PackageKind.Lib) => true, _ => false };
+            let library = match kind { Some(Lib()) => true, _ => false };
             if library && command == "run" {
                 @eprintln("error: a library package cannot be run; build it and run an application instead");
                 return 1i32;

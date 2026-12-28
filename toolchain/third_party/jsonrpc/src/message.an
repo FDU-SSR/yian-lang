@@ -83,7 +83,7 @@ fn required_id(object: Object&, allow_null: bool) -> Result<RequestId, ProtocolE
     defer value.drop();
     let id = RequestId.from_value(&value)?;
     if !allow_null {
-        if let RequestId.Null = id {
+        if let Null() = id {
             return Result<RequestId, ProtocolError>.Err(ProtocolError.new(ProtocolErrorKind.InvalidId));
         }
     }

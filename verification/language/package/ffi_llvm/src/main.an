@@ -45,13 +45,13 @@ fn main() {
     bytes.drop();
 
     match identity_module_object("identity", 4) {
-        Err(LlvmError.InvalidOptimizationLevel(level)) => assert level == 4: "wrong optimization level",
+        Err(InvalidOptimizationLevel(level)) => assert level == 4: "wrong optimization level",
         _ => @panic("expected an invalid optimization level error"),
     }
     let name_bytes: u8[2] = [b'x', 0];
     let name = *str.from_slice(name_bytes.as_slice()).unwrap();
     match Module.try_new(name, 0) {
-        Err(LlvmError.NameContainsNul) => {},
+        Err(NameContainsNul()) => {},
         _ => @panic("expected an embedded NUL error"),
     }
 
@@ -59,12 +59,12 @@ fn main() {
     let second = module.function_type(module.int_type(64), parameters.as_slice());
     let function = *module.declare_function("conflict", first).unwrap();
     match module.declare_function("conflict", second) {
-        Err(LlvmError.ConflictingFunctionSignature) => {},
+        Err(ConflictingFunctionSignature()) => {},
         _ => @panic("expected a signature conflict"),
     }
     function.append_block("unterminated");
     match module.verify() {
-        Err(LlvmError.VerificationFailed(Some(detail))) => {
+        Err(VerificationFailed(Some(detail))) => {
             defer detail.drop();
             assert !detail.as_str().is_empty(): "missing LLVM verifier detail";
         },

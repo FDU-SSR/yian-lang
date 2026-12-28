@@ -446,7 +446,7 @@ pub enum PatternData {
     BindPattern { name: Identifier&, inner: Pattern& },
     OrPattern { alternatives: Pattern[] },
     ConstructPattern { name: Identifier&, qualifier: Option<TypeSyntax&>, arguments: PatternArguments, rest: bool },
-    TuplePattern { elements: Pattern[] },
+    TuplePattern { elements: Pattern[], rest_index: Option<u64> },
     SequencePattern { prefix: Pattern[], suffix: Pattern[], rest: bool },
 }
 

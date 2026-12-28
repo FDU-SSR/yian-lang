@@ -144,10 +144,10 @@ fn default_of(ctx: ResolutionContext&, parameter: u64, span: SourceSpan) -> Resu
         None => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None),
     };
     match &entry.state {
-        DefaultState.Resolved(value = value) => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(*value)),
-        DefaultState.Resolving => return Result<Option<u64>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments,
+        Resolved(value = value) => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(*value)),
+        Resolving() => return Result<Option<u64>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.GenericArguments,
             Option<SourceSpan>.Some(span), "circular generic parameter default")),
-        DefaultState.Pending => {},
+        Pending() => {},
     }
 
     let syntax = match &entry.generics[entry.index] {

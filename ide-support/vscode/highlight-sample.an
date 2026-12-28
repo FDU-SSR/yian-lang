@@ -89,7 +89,7 @@ fn control(value: i32, items: i32[]) -> i32 {
         break;
     }
     total = match kind {
-        Kind.Dot => 0,
+        Dot() => 0,
         Circle(r) => r as i32,
         _ => total,
     };

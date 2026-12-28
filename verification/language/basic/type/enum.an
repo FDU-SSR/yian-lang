@@ -34,7 +34,7 @@ fn case_generic_enum_results() {
     }
 
     match res2 {
-        Ok => {
+        Ok(..) => {
             @panic("Expected division by zero in res2")
         }
         _ => {}

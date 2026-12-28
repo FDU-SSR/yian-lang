@@ -1,0 +1,4 @@
+fn main() {
+    let value: Option<i32> = Option<i32>.None;
+    assert value matches Option<i32>.None;
+}

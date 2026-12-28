@@ -112,7 +112,7 @@ impl ImplMethodCommand {
         match *self {
             Start => { @print("Command: Start\n"); },
             Stop => { @print("Command: Stop\n"); },
-            Pause => { @print("Command: Pause\n"); },
+            Pause(..) => { @print("Command: Pause\n"); },
         }
     }
 }

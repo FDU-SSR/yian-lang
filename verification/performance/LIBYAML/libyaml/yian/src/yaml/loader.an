@@ -194,11 +194,11 @@ fn add_node(document: Document&, context: Vec<i32>&, index: i32) -> Result<(), P
     }
     let parent: u64 = u64(context[context.len() - 1u64]) - 1u64;
     match &document.nodes[parent].data {
-        NodeData.Sequence(items, style) => {
+        Sequence(items, style) => {
             items.push(index);
             return Result<(), ParserError>.Ok(val=());
         },
-        NodeData.Mapping(pairs, style) => {
+        Mapping(pairs, style) => {
             if pairs.len() > 0u64 {
                 let last: u64 = pairs.len() - 1u64;
                 if pairs[last].key != 0i32 && pairs[last].value == 0i32 {
@@ -209,7 +209,7 @@ fn add_node(document: Document&, context: Vec<i32>&, index: i32) -> Result<(), P
             pairs.push(NodePair(key=index, value=0i32));
             return Result<(), ParserError>.Ok(val=());
         },
-        NodeData.Scalar(value, style) => {
+        Scalar(value, style) => {
             @panic("loader parent node is not a collection");
         },
     }
@@ -217,7 +217,7 @@ fn add_node(document: Document&, context: Vec<i32>&, index: i32) -> Result<(), P
 
 fn document_end_implicit(event: Event&) -> bool {
     match &event.data {
-        EventData.DocumentEnd(implicit) => *implicit,
+        DocumentEnd(implicit) => *implicit,
         _ => false,
     }
 }
@@ -242,7 +242,7 @@ fn load_nodes(parser: Parser&, document: Document&, aliases: Vec<Anchor>&,
         if event.kind == EventKind.Alias {
             let anchor_name: Vec<u8> = Vec<u8>.new();
             match &event.data {
-                EventData.Alias(anchor) => anchor_name = *anchor,
+                Alias(anchor) => anchor_name = *anchor,
                 _ => {},
             }
             let target = find_anchor(aliases, anchor_name);
@@ -266,7 +266,7 @@ fn load_nodes(parser: Parser&, document: Document&, aliases: Vec<Anchor>&,
             let tag: Option<Vec<u8>> = Option<Vec<u8>>.None;
             let anchor: Option<Vec<u8>> = Option<Vec<u8>>.None;
             match &event.data {
-                EventData.Scalar(event_anchor, event_tag, event_value, plain, quoted, event_style) => {
+                Scalar(event_anchor, event_tag, event_value, plain, quoted, event_style) => {
                     value = *event_value;
                     style = *event_style;
                     tag = event_tag.take();
@@ -295,7 +295,7 @@ fn load_nodes(parser: Parser&, document: Document&, aliases: Vec<Anchor>&,
             let anchor: Option<Vec<u8>> = Option<Vec<u8>>.None;
             let style: CollectionStyle = CollectionStyle.Block;
             match &event.data {
-                EventData.SequenceStart(event_anchor, event_tag, implicit, event_style) => {
+                SequenceStart(event_anchor, event_tag, implicit, event_style) => {
                     tag = event_tag.take();
                     anchor = event_anchor.take();
                     style = *event_style;
@@ -332,7 +332,7 @@ fn load_nodes(parser: Parser&, document: Document&, aliases: Vec<Anchor>&,
             let anchor: Option<Vec<u8>> = Option<Vec<u8>>.None;
             let style: CollectionStyle = CollectionStyle.Block;
             match &event.data {
-                EventData.MappingStart(event_anchor, event_tag, implicit, event_style) => {
+                MappingStart(event_anchor, event_tag, implicit, event_style) => {
                     tag = event_tag.take();
                     anchor = event_anchor.take();
                     style = *event_style;
@@ -403,7 +403,7 @@ pub fn loader_load(parser: Parser&) -> Result<Option<Document>, ParserError> {
     let start_implicit: bool = false;
     let start: Mark = event.start;
     match &event.data {
-        EventData.DocumentStart(event_version, event_tags, implicit) => {
+        DocumentStart(event_version, event_tags, implicit) => {
             version = *event_version;
             tags = *event_tags;
             start_implicit = *implicit;
@@ -440,9 +440,9 @@ pub fn loader_load(parser: Parser&) -> Result<Option<Document>, ParserError> {
 
 fn release_node(node: Node&) {
     match &node.data {
-        NodeData.Scalar(value, style) => { value.drop(); },
-        NodeData.Sequence(items, style) => { items.drop(); },
-        NodeData.Mapping(pairs, style) => { pairs.drop(); },
+        Scalar(value, style) => { value.drop(); },
+        Sequence(items, style) => { items.drop(); },
+        Mapping(pairs, style) => { pairs.drop(); },
     }
     node.tag.drop();
 }

@@ -300,7 +300,7 @@ fn process_directives(parser: Parser&) -> Result<(Option<VersionDirective>, Vec<
             let major: i32 = 0i32;
             let minor: i32 = 0i32;
             match &taken.data {
-                TokenData.VersionDirective(value) => {
+                VersionDirective(value) => {
                     major = value.major;
                     minor = value.minor;
                 },
@@ -324,7 +324,7 @@ fn process_directives(parser: Parser&) -> Result<(Option<VersionDirective>, Vec<
             rollback handle.drop();
             rollback prefix.drop();
             match &taken.data {
-                TokenData.TagDirective(value) => {
+                TagDirective(value) => {
                     handle = value.handle;
                     prefix = value.prefix;
                 },
@@ -372,7 +372,7 @@ fn parse_stream_start(parser: Parser&) -> Result<(), i32> {
     let taken: Token = empty_value_token();
     if take_token(parser, &taken) == 0i32 { return Result<(), i32>.Err(msg=1i32); }
     let encoding: Encoding = match &taken.data {
-        TokenData.StreamStart(value) => *value,
+        StreamStart(value) => *value,
         _ => Encoding.Utf8,
     };
     parser.state = ParserState.ImplicitDocumentStart;
@@ -476,7 +476,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
         if take_token(parser, &taken) == 0i32 { return Result<(), i32>.Err(msg=1i32); }
         let anchor: Vec<u8> = Vec<u8>.new();
         match &taken.data {
-            TokenData.Alias(value) => anchor = *value,
+            Alias(value) => anchor = *value,
             _ => {},
         }
         parser.state = pop_state(parser);
@@ -497,7 +497,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
         let taken: Token = empty_value_token();
         if take_token(parser, &taken) == 0i32 { return Result<(), i32>.Err(msg=1i32); }
         match &taken.data {
-            TokenData.Anchor(value) => anchor = Option<Vec<u8>>.Some(*value),
+            Anchor(value) => anchor = Option<Vec<u8>>.Some(*value),
             _ => {},
         }
         mut_start = token_start;
@@ -510,7 +510,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             let tag_token: Token = empty_value_token();
             if take_token(parser, &tag_token) == 0i32 { return Result<(), i32>.Err(msg=1i32); }
             match &tag_token.data {
-                TokenData.Tag(handle, suffix) => {
+                Tag(handle, suffix) => {
                     tag_handle = Option<Vec<u8>>.Some(*handle);
                     tag_suffix = Option<Vec<u8>>.Some(*suffix);
                 },
@@ -523,7 +523,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
         let taken: Token = empty_value_token();
         if take_token(parser, &taken) == 0i32 { return Result<(), i32>.Err(msg=1i32); }
         match &taken.data {
-            TokenData.Tag(handle, suffix) => {
+            Tag(handle, suffix) => {
                 tag_handle = Option<Vec<u8>>.Some(*handle);
                 tag_suffix = Option<Vec<u8>>.Some(*suffix);
             },
@@ -538,7 +538,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
             let anchor_token: Token = empty_value_token();
             if take_token(parser, &anchor_token) == 0i32 { return Result<(), i32>.Err(msg=1i32); }
             match &anchor_token.data {
-                TokenData.Anchor(value) => anchor = Option<Vec<u8>>.Some(*value),
+                Anchor(value) => anchor = Option<Vec<u8>>.Some(*value),
                 _ => {},
             }
             mut_end = next_end;
@@ -609,7 +609,7 @@ fn parse_node(parser: Parser&, block: bool, indentless_sequence: bool) -> Result
         let value: Vec<u8> = Vec<u8>.new();
         let style: ScalarStyle = ScalarStyle.Plain;
         match &current.data {
-            TokenData.Scalar(data, data_style) => {
+            Scalar(data, data_style) => {
                 value = *data;
                 style = *data_style;
             },
@@ -1042,30 +1042,30 @@ fn parse_flow_mapping_value(parser: Parser&, empty: bool) -> Result<(), i32> {
 
 fn state_machine(parser: Parser&) -> Result<(), i32> {
     match parser.state {
-        ParserState.StreamStart => parse_stream_start(parser),
-        ParserState.ImplicitDocumentStart => parse_document_start(parser, true),
-        ParserState.DocumentStart => parse_document_start(parser, false),
-        ParserState.DocumentContent => parse_document_content(parser),
-        ParserState.DocumentEnd => parse_document_end(parser),
-        ParserState.BlockNode => parse_node(parser, true, false),
-        ParserState.BlockNodeOrIndentlessSequence => parse_node(parser, true, true),
-        ParserState.FlowNode => parse_node(parser, false, false),
-        ParserState.BlockSequenceFirstEntry => parse_block_sequence_entry(parser, true),
-        ParserState.BlockSequenceEntry => parse_block_sequence_entry(parser, false),
-        ParserState.IndentlessSequenceEntry => parse_indentless_sequence_entry(parser),
-        ParserState.BlockMappingFirstKey => parse_block_mapping_key(parser, true),
-        ParserState.BlockMappingKey => parse_block_mapping_key(parser, false),
-        ParserState.BlockMappingValue => parse_block_mapping_value(parser),
-        ParserState.FlowSequenceFirstEntry => parse_flow_sequence_entry(parser, true),
-        ParserState.FlowSequenceEntry => parse_flow_sequence_entry(parser, false),
-        ParserState.FlowSequenceEntryMappingKey => parse_flow_sequence_entry_mapping_key(parser),
-        ParserState.FlowSequenceEntryMappingValue => parse_flow_sequence_entry_mapping_value(parser),
-        ParserState.FlowSequenceEntryMappingEnd => parse_flow_sequence_entry_mapping_end(parser),
-        ParserState.FlowMappingFirstKey => parse_flow_mapping_key(parser, true),
-        ParserState.FlowMappingKey => parse_flow_mapping_key(parser, false),
-        ParserState.FlowMappingValue => parse_flow_mapping_value(parser, false),
-        ParserState.FlowMappingEmptyValue => parse_flow_mapping_value(parser, true),
-        ParserState.End => fail_unit(set_parser_error(
+        StreamStart() => parse_stream_start(parser),
+        ImplicitDocumentStart() => parse_document_start(parser, true),
+        DocumentStart() => parse_document_start(parser, false),
+        DocumentContent() => parse_document_content(parser),
+        DocumentEnd() => parse_document_end(parser),
+        BlockNode() => parse_node(parser, true, false),
+        BlockNodeOrIndentlessSequence() => parse_node(parser, true, true),
+        FlowNode() => parse_node(parser, false, false),
+        BlockSequenceFirstEntry() => parse_block_sequence_entry(parser, true),
+        BlockSequenceEntry() => parse_block_sequence_entry(parser, false),
+        IndentlessSequenceEntry() => parse_indentless_sequence_entry(parser),
+        BlockMappingFirstKey() => parse_block_mapping_key(parser, true),
+        BlockMappingKey() => parse_block_mapping_key(parser, false),
+        BlockMappingValue() => parse_block_mapping_value(parser),
+        FlowSequenceFirstEntry() => parse_flow_sequence_entry(parser, true),
+        FlowSequenceEntry() => parse_flow_sequence_entry(parser, false),
+        FlowSequenceEntryMappingKey() => parse_flow_sequence_entry_mapping_key(parser),
+        FlowSequenceEntryMappingValue() => parse_flow_sequence_entry_mapping_value(parser),
+        FlowSequenceEntryMappingEnd() => parse_flow_sequence_entry_mapping_end(parser),
+        FlowMappingFirstKey() => parse_flow_mapping_key(parser, true),
+        FlowMappingKey() => parse_flow_mapping_key(parser, false),
+        FlowMappingValue() => parse_flow_mapping_value(parser, false),
+        FlowMappingEmptyValue() => parse_flow_mapping_value(parser, true),
+        End() => fail_unit(set_parser_error(
             parser, "did not find expected node content", zero_mark())),
     }
 }

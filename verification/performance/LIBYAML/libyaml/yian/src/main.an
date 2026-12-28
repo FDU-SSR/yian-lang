@@ -139,42 +139,42 @@ fn append_json_string(out: Vec<u8>&, text: str) {
 
 fn token_kind_name(kind: TokenKind) -> str {
     match kind {
-        TokenKind.StreamStart => "StreamStart",
-        TokenKind.StreamEnd => "StreamEnd",
-        TokenKind.VersionDirective => "VersionDirective",
-        TokenKind.TagDirective => "TagDirective",
-        TokenKind.DocumentStart => "DocumentStart",
-        TokenKind.DocumentEnd => "DocumentEnd",
-        TokenKind.BlockSequenceStart => "BlockSequenceStart",
-        TokenKind.BlockMappingStart => "BlockMappingStart",
-        TokenKind.BlockEnd => "BlockEnd",
-        TokenKind.FlowSequenceStart => "FlowSequenceStart",
-        TokenKind.FlowSequenceEnd => "FlowSequenceEnd",
-        TokenKind.FlowMappingStart => "FlowMappingStart",
-        TokenKind.FlowMappingEnd => "FlowMappingEnd",
-        TokenKind.BlockEntry => "BlockEntry",
-        TokenKind.FlowEntry => "FlowEntry",
-        TokenKind.Key => "Key",
-        TokenKind.Value => "Value",
-        TokenKind.Alias => "Alias",
-        TokenKind.Anchor => "Anchor",
-        TokenKind.Tag => "Tag",
-        TokenKind.Scalar => "Scalar",
+        StreamStart() => "StreamStart",
+        StreamEnd() => "StreamEnd",
+        VersionDirective() => "VersionDirective",
+        TagDirective() => "TagDirective",
+        DocumentStart() => "DocumentStart",
+        DocumentEnd() => "DocumentEnd",
+        BlockSequenceStart() => "BlockSequenceStart",
+        BlockMappingStart() => "BlockMappingStart",
+        BlockEnd() => "BlockEnd",
+        FlowSequenceStart() => "FlowSequenceStart",
+        FlowSequenceEnd() => "FlowSequenceEnd",
+        FlowMappingStart() => "FlowMappingStart",
+        FlowMappingEnd() => "FlowMappingEnd",
+        BlockEntry() => "BlockEntry",
+        FlowEntry() => "FlowEntry",
+        Key() => "Key",
+        Value() => "Value",
+        Alias() => "Alias",
+        Anchor() => "Anchor",
+        Tag() => "Tag",
+        Scalar() => "Scalar",
     }
 }
 
 fn event_kind_name(kind: EventKind) -> str {
     match kind {
-        EventKind.StreamStart => "StreamStart",
-        EventKind.StreamEnd => "StreamEnd",
-        EventKind.DocumentStart => "DocumentStart",
-        EventKind.DocumentEnd => "DocumentEnd",
-        EventKind.Alias => "Alias",
-        EventKind.Scalar => "Scalar",
-        EventKind.SequenceStart => "SequenceStart",
-        EventKind.SequenceEnd => "SequenceEnd",
-        EventKind.MappingStart => "MappingStart",
-        EventKind.MappingEnd => "MappingEnd",
+        StreamStart() => "StreamStart",
+        StreamEnd() => "StreamEnd",
+        DocumentStart() => "DocumentStart",
+        DocumentEnd() => "DocumentEnd",
+        Alias() => "Alias",
+        Scalar() => "Scalar",
+        SequenceStart() => "SequenceStart",
+        SequenceEnd() => "SequenceEnd",
+        MappingStart() => "MappingStart",
+        MappingEnd() => "MappingEnd",
     }
 }
 
@@ -246,44 +246,44 @@ fn append_token(out: Vec<u8>&, token: Token&) {
     append_mark(out, token.end);
     out.extend_from_slice(",\"data\":".as_slice());
     match &token.data {
-        TokenData.Empty => { out.extend_from_slice("{}".as_slice()); },
-        TokenData.StreamStart(encoding) => {
+        Empty() => { out.extend_from_slice("{}".as_slice()); },
+        StreamStart(encoding) => {
             out.extend_from_slice("{\"encoding\":\"".as_slice());
             out.extend_from_slice(encoding_name(*encoding).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        TokenData.Alias(value) => {
+        Alias(value) => {
             out.extend_from_slice("{\"value\":\"".as_slice());
             append_hex(out, value.as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        TokenData.Anchor(value) => {
+        Anchor(value) => {
             out.extend_from_slice("{\"value\":\"".as_slice());
             append_hex(out, value.as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        TokenData.Tag(handle, suffix) => {
+        Tag(handle, suffix) => {
             out.extend_from_slice("{\"handle\":\"".as_slice());
             append_hex(out, handle.as_slice());
             out.extend_from_slice("\",\"suffix\":\"".as_slice());
             append_hex(out, suffix.as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        TokenData.Scalar(value, style) => {
+        Scalar(value, style) => {
             out.extend_from_slice("{\"value\":\"".as_slice());
             append_hex(out, value.as_slice());
             out.extend_from_slice("\",\"style\":\"".as_slice());
             out.extend_from_slice(scalar_style_name(*style).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        TokenData.VersionDirective(value) => {
+        VersionDirective(value) => {
             out.extend_from_slice("{\"value\":{\"major\":".as_slice());
             append_i32(out, value.major);
             out.extend_from_slice(",\"minor\":".as_slice());
             append_i32(out, value.minor);
             out.extend_from_slice("}}".as_slice());
         },
-        TokenData.TagDirective(value) => {
+        TagDirective(value) => {
             out.extend_from_slice("{\"value\":{\"handle\":\"".as_slice());
             append_hex(out, value.handle.as_slice());
             out.extend_from_slice("\",\"prefix\":\"".as_slice());
@@ -314,13 +314,13 @@ fn append_event(out: Vec<u8>&, event: Event&) {
     append_mark(out, event.end);
     out.extend_from_slice(",\"data\":".as_slice());
     match &event.data {
-        EventData.Empty => { out.extend_from_slice("{}".as_slice()); },
-        EventData.StreamStart(encoding) => {
+        Empty() => { out.extend_from_slice("{}".as_slice()); },
+        StreamStart(encoding) => {
             out.extend_from_slice("{\"encoding\":\"".as_slice());
             out.extend_from_slice(encoding_name(*encoding).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        EventData.DocumentStart(version, tags, implicit) => {
+        DocumentStart(version, tags, implicit) => {
             out.extend_from_slice("{\"version\":".as_slice());
             let has_version: bool = match version { Some(_) => true, None => false };
             if has_version {
@@ -348,18 +348,18 @@ fn append_event(out: Vec<u8>&, event: Event&) {
             else { out.extend_from_slice("false".as_slice()); }
             out.push(b'}');
         },
-        EventData.DocumentEnd(implicit) => {
+        DocumentEnd(implicit) => {
             out.extend_from_slice("{\"implicit\":".as_slice());
             if *implicit { out.extend_from_slice("true".as_slice()); }
             else { out.extend_from_slice("false".as_slice()); }
             out.push(b'}');
         },
-        EventData.Alias(anchor) => {
+        Alias(anchor) => {
             out.extend_from_slice("{\"anchor\":\"".as_slice());
             append_hex(out, anchor.as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        EventData.Scalar(anchor, tag, value, plain_implicit, quoted_implicit, style) => {
+        Scalar(anchor, tag, value, plain_implicit, quoted_implicit, style) => {
             out.extend_from_slice("{\"anchor\":".as_slice());
             append_optional_hex(out, anchor);
             out.extend_from_slice(",\"tag\":".as_slice());
@@ -376,7 +376,7 @@ fn append_event(out: Vec<u8>&, event: Event&) {
             out.extend_from_slice(scalar_style_name(*style).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        EventData.SequenceStart(anchor, tag, implicit, style) => {
+        SequenceStart(anchor, tag, implicit, style) => {
             out.extend_from_slice("{\"anchor\":".as_slice());
             append_optional_hex(out, anchor);
             out.extend_from_slice(",\"tag\":".as_slice());
@@ -388,7 +388,7 @@ fn append_event(out: Vec<u8>&, event: Event&) {
             out.extend_from_slice(collection_style_name(*style).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        EventData.MappingStart(anchor, tag, implicit, style) => {
+        MappingStart(anchor, tag, implicit, style) => {
             out.extend_from_slice("{\"anchor\":".as_slice());
             append_optional_hex(out, anchor);
             out.extend_from_slice(",\"tag\":".as_slice());
@@ -409,9 +409,9 @@ fn append_node(out: Vec<u8>&, node: NodeData&, tag: Vec<u8>&, start: Mark, end: 
     append_u64(out, number);
     out.extend_from_slice(",\"kind\":\"".as_slice());
     let kind: str = match node {
-        NodeData.Scalar(value, style) => "Scalar",
-        NodeData.Sequence(items, style) => "Sequence",
-        NodeData.Mapping(pairs, style) => "Mapping",
+        Scalar(value, style) => "Scalar",
+        Sequence(items, style) => "Sequence",
+        Mapping(pairs, style) => "Mapping",
     };
     out.extend_from_slice(kind.as_slice());
     out.extend_from_slice("\",\"tag\":\"".as_slice());
@@ -422,14 +422,14 @@ fn append_node(out: Vec<u8>&, node: NodeData&, tag: Vec<u8>&, start: Mark, end: 
     append_mark(out, end);
     out.extend_from_slice(",\"data\":".as_slice());
     match node {
-        NodeData.Scalar(value, style) => {
+        Scalar(value, style) => {
             out.extend_from_slice("{\"value\":\"".as_slice());
             append_hex(out, value.as_slice());
             out.extend_from_slice("\",\"style\":\"".as_slice());
             out.extend_from_slice(scalar_style_name(*style).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        NodeData.Sequence(items, style) => {
+        Sequence(items, style) => {
             out.extend_from_slice("{\"items\":[".as_slice());
             let index = 0u64;
             while index < items.len() {
@@ -441,7 +441,7 @@ fn append_node(out: Vec<u8>&, node: NodeData&, tag: Vec<u8>&, start: Mark, end: 
             out.extend_from_slice(collection_style_name(*style).as_slice());
             out.extend_from_slice("\"}".as_slice());
         },
-        NodeData.Mapping(pairs, style) => {
+        Mapping(pairs, style) => {
             out.extend_from_slice("{\"pairs\":[".as_slice());
             let index = 0u64;
             while index < pairs.len() {
@@ -532,9 +532,9 @@ fn append_error(out: Vec<u8>&, error: ParserError&) {
 
 fn node_rank(data: NodeData) -> u64 {
     match data {
-        NodeData.Mapping(pairs, style) => 1u64,
-        NodeData.Sequence(items, style) => 2u64,
-        NodeData.Scalar(value, style) => 3u64,
+        Mapping(pairs, style) => 1u64,
+        Sequence(items, style) => 2u64,
+        Scalar(value, style) => 3u64,
     }
 }
 
@@ -543,21 +543,21 @@ fn hash_node(document: Document&, index: u64, hash: u64&, count: u64&) {
     *hash = (*hash * 31u64 + node_rank(node.data)) & 0xFFFFFFFFu64;
     *count += 1u64;
     match &node.data {
-        NodeData.Scalar(value, style) => {
+        Scalar(value, style) => {
             let offset = 0u64;
             while offset < value.len() {
                 *hash = (*hash * 31u64 + u64(value[offset])) & 0xFFFFFFFFu64;
                 offset += 1u64;
             };
         },
-        NodeData.Sequence(items, style) => {
+        Sequence(items, style) => {
             let offset = 0u64;
             while offset < items.len() {
                 hash_node(document, u64(items[offset]), hash, count);
                 offset += 1u64;
             };
         },
-        NodeData.Mapping(pairs, style) => {
+        Mapping(pairs, style) => {
             let offset = 0u64;
             while offset < pairs.len() {
                 hash_node(document, u64(pairs[offset].key), hash, count);
@@ -602,7 +602,7 @@ fn hash_tree_checked(document: Document&, hash: u64&, count: u64&) -> bool {
         *hash = (*hash * 31u64 + node_rank(node.data)) & 0xFFFFFFFFu64;
         *count += 1u64;
         match &node.data {
-            NodeData.Scalar(value, style) => {
+            Scalar(value, style) => {
                 let offset = 0u64;
                 while offset < value.len() {
                     *hash = (*hash * 31u64 + u64(value[offset])) & 0xFFFFFFFFu64;
@@ -610,7 +610,7 @@ fn hash_tree_checked(document: Document&, hash: u64&, count: u64&) -> bool {
                 };
                 on_path[id] = 0u8;
             },
-            NodeData.Sequence(items, style) => {
+            Sequence(items, style) => {
                 stack.push(-frame);
                 let offset: u64 = items.len();
                 while offset > 0u64 {
@@ -618,7 +618,7 @@ fn hash_tree_checked(document: Document&, hash: u64&, count: u64&) -> bool {
                     stack.push(items[offset]);
                 };
             },
-            NodeData.Mapping(pairs, style) => {
+            Mapping(pairs, style) => {
                 stack.push(-frame);
                 let offset: u64 = pairs.len();
                 while offset > 0u64 {

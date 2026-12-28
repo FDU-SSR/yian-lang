@@ -248,7 +248,7 @@ fn parse_decls(document: Object&) -> Result<Vec<QueryDecl>, String> {
         let kind = match DeclKind.from_code(u32(kind_code)) { Some(item) => item, None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration kind is invalid")) };
         let name = match field_string(record, "name") { Some(item) => String.from(item), None => return Result<Vec<QueryDecl>, String>.Err(String.from("cached declaration name is missing")) };
         let owner = match field_value(record, "owner") {
-            Some(Value.Null) => Option<Span>.None,
+            Some(Null()) => Option<Span>.None,
             Some(value) => match value.as_object() {
                 Some(items) => match (field_position(items, "start"), field_position(items, "end")) {
                     (Some(start), Some(end)) => Option<Span>.Some(Span(start=start, end=end)),
@@ -282,7 +282,7 @@ fn parse_occurrences(document: Object&) -> Result<Vec<QueryOccurrence>, String> 
         let target = match field_u64(record, "target") {
             Some(item) => Option<u64>.Some(item),
             None => match field_value(record, "target") {
-                Some(Value.Null) => Option<u64>.None,
+                Some(Null()) => Option<u64>.None,
                 None => Option<u64>.None,
                 _ => return Result<Vec<QueryOccurrence>, String>.Err(String.from("cached occurrence target is invalid")),
             },

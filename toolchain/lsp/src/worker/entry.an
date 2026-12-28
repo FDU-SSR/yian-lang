@@ -251,11 +251,11 @@ fn report_unit_results(config: Config&, trace: Option<WorkerTrace&>, time: Optio
                 None => "unknown",
             };
             let full = match fields.get("full_analysis") {
-                Some(Value.Boolean(value)) => *value,
+                Some(Boolean(value)) => *value,
                 _ => false,
             };
             let ready = match fields.get("analysis_ready") {
-                Some(Value.Boolean(value)) => Option<bool>.Some(*value),
+                Some(Boolean(value)) => Option<bool>.Some(*value),
                 _ => Option<bool>.None,
             };
             let level = if full || reuse == "disk" || reuse == "failed" { "INFO" } else { "DEBUG" };
@@ -283,7 +283,7 @@ fn report_unit_results(config: Config&, trace: Option<WorkerTrace&>, time: Optio
 
 fn full_analysis_timings(value: Value&) -> Option<Object&> {
     if let Some(object) = value.as_object() {
-        if let Some(Value.Boolean(full)) = object.get("full_analysis") {
+        if let Some(Boolean(full)) = object.get("full_analysis") {
             if *full {
                 if let Some(timings) = object.get("analysis_timings") { return timings.as_object(); }
             }

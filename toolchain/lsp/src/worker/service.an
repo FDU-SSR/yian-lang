@@ -419,7 +419,7 @@ fn append_location(dedup: HashMap<String, bool>&, values: Vec<Value>&, query: Qu
         if dedup.contains(&key) { key.drop(); return; }
         dedup.insert(key, true);
         let value = location_value(query, file, span);
-        match value { Value.Null => {}, _ => values.push(value), }
+        match value { Null() => {}, _ => values.push(value), }
     }
 
 fn definition_value(query: QuerySnapshot&, file: u64, row: u64, column: u64) -> Value {
@@ -1075,9 +1075,9 @@ fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, grou
             None => String.new(),
         };
         let severity = match diagnostic.code.severity() {
-            Severity.Error => 1u64,
-            Severity.Warning => 2u64,
-            Severity.Note => 3u64,
+            Error() => 1u64,
+            Warning() => 2u64,
+            Note() => 3u64,
         };
         let uri = match path_to_uri(path.as_str()) {
             Ok(value) => value,
@@ -1086,7 +1086,7 @@ fn add_analysis_diagnostic(snapshot: Snapshot&, diagnostic: LspDiagnostic&, grou
         let item = json_diagnostic(path, span, diagnostic.code.text(), severity, "yian",
             diagnostic.message.as_str(), text.as_str());
         text.drop();
-        if let Value.Null = item { uri.drop(); return; }
+        if let Null() = item { uri.drop(); return; }
         append_grouped(groups, uri.as_str(), item);
         uri.drop();
     }

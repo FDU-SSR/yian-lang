@@ -907,7 +907,7 @@ fn match_arguments(ctx: ResolutionContext&, method: u64, arguments: MethodInputs
             bindable.push(*header.generic(index).unwrap());
         }
 
-        if !(arguments matches MethodInputs.Checked(..)) && parameters.len() != count {
+        if !(arguments matches Checked(..)) && parameters.len() != count {
             return Result<MethodInputResult, AnalysisError>.Ok(MethodInputResult.Rejected);
         }
 

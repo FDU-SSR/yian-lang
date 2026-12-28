@@ -134,7 +134,7 @@ impl ExprChecker {
             let has_fallback = index < branches.len() || no.is_some();
 
             match condition {
-                Condition.Expression(value=value, ..) => {
+                Expression(value=value, ..) => {
                     let cond = self.expression_expected(*value, BOOL_TYPE_ID)?;
                     let branch_expected = if has_fallback { expected } else { Option<u64>.None };
                     let then_id = self.block_expected(yes, branch_expected)?;
@@ -149,7 +149,7 @@ impl ExprChecker {
                     };
                     self.branch(span, cond, then_id, otherwise, branch_expected)
                 },
-                Condition.Let(value=value, ..) => {
+                Let(value=value, ..) => {
                     let (target, target_type) = self.match_target(value.data.value)?;
                     let builder = MatchBuilder.begin(self, span, target, target_type, expected);
                     let previous = self.scope;
@@ -206,7 +206,7 @@ impl ExprChecker {
         let statements = Vec<u64>.new();
 
         match condition {
-            Condition.Expression(value=value, ..) => {
+            Expression(value=value, ..) => {
                 let cond = self.expression_expected(*value, BOOL_TYPE_ID)?;
                 let negated = self.node(value.span, BOOL_TYPE_ID, false, HirKind.Unary(HirUnary(UnaryOperator.LogicalNot, cond)));
                 let break_block = self.synthetic_break_block(span)?;
@@ -217,7 +217,7 @@ impl ExprChecker {
                 };
                 statements.push(source_body);
             },
-            Condition.Let(value=value, ..) => {
+            Let(value=value, ..) => {
                 let (target, target_type) = self.match_target(value.data.value)?;
                 let builder = MatchBuilder.begin(self, value.span, target, target_type, Option<u64>.None);
                 let scope_before_arms = self.scope;

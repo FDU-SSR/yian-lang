@@ -249,26 +249,26 @@ fn option_bytes_delete(value: Option<Vec<u8>>&) {
 
 pub fn token_delete(token: Token&) {
     match &token.data {
-        TokenData.Empty => {},
-        TokenData.StreamStart(encoding) => {},
-        TokenData.Alias(value) => value.drop(),
-        TokenData.Anchor(value) => value.drop(),
-        TokenData.Tag(handle, suffix) => {
+        Empty() => {},
+        StreamStart(encoding) => {},
+        Alias(value) => value.drop(),
+        Anchor(value) => value.drop(),
+        Tag(handle, suffix) => {
             handle.drop();
             suffix.drop();
         },
-        TokenData.Scalar(value, style) => value.drop(),
-        TokenData.VersionDirective(value) => {},
-        TokenData.TagDirective(value) => tag_directive_delete(value),
+        Scalar(value, style) => value.drop(),
+        VersionDirective(value) => {},
+        TagDirective(value) => tag_directive_delete(value),
     }
     token.data = TokenData.Empty;
 }
 
 pub fn event_delete(event: Event&) {
     match &event.data {
-        EventData.Empty => {},
-        EventData.StreamStart(encoding) => {},
-        EventData.DocumentStart(version, tags, implicit) => {
+        Empty() => {},
+        StreamStart(encoding) => {},
+        DocumentStart(version, tags, implicit) => {
             match version.take() {
                 Some(_) => {},
                 None => {},
@@ -276,18 +276,18 @@ pub fn event_delete(event: Event&) {
             for directive in tags { tag_directive_delete(directive); }
             tags.drop();
         },
-        EventData.DocumentEnd(implicit) => {},
-        EventData.Alias(anchor) => anchor.drop(),
-        EventData.Scalar(anchor, tag, value, plain_implicit, quoted_implicit, style) => {
+        DocumentEnd(implicit) => {},
+        Alias(anchor) => anchor.drop(),
+        Scalar(anchor, tag, value, plain_implicit, quoted_implicit, style) => {
             option_bytes_delete(anchor);
             option_bytes_delete(tag);
             value.drop();
         },
-        EventData.SequenceStart(anchor, tag, implicit, style) => {
+        SequenceStart(anchor, tag, implicit, style) => {
             option_bytes_delete(anchor);
             option_bytes_delete(tag);
         },
-        EventData.MappingStart(anchor, tag, implicit, style) => {
+        MappingStart(anchor, tag, implicit, style) => {
             option_bytes_delete(anchor);
             option_bytes_delete(tag);
         },
@@ -297,27 +297,27 @@ pub fn event_delete(event: Event&) {
 
 pub fn token_rank(kind: TokenKind) -> u8 {
     match kind {
-        TokenKind.StreamStart => 0u8,
-        TokenKind.StreamEnd => 1u8,
-        TokenKind.VersionDirective => 2u8,
-        TokenKind.TagDirective => 3u8,
-        TokenKind.DocumentStart => 4u8,
-        TokenKind.DocumentEnd => 5u8,
-        TokenKind.BlockSequenceStart => 6u8,
-        TokenKind.BlockMappingStart => 7u8,
-        TokenKind.BlockEnd => 8u8,
-        TokenKind.FlowSequenceStart => 9u8,
-        TokenKind.FlowSequenceEnd => 10u8,
-        TokenKind.FlowMappingStart => 11u8,
-        TokenKind.FlowMappingEnd => 12u8,
-        TokenKind.BlockEntry => 13u8,
-        TokenKind.FlowEntry => 14u8,
-        TokenKind.Key => 15u8,
-        TokenKind.Value => 16u8,
-        TokenKind.Alias => 17u8,
-        TokenKind.Anchor => 18u8,
-        TokenKind.Tag => 19u8,
-        TokenKind.Scalar => 20u8,
+        StreamStart() => 0u8,
+        StreamEnd() => 1u8,
+        VersionDirective() => 2u8,
+        TagDirective() => 3u8,
+        DocumentStart() => 4u8,
+        DocumentEnd() => 5u8,
+        BlockSequenceStart() => 6u8,
+        BlockMappingStart() => 7u8,
+        BlockEnd() => 8u8,
+        FlowSequenceStart() => 9u8,
+        FlowSequenceEnd() => 10u8,
+        FlowMappingStart() => 11u8,
+        FlowMappingEnd() => 12u8,
+        BlockEntry() => 13u8,
+        FlowEntry() => 14u8,
+        Key() => 15u8,
+        Value() => 16u8,
+        Alias() => 17u8,
+        Anchor() => 18u8,
+        Tag() => 19u8,
+        Scalar() => 20u8,
     }
 }
 
@@ -329,16 +329,16 @@ impl PartialEq<TokenKind> for TokenKind {
 
 pub fn event_rank(kind: EventKind) -> u8 {
     match kind {
-        EventKind.StreamStart => 0u8,
-        EventKind.StreamEnd => 1u8,
-        EventKind.DocumentStart => 2u8,
-        EventKind.DocumentEnd => 3u8,
-        EventKind.Alias => 4u8,
-        EventKind.Scalar => 5u8,
-        EventKind.SequenceStart => 6u8,
-        EventKind.SequenceEnd => 7u8,
-        EventKind.MappingStart => 8u8,
-        EventKind.MappingEnd => 9u8,
+        StreamStart() => 0u8,
+        StreamEnd() => 1u8,
+        DocumentStart() => 2u8,
+        DocumentEnd() => 3u8,
+        Alias() => 4u8,
+        Scalar() => 5u8,
+        SequenceStart() => 6u8,
+        SequenceEnd() => 7u8,
+        MappingStart() => 8u8,
+        MappingEnd() => 9u8,
     }
 }
 

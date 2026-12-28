@@ -135,29 +135,36 @@ fn pattern_atom(parser: Parser&) -> Option<Pattern> {
         parser.advance();
         let members = Vec<Pattern>.new();
         defer members.drop();
-        if !parser.at_punct(PunctuatorKind.RParen) {
-            let first = pattern_or_value(parser)?;
-            if parser.at_punct(PunctuatorKind.RParen) {
-                parser.advance();
-                return Option<Pattern>.Some(val=first);
-            }
-            parser.take_punct(PunctuatorKind.Comma);
-            parser.ready()?;
-            members.push(first);
+        let rest_index = Option<u64>.None;
 
-            while !parser.failed() && !parser.at_punct(PunctuatorKind.RParen) {
-                members.push(pattern_or_value(parser)?);
-                if !parser.at_punct(PunctuatorKind.Comma) {
-                    break;
+        while !parser.failed() && !parser.at_punct(PunctuatorKind.RParen) {
+            if parser.at_punct(PunctuatorKind.DotDot) {
+                if rest_index.is_some() {
+                    parser.error("Only one '..' is allowed in a tuple pattern", parser.peek().span);
+                    return Option<Pattern>.None;
                 }
                 parser.advance();
+                rest_index = Option<u64>.Some(members.len());
+            } else {
+                let member = pattern_or_value(parser)?;
+                if members.len() == 0 && rest_index.is_none() && parser.at_punct(PunctuatorKind.RParen) {
+                    parser.advance();
+                    return Option<Pattern>.Some(val=member);
+                }
+                members.push(member);
             }
+
+            if !parser.at_punct(PunctuatorKind.Comma) {
+                break;
+            }
+            parser.advance();
         }
 
         parser.take_punct(PunctuatorKind.RParen);
         parser.ready()?;
 
-        return Option<Pattern>.Some(val=Pattern(data=PatternData.TuplePattern(elements=parser.alloc_slice(&members)), span=span));
+        return Option<Pattern>.Some(val=Pattern(data=PatternData.TuplePattern(
+            elements=parser.alloc_slice(&members), rest_index=rest_index), span=span));
     }
 
     if token.is_identifier() || parser.keyword_token() {
@@ -185,10 +192,12 @@ fn named_pattern(parser: Parser&) -> Option<Pattern> {
         Some(value) => match &value.data { InstanceType => true, _ => false }, None => false
     };
 
-    let name = if qualifier_value.is_some() && parser.at_punct(PunctuatorKind.Dot) {
-        parser.advance();
-        parser.identifier()?
-    } elif instantiated && parser.at_punct(PunctuatorKind.LParen) {
+    if qualifier_value.is_some() && parser.at_punct(PunctuatorKind.Dot) {
+        parser.error("Enum patterns do not accept a type qualifier", parser.peek().span);
+        return Option<Pattern>.None;
+    }
+
+    let name = if instantiated && parser.at_punct(PunctuatorKind.LParen) {
         parser.named_identifier(first.span, first.value(), false)
     } else {
         parser.reset(mark);
@@ -202,10 +211,7 @@ fn named_pattern(parser: Parser&) -> Option<Pattern> {
     };
 
     if !parser.at_punct(PunctuatorKind.LParen) {
-        let data = if qualifier.is_some() {
-            PatternData.ConstructPattern(name=name, qualifier=qualifier, arguments=PatternArguments.None, rest=false)
-        } else { PatternData.NamePattern(name=name) };
-        return Option<Pattern>.Some(val=Pattern(data=data, span=name.span));
+        return Option<Pattern>.Some(val=Pattern(data=PatternData.NamePattern(name=name), span=name.span));
     }
     constructor_pattern(parser, name, qualifier)
 }
@@ -269,7 +275,7 @@ fn constructor_pattern(parser: Parser&, name: Identifier&, qualifier: Option<Typ
     parser.ready()?;
 
     let arguments = if has_named { PatternArguments.Named(values=parser.alloc_slice(&named)) }
-        elif rest { PatternArguments.None }
+        elif rest && positional.len() == 0 { PatternArguments.None }
         else { PatternArguments.Positional(values=parser.alloc_slice(&positional)) };
     Option<Pattern>.Some(val=Pattern(data=PatternData.ConstructPattern(
         name=name, qualifier=qualifier, arguments=arguments, rest=rest), span=name.span))

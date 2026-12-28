@@ -262,7 +262,7 @@ fn read_source(reader: Reader&, capacity: u64) -> Result<u64, IoError> {
         return Result<u64, IoError>.Ok(val=0u64);
     }
     match &reader.input {
-        Input.Bytes(data, position) => {
+        Bytes(data, position) => {
             let bytes: u8[] = *data;
             let offset: u64 = *position;
             let remaining: u64 = bytes.len() - offset;
@@ -275,7 +275,7 @@ fn read_source(reader: Reader&, capacity: u64) -> Result<u64, IoError> {
             *position = end;
             return Result<u64, IoError>.Ok(val=count);
         },
-        Input.Stream(source) => {
+        Stream(source) => {
             let bytes: u8[RAW_BUFFER_CAPACITY] = [0u8; RAW_BUFFER_CAPACITY];
             let count = source.read(bytes[0u64..capacity])?;
             if count > capacity {
@@ -414,8 +414,8 @@ pub fn reader_update_buffer(reader: Reader&, length: u64) -> Result<(), ParserEr
                 }
             }
             match decode_char(reader)? {
-                Decoded.Value(value, width) => append_decoded(reader, value, width)?,
-                Decoded.Incomplete => { break; },
+                Value(value, width) => append_decoded(reader, value, width)?,
+                Incomplete() => { break; },
             }
         }
         if reader.eof {

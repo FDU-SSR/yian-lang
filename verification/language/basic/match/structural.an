@@ -29,8 +29,8 @@ fn case_structural_patterns() {
 
     let color: Option<Color> = Option<Color>.Some(Color.Red);
     let nested: i32 = match color {
-        Some(Color.Red) => 1,
-        Some(Color.Blue) => 2,
+        Some(Red()) => 1,
+        Some(Blue()) => 2,
         None => 0,
     };
     assert nested == 1;

@@ -13,7 +13,7 @@
 | [04](04.functions.md)        | 函数          | 定义、参数、返回值、泛型函数、函数指针、闭包                        |
 | [05](05.methods.md)          | 方法          | `impl` 块、实例方法、静态方法、可见性                               |
 | [06](06.control_flow.md)     | 控制流        | `if`/`elif`/`else`、`loop`、`while`、`for`-`in`、`break`/`continue` |
-| [07](07.pattern_matching.md)            | 模式匹配      | 结构化模式、守卫、解构绑定、条件模式、穷尽性与不可达检查              |
+| [07](07.pattern_matching.md)            | 模式          | 结构化模式、守卫、解构绑定、条件模式、穷尽性与不可达检查              |
 | [08](08.expressions.md)      | 表达式        | 运算、赋值、错误传播、编译期条件与内建函数                          |
 | [09](09.operators.md)        | 运算符重载    | `Add`、`PartialEq`、`Index`、`Deref`、复合赋值等全部 trait          |
 | [10](10.generics.md)         | 泛型          | 泛型函数/struct/enum、泛型 impl、条件约束、派生与泛型               |

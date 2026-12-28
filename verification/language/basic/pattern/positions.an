@@ -65,6 +65,15 @@ fn case_pattern_binding_positions() {
     let [head, ..] = [7i32, 8i32, 9i32];
     assert head == 7;
 
+    let mixed = (7i32, false, 'z');
+    let (first, .., last) = mixed;
+    assert first == 7 && last == 'z';
+    let (.., flag, tail) = mixed;
+    assert !flag && tail == 'z';
+    let (only, ..) = (7i32,);
+    assert only == 7;
+    assert mixed matches (..);
+
     let branch = if false { 0i32 }
                  elif let Some(found) = Option<i32>.Some(8) { found }
                  else { -1 };

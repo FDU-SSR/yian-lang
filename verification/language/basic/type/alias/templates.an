@@ -90,8 +90,8 @@ fn case_alias_templates() {
     assert array[2] == 3;
     let option: Choice<i32> = AliasChoice<i32>.Value(14);
     match option {
-        AliasChoice<i32>.Value(value) => { assert value == 14; },
-        AliasChoice<i32>.Empty => { assert false; },
+        Value(value) => { assert value == 14; },
+        Empty() => { assert false; },
     }
 }
 

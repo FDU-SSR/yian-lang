@@ -840,24 +840,24 @@ pub(ffi) ffi fn build_binary(session: IrSession&, op: BinaryOp, left: IrValue, r
     let data = @ffi_parts(c_name.as_slice())[0];
     let c_data = @ffi_ptr_cast<c_char>(data);
     let result = match op {
-        BinaryOp.Add => LLVMBuildAdd(session.builder, native_left, native_right, c_data),
-        BinaryOp.Sub => LLVMBuildSub(session.builder, native_left, native_right, c_data),
-        BinaryOp.Mul => LLVMBuildMul(session.builder, native_left, native_right, c_data),
-        BinaryOp.Udiv => LLVMBuildUDiv(session.builder, native_left, native_right, c_data),
-        BinaryOp.Sdiv => LLVMBuildSDiv(session.builder, native_left, native_right, c_data),
-        BinaryOp.Urem => LLVMBuildURem(session.builder, native_left, native_right, c_data),
-        BinaryOp.Srem => LLVMBuildSRem(session.builder, native_left, native_right, c_data),
-        BinaryOp.Fadd => LLVMBuildFAdd(session.builder, native_left, native_right, c_data),
-        BinaryOp.Fsub => LLVMBuildFSub(session.builder, native_left, native_right, c_data),
-        BinaryOp.Fmul => LLVMBuildFMul(session.builder, native_left, native_right, c_data),
-        BinaryOp.Fdiv => LLVMBuildFDiv(session.builder, native_left, native_right, c_data),
-        BinaryOp.Frem => LLVMBuildFRem(session.builder, native_left, native_right, c_data),
-        BinaryOp.Shl => LLVMBuildShl(session.builder, native_left, native_right, c_data),
-        BinaryOp.Lshr => LLVMBuildLShr(session.builder, native_left, native_right, c_data),
-        BinaryOp.Ashr => LLVMBuildAShr(session.builder, native_left, native_right, c_data),
-        BinaryOp.And => LLVMBuildAnd(session.builder, native_left, native_right, c_data),
-        BinaryOp.Or => LLVMBuildOr(session.builder, native_left, native_right, c_data),
-        BinaryOp.Xor => LLVMBuildXor(session.builder, native_left, native_right, c_data),
+        Add() => LLVMBuildAdd(session.builder, native_left, native_right, c_data),
+        Sub() => LLVMBuildSub(session.builder, native_left, native_right, c_data),
+        Mul() => LLVMBuildMul(session.builder, native_left, native_right, c_data),
+        Udiv() => LLVMBuildUDiv(session.builder, native_left, native_right, c_data),
+        Sdiv() => LLVMBuildSDiv(session.builder, native_left, native_right, c_data),
+        Urem() => LLVMBuildURem(session.builder, native_left, native_right, c_data),
+        Srem() => LLVMBuildSRem(session.builder, native_left, native_right, c_data),
+        Fadd() => LLVMBuildFAdd(session.builder, native_left, native_right, c_data),
+        Fsub() => LLVMBuildFSub(session.builder, native_left, native_right, c_data),
+        Fmul() => LLVMBuildFMul(session.builder, native_left, native_right, c_data),
+        Fdiv() => LLVMBuildFDiv(session.builder, native_left, native_right, c_data),
+        Frem() => LLVMBuildFRem(session.builder, native_left, native_right, c_data),
+        Shl() => LLVMBuildShl(session.builder, native_left, native_right, c_data),
+        Lshr() => LLVMBuildLShr(session.builder, native_left, native_right, c_data),
+        Ashr() => LLVMBuildAShr(session.builder, native_left, native_right, c_data),
+        And() => LLVMBuildAnd(session.builder, native_left, native_right, c_data),
+        Or() => LLVMBuildOr(session.builder, native_left, native_right, c_data),
+        Xor() => LLVMBuildXor(session.builder, native_left, native_right, c_data),
     };
     return wrap_value(session, result);
 }
@@ -890,11 +890,11 @@ pub(ffi) ffi fn build_icmp(session: IrSession&, predicate: IntCompare, left: IrV
     let native_left = checked_value(session, left);
     let native_right = checked_value(session, right);
     let code = match predicate {
-        IntCompare.Eq => 32, IntCompare.Ne => 33,
-        IntCompare.Ugt => 34, IntCompare.Uge => 35,
-        IntCompare.Ult => 36, IntCompare.Ule => 37,
-        IntCompare.Sgt => 38, IntCompare.Sge => 39,
-        IntCompare.Slt => 40, IntCompare.Sle => 41,
+        Eq() => 32, Ne() => 33,
+        Ugt() => 34, Uge() => 35,
+        Ult() => 36, Ule() => 37,
+        Sgt() => 38, Sge() => 39,
+        Slt() => 40, Sle() => 41,
     };
     let c_name = checked_c_string(name);
     defer c_name.drop();
@@ -906,11 +906,11 @@ pub(ffi) ffi fn build_fcmp(session: IrSession&, predicate: RealCompare, left: Ir
     let native_left = checked_value(session, left);
     let native_right = checked_value(session, right);
     let code = match predicate {
-        RealCompare.Oeq => 1, RealCompare.Ogt => 2,
-        RealCompare.Oge => 3, RealCompare.Olt => 4,
-        RealCompare.Ole => 5, RealCompare.One => 6,
-        RealCompare.Ord => 7, RealCompare.Uno => 8,
-        RealCompare.Une => 14,
+        Oeq() => 1, Ogt() => 2,
+        Oge() => 3, Olt() => 4,
+        Ole() => 5, One() => 6,
+        Ord() => 7, Uno() => 8,
+        Une() => 14,
     };
     let c_name = checked_c_string(name);
     defer c_name.drop();
@@ -926,18 +926,18 @@ pub(ffi) ffi fn build_cast(session: IrSession&, op: CastOp, value: IrValue, ty: 
     let data = @ffi_parts(c_name.as_slice())[0];
     let c_data = @ffi_ptr_cast<c_char>(data);
     let result = match op {
-        CastOp.Trunc => LLVMBuildTrunc(session.builder, native_value, native_type, c_data),
-        CastOp.Zext => LLVMBuildZExt(session.builder, native_value, native_type, c_data),
-        CastOp.Sext => LLVMBuildSExt(session.builder, native_value, native_type, c_data),
-        CastOp.Fptrunc => LLVMBuildFPTrunc(session.builder, native_value, native_type, c_data),
-        CastOp.Fpext => LLVMBuildFPExt(session.builder, native_value, native_type, c_data),
-        CastOp.Fptoui => LLVMBuildFPToUI(session.builder, native_value, native_type, c_data),
-        CastOp.Fptosi => LLVMBuildFPToSI(session.builder, native_value, native_type, c_data),
-        CastOp.Uitofp => LLVMBuildUIToFP(session.builder, native_value, native_type, c_data),
-        CastOp.Sitofp => LLVMBuildSIToFP(session.builder, native_value, native_type, c_data),
-        CastOp.Ptrtoint => LLVMBuildPtrToInt(session.builder, native_value, native_type, c_data),
-        CastOp.Inttoptr => LLVMBuildIntToPtr(session.builder, native_value, native_type, c_data),
-        CastOp.Bitcast => LLVMBuildBitCast(session.builder, native_value, native_type, c_data),
+        Trunc() => LLVMBuildTrunc(session.builder, native_value, native_type, c_data),
+        Zext() => LLVMBuildZExt(session.builder, native_value, native_type, c_data),
+        Sext() => LLVMBuildSExt(session.builder, native_value, native_type, c_data),
+        Fptrunc() => LLVMBuildFPTrunc(session.builder, native_value, native_type, c_data),
+        Fpext() => LLVMBuildFPExt(session.builder, native_value, native_type, c_data),
+        Fptoui() => LLVMBuildFPToUI(session.builder, native_value, native_type, c_data),
+        Fptosi() => LLVMBuildFPToSI(session.builder, native_value, native_type, c_data),
+        Uitofp() => LLVMBuildUIToFP(session.builder, native_value, native_type, c_data),
+        Sitofp() => LLVMBuildSIToFP(session.builder, native_value, native_type, c_data),
+        Ptrtoint() => LLVMBuildPtrToInt(session.builder, native_value, native_type, c_data),
+        Inttoptr() => LLVMBuildIntToPtr(session.builder, native_value, native_type, c_data),
+        Bitcast() => LLVMBuildBitCast(session.builder, native_value, native_type, c_data),
     };
     return wrap_value(session, result);
 }

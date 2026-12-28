@@ -143,10 +143,10 @@ impl HirVisitor for Summary {
                 self.match_nodes += 1;
                 for arm in value.arms {
                     match arm.origin {
-                        MatchArmOrigin.Synthetic => self.synthetic_arms += 1,
-                        MatchArmOrigin.Condition => self.condition_arms += 1,
-                        MatchArmOrigin.ForItem => self.for_item_arms += 1,
-                        MatchArmOrigin.User => {},
+                        Synthetic() => self.synthetic_arms += 1,
+                        Condition() => self.condition_arms += 1,
+                        ForItem() => self.for_item_arms += 1,
+                        User() => {},
                     }
                 }
             },
@@ -176,7 +176,7 @@ impl HirVisitor for Summary {
 
     fn enter_pattern(id: u64, node: PatternNode&) -> Result<WalkControl, AnalysisError> {
         match &node.kind {
-            PatternKind.TuplePattern(_) => self.tuple_patterns += 1,
+            TuplePattern(_) => self.tuple_patterns += 1,
             _ => {},
         }
         Result<WalkControl, AnalysisError>.Ok(WalkControl.Continue)

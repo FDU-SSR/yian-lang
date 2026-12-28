@@ -170,7 +170,7 @@ impl FunctionLowering {
         let word = self.pointer_word(source, value);
         if self.owner.types.raw_pointers() {
             return match target_type {
-                TypeData.Str => self.make_view(target, data, word, zero),
+                Str() => self.make_view(target, data, word, zero),
                 _ => data,
             };
         }
@@ -195,7 +195,7 @@ impl FunctionLowering {
             },
             Reference(_) => {
                 match source_type {
-                    TypeData.Str => {
+                    Str() => {
                         self.require_guard(GuardKind.CastNonempty, GuardSite.Before);
                         self.checked(self.builder.icmp(IntCompare.Ne, self.view_length(value), zero, ""), "S007");
                         self.require_guard(GuardKind.CastView, GuardSite.Before);

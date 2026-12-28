@@ -29,10 +29,12 @@ fn main() {
     assert empty matches Empty;
 
     assert 5 matches 0..10;
-    assert 10 matches 0..10;
-    assert !(11 matches 0..10);
+    assert 0 matches 0..10;
+    assert 9 matches 0..10;
+    assert !(10 matches 0..10);
     assert !(20 matches 0..10);
     assert 'm' matches 'a'..'z';
+    assert !('z' matches 'a'..'z');
     assert !('M' matches 'a'..'z');
     assert "yian" matches "yian" | "lang";
     assert !("other" matches "yian" | "lang");

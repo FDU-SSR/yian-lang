@@ -265,25 +265,25 @@ fn worker_command(config: Config&) -> Result<Child, IoError> {
 
 fn request_id_matches_json(id: RequestId&, value: Value&) -> bool {
     match id {
-        RequestId.Null => match value { Value.Null => true, _ => false },
-        RequestId.Signed(expected) => match value {
-            Value.Number(number) => match number {
-                Number.Signed(actual) => *expected == *actual,
-                Number.Unsigned(actual) if *actual <= u64(i64.max()) => *expected == i64(*actual),
+        Null() => match value { Null() => true, _ => false },
+        Signed(expected) => match value {
+            Number(number) => match number {
+                Signed(actual) => *expected == *actual,
+                Unsigned(actual) if *actual <= u64(i64.max()) => *expected == i64(*actual),
                 _ => false,
             },
             _ => false,
         },
-        RequestId.Unsigned(expected) => match value {
-            Value.Number(number) => match number {
-                Number.Unsigned(actual) => *expected == *actual,
-                Number.Signed(actual) if *actual >= 0i64 => *expected == u64(*actual),
+        Unsigned(expected) => match value {
+            Number(number) => match number {
+                Unsigned(actual) => *expected == *actual,
+                Signed(actual) if *actual >= 0i64 => *expected == u64(*actual),
                 _ => false,
             },
             _ => false,
         },
-        RequestId.String(expected) => match value {
-            Value.String(actual) => expected.as_str() == actual.as_str(),
+        String(expected) => match value {
+            String(actual) => expected.as_str() == actual.as_str(),
             _ => false,
         },
     }
@@ -1756,8 +1756,8 @@ impl ServerState {
 
     fn record_watcher_response(id: RequestId, accepted: bool) {
         let response_id = match &id {
-            RequestId.Signed(value) => Option<i64>.Some(*value),
-            RequestId.Unsigned(value) if *value <= u64(i64.max()) =>
+            Signed(value) => Option<i64>.Some(*value),
+            Unsigned(value) if *value <= u64(i64.max()) =>
             Option<i64>.Some(i64(*value)),
             _ => Option<i64>.None,
         };

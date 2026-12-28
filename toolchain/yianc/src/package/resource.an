@@ -35,7 +35,7 @@ fn resource_io(path: Path, message: str) -> Diagnostic {
 fn table_field(document: Document&, parent: NodeId, name: str) -> Option<NodeId> {
     match table_child(document, parent, name) {
         Some(value) => match node_kind(document, value) {
-            Some(NodeKind.Table) => Option<NodeId>.Some(value),
+            Some(Table()) => Option<NodeId>.Some(value),
             _ => Option<NodeId>.None,
         },
         None => Option<NodeId>.None,
@@ -118,7 +118,7 @@ fn add_package(manifest: Path, context: str, packages: Vec<ResourcePackage>&) ->
     defer document.drop();
     let root = document.root();
     match node_kind(&document, root) {
-        Some(NodeKind.Table) => {},
+        Some(Table()) => {},
         _ => return Result<u64, Diagnostic>.Err(input_error(context, "resource package manifest must be a table")),
     }
     let package = match table_field(&document, root, "package") {

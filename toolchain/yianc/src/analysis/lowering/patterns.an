@@ -239,6 +239,10 @@ impl ExprChecker {
                             Enum(body) => {
                                 for variant in body.variants {
                                     if variant.name == interned {
+                                        if variant.payload.is_some() {
+                                            return Result<u64, AnalysisError>.Err(self.error(span, "Enum variant with a payload requires parentheses in a pattern"));
+                                        }
+
                                         return Result<u64, AnalysisError>.Ok(self.pattern_node(span, expected, PatternKind.EnumPattern(EnumPattern(*variant, Option<Vec<(u64, u64)>>.None, self.variant_span(name), Option<Vec<Option<SourceSpan>>>.None))));
                                     }
                                 }
@@ -289,22 +293,34 @@ impl ExprChecker {
                     PatternKind.LiteralPattern(LiteralPattern(constant.value, Option<u64>.None, Option<u64>.None))
                 }
             },
-            TuplePattern(elements=elements, ..) => {
+            TuplePattern(elements=elements, rest_index=rest_index, ..) => {
                 let types = match self.ctx.types.require(expected) {
                     Tuple(values) => values,
                     _ => return Result<u64, AnalysisError>.Err(self.error(span, "tuple pattern requires a tuple")),
                 };
 
-                if elements.len() != types.len() {
+                if elements.len() > types.len() || (rest_index.is_none() && elements.len() != types.len()) {
                     return Result<u64, AnalysisError>.Err(self.error(span, "tuple pattern length mismatch"));
                 }
 
+                let rest_start = match rest_index {
+                    Some(index) => *index,
+                    None => elements.len(),
+                };
+                let omitted = types.len() - elements.len();
+                let rest_end = rest_start + omitted;
                 let patterns = Vec<u64>.new();
                 rollback patterns.drop();
                 let index = 0u64;
 
-                while index < elements.len() {
-                    patterns.push(self.pattern(&elements[index], types[index], borrowed)?);
+                while index < types.len() {
+                    if index < rest_start {
+                        patterns.push(self.pattern(&elements[index], types[index], borrowed)?);
+                    } elif index < rest_end {
+                        patterns.push(self.pattern_node(span, types[index], PatternKind.WildcardPattern));
+                    } else {
+                        patterns.push(self.pattern(&elements[index - omitted], types[index], borrowed)?);
+                    }
                     index += 1;
                 }
 
@@ -333,6 +349,10 @@ impl ExprChecker {
 
                 match self.ctx.types.complete_definition(definition) {
                     Enum(body) => {
+                        if qualifier.is_some() {
+                            return Result<u64, AnalysisError>.Err(self.error(span, "Enum patterns do not accept a type qualifier"));
+                        }
+
                         let selected = Option<u64>.None;
 
                         for variant in body.variants {
@@ -370,11 +390,7 @@ impl ExprChecker {
                                         index += 1;
                                     }
                                 },
-                                None(..) => {
-                                    if types.len() != 0 && !*rest {
-                                        return Result<u64, AnalysisError>.Err(self.error(span, "enum pattern payload is required"));
-                                    }
-                                },
+                                None(..) => {},
                                 Named(values=values, ..) => {
                                     for value in *values {
                                         let requested = self.ctx.names.intern(value.data.name.data.name.as_str());
@@ -556,8 +572,7 @@ impl ExprChecker {
                     return Result<u64, AnalysisError>.Err(self.error(span, "Range lower bound exceeds upper bound"));
                 }
 
-                let end = Boundary.Finite(high).next();
-                PatternKind.RangePattern(RangePattern(Boundary.Finite(low), end))
+                PatternKind.RangePattern(RangePattern(Boundary.Finite(low), Boundary.Finite(high)))
             },
             SequencePattern(prefix=prefix, suffix=suffix, rest=rest, ..) => {
                 let element = match self.ctx.types.require(expected) {

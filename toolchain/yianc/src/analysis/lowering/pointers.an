@@ -139,8 +139,8 @@ impl ExprChecker {
                 // its reference arguments stay out of the hot path.
                 let index_type = self.type_of(index);
                 let valid_index = match self.ctx.types.require(index_type) {
-                    TypeData.Integer(bits, signed) => *bits == 64u32 && !*signed,
-                    TypeData.IntLiteral => true,
+                    Integer(bits, signed) => *bits == 64u32 && !*signed,
+                    IntLiteral() => true,
                     _ => false,
                 };
                 if valid_index {

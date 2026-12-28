@@ -617,12 +617,12 @@ pub fn run(project: Project&, mode: PointerMode, optimization: Option<u8>, relea
     defer compiler.drop();
 
     match mode {
-        PointerMode.Both => {
+        Both() => {
             let fat_status = run_pointer_mode(project, &tests, compiler.as_str(), "fat", false, optimization, release);
             let raw_status = run_pointer_mode(project, &tests, compiler.as_str(), "raw", true, optimization, release);
             if fat_status != 0i32 || raw_status != 0i32 { 1i32 } else { 0i32 }
         },
-        PointerMode.Fat => run_pointer_mode(project, &tests, compiler.as_str(), "fat", false, optimization, release),
-        PointerMode.Raw => run_pointer_mode(project, &tests, compiler.as_str(), "raw", true, optimization, release),
+        Fat() => run_pointer_mode(project, &tests, compiler.as_str(), "fat", false, optimization, release),
+        Raw() => run_pointer_mode(project, &tests, compiler.as_str(), "raw", true, optimization, release),
     }
 }
