@@ -351,7 +351,7 @@ fn extern_function(parser: Parser&) -> Option<ExternFuncDecl> {
 fn extern_item(parser: Parser&, attrs: Vec<Attr>&) -> Option<Item> {
     let span = parser.take_keyword(KeywordKind.Extern);
     let token = parser.peek();
-    let accepted = match token.kind() { StringLiteral => token.value() == "C", _ => false };
+    let accepted = match token.kind() { StringLiteral(..) => token.value() == "C", _ => false };
     if !accepted {
         parser.error("Only extern C is supported", token.span);
         return Option<Item>.None;

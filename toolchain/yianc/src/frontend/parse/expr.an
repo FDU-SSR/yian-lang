@@ -205,7 +205,7 @@ fn primary(parser: Parser&) -> Option<Expr> {
     }
 
     let is_literal = match token.kind() {
-        Integer | Float | Character | StringLiteral => true,
+        Integer(..) | Float(..) | Character(..) | StringLiteral(..) => true,
         Keyword(kind) => *kind == KeywordKind.True_ || *kind == KeywordKind.False_,
         FStrStart => return fstring(parser),
         _ => false,

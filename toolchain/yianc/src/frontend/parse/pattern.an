@@ -67,7 +67,7 @@ fn pattern_atom(parser: Parser&) -> Option<Pattern> {
     }
 
     let is_literal = match token.kind() {
-        Integer | Character | StringLiteral => true,
+        Integer(..) | Character(..) | StringLiteral(..) => true,
         Keyword(kind) => *kind == KeywordKind.True_ || *kind == KeywordKind.False_,
         _ => parser.at_punct(PunctuatorKind.Minus),
     };
@@ -77,7 +77,7 @@ fn pattern_atom(parser: Parser&) -> Option<Pattern> {
         let lower = pattern_literal(parser)?;
         let lower_span = lower_start + parser.previous_span();
         if parser.at_punct(PunctuatorKind.DotDot) {
-            let valid = match lower { Integer | Character => true, _ => false };
+            let valid = match lower { Integer(..) | Character(..) => true, _ => false };
             if !valid {
                 parser.error("Range endpoints must be integer or character literals", parser.peek().span);
                 return Option<Pattern>.None;
@@ -189,7 +189,7 @@ fn named_pattern(parser: Parser&) -> Option<Pattern> {
     }
 
     let instantiated = match &qualifier_value {
-        Some(value) => match &value.data { InstanceType => true, _ => false }, None => false
+        Some(value) => match &value.data { InstanceType(..) => true, _ => false }, None => false
     };
 
     if qualifier_value.is_some() && parser.at_punct(PunctuatorKind.Dot) {

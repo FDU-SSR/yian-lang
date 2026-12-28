@@ -618,14 +618,14 @@ impl Token {
 
     pub fn is_identifier() -> bool {
         match self.payload {
-            Identifier => true,
+            Identifier(..) => true,
             _ => false,
         }
     }
 
     pub fn is_integer() -> bool {
         match self.payload {
-            Integer => true,
+            Integer(..) => true,
             _ => false,
         }
     }
