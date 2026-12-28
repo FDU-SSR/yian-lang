@@ -227,17 +227,6 @@ class CheckInBounds:
 
 
 @dataclass
-class CheckSliceNonEmpty:
-    """Require a fat ``T[]`` value to contain at least one element.
-
-    Inserted before ``T[] -> T&`` degradation.  A reference carries no
-    bounds metadata, so its source must establish the single-element spatial
-    invariant before the size field is dropped.
-    """
-    ptr: Value
-
-
-@dataclass
 class CheckRefAccess:
     """T& access precheck: live(r) only, without bounds metadata.
 
@@ -301,7 +290,6 @@ CHECK_REQUEST_PTRDIFF = "ptrdiff"        # operands=[lhs, rhs]
 CHECK_REQUEST_PTRCMP = "ptrcmp"          # operands=[lhs, rhs]
 CHECK_REQUEST_RAW_BOUNDS = "raw_bounds"  # operands=[index], extra=compile-time length.
 CHECK_REQUEST_VIEW = "view"              # operands=[view], live=whether to check lifetime.
-CHECK_REQUEST_SLICE_NONEMPTY = "slice_nonempty"  # operands=[ptr]
 CHECK_REQUEST_IN_BOUNDS = "in_bounds"    # operands=[ptr]
 CHECK_REQUEST_RECEIVER_IN_BOUNDS = "receiver_in_bounds"  # operands=[ptr], for call-site receiver conversion.
 CHECK_REQUEST_ELEMENT_ARITH = "element_arith"    # operands=[base, offset]
@@ -559,7 +547,7 @@ Stmt: TypeAlias = (
     | ArgBytes
     | MemCopy | MemSetPattern | FfiAddr | FfiParts | FfiNull | FfiPtrCast
     | GenKey | AcquireFrameLock
-    | CheckSafeAccess | CheckViewAccess | CheckInBounds | CheckSliceNonEmpty
+    | CheckSafeAccess | CheckViewAccess | CheckInBounds
     | CheckElementArith | CheckPtrDiff | CheckDelete
     | CheckPtrCmp | PtrCmp | CheckRefAccess
     | CheckElementAccess

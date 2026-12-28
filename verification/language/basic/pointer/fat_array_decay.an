@@ -26,14 +26,14 @@ fn case_array_pointer_traversal() {
 
 }
 
-// Fat pointer: array decay T[N]→T* and re-anchor T[N]*→T*.
+// Array pointers and array references expose the entire array.
 //
 
 fn case_array_decay() {
     let arr: i32[4] = [1, 2, 3, 4]
 
-    // T[N] → T* (array decay)
-    let p: i32* = arr
+    let reference: i32[4]& = &arr
+    let p: i32* = reference
     assert p[0] == 1: "Expected p[0] to be 1"
     assert p[3] == 4: "Expected p[3] to be 4"
 

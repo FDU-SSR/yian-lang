@@ -3,7 +3,7 @@
 // The basic runner selects this success entry in both fat and raw pointer modes:
 //   - @slice_from_parts(p,n) constructs T[] and preserves len, checked through s.len().
 //   - Index assertions use s[i], including nested argument passing.
-//   - T* -> T& and T[] -> T& cases.
+//   - T* -> T& and slice element reference cases.
 //   - @str_from_parts construction with length/first-byte assertions.
 // Assertions only, no stdout; successful execution needs no .ans.
 //
@@ -43,10 +43,10 @@ fn case_slice_pointer_conversions_and_views() {
     let r: i32& = p2;
     assert *r == 42: "T*->T& reads through the reference";
 
-    // --- T[] → T& ---
+    // --- Slice element reference ---
     let s2: i32[] = @slice_from_parts(p2, 1);
-    let r2: i32& = s2;
-    assert *r2 == 42: "T[]->T& reads through the reference";
+    let r2: i32& = &s2[0];
+    assert *r2 == 42: "Slice element reads through the reference";
 
     // --- @str_from_parts construction ---
     let msg: str = "hi";

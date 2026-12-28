@@ -249,16 +249,6 @@ impl FunctionLowering {
                 }
                 self.make_full_pointer(target, data, word, zero, extent)
             },
-            Slice(element) => {
-                self.require_guard(GuardKind.PointerRemaining, GuardSite.Before);
-                self.check_pointer_span(value, zero, "S004");
-                let remaining = self.builder.binary(BinaryOp.Sub, self.pointer_extent_bytes(value), self.pointer_offset_bytes(value), "");
-                let stride = module.abi_size(self.owner.types.value_type(*element));
-                let length = if stride == 0u64 { zero } else {
-                    self.builder.binary(BinaryOp.Udiv, remaining, self.integer(stride), "")
-                };
-                self.make_view(target, data, word, length)
-            },
             Reference(_) => {
                 match source_type {
                     TypeData.Str => {

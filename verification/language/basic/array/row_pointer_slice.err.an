@@ -1,0 +1,6 @@
+fn take(rows: i32[2][]) {}
+
+fn main() {
+    let row = [1i32, 2];
+    take(&row);
+}

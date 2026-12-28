@@ -161,14 +161,6 @@ fn visit_argument(ctx: ResolutionContext&, id: u64, expected: u64, phase: Argume
                         }
                         return Result<bool, AnalysisError>.Ok(true);
                     },
-                    Pointer(element) => {
-                        for member in value.elements {
-                            if !visit_argument(ctx, *member, *element, phase, query)? {
-                                return Result<bool, AnalysisError>.Ok(false);
-                            }
-                        }
-                        return Result<bool, AnalysisError>.Ok(true);
-                    }
                     _ => {},
                 }
             },
@@ -184,7 +176,6 @@ fn visit_argument(ctx: ResolutionContext&, id: u64, expected: u64, phase: Argume
                             return visit_argument(ctx, value.element, *element, phase, query);
                         }
                     },
-                    Pointer(element) => return visit_argument(ctx, value.element, *element, phase, query),
                     _ => {},
                 }
             },

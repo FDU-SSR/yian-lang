@@ -23,7 +23,6 @@ impl FunctionLowering {
                 };
                 self.checked(self.builder.icmp(IntCompare.Ult, self.get(*index), self.get(bounds.limit()), ""), code)
             },
-            Nonempty(view=view, ..) => self.checked(self.builder.icmp(IntCompare.Ne, self.view_length(self.get(*view)), self.integer(0u64), ""), "S007"),
             Copy(destination=destination, source=source, count=count, ..) => {
                 if self.owner.types.raw_pointers() { return; }
                 // Empty copies perform no access and permit null or tail addresses.

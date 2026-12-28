@@ -150,8 +150,6 @@ def __dump_stmt(stmt: IR.Stmt) -> str:
         case IR.CheckInBounds(ptr=ptr):
             return f"check_in_bounds {__dump_value(ptr)}  (index < size)"
 
-        case IR.CheckSliceNonEmpty(ptr=ptr):
-            return f"check_slice_nonempty {__dump_value(ptr)}  (T[] -> T&)"
 
         case IR.CheckRefAccess(ptr=ptr):
             return f"check_ref_access {__dump_value(ptr)}  (live only, no in_bounds, tiered-pointers)"

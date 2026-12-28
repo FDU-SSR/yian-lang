@@ -68,15 +68,7 @@ impl ExprChecker {
 
     pub fn array(span: Span, elements: Expr[], expected: Option<u64>) -> Result<u64, AnalysisError> {
         if elements.len() == 0 {
-            let element = match expected {
-                Some(type_id) => match self.ctx.types.require(type_id) {
-                    Array(value, _) => Option<u64>.Some(*value),
-                    Pointer(value) => Option<u64>.Some(*value),
-                    _ => Option<u64>.None,
-                },
-                None => Option<u64>.None,
-            };
-            if let Some(element_type) = element {
+            if let Some(element_type) = self.array_element_context(expected) {
                 let values = Vec<u64>.new();
                 let length = self.ctx.types.literal(0u64, false, U64_TYPE_ID);
                 let type_id = self.ctx.types.array(element_type, length);
@@ -143,14 +135,7 @@ impl ExprChecker {
         }
 
         let length = self.ctx.types.literal(values.len(), false, U64_TYPE_ID);
-        let array_pattern = match expected {
-            Some(type_id) => match self.ctx.types.require(type_id) {
-                Array(_, _) => true,
-                _ => false,
-            },
-            None => false,
-        };
-        let type_id = if open_pattern && array_pattern {
+        let type_id = if open_pattern {
             *expected.unwrap()
         } elif element_type == ERROR_TYPE_ID {
             element_type
@@ -187,9 +172,8 @@ impl ExprChecker {
 
     fn array_element_context(expected: Option<u64>) -> Option<u64> {
         if let Some(type_id) = expected {
-            match self.ctx.types.require(type_id) {
-                Array(element, _) | Pointer(element) => return Option<u64>.Some(*element),
-                _ => {},
+            if let Array(element, _) = self.ctx.types.require(type_id) {
+                return Option<u64>.Some(*element);
             }
         }
         Option<u64>.None

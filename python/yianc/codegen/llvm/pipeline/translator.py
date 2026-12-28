@@ -235,8 +235,6 @@ class LLTranslator:
                 builder.safety.check_view_access(self.__resolve(builder, stmt.view), stmt.live)
             case IR.CheckInBounds():
                 builder.safety.check_in_bounds(self.__resolve(builder, stmt.ptr))
-            case IR.CheckSliceNonEmpty():
-                builder.safety.check_slice_nonempty(self.__resolve(builder, stmt.ptr))
             case IR.CheckRefAccess():
                 builder.safety.check_ref_access(self.__resolve(builder, stmt.ptr))
             case IR.CheckElementArith():

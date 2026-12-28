@@ -1,0 +1,5 @@
+fn main() {
+    let data = [1i32, 2];
+    let view: i32[] = &data;
+    let first: i32& = view;
+}

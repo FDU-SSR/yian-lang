@@ -529,11 +529,8 @@ class ExprChecker:
             expr = replace(expr, operand=values[0], type_id=ctx.alloc_pointer(target.pointee_type))
             if isinstance(target, Type.PointerType):
                 return expr
-        elif kind == Conversion.ARRAY_DECAY:
-            array = values[0] if values else expr
-            expr = HIR.Unary(expr.span, UnaryOperator.AddrOf, array, ctx.alloc_pointer(array.type_id), False)
         else:
-            assert kind in (Conversion.ARRAY_VIEW, Conversion.TIERED_VIEW)
+            assert kind in (Conversion.ARRAY_VIEW, Conversion.POINTER_TO_REF)
         return HIR.BitCast(span=expr.span, value=expr, target_type=expected, type_id=expected, is_place=False)
 
     def __implicit_conversion_available(self, actual_type_id: int, expected_type_id: int) -> bool:
@@ -541,7 +538,7 @@ class ExprChecker:
         ctx = self.__ctx.type_ctx
         conversion = direct_conversion(ctx, actual_type_id, expected_type_id)
         if conversion is not None:
-            return conversion != Conversion.RAW_POINTER_TO_SLICE
+            return True
         actual_ty = ctx[actual_type_id]
         expected_ty = ctx[expected_type_id]
         if isinstance(actual_ty, Type.ArrayType) and isinstance(expected_ty, Type.ArrayType):

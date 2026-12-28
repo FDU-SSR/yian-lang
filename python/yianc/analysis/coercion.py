@@ -11,7 +11,6 @@ from yianc.analysis.ty import ty as Type
 from yianc.analysis.ty.type_ops import can_type_literal
 from yianc.analysis.unit import hir as HIR
 from yianc.analysis.unit.hir_traversal import HirVisitor
-from yianc.frontend.lex.position import SrcSpan
 from yianc.frontend.parse.operator import UnaryOperator
 
 if TYPE_CHECKING:
@@ -77,10 +76,8 @@ def aggregate_elements(ctx: TypeCtx, expr: HIR.Expr, expected: int) -> list[tupl
 class Conversion(Enum):
     IDENTITY = auto()
     LITERAL = auto()
-    ARRAY_DECAY = auto()
     ARRAY_VIEW = auto()
-    TIERED_VIEW = auto()
-    RAW_POINTER_TO_SLICE = auto()
+    POINTER_TO_REF = auto()
     AGGREGATE = auto()
     CONTROL_FLOW = auto()
     ADDRESS = auto()
@@ -89,24 +86,17 @@ class Conversion(Enum):
 
 
 def view_conversions(ctx: TypeCtx, actual: int) -> tuple[tuple[int, Conversion], ...]:
-    """Describe the view types of a source, including a raw-mode rejection."""
+    """Describe the view types of a source."""
     source = ctx[actual]
-    if isinstance(source, Type.ArrayType):
-        return ((ctx.alloc_pointer(source.element_type), Conversion.ARRAY_DECAY),)
     if isinstance(source, (Type.PointerType, Type.RefType)):
         pointee = ctx[source.pointee_type]
         choices: list[tuple[int, Conversion]] = []
         if isinstance(pointee, Type.ArrayType):
             choices.append((ctx.alloc_pointer(pointee.element_type), Conversion.ARRAY_VIEW))
             choices.append((ctx.alloc_slice(pointee.element_type), Conversion.ARRAY_VIEW))
-        if isinstance(source, Type.PointerType):
-            kind = Conversion.RAW_POINTER_TO_SLICE if ctx.raw_pointers else Conversion.TIERED_VIEW
-            choices.append((ctx.alloc_slice(source.pointee_type), kind))
-            if not isinstance(pointee, Type.TraitType):
-                choices.append((ctx.alloc_ref(source.pointee_type), Conversion.TIERED_VIEW))
+        if isinstance(source, Type.PointerType) and not isinstance(pointee, Type.TraitType):
+            choices.append((ctx.alloc_ref(source.pointee_type), Conversion.POINTER_TO_REF))
         return tuple(choices)
-    if isinstance(source, Type.SliceType):
-        return ((ctx.alloc_ref(source.element_type), Conversion.TIERED_VIEW),)
     return ()
 
 
@@ -119,14 +109,6 @@ def direct_conversion(ctx: TypeCtx, actual: int, expected: int) -> Conversion | 
     if not isinstance(ctx[expected], (Type.PointerType, Type.SliceType, Type.RefType)):
         return None
     return next((kind for target, kind in view_conversions(ctx, actual) if target == expected), None)
-
-
-def raw_pointer_slice_error(ctx: TypeCtx, actual: int, expected: int, span: SrcSpan) -> AnalysisError:
-    return AnalysisError(
-        f"cannot coerce '{ctx.get_name(actual)}' to '{ctx.get_name(expected)}' in raw pointer mode; "
-        "implicit pointer-to-slice conversion is not supported",
-        span,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,8 +155,6 @@ def plan_conversion(ctx: TypeCtx, expr: HIR.Expr, expected: int, *, allow_contex
         raise AnalysisError("aggregate literal requires a contextual type", expr.span)
 
     kind = direct_conversion(ctx, actual, expected)
-    if kind == Conversion.RAW_POINTER_TO_SLICE:
-        raise raw_pointer_slice_error(ctx, actual, expected, expr.span)
     if kind == Conversion.LITERAL:
         if isinstance(expr, (HIR.IntLiteral, HIR.FloatLiteral)):
             return ConversionPlan(expr, expected, kind)
@@ -182,9 +162,6 @@ def plan_conversion(ctx: TypeCtx, expr: HIR.Expr, expected: int, *, allow_contex
             operands = (expr.operand,) if isinstance(expr, HIR.Unary) else (expr.left, expr.right)
             children = tuple(plan_conversion(ctx, value, expected, allow_contextual=allow_contextual) for value in operands)
             return ConversionPlan(expr, expected, kind, children)
-    elif kind == Conversion.ARRAY_DECAY and isinstance(expr, (HIR.Array, HIR.ArrayRepeat)):
-        array = plan_conversion(ctx, expr, actual, allow_contextual=allow_contextual)
-        return ConversionPlan(expr, expected, kind, (array,))
     elif kind is not None:
         return ConversionPlan(expr, expected, kind)
 

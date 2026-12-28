@@ -1,13 +1,10 @@
-// Deletion-view positive (a): whole-block T[] succeeds. let arr:i32[]=dyn[4] 0i32
-// converts T* to a full heap view with data=lock_ptr+8,lo=0. CheckDelete's
-// is_heap/live/is_raw terms pass. SliceType has no index,
-// so the index-zero check is true and only data==lock_ptr+8 matters; del arr releases the block,
-// writes SENTINEL, and frees the lock-addressed allocation. Reallocate to verify stability.
+// A range spanning the full allocation can be deleted through the slice.
 //
 // Expected output: 0
 
 fn main() {
-    let arr: i32[] = dyn[4] 0i32;
+    let p = dyn[4] 0i32;
+    let arr = p[0u64..4];
     assert arr.len() == 4: "whole-block view preserves element count";
     del arr;
 

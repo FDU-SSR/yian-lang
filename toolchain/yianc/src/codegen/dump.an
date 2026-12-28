@@ -30,7 +30,7 @@ fn guard_kind_name(kind: GuardKind) -> str {
         HeapRoot => "heap-root", PointerStep => "pointer-step", PointerDifference => "pointer-difference",
         PointerOrder => "pointer-order", IndexOffset => "index-offset", ViewParts => "view-parts",
         SliceRange => "slice-range", ArgumentIndex => "argument-index", ArgumentData => "argument-data",
-        PointerRemaining => "pointer-remaining", CastAccess => "cast-access", CastView => "cast-view",
+        CastAccess => "cast-access", CastView => "cast-view",
         CastNonempty => "cast-nonempty", DynamicReceiver => "dynamic-receiver",
     }
 }

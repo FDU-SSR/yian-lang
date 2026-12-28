@@ -4,7 +4,7 @@
 // `T[N]&` sources, generic struct fields and method arguments use the same
 // matching, and const generic array lengths convert with the same rules.
 // Array-shaped pointer parameters such as `T[M]*` and `T[3]*` infer their
-// parameters from array pointers, array references, and array value decay.
+// parameters from array pointers and array references.
 // The basic runner selects this source in both fat and raw pointer modes.
 
 struct ViewBox<T> {
@@ -150,7 +150,7 @@ fn case_generic_functions() {
 
     assert take_pointer(ap) == 11: "T inferred from T[N]* for T*";
     assert take_pointer(ar) == 11: "T inferred from T[N]& for T*";
-    assert take_pointer(arr) == 11: "T inferred from array decay for T*";
+    assert take_pointer(&arr) == 11: "T inferred from array address for T*";
     assert take_slice(ap) == 11: "T inferred from T[N]* for T[]";
     assert take_slice(ar) == 11: "T inferred from T[N]& for T[]";
 
@@ -211,7 +211,7 @@ fn case_generic_row_pointer_functions() {
 
     assert first_row_ref(rows) == 1: "reference source infers T and M for T[M]*";
     assert first_row_fixed(grid_pointer) == 1: "length mismatch falls back to element inference for T[3]*";
-    assert first_row_value(grid) == 1: "array value decay infers T and M for T[M]*";
+    assert first_row_value(&grid[0]) == 1: "row address infers T and M for T[M]*";
 }
 
 fn case_generic_row_pointer_methods() {

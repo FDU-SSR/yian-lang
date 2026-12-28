@@ -83,10 +83,6 @@ pub fn expected_checks(function: CfgFunction&, types: BackendTypes&, instruction
                 let target = types.semantic_store().require(function.value(*instruction.result.unwrap()).type_id);
                 match (source, target) {
                     (Pointer(_), Reference(_)) => checks.push(SafetyCheck.InBounds(*value)),
-                    (Slice(_), Reference(_)) => {
-                        checks.push(SafetyCheck.Nonempty(*value));
-                        checks.push(SafetyCheck.View(*value));
-                    },
                     _ => {},
                 }
             }

@@ -1,0 +1,5 @@
+fn take(p: i32*) {}
+
+fn main() {
+    take([1, 2]);
+}

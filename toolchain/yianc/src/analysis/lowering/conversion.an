@@ -6,7 +6,6 @@ from yianc.analysis.constant.floating import round_float, integer_float;
 from yianc.types.model import TypeData;
 from yianc.types.substitution import has_generic;
 from yianc.analysis.ty.callable import signature, schedule;
-from yianc.analysis.ty.display import type_text;
 from yianc.frontend.source import Span;
 from yianc.frontend.ast.operator import UnaryOperator, BinaryOperator;
 from yianc.diagnostics.model import DiagnosticCode, AnalysisError;
@@ -203,24 +202,6 @@ impl ExprChecker {
         match direct_conversion(self.ctx, node.type_id, expected) {
             View => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Cast(Cast(id, expected))))),
             BitCast => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(id, expected))))),
-            Decay => {
-                let pointer = self.ctx.types.pointer(node.type_id);
-                let address = self.node(node.span.span, pointer, false, HirKind.Unary(Unary(UnaryOperator.AddrOf, id)));
-                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
-            },
-            RawSlice => {
-                let source_name = type_text(self.ctx, node.type_id);
-                defer source_name.drop();
-                let target_name = type_text(self.ctx, expected);
-                defer target_name.drop();
-                let message = String.from("cannot coerce '");
-                defer message.drop();
-                message.push_str(source_name.as_str());
-                message.push_str("' to '");
-                message.push_str(target_name.as_str());
-                message.push_str("' in raw pointer mode; implicit pointer-to-slice conversion is not supported");
-                return Result<Option<u64>, AnalysisError>.Err(self.error(node.span.span, message.as_str()));
-            },
             _ => {},
         }
 
@@ -263,22 +244,6 @@ impl ExprChecker {
                     commit;
                     return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.Array(HirArray(*element, values)))));
                 },
-                Pointer(element) => {
-                    let values = Vec<u64>.new();
-                    rollback values.drop();
-                    for value in array.elements {
-                        values.push(self.convert_child(*value, *element, allow_deref)?);
-                    }
-                    let length = self.ctx.types.literal(values.len(), false, U64_TYPE_ID);
-                    let array_type = self.ctx.types.array(*element, length);
-                    let array_value = self.node(node.span.span, array_type, false, HirKind.Array(HirArray(*element, values)));
-                    let address_type = self.ctx.types.pointer(array_type);
-                    let address = self.node(node.span.span, address_type, false,
-                        HirKind.Unary(Unary(UnaryOperator.AddrOf, array_value)));
-                    commit;
-                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
-                        self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
-                },
                 _ => {},
             },
             ArrayRepeat(array) => match target {
@@ -293,21 +258,6 @@ impl ExprChecker {
 
                     let value = self.convert_child(array.element, *element, allow_deref)?;
                     return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(node.span.span, expected, false, HirKind.ArrayRepeat(ArrayRepeat(*element, value)))));
-                },
-                Pointer(element) => {
-                    let value = self.convert_child(array.element, *element, allow_deref)?;
-                    let length = match actual {
-                        Array(_, count) => *count,
-                        _ => return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None),
-                    };
-                    let array_type = self.ctx.types.array(*element, length);
-                    let array_value = self.node(node.span.span, array_type, false,
-                        HirKind.ArrayRepeat(ArrayRepeat(*element, value)));
-                    let address_type = self.ctx.types.pointer(array_type);
-                    let address = self.node(node.span.span, address_type, false,
-                        HirKind.Unary(Unary(UnaryOperator.AddrOf, array_value)));
-                    return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(
-                        self.node(node.span.span, expected, false, HirKind.BitCast(BitCast(address, expected)))));
                 },
                 _ => {},
             },

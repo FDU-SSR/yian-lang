@@ -25,8 +25,6 @@ def _materialize(request: IR.CheckRequest) -> IR.Stmt:
             return IR.CheckRawBounds(index=request.operands[0], length=request.extra)
         case IR.CHECK_REQUEST_VIEW:
             return IR.CheckViewAccess(view=request.operands[0], live=request.live)
-        case IR.CHECK_REQUEST_SLICE_NONEMPTY:
-            return IR.CheckSliceNonEmpty(ptr=request.operands[0])
         case IR.CHECK_REQUEST_IN_BOUNDS:
             return IR.CheckInBounds(ptr=request.operands[0])
         case IR.CHECK_REQUEST_ELEMENT_ARITH:

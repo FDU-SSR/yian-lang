@@ -102,7 +102,7 @@ class FatSafety:
         """Check allocation count <= MAX_VIEW_COUNT to prevent 32-bit length truncation.
 
         Emit once per heap allocation. View lengths derive from allocation capacities, so this bound
-        makes subslice lengths, T* -> T[] remaining lengths, and converted views representable.
+        makes subslice lengths and converted views representable.
         """
         limit: ir.Value = ir.Constant(ir.IntType(64), ABI.MAX_VIEW_COUNT)  # type: ignore
         ok = self.__builder.icmp_unsigned("<=", value.ir_val, limit)  # type: ignore
@@ -621,16 +621,6 @@ class FatSafety:
         index = self.extract_fat_field(ptr, ABI.FAT_INDEX).ir_val
         size = self.extract_fat_field(ptr, ABI.FAT_SIZE).ir_val
         self.__core.flow.emit_check(self.__check_in_bounds_cond(index, size), RuntimeErrorCode.S001, "ib")
-
-    def check_slice_nonempty(self, ptr: LLValue) -> None:
-        """Establish the one-element origin invariant for ``T[] -> T&``."""
-        if not self.is_fat(ptr):
-            return
-        size = self.extract_fat_field(ptr, ABI.SLICE_SIZE).ir_val
-        nonempty = self.__builder.icmp_unsigned(
-            ">", size, ir.Constant(ir.IntType(64), 0)  # type: ignore
-        )
-        self.__core.flow.emit_check(LLValue(self.__type_ctx.bool_id, nonempty), RuntimeErrorCode.S007, "sref")
 
     def check_ref_access(self, ptr: LLValue) -> None:
         """T& access precheck: live only, without bounds.

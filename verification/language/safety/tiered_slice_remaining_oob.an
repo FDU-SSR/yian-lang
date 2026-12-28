@@ -3,7 +3,7 @@
 
 fn main() {
     let data = [10i32, 20, 30, 40];
-    let base: i32* = data;
-    let suffix: i32[] = base + 2;
+    let base: i32* = &data;
+    let suffix: i32[] = base[2u64..4];
     let value = suffix[2];
 }

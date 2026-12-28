@@ -3,7 +3,7 @@
 
 fn main() {
     let data = [1i32, 2];
-    let base: i32* = data;
+    let base: i32* = &data;
     let end = base + 2;
     let invalid: i32& = end;
 }

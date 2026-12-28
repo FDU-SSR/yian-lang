@@ -140,16 +140,14 @@ fn main() {
         break[short_pointer, pointer];
     }) == 32: "nested loop exits have independent targets";
     let first: u64* = short_pointer;
-    assert sum_first([row, first]) == 5: "array decay uses the final pointer target";
+    assert sum_first([&row, first]) == 5: "array address uses the final pointer target";
     let slices: u64[][2] = [pointer, short_pointer];
     assert slices[0].len() == 3: "initialization preserves the source lengths";
     slices = [short_pointer, pointer];
     assert slices[0].len() == 2: "assignment uses the declared element type";
     assert views(pointer, short_pointer)[1].len() == 2: "return uses the declared element type";
 
-    comptime if @sizeof<u64*>() != 8u64 {
-        let element: u64 = 1;
-        let element_pointer: u64* = &element;
-        assert length((element_pointer, 0)) == 1: "fat mode permits the ordinary pointer view inside a tuple";
-    }
+    let element: u64 = 1;
+    let element_pointer: u64* = &element;
+    assert length((element_pointer[0u64..1], 0)) == 1: "explicit pointer range inside a tuple";
 }

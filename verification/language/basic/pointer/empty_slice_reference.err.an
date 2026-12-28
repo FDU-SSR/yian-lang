@@ -2,6 +2,6 @@
 
 fn main() {
     let empty = dyn[0] 0i32;
-    let slice: i32[] = empty;
+    let slice: i32[] = empty[0u64..0];
     let invalid: i32& = slice;
 }

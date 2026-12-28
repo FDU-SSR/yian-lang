@@ -59,9 +59,7 @@ pub enum DirectConversion {
     Literal,
     View,
     BitCast,
-    Decay,
     TraitObject,
-    RawSlice,
     Unsupported,
 }
 
@@ -85,9 +83,6 @@ pub fn direct_conversion(ctx: ResolutionContext&, actual: u64, expected: u64) ->
             match target {
                 TraitObject(_) => return DirectConversion.TraitObject,
                 Reference(value) if pointer && *inner == *value => return DirectConversion.BitCast,
-                Slice(value) if pointer && *inner == *value => {
-                    return if ctx.raw_pointers { DirectConversion.RawSlice } else { DirectConversion.BitCast };
-                },
                 _ => {},
             }
             if let Array(element, _) = ctx.types.require(*inner) {
@@ -99,21 +94,13 @@ pub fn direct_conversion(ctx: ResolutionContext&, actual: u64, expected: u64) ->
             }
             DirectConversion.Unsupported
         },
-        Slice(element) => match target {
-            Reference(value) if *element == *value => DirectConversion.BitCast,
-            _ => DirectConversion.Unsupported,
-        },
-        Array(element, _) => match target {
-            Pointer(value) if *element == *value => DirectConversion.Decay,
-            _ => DirectConversion.Unsupported,
-        },
         _ => DirectConversion.Unsupported,
     }
 }
 
 pub fn compatible(ctx: ResolutionContext&, actual: u64, expected: u64) -> bool {
     match direct_conversion(ctx, actual, expected) {
-        Unsupported | RawSlice => false,
+        Unsupported => false,
         _ => true,
     }
 }

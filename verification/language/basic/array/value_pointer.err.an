@@ -1,0 +1,4 @@
+fn main() {
+    let data: i32[2] = [1, 2];
+    let p: i32* = data;
+}

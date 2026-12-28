@@ -34,10 +34,7 @@ fn main() {
 
     assert second(elements, pointer).len() == 3: "the first argument supplies a view target";
 
-    comptime if @sizeof<u64*>() == 8u64 {
-        assert counter.count(pointer) == 3: "raw mode selects the element slice";
-    } else {
-        assert CountElements.count<Counter>(&counter, pointer) == 3: "the array view has three elements";
-        assert CountRows.count<Counter>(&counter, pointer) == 1: "the ordinary pointer view has one row";
-    }
+    assert counter.count(pointer) == 3: "only the element slice matches";
+    assert CountElements.count<Counter>(&counter, pointer) == 3: "the array view has three elements";
+    assert CountRows.count<Counter>(&counter, pointer[0u64..1]) == 1: "the explicit range has one row";
 }

@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
 from yianc.analysis.coercion import (
-    Conversion, ConversionPlan, aggregate_elements, needs_context, plan_conversion, raw_pointer_slice_error,
+    Conversion, ConversionPlan, aggregate_elements, needs_context, plan_conversion,
     result_sites, result_value, view_conversions,
 )
 from yianc.analysis.error import AnalysisError
@@ -76,10 +76,6 @@ class GenericInference:
         # pointee in both the concrete and the generic `T&` form.
         if isinstance(expected_ty, Type.RefType) and isinstance(actual_ty, Type.PointerType):
             self.constrain(expected_ty.pointee_type, actual_ty.pointee_type)
-            return
-
-        if isinstance(expected_ty, Type.RefType) and not self.__type_ctx.contains_generic(expected_type_id) and isinstance(actual_ty, Type.SliceType):
-            self.constrain(expected_ty.pointee_type, actual_ty.element_type)
             return
 
         if isinstance(expected_ty, Type.ArrayType) and isinstance(actual_ty, Type.ArrayType):
@@ -193,11 +189,9 @@ class GenericInference:
         if actual == target:
             self.__constrain_candidate(expected, actual)
             return
-        for candidate, kind in choices:
+        for candidate, _ in choices:
             if candidate != target:
                 continue
-            if kind == Conversion.RAW_POINTER_TO_SLICE:
-                raise raw_pointer_slice_error(ctx, actual, target, self.__span)
             self.__constrain_candidate(expected, candidate)
             return
 
@@ -212,19 +206,15 @@ class GenericInference:
         views = view_conversions(ctx, actual)
         targets = [
             candidate for candidate, kind in views
-            if kind in (Conversion.ARRAY_DECAY, Conversion.ARRAY_VIEW) and type(ctx[candidate]) is type(target)
+            if kind == Conversion.ARRAY_VIEW and type(ctx[candidate]) is type(target)
         ]
         if not targets:
             return []
-        if isinstance(ctx[actual], Type.PointerType):
-            if isinstance(target, Type.PointerType):
-                if isinstance(ctx[target.pointee_type], Type.ArrayType):
-                    targets.insert(0, actual)
-                else:
-                    targets.append(actual)
+        if isinstance(ctx[actual], Type.PointerType) and isinstance(target, Type.PointerType):
+            if isinstance(ctx[target.pointee_type], Type.ArrayType):
+                targets.insert(0, actual)
             else:
-                targets.extend(candidate for candidate, kind in views
-                               if kind == Conversion.TIERED_VIEW and isinstance(ctx[candidate], Type.SliceType))
+                targets.append(actual)
 
         candidates: list[dict[int, int]] = []
         for candidate in targets:

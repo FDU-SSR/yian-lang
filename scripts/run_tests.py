@@ -979,13 +979,7 @@ def run_package_test(
 
 
 def __mode_test(test: TestCase, mode: str) -> TestCase:
-    """Create the fat or raw execution of a basic-suite test.
-
-    The ordinary suite has one source and one expected result for both pointer
-    representations. The retained ``raw_coerce_neg`` metadata is the one
-    intentional exception: its raw variant expects a compile-time diagnostic.
-    Other compile variants are ignored by the two-mode runner.
-    """
+    """Create the fat or raw execution of a basic-suite test."""
     if mode not in {"fat", "raw"}:
         raise ValueError(f"unsupported pointer mode: {mode}")
 

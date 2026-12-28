@@ -1,8 +1,8 @@
-// A sibling pointer cannot give an array value an intermediate pointer conversion.
+// A sibling slice does not convert an array value into a slice.
 fn take(input: u64[][2]) {}
 
 fn main() {
     let row: u64[2] = [1, 2];
-    let pointer: u64* = &row;
-    take([row, pointer]);
+    let view: u64[] = &row;
+    take([row, view]);
 }

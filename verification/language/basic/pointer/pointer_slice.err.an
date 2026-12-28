@@ -1,0 +1,4 @@
+fn main() {
+    let p = dyn[2] 0i32;
+    let view: i32[] = p;
+}

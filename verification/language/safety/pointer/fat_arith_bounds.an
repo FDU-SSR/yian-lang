@@ -78,7 +78,7 @@ fn main() {
     four[3] = 4;
     let past: i32* = four + 5;
     assert past - four == 5: "four-element pointer may move past end";
-    let tail: i32[] = four + 4;
+    let tail: i32[] = four[4u64..4];
     assert tail.len() == 0: "one-past pointer forms an empty slice";
     let restored: i32* = past - 5;
     assert restored == four: "moving back restores root";

@@ -105,7 +105,7 @@ fn case_bindings_and_assignments() {
     assert s2.len() == 4: "T[N]& -> T[] binding";
     assert s2[3] == 4: "T[N]& -> T[] elements";
 
-    let p3: u64* = arr; // Existing array value decay.
+    let p3: u64* = &arr;
     let s3: u64[] = arr[0u64..4]; // Existing array slice range.
     p3 = ap;
     assert p3[1] == 2: "assignment T[N]* -> T*";

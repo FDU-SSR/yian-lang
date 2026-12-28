@@ -215,27 +215,19 @@ fn inference_targets(ctx: ResolutionContext&, pattern: u64, actual: u64) -> (u64
                     return (view, view);
                 }
             },
-            Array(element, _) => {
-                let view = ctx.types.pointer(*element);
-                return (view, view);
-            },
             _ => {},
         },
         Slice(_) => match source {
             Pointer(row) | Reference(row) => {
                 if let Array(element, _) = ctx.types.require(*row) {
                     let view = ctx.types.slice(*element);
-                    let rows = ctx.types.slice(*row);
-                    if compatible(ctx, actual, rows) {
-                        return (view, rows);
-                    }
                     return (view, view);
                 }
             },
             _ => {},
         },
         Reference(_) => match source {
-            Pointer(value) | Slice(value) => {
+            Pointer(value) => {
                 let view = ctx.types.reference(*value);
                 return (view, view);
             },

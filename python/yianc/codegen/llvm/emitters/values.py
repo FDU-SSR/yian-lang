@@ -156,11 +156,11 @@ class ValueEmitter:
         elif isinstance(src, Type.RefType) and isinstance(dst, Type.PointerType):
             result = self.__ref_to_pointer(value, src, dst, to_type, dest_ll_type)
         elif isinstance(src, Type.PointerType) and isinstance(dst, Type.SliceType):
-            result = self.__pointer_to_slice(value, src, to_type)
+            array = self.__array_slice_source(src, dst)
+            assert array is not None
+            result = self.__array_pointer_to_slice(value, src, array, to_type)
         elif isinstance(src, Type.RefType) and isinstance(dst, Type.SliceType):
             result = self.__ref_to_slice(value, src, to_type)
-        elif isinstance(src, Type.SliceType) and isinstance(dst, Type.RefType):
-            result = self.__slice_to_ref(value, to_type)
         else:
             raise ValueError(f"Unsupported cast: {type(src).__name__} → {type(dst).__name__}")
         return LLValue(to_type, result)  # type: ignore
@@ -235,24 +235,6 @@ class ValueEmitter:
                 size = self.__u64(self.__literal_array_length(src_pointee))
             return self.__pointers.build_fat(data, word, zero, size, to_type).ir_val
         return value.ir_val
-
-    def __pointer_to_slice(self, value: LLValue, src: Type.PointerType, to_type: int) -> ir.Value:
-        src_pointee = self.__type_ctx[src.pointee_type]
-        target = self.__type_ctx[to_type]
-        if isinstance(src_pointee, Type.ArrayType) and isinstance(target, Type.SliceType) \
-                and self.__type_ctx.is_same_type(src_pointee.element_type, target.element_type):
-            return self.__array_pointer_to_slice(value, src, src_pointee, to_type)
-        data = self.__pointers.fat_addr(value, src.pointee_type)
-        if self.__core.context.raw_pointers:
-            slice_value = self.__core.ir.undef(to_type)
-            slice_value = self.__core.ir.insert_value(slice_value, data, 0)
-            slice_value = self.__core.ir.insert_value(slice_value, self.__u64(0), 1)
-            return slice_value.ir_val
-        word = self.__pointers.extract_fat_field(value, ABI.FAT_WORD)
-        size = self.__pointers.extract_fat_field(value, ABI.FAT_SIZE)
-        index = self.__pointers.extract_fat_field(value, ABI.FAT_INDEX)
-        remaining = LLValue(self.__type_ctx.u64_id, self.__builder.sub(size.ir_val, index.ir_val))  # type: ignore
-        return self.__pointers.build_fat(data, word, self.__u64(0), remaining, to_type).ir_val
 
     def __array_pointer_to_slice(
         self, value: LLValue, src: Type.PointerType, array: Type.ArrayType, to_type: int,
@@ -335,16 +317,6 @@ class ValueEmitter:
         return self.__pointers.build_fat(
             data, LLValue(self.__type_ctx.u64_id, word), self.__u64(0), length, to_type,
         ).ir_val
-
-    def __slice_to_ref(self, value: LLValue, to_type: int) -> ir.Value:
-        if self.__core.context.raw_pointers:
-            return self.__builder.extract_value(value.ir_val, 0)  # type: ignore
-        data = LLValue(self.__type_ctx.alloc_pointer(self.__type_ctx.u8_id),
-                       self.__builder.extract_value(value.ir_val, ABI.FAT_DATA))  # type: ignore
-        word = LLValue(self.__type_ctx.u64_id,
-                       self.__builder.extract_value(value.ir_val, ABI.FAT_WORD))  # type: ignore
-        zero = self.__u64(0)
-        return self.__pointers.build_fat(data, word, zero, zero, to_type).ir_val
 
     def __literal_array_length(self, array: Type.ArrayType) -> int:
         length = self.__type_ctx[array.length]

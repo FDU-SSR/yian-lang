@@ -255,18 +255,14 @@ fn cast_guards(function: CfgFunction&, types: BackendTypes&, operand: u64, resul
             }
         },
         (Reference(_), Pointer(_)) => push_guard(guards, GuardKind.ByteExtent, GuardSite.Before),
-        (Pointer(_), Reference(_)) | (Slice(_), Reference(_)) => {},
+        (Pointer(_), Reference(_)) => {},
         (Str, Reference(_)) => {
             push_guard(guards, GuardKind.CastNonempty, GuardSite.Before);
             push_guard(guards, GuardKind.CastView, GuardSite.Before);
         },
-        (Pointer(_), Slice(_)) => {
-            if array_view {
-                push_guard(guards, GuardKind.ByteExtent, GuardSite.Before);
-                push_guard(guards, GuardKind.CastAccess, GuardSite.Before);
-            } else {
-                push_guard(guards, GuardKind.PointerRemaining, GuardSite.Before);
-            }
+        (Pointer(_), Slice(_)) if array_view => {
+            push_guard(guards, GuardKind.ByteExtent, GuardSite.Before);
+            push_guard(guards, GuardKind.CastAccess, GuardSite.Before);
         },
         _ => {},
     }
