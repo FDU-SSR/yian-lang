@@ -255,7 +255,7 @@ fn constructor_pattern(parser: Parser&, name: Identifier&, qualifier: Option<Typ
             has_named = true;
             let field = parser.identifier()?;
             parser.advance();
-            let pattern = pattern_or(parser)?;
+            let pattern = parse_pattern(parser)?;
             named.push(FieldPattern(data=FieldPatternData(name=field, pattern=pattern), span=field.span));
         } else {
             if has_named || rest {
@@ -311,51 +311,9 @@ fn pattern_or_value(parser: Parser&) -> Option<Pattern> {
     Option<Pattern>.Some(val=Pattern(data=PatternData.OrPattern(alternatives=parser.alloc_slice(&alternatives)), span=span + last.span))
 }
 
-fn pattern_or(parser: Parser&) -> Option<Pattern&> {
+pub fn parse_pattern(parser: Parser&) -> Option<Pattern&> {
     match pattern_or_value(parser) {
         Some(value) => Option<Pattern&>.Some(val=parser.alloc(value)),
         None => Option<Pattern&>.None,
     }
-}
-
-pub fn parse_binding_pattern(parser: Parser&) -> Option<Pattern&> { pattern_or(parser) }
-
-// Comma-separated match alternatives must be literals of the same kind; pattern_or handles pipe-separated alternatives.
-pub fn parse_match_pattern(parser: Parser&) -> Option<Pattern&> {
-    let first = pattern_or_value(parser)?;
-    if !parser.at_punct(PunctuatorKind.Comma) {
-        return Option<Pattern&>.Some(val=parser.alloc(first));
-    }
-
-    match &first.data {
-        LiteralPattern(..) => {},
-        _ => {
-            parser.error("Comma-separated alternatives require literals", parser.peek().span);
-            return Option<Pattern&>.None;
-        },
-    };
-
-    let alternatives = Vec<Pattern>.new();
-    defer alternatives.drop();
-    alternatives.push(first);
-
-    while parser.at_punct(PunctuatorKind.Comma) {
-        parser.advance();
-        let next = pattern_atom(parser)?;
-        let valid = match &first.data {
-            LiteralPattern(literal = left, ..) => match &next.data {
-                LiteralPattern(literal = right, ..) => left.same_variant(right),
-                _ => false,
-            },
-            _ => false,
-        };
-        if !valid {
-            parser.error("Comma-separated alternatives must use the same literal kind", next.span);
-            return Option<Pattern&>.None;
-        }
-        alternatives.push(next);
-    }
-
-    let span = first.span + alternatives[alternatives.len() - 1u64].span;
-    Option<Pattern&>.Some(val=parser.alloc(Pattern(data=PatternData.OrPattern(alternatives=parser.alloc_slice(&alternatives)), span=span)))
 }

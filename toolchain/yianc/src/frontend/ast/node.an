@@ -4,7 +4,7 @@ from yianc.frontend.source import Position, Span;
 from yianc.frontend.lex.token import IntSuffix, FloatSuffix;
 from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.ast.atoms import AttrKind, BuiltinKind;
-from yianc.frontend.ast.walk import SameVariant, Walk;
+from yianc.frontend.ast.walk import Walk;
 from yianc.frontend.artifact.yast import Decode, Decoder, Encode, Encoder;
 from json.write import SerializeObject, SerializeValue;
 from yianc.diagnostics.model import Diagnostic;
@@ -82,7 +82,6 @@ pub typedef Item = Node<ItemData>;
 
 // Literal expressions and patterns share these literal node references.
 derive(Walk)
-derive(SameVariant)
 derive(Encode, Decode)
 derive(SerializeValue)
 pub enum Literal {

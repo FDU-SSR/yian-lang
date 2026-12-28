@@ -1,6 +1,6 @@
 from yianc.frontend.ast.node import VarInfo, VarInfoData, Parameter, PatternParam, PatternParamData, GenericParam, TypeGenericParam, TypeGenericParamData, ConstGenericParam, ConstGenericParamData, TypeSyntax;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
-from yianc.frontend.parse.pattern import parse_binding_pattern;
+from yianc.frontend.parse.pattern import parse_pattern;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.type import parse_type;
 
@@ -15,7 +15,7 @@ pub fn parse_var_info(parser: Parser&) -> Option<VarInfo> {
 
 // Name patterns become named parameters directly; other patterns retain type information for parameter lowering.
 pub fn parse_parameter(parser: Parser&) -> Option<Parameter> {
-    let pattern = parse_binding_pattern(parser)?;
+    let pattern = parse_pattern(parser)?;
     parser.take_punct(PunctuatorKind.Colon);
     parser.ready()?;
 

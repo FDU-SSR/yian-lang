@@ -10,7 +10,7 @@ fn classify_then_act(x: i32) -> i32 {
         match x {
             1 => { return 10; },
             2 => { return 20; },
-            3, 4, 5 => { return 25; },
+            3 | 4 | 5 => { return 25; },
             _ => { return 0; },
         }
     } else {

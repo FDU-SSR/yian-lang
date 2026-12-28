@@ -110,8 +110,17 @@ fn case_pattern_binding_positions() {
     let whole @ Pair(left = first, ..) = &pair;
     let _: Pair& = whole;
     assert *first == 4;
-    let from_pointer = if let Pair(right = right_ref, ..) = &pair { *right_ref } else { 0i32 };
+    let pointer: Pair* = &pair;
+    let from_pointer = if let Pair(right = right_ref, ..) = pointer { *right_ref } else { 0i32 };
     assert from_pointer == 6;
+    match pointer {
+        borrowed_pair @ Pair(left = left_ref, ..) => {
+            let _: Pair& = borrowed_pair;
+            let _: i32& = left_ref;
+            assert *left_ref == 4;
+        },
+    }
+    assert pointer matches Pair(right = 6, ..);
 
     let closure = || ((x, y): (i32, i32)) -> i32 { x + y };
     assert closure((5i32, 6i32)) == 11;

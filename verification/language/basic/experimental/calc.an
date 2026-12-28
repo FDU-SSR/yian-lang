@@ -49,10 +49,10 @@ fn main() {
 
         let result: u64;
         match operator {
-            '+' => { result = left_num + right_num }
-            '-' => { result = left_num - right_num }
-            '*' => { result = left_num * right_num }
-            '/' => { result = left_num / right_num }
+            '+' => { result = left_num + right_num },
+            '-' => { result = left_num - right_num },
+            '*' => { result = left_num * right_num },
+            '/' => { result = left_num / right_num },
             _ => {
                 @print("Invalid operator")
                 continue

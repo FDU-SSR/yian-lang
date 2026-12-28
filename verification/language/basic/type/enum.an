@@ -27,7 +27,7 @@ fn case_generic_enum_results() {
     match res1 {
         Ok(data) => {
             val1 = data;
-        }
+        },
         DivByZero => {
             @panic("Division by zero in res1")
         }
@@ -36,7 +36,7 @@ fn case_generic_enum_results() {
     match res2 {
         Ok(..) => {
             @panic("Expected division by zero in res2")
-        }
+        },
         _ => {}
     }
 

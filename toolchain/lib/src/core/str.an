@@ -373,7 +373,7 @@ impl Iterator for SplitIter {
                 // The final segment may be empty; iteration ends after it.
                 self.done = true;
                 Option<str>.Some(str.from_slice_unchecked(self.hay[start..self.hay.len()]))
-            }
+            },
             Some(at) => {
                 self.pos = at + self.sep.len();
                 Option<str>.Some(str.from_slice_unchecked(self.hay[start..at]))

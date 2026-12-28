@@ -50,17 +50,17 @@ fn match_scene_multi(c: EnumSceneColor) -> str {
 
 fn test_int(x: i32) -> str {
     match x {
-        1, 2, 3 => { return "small\n"; },
-        10, 20, 30 => { return "medium\n"; },
+        1 | 2 | 3 => { return "small\n"; },
+        10 | 20 | 30 => { return "medium\n"; },
         _ => { return "other\n"; },
     }
 }
 
 fn test_char(c: char) -> str {
     match c {
-        'a', 'e', 'i', 'o', 'u' => { return "vowel\n"; },
-        'A', 'E', 'I', 'O', 'U' => { return "VOWEL\n"; },
-        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' => { return "digit\n"; },
+        'a' | 'e' | 'i' | 'o' | 'u' => { return "vowel\n"; },
+        'A' | 'E' | 'I' | 'O' | 'U' => { return "VOWEL\n"; },
+        '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => { return "digit\n"; },
         _ => { return "consonant\n"; },
     }
 }
@@ -77,7 +77,7 @@ fn case_multi_value_patterns() {
     match b {
         'a' => { @panic("Matched a"); },
         'b' => { @print("b matched\n"); },
-        'c', 'd' => { @panic("Matched c || d"); },
+        'c' | 'd' => { @panic("Matched c || d"); },
         _ => { @panic("Matched default case"); },
     }
 
@@ -124,7 +124,7 @@ fn case_integer_patterns() {
     match a {
         1 => { @panic("Matched 1"); },
         42 => { return; },
-        -1, 0 => { @panic("Matched -1 || 0"); },
+        -1 | 0 => { @panic("Matched -1 || 0"); },
         _ => { @panic("Matched default case"); },
     }
 }
@@ -132,7 +132,7 @@ fn case_integer_patterns() {
 fn test_string_match(s: str) -> str {
     match s {
         "hello" => { return "matched hello\n"; },
-        "world", "yian" => { return "matched multi\n"; },
+        "world" | "yian" => { return "matched multi\n"; },
         _ => { return "matched default\n"; },
     }
 }

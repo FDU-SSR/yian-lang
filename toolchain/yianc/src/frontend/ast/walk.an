@@ -18,22 +18,6 @@ pub trait TryVisit<T, E> {
     fn leave(node: T&) -> Result<(), E> { Result<(), E>.Ok(()) }
 }
 
-// SameVariant compares only the variant category, never payload values or source positions.
-pub trait SameVariant {
-    fn same_variant(other: Self&) -> bool;
-
-    derive enum fn same_variant(other: Self&) -> bool {
-        match self {
-            $(
-                $variant($($fresh(left)),*) => match other {
-                    $variant($($fresh(right)),*) => true,
-                    _ => false,
-                },
-            )*
-        }
-    }
-}
-
 pub trait Walk {
     fn walk<V>(visitor: V&);
     fn try_walk<V, E>(visitor: V&) -> Result<(), E>;

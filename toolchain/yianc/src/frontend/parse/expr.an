@@ -4,7 +4,7 @@ from yianc.frontend.ast.operator import BinaryOperator, UnaryOperator;
 from yianc.frontend.lex.token import KeywordKind, PunctuatorKind;
 from yianc.frontend.parse.literal import parse_literal;
 from yianc.frontend.parse.parameters import parse_parameters, parse_return_type;
-from yianc.frontend.parse.pattern import parse_binding_pattern, parse_match_pattern;
+from yianc.frontend.parse.pattern import parse_pattern;
 from yianc.frontend.parse.state import Parser;
 from yianc.frontend.parse.type import parse_generic_arg, parse_type, parse_type_value;
 from yianc.frontend.source import Position, Span;
@@ -25,7 +25,7 @@ fn expr_bp_value(parser: Parser&, min_bp: i32) -> Option<Expr> {
             }
 
             parser.advance();
-            let pattern = parse_binding_pattern(parser)?;
+            let pattern = parse_pattern(parser)?;
             let span = lhs.span + pattern.span;
             lhs = Expr(data=ExprData.Matches(value=parser.alloc(lhs), pattern=pattern), span=span);
             continue;
@@ -532,7 +532,7 @@ fn condition(parser: Parser&) -> Option<Condition> {
     }
 
     let span = parser.take_keyword(KeywordKind.Let);
-    let pattern = parse_binding_pattern(parser)?;
+    let pattern = parse_pattern(parser)?;
     parser.take_punct(PunctuatorKind.Equal);
     parser.ready()?;
 
@@ -581,7 +581,7 @@ fn comptime_if(parser: Parser&) -> Option<Expr> {
 
 fn for_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.For);
-    let pattern = parse_binding_pattern(parser)?;
+    let pattern = parse_pattern(parser)?;
     parser.take_keyword(KeywordKind.In);
     parser.ready()?;
 
@@ -604,11 +604,7 @@ fn loop_expr(parser: Parser&) -> Option<Expr> {
 }
 
 fn match_arm(parser: Parser&) -> Option<MatchArm> {
-    if parser.at_punct(PunctuatorKind.Comma) {
-        parser.advance();
-    }
-
-    let pattern = parse_match_pattern(parser)?;
+    let pattern = parse_pattern(parser)?;
     let guard = Option<Expr&>.None;
     if parser.at_keyword(KeywordKind.If) {
         parser.advance();
@@ -627,10 +623,6 @@ fn match_arm(parser: Parser&) -> Option<MatchArm> {
         parser.alloc(Block(data=BlockData(stmts=parser.alloc_slice(&stmts), end=Option<Position>.None), span=value_span))
     };
 
-    if parser.at_punct(PunctuatorKind.Comma) {
-        parser.advance();
-    }
-
     Option<MatchArm>.Some(val=MatchArm(data=MatchArmData(pattern=pattern, guard=guard, body=body), span=pattern.span))
 }
 
@@ -645,6 +637,10 @@ fn match_expr(parser: Parser&) -> Option<Expr> {
 
     while !parser.at_punct(PunctuatorKind.RBrace) && !parser.at_end() {
         arms.push(match_arm(parser)?);
+        if !parser.at_punct(PunctuatorKind.RBrace) {
+            parser.take_punct(PunctuatorKind.Comma);
+            parser.ready()?;
+        }
     }
 
     parser.take_punct(PunctuatorKind.RBrace);
@@ -703,7 +699,7 @@ fn assert_expr(parser: Parser&) -> Option<Expr> {
 
 fn let_expr(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Let);
-    let pattern = parse_binding_pattern(parser)?;
+    let pattern = parse_pattern(parser)?;
     let ty = if parser.at_punct(PunctuatorKind.Colon) {
         parser.advance();
         parse_type(parser)?
