@@ -5,8 +5,8 @@ fn side(counter: i32&, label: str) -> i32 {
 }
 
 fn early() -> i32 {
-    defer @print("D;");
-    rollback @print("R;");
+    defer { @print("D;"); }
+    rollback { @print("R;"); }
     return 7;
 }
 

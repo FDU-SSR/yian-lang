@@ -182,7 +182,7 @@ fn case_generic_aggregates_and_methods() {
     assert seeded_view.input[0] == 5: "named fields share inference";
     let choice = SeededChoice.Values(0, ap);
     match choice {
-        Values(seed, input) => assert seed == 0 && input[0] == 5,
+        Values(seed, input) => { assert seed == 0 && input[0] == 5; },
     }
     assert reader.read_pointer(ap) == 5: "method argument infers U from T[N]*";
     assert reader.read_pointer(ar) == 5: "method argument infers U from T[N]&";

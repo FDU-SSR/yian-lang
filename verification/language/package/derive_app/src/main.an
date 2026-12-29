@@ -98,7 +98,7 @@ fn main() {
     assert Mode.Write.my_ordinal() == 1: "tag does not change ordinal";
     assert Mode.Idle.my_ordinal() == 2: "third ordinal";
     match Mode.from_my_ordinal(1) {
-        Some(value) => assert value.my_ordinal() == 1: "ordinal roundtrip",
+        Some(value) => { assert value.my_ordinal() == 1: "ordinal roundtrip"; },
         None => @panic("ordinal missing"),
     }
     match Mode.from_my_ordinal(9) {

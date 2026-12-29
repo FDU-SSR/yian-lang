@@ -44,8 +44,8 @@ fn main() {
     let result = region.try_alloc_slice_with(SLICE_COUNT, &context, &fallible_child_fill);
 
     match result {
-        Ok(_) => assert false: "failure must not return a partial slice",
-        Err(problem) => assert problem == "bad element 2": "error value returned unchanged",
+        Ok(_) => { assert false: "failure must not return a partial slice"; },
+        Err(problem) => { assert problem == "bad element 2": "error value returned unchanged"; },
     }
     assert observed.len() == 3u64: "observed three indices";
     assert observed[0u64] == 0u64 && observed[1u64] == 1u64 && observed[2u64] == 2u64: "observed exactly 0,1,2";
@@ -76,8 +76,8 @@ fn main() {
     let success_base = 500u64;
     let succeeded = region.try_alloc_slice_with(2u64, &success_base, &fallible_add_base);
     match succeeded {
-        Ok(values) => assert values.len() == 2u64 && values[1u64] == 501u64: "success after failure",
-        Err(_) => assert false: "later fallible slice must succeed",
+        Ok(values) => { assert values.len() == 2u64 && values[1u64] == 501u64: "success after failure"; },
+        Err(_) => { assert false: "later fallible slice must succeed"; },
     }
 
     region.drop();

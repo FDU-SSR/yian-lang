@@ -63,7 +63,7 @@ fn main() {
 
     let unknown: u8[1] = [9];
     match from_bytes<Mixed>(unknown.as_slice()) {
-        Err(problem) => match &problem { InvalidTag(tag) => assert *tag == 9: "unknown tag", _ => @panic("wrong tag error") },
+        Err(problem) => match &problem { InvalidTag(tag) => { assert *tag == 9: "unknown tag"; }, _ => @panic("wrong tag error") },
         Ok(_) => @panic("unknown tag accepted"),
     }
 }

@@ -25,7 +25,7 @@ fn main() {
     let request = parse(*first_text).unwrap();
     match request {
         Request(id, method, params) => {
-            match id { String(value) => assert value.as_str() == "open": "string request id", _ => @panic("request id kind") };
+            match id { String(value) => { assert value.as_str() == "open": "string request id"; }, _ => @panic("request id kind") };
             assert method.as_str() == "textDocument/didOpen": "request method";
             assert params.is_some(): "request params retained";
         },
@@ -54,7 +54,7 @@ fn main() {
     let null_params = parse("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\",\"params\":null}").unwrap();
     match null_params {
         Request(id, method, params) => {
-            match id { Unsigned(value) => assert *value == 4u64: "null-params request id", _ => @panic("null-params request id kind") };
+            match id { Unsigned(value) => { assert *value == 4u64: "null-params request id"; }, _ => @panic("null-params request id kind") };
             assert method.as_str() == "shutdown": "null-params request method";
             assert params.is_none(): "explicit null params are treated as omitted";
         }, _ => @panic("null-params request message kind")
@@ -64,7 +64,7 @@ fn main() {
     let response = parse("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":null}").unwrap();
     match response {
         SuccessResponse(id, result) => {
-            match id { Unsigned(value) => assert *value == 0u64: "integer response id", _ => @panic("response id kind") };
+            match id { Unsigned(value) => { assert *value == 0u64: "integer response id"; }, _ => @panic("response id kind") };
             match result { Null => {}, _ => @panic("explicit null result was lost") };
         }, _ => @panic("success response kind")
     };

@@ -157,7 +157,7 @@ fn check_mixed_types() {
             assert values.len() == 3u64: "fallible slice length";
             assert values[0u64] == 40u64 && values[2u64] == 42u64: "fallible slice values";
         },
-        Err(_) => assert false: "fallible slice must succeed",
+        Err(_) => { assert false: "fallible slice must succeed"; },
     }
 
     // Later allocations leave earlier slots unchanged and readable.
@@ -290,8 +290,8 @@ fn check_function_initializers() {
     assert offsets.len() == 4u64 && offsets[3u64] == 6u64: "function initializer";
     let values = region.try_alloc_slice_with(5u64, &no_context, &read_element);
     match values {
-        Ok(_) => assert false: "named function fallible slice must fail",
-        Err(problem) => assert problem == "bad element": "named function error",
+        Ok(_) => { assert false: "named function fallible slice must fail"; },
+        Err(problem) => { assert problem == "bad element": "named function error"; },
     }
     let late = region.alloc(9u64);
     assert *late == 9u64: "allocation after named function failure";
@@ -370,8 +370,8 @@ fn check_empty_and_zst() {
     assert empty.len() == 0u64 && empty_calls == 0u64: "zero length invokes no initializer";
     let empty_try = region.try_alloc_slice_with(0u64, &empty_context, &counted_result);
     match empty_try {
-        Ok(values) => assert values.len() == 0u64: "empty fallible slice length",
-        Err(_) => assert false: "empty fallible slice must succeed",
+        Ok(values) => { assert values.len() == 0u64: "empty fallible slice length"; },
+        Err(_) => { assert false: "empty fallible slice must succeed"; },
     }
     assert empty_calls == 0u64: "fallible zero length invokes no initializer";
 
@@ -406,8 +406,8 @@ fn check_empty_and_zst() {
     let try_context = CounterContext(calls=&try_calls);
     let failed = region.try_alloc_slice_with(3u64, &try_context, &counted_result_unit);
     match failed {
-        Ok(_) => assert false: "expected zst failure",
-        Err(problem) => assert problem == "zst failure": "zst error value",
+        Ok(_) => { assert false: "expected zst failure"; },
+        Err(problem) => { assert problem == "zst failure": "zst error value"; },
     }
     assert try_calls == 3u64: "zst fallible initializer observes 0,1,2";
 

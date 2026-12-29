@@ -221,12 +221,8 @@ class ExprParser:
                 raise ParseError("'rollback' is only allowed as a statement", token.span)
             case Tok.Keyword(kind=Tok.KeywordKind.Commit):
                 raise ParseError("'commit' is only allowed as a statement", token.span)
-            case Tok.Keyword(kind=Tok.KeywordKind.Assert):
-                return self.__parse_assert()
-            case Tok.Keyword(kind=Tok.KeywordKind.Del):
-                return self.__parse_delete()
-            case Tok.Keyword(kind=Tok.KeywordKind.Let):
-                return self.__parse_var_decl()
+            case Tok.Keyword(kind=Tok.KeywordKind.Assert | Tok.KeywordKind.Del | Tok.KeywordKind.Let):
+                raise ParseError("Expected an expression, found a statement", token.span)
             case Tok.Punctuator(kind=Tok.PunctuatorKind.Pipe):
                 return self.__parse_closure()
             case Tok.Punctuator(kind=Tok.PunctuatorKind.PipePipe):
@@ -690,26 +686,45 @@ class ExprParser:
         if isinstance(token, Tok.Keyword) and token.kind == Tok.KeywordKind.Commit:
             return self.__parse_commit()
 
-        item = self.parse_expr()
+        if isinstance(token, Tok.Keyword) and token.kind == Tok.KeywordKind.Let:
+            item = self.__parse_var_decl()
+        else:
+            item = self.__parse_statement_action()
+
         next_tok = self.__stream.peek()
         if isinstance(next_tok, Tok.Punctuator) and next_tok.kind == Tok.PunctuatorKind.Semicolon:
             self.__stream.consume_semicolon()
             return AST.Semi(span=item.span, expr=item)
         return item
 
-    def __parse_defer(self) -> AST.Defer:
-        """Parse a lexical-scope defer statement with its required terminator."""
-        span = self.__stream.consume_keyword(Tok.KeywordKind.Defer).span
-        action = self.parse_expr()
+    def __parse_statement_action(self) -> AST.Expr:
+        match self.__stream.peek():
+            case Tok.Keyword(kind=Tok.KeywordKind.Assert):
+                return self.__parse_assert()
+            case Tok.Keyword(kind=Tok.KeywordKind.Del):
+                return self.__parse_delete()
+            case _:
+                return self.parse_expr()
+
+    def __parse_deferred_action(self) -> AST.Expr:
+        first = self.__stream.peek()
+        action = self.__parse_statement_action()
+        if (isinstance(first, Tok.Punctuator) and first.kind == Tok.PunctuatorKind.LBrace
+                and isinstance(action, AST.Block)):
+            token = self.__stream.peek()
+            if not isinstance(token, Tok.Punctuator) or token.kind != Tok.PunctuatorKind.Semicolon:
+                return action
+
         self.__stream.consume_punctuator(Tok.PunctuatorKind.Semicolon)
-        return AST.Defer(span=span, action=action)
+        return action
+
+    def __parse_defer(self) -> AST.Defer:
+        span = self.__stream.consume_keyword(Tok.KeywordKind.Defer).span
+        return AST.Defer(span=span, action=self.__parse_deferred_action())
 
     def __parse_rollback(self) -> AST.Rollback:
-        """Parse a block-scoped rollback registration with its required terminator."""
         span = self.__stream.consume_keyword(Tok.KeywordKind.Rollback).span
-        action = self.parse_expr()
-        self.__stream.consume_punctuator(Tok.PunctuatorKind.Semicolon)
-        return AST.Rollback(span=span, action=action)
+        return AST.Rollback(span=span, action=self.__parse_deferred_action())
 
     def __parse_commit(self) -> AST.Commit:
         """Parse a block commit statement with its required terminator."""

@@ -80,7 +80,7 @@ fn main() {
             defer error.drop();
             assert error.kind() == IoErrorKind.NotFound: "missing path reports NotFound";
             match error.path() {
-                Some(path) => assert path.as_str() == missing: "error retains the requested path",
+                Some(path) => { assert path.as_str() == missing: "error retains the requested path"; },
                 None => @panic("missing path error has no path"),
             };
         },

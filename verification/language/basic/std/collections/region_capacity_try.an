@@ -16,7 +16,7 @@ fn main() {
     let context = CapacityContext(calls=&calls);
     let values = region.try_alloc_slice_with(0x2000_0000_0000_0000u64, &context, &capacity_initializer);
     match values {
-        Ok(_) => assert false: "unreachable",
-        Err(_) => assert false: "unreachable",
+        Ok(_) => { assert false: "unreachable"; },
+        Err(_) => { assert false: "unreachable"; },
     }
 }

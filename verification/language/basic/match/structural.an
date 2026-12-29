@@ -94,7 +94,7 @@ fn case_structural_patterns() {
             let nested_field_reference: i32& = field;
             assert *nested_field_reference == 7;
         },
-        None => assert false,
+        None => { assert false; },
     }
 
     let array_reference: i32[3]& = &values;

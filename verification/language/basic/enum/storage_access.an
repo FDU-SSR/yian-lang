@@ -88,8 +88,8 @@ fn case_construction_copy() {
     assert !(packet matches Data(999, ..)): "positional pattern tests the first payload field";
     assert packet matches Data(..);
     match packet {
-        Data(number, count) => assert number == 1 && count == 2,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 1 && count == 2; },
+        Empty() => { assert false; },
     }
 
     let destination = Packet.Empty;
@@ -97,30 +97,30 @@ fn case_construction_copy() {
     *slot(&destination, &overwrite) = Packet.Data(make_number(&overwrite, 2), make_count(&overwrite, 3));
     assert overwrite == 123: "the destination place is evaluated before the payload";
     match destination {
-        Data(number, count) => assert number == 2 && count == 3,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 2 && count == 3; },
+        Empty() => { assert false; },
     }
 
     packet = packet;
     match packet {
-        Data(number, count) => assert number == 1 && count == 2,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 1 && count == 2; },
+        Empty() => { assert false; },
     }
 
     let other = Packet.Data(4, 5);
     let reference: Packet& = &other;
     packet = *reference;
     match packet {
-        Data(number, count) => assert number == 4 && count == 5,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 4 && count == 5; },
+        Empty() => { assert false; },
     }
 
     // A field target keeps the same order and re-reads the field place.
     let container = Container(Packet.Empty);
     container.packet = Packet.Data(6, 7);
     match container.packet {
-        Data(number, count) => assert number == 6 && count == 7,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 6 && count == 7; },
+        Empty() => { assert false; },
     }
 }
 
@@ -135,8 +135,8 @@ fn case_value_and_reference_match() {
     };
     assert by_value == 1: "a by-value match keeps its snapshot";
     match state {
-        B(n) => assert n == 9: "the guard modified the source",
-        A(n) => assert false,
+        B(n) => { assert n == 9: "the guard modified the source"; },
+        A(n) => { assert false; },
     }
 
     let borrowed = State.A(2);
@@ -154,8 +154,8 @@ fn case_value_and_reference_match() {
     };
     assert by_reference == 9: "a failed guard re-reads the next arm";
     match borrowed {
-        B(n) => assert n == 13: "payload references update the original",
-        A(n) => assert false,
+        B(n) => { assert n == 13: "payload references update the original"; },
+        A(n) => { assert false; },
     }
 }
 
@@ -176,14 +176,14 @@ fn case_loop_versions() {
     }
     assert total == 2: "each round reads the version written by the previous round";
     match packet {
-        Data(number, count) => assert number == 2 && count == 2,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 2 && count == 2; },
+        Empty() => { assert false; },
     }
 
     let snapshot: Packet = if round == 3 { packet } else { Packet.Empty };
     match snapshot {
-        Data(number, count) => assert number == 2 && count == 2,
-        Empty() => assert false,
+        Data(number, count) => { assert number == 2 && count == 2; },
+        Empty() => { assert false; },
     }
     let recomputed: i64 = if round == 3 { select(packet) } else { -1i64 };
     assert recomputed == 4;
@@ -194,7 +194,7 @@ fn case_nested_layout_drop() {
     let empty = Packet.Empty;
     match empty {
         Empty() => {},
-        Data(number, count) => assert false,
+        Data(number, count) => { assert false; },
     }
 
     let nested = Nested.Inner(Packet.Data(5, 6), 7);
@@ -202,11 +202,11 @@ fn case_nested_layout_drop() {
         Inner(packet, extra) => {
             assert extra == 7;
             match packet {
-                Data(number, count) => assert number == 5 && count == 6,
-                Empty() => assert false,
+                Data(number, count) => { assert number == 5 && count == 6; },
+                Empty() => { assert false; },
             }
         },
-        Empty() => assert false,
+        Empty() => { assert false; },
     }
 
     let marker = Marker.Only;
@@ -222,12 +222,12 @@ fn case_nested_layout_drop() {
     let absent: Option<i32*> = Option<i32*>.None;
     assert @sizeof<Option<i32*>>() == @sizeof<i32*>(): "pointer niche layout";
     match present {
-        Some(inner) => assert *inner == 4,
-        None => assert false,
+        Some(inner) => { assert *inner == 4; },
+        None => { assert false; },
     }
     match absent {
         None => {},
-        Some(inner) => assert false,
+        Some(inner) => { assert false; },
     }
 
     let drop_count: i32 = 0;
@@ -242,7 +242,7 @@ fn case_nested_layout_drop() {
             inner.drop();
             assert drop_count == 1: "explicit drop runs once";
         },
-        Empty() => assert false,
+        Empty() => { assert false; },
     }
     assert drop_count == 1: "no implicit drop after the match";
     assert guard.value == 11: "a release does not invalidate the shallow source";

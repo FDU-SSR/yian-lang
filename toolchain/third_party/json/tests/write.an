@@ -45,7 +45,7 @@ fn check_file_output() {
     defer incomplete.drop();
     incomplete.begin_array();
     match incomplete.finish_to_file(&path) {
-        Err(Json(error)) => assert error == WriteError.Incomplete: "incomplete document error",
+        Err(Json(error)) => { assert error == WriteError.Incomplete: "incomplete document error"; },
         _ => @panic("file output accepted an incomplete document"),
     };
     assert !*path.try_exists().unwrap(): "incomplete document leaves the output absent";

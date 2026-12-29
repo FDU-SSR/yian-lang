@@ -51,9 +51,30 @@ fn check(source: str, kind: u64) {
         }, _ => @panic("try expression") }
     }
 }
+
+fn reject_statement(source: str) {
+    let names = TextPool.new();
+    defer names.drop();
+    let tokens = *Lexer.new(source, &names).run().unwrap();
+    defer tokens.drop();
+    let parser = Parser.new(&tokens, &names, source, "expressions.an");
+
+    match parse_program(&parser) {
+        Ok(_) => @panic(source),
+        Err(error) => {
+            defer error.drop();
+            assert error.message() == "Expected an expression, found a statement": source;
+        },
+    }
+}
+
 fn main() {
     check("fn f() { 1 + 2 * 3; }", 0);
     check("fn f() { a - b - c; }", 1);
     check("fn f() { a = b = c; }", 2);
     check("fn f() { make().member.apply(1)?; }", 3);
+
+    reject_statement("fn f() { let x = assert true; }");
+    reject_statement("fn f() { consume(del p); }");
+    reject_statement("fn f() { (let x = 1); }");
 }

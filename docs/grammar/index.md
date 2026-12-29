@@ -7,14 +7,14 @@
 | 章节                         | 标题          | 说明                                                                |
 | ---------------------------- | ------------- | ------------------------------------------------------------------- |
 | [00](00.quick_start.md)      | Quick Start   | 30 分钟快速上手                                                     |
-| [01](01.lexicon.md)          | 词法          | 标识符、关键字、字面量、注释、运算符                                |
+| [01](01.basic.md)            | 基本语法      | 变量声明、类型、表达式、语句、控制流与注释                                |
 | [02](02.type_system.md)      | 类型系统      | 基础类型、指针、引用、trait object、数组、切片、元组、struct、enum   |
 | [03](03.variables.md)        | 变量与声明    | `let`、解构声明、模块常量、类型标注与推断                            |
 | [04](04.functions.md)        | 函数          | 定义、参数、返回值、泛型函数、函数指针、闭包                        |
 | [05](05.methods.md)          | 方法          | `impl` 块、实例方法、静态方法、可见性                               |
-| [06](06.control_flow.md)     | 控制流        | `if`/`elif`/`else`、`loop`、`while`、`for`-`in`、`break`/`continue` |
+| [04](04.control_flow.md)     | 控制流        | `if`/`elif`/`else`、`loop`、`while`、`for`-`in`、`break`/`continue` |
 | [07](07.pattern_matching.md)            | 模式          | 结构化模式、守卫、解构绑定、条件模式、穷尽性与不可达检查              |
-| [08](08.expressions.md)      | 表达式        | 运算、赋值、错误传播、编译期条件与内建函数                          |
+| [08](08.expressions.md)      | 表达式        | 运算、赋值、错误传播、编译期条件与内置操作                          |
 | [09](09.operators.md)        | 运算符重载    | `Add`、`PartialEq`、`Index`、`Deref`、复合赋值等全部 trait          |
 | [10](10.generics.md)         | 泛型          | 泛型函数/struct/enum、泛型 impl、条件约束、派生与泛型               |
 | [11](11.structs_enums.md)    | 结构体与枚举  | 定义、构造、字段访问、派生标注、枚举标签                            |

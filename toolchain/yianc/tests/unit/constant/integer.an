@@ -14,23 +14,23 @@ fn main() {
 
     match integer_binary(BinaryOperator.Add, maximum, IntegerValue.untyped(1u64, false)) {
         Ok(_) => @panic("untyped addition overflow was accepted"),
-        Err(error) => assert error == ConstEvalError.Overflow: "untyped addition reports overflow",
+        Err(error) => { assert error == ConstEvalError.Overflow: "untyped addition reports overflow"; },
     }
     match checked_untyped(0x8000000000000001u64, true) {
         Ok(_) => @panic("negative untyped overflow was accepted"),
-        Err(error) => assert error == ConstEvalError.Overflow: "negative limit is checked",
+        Err(error) => { assert error == ConstEvalError.Overflow: "negative limit is checked"; },
     }
 
     let signed_max = normalized(0x7FFFFFFFFFFFFFFFu64, IntegerWidth.W64, true);
     match integer_binary(BinaryOperator.Add, signed_max, IntegerValue.untyped(1u64, false)) {
         Ok(_) => @panic("signed addition overflow was accepted"),
-        Err(error) => assert error == ConstEvalError.Overflow: "signed overflow is checked",
+        Err(error) => { assert error == ConstEvalError.Overflow: "signed overflow is checked"; },
     }
 
     let unsigned_max = normalized(0xFFu64, IntegerWidth.W8, false);
     match integer_binary(BinaryOperator.Add, unsigned_max, IntegerValue.untyped(1u64, false)) {
         Ok(_) => @panic("unsigned addition overflow was accepted"),
-        Err(error) => assert error == ConstEvalError.Overflow: "unsigned overflow is checked",
+        Err(error) => { assert error == ConstEvalError.Overflow: "unsigned overflow is checked"; },
     }
 
     assert integer_fits(IntegerValue.untyped(255u64, false), 8u32, false): "u8 maximum fits";
@@ -42,7 +42,7 @@ fn main() {
     assert narrow.raw_bits() == 255u64: "checked cast keeps u8 maximum";
     match checked_cast_integer(IntegerValue.untyped(256u64, false), IntegerWidth.W8, false) {
         Ok(_) => @panic("narrowing overflow was accepted"),
-        Err(error) => assert error == ConstEvalError.Overflow: "narrowing cast reports overflow",
+        Err(error) => { assert error == ConstEvalError.Overflow: "narrowing cast reports overflow"; },
     }
     let wrapped = cast_integer(IntegerValue.untyped(256u64, false), IntegerWidth.W8, false);
     assert wrapped.raw_bits() == 0u64: "unchecked cast truncates bits";
@@ -56,18 +56,18 @@ fn main() {
     assert remainder.raw_bits() == 1u64: "integer remainder";
     match integer_binary(BinaryOperator.Div, IntegerValue.untyped(1u64, false), IntegerValue.untyped(0u64, false)) {
         Ok(_) => @panic("division by zero was accepted"),
-        Err(error) => assert error == ConstEvalError.DivisionByZero: "division by zero is checked",
+        Err(error) => { assert error == ConstEvalError.DivisionByZero: "division by zero is checked"; },
     }
 
     let shifted = *integer_binary(BinaryOperator.Shl, IntegerValue.untyped(1u64, false), IntegerValue.untyped(4u64, false)).unwrap();
     assert shifted.raw_bits() == 16u64: "left shift";
     match integer_binary(BinaryOperator.Shl, IntegerValue.untyped(1u64, false), IntegerValue.untyped(64u64, false)) {
         Ok(_) => @panic("oversized shift was accepted"),
-        Err(error) => assert error == ConstEvalError.Overflow: "oversized shift reports overflow",
+        Err(error) => { assert error == ConstEvalError.Overflow: "oversized shift reports overflow"; },
     }
     match integer_binary(BinaryOperator.Shr, IntegerValue.untyped(8u64, false), IntegerValue.untyped(1u64, true)) {
         Ok(_) => @panic("negative shift was accepted"),
-        Err(error) => assert error == ConstEvalError.NegativeShift: "negative shift is checked",
+        Err(error) => { assert error == ConstEvalError.NegativeShift: "negative shift is checked"; },
     }
 
     let inverted = *integer_unary(UnaryOperator.BitNot, IntegerValue.untyped(0u64, false)).unwrap();

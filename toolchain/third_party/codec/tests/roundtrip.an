@@ -56,14 +56,14 @@ fn main() {
     let message_back = from_bytes<Message>(message_bytes.as_slice()).unwrap();
     defer message_back.dispose();
     match &message_back {
-        Move(inner) => assert inner.x == 1: "enum roundtrip",
+        Move(inner) => { assert inner.x == 1: "enum roundtrip"; },
         _ => @panic("wrong variant"),
     }
 
     let unknown: u8[1] = [9];
     match from_bytes<Message>(unknown.as_slice()) {
         Err(problem) => match &problem {
-            InvalidTag(tag) => assert *tag == 9: "unknown tag",
+            InvalidTag(tag) => { assert *tag == 9: "unknown tag"; },
             _ => @panic("wrong error"),
         },
         Ok(_) => @panic("unknown tag accepted"),
@@ -72,7 +72,7 @@ fn main() {
     let short: u8[3] = [1, 0, 0];
     match from_bytes<u32>(short.as_slice()) {
         Err(problem) => match &problem {
-            Truncated(at) => assert *at == 3: "truncation position",
+            Truncated(at) => { assert *at == 3: "truncation position"; },
             _ => @panic("wrong truncation error"),
         },
         Ok(_) => @panic("truncated input accepted"),
@@ -86,7 +86,7 @@ fn main() {
 
     let bad: u8[2] = [1, 255];
     match from_bytes<String>(bad.as_slice()) {
-        Err(problem) => match &problem { InvalidUtf8(at) => assert *at == 1: "utf8 position", _ => @panic("wrong utf8 error") },
+        Err(problem) => match &problem { InvalidUtf8(at) => { assert *at == 1: "utf8 position"; }, _ => @panic("wrong utf8 error") },
         Ok(_) => @panic("invalid utf8 accepted"),
     }
 

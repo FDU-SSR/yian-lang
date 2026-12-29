@@ -197,7 +197,7 @@ fn edge_contracts(names: TextPool&) {
     defer fail.trace.drop();
     match root.try_walk<FailBoth, str>(&fail) {
         Ok(_) => @panic("first error accepted"),
-        Err(message) => assert message == "second identifier": "string error selected",
+        Err(message) => { assert message == "second identifier": "string error selected"; },
     };
     assert fail.trace.as_str() == "EEIieEI": "first error suppresses siblings and leaves";
     fail.trace.clear();

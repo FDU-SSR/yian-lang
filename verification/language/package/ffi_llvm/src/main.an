@@ -45,7 +45,7 @@ fn main() {
     bytes.drop();
 
     match identity_module_object("identity", 4) {
-        Err(InvalidOptimizationLevel(level)) => assert level == 4: "wrong optimization level",
+        Err(InvalidOptimizationLevel(level)) => { assert level == 4: "wrong optimization level"; },
         _ => @panic("expected an invalid optimization level error"),
     }
     let name_bytes: u8[2] = [b'x', 0];

@@ -81,7 +81,7 @@ fn case_default_type_parameters() {
     let payload = DefaultMaybe.Some(true);
     match payload {
         Empty => @panic("Expected a payload variant"),
-        Some(value) => assert value: "Expected a bool payload",
+        Some(value) => { assert value: "Expected a bool payload"; },
     }
 
     // A later default substitutes an earlier default value.

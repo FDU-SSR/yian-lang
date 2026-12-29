@@ -48,8 +48,10 @@ fn main() {
     let copied_instance = *types.instance(first_definition, &mutable_instance_arguments).unwrap();
     mutable_instance_arguments[0u64] = u64_type;
     match types.get(copied_instance).unwrap() {
-        Nominal(_, copied_arguments) => assert copied_arguments[0u64] == i32_type:
-            "nominal instance interning copies its input key",
+        Nominal(_, copied_arguments) => {
+            assert copied_arguments[0u64] == i32_type:
+                "nominal instance interning copies its input key";
+        },
         _ => @panic("expected nominal type"),
     }
     assert copied_instance == first_instance: "mutating the caller's key does not change interned identity";
@@ -61,12 +63,14 @@ fn main() {
     let function = types.function_pointer(&structural_arguments, unit_type);
     structural_arguments[0u64] = u64_type;
     match types.get(tuple).unwrap() {
-        Tuple(elements) => assert elements[0u64] == i32_type: "tuple interning copies its input key",
+        Tuple(elements) => { assert elements[0u64] == i32_type: "tuple interning copies its input key"; },
         _ => @panic("expected tuple type"),
     }
     match types.get(function).unwrap() {
-        FunctionPointer(parameters, _) => assert parameters[0u64] == i32_type:
-            "function-pointer interning copies its input key",
+        FunctionPointer(parameters, _) => {
+            assert parameters[0u64] == i32_type:
+                "function-pointer interning copies its input key";
+        },
         _ => @panic("expected function-pointer type"),
     }
 

@@ -27,7 +27,7 @@ fn main() {
     let choice = Choice<bool>.Value(11);
 
     match choice {
-        Value(value) => assert value == 11,
+        Value(value) => { assert value == 11; },
         Other(_) => @panic("unexpected variant"),
     }
 
@@ -35,14 +35,14 @@ fn main() {
     let positional = Choice.Other(true);
 
     match positional {
-        Other(value) => assert value,
+        Other(value) => { assert value; },
         Value(_) => @panic("unexpected variant"),
     }
 
     let named = Choice.Other(value=false);
 
     match named {
-        Other(value) => assert !value,
+        Other(value) => { assert !value; },
         Value(_) => @panic("unexpected variant"),
     }
 }

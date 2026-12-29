@@ -182,18 +182,9 @@ fn primary(parser: Parser&) -> Option<Expr> {
         return Option<Expr>.Some(val=Expr(data=ExprData.Continue, span=span));
     }
 
-    if parser.at_keyword(KeywordKind.Assert) {
-        return assert_expr(parser);
-    }
-
-    if parser.at_keyword(KeywordKind.Del) {
-        parser.advance();
-        let target = parse_expr(parser)?;
-        return Option<Expr>.Some(val=Expr(data=ExprData.Delete(target=target), span=span));
-    }
-
-    if parser.at_keyword(KeywordKind.Let) {
-        return let_expr(parser);
+    if token.is_keyword(KeywordKind.Assert) || token.is_keyword(KeywordKind.Del) || token.is_keyword(KeywordKind.Let) {
+        parser.error("Expected an expression, found a statement", span);
+        return Option<Expr>.None;
     }
 
     if parser.at_punct(PunctuatorKind.Pipe) || parser.at_punct(PunctuatorKind.PipePipe) {
@@ -488,19 +479,41 @@ pub fn parse_block(parser: Parser&) -> Option<Block&> {
     Option<Block&>.Some(val=parser.alloc(Block(data=BlockData(stmts=parser.alloc_slice(&stmts), end=Option<Position>.Some(val=close.end)), span=open)))
 }
 
+fn statement_action(parser: Parser&) -> Option<Expr> {
+    if parser.at_keyword(KeywordKind.Assert) {
+        return assert_statement(parser);
+    }
+    if parser.at_keyword(KeywordKind.Del) {
+        let span = parser.take_keyword(KeywordKind.Del);
+        let target = parse_expr(parser)?;
+        return Option<Expr>.Some(Expr(data=ExprData.Delete(target=target), span=span));
+    }
+    parse_expr_value(parser)
+}
+
+fn deferred_action(parser: Parser&) -> Option<Expr&> {
+    let starts_block = parser.at_punct(PunctuatorKind.LBrace);
+    let action = parser.alloc(statement_action(parser)?);
+    if starts_block && !parser.at_punct(PunctuatorKind.Semicolon) {
+        if let Block(..) = &action.data {
+            return Option<Expr&>.Some(action);
+        }
+    }
+
+    parser.take_punct(PunctuatorKind.Semicolon);
+    parser.ready()?;
+    Option<Expr&>.Some(action)
+}
+
 fn block_statement(parser: Parser&) -> Option<Expr> {
     if parser.at_keyword(KeywordKind.Defer) {
         let span = parser.take_keyword(KeywordKind.Defer);
-        let action = parse_expr(parser)?;
-        parser.take_punct(PunctuatorKind.Semicolon);
-        parser.ready()?;
+        let action = deferred_action(parser)?;
         return Option<Expr>.Some(val=Expr(data=ExprData.Defer(action=action), span=span));
     }
     if parser.at_keyword(KeywordKind.Rollback) {
         let span = parser.take_keyword(KeywordKind.Rollback);
-        let action = parse_expr(parser)?;
-        parser.take_punct(PunctuatorKind.Semicolon);
-        parser.ready()?;
+        let action = deferred_action(parser)?;
         return Option<Expr>.Some(val=Expr(data=ExprData.Rollback(action=action), span=span));
     }
     if parser.at_keyword(KeywordKind.Commit) {
@@ -509,7 +522,11 @@ fn block_statement(parser: Parser&) -> Option<Expr> {
         parser.ready()?;
         return Option<Expr>.Some(val=Expr(data=ExprData.Commit, span=span));
     }
-    let expr = parse_expr_value(parser)?;
+    let expr = if parser.at_keyword(KeywordKind.Let) {
+        let_statement(parser)?
+    } else {
+        statement_action(parser)?
+    };
     if parser.at_punct(PunctuatorKind.Semicolon) {
         parser.advance();
         let span = expr.span;
@@ -683,7 +700,7 @@ fn default_assert_message(parser: Parser&, span: Span) -> Expr& {
     parser.alloc(Expr(data=ExprData.Literal(literal=Literal.StringLiteral(value=literal)), span=span))
 }
 
-fn assert_expr(parser: Parser&) -> Option<Expr> {
+fn assert_statement(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Assert);
     let cond = parse_expr(parser)?;
     let message = if parser.at_punct(PunctuatorKind.Colon) {
@@ -697,7 +714,7 @@ fn assert_expr(parser: Parser&) -> Option<Expr> {
     Option<Expr>.Some(val=Expr(data=ExprData.Assert(condition=cond, message=message), span=span))
 }
 
-fn let_expr(parser: Parser&) -> Option<Expr> {
+fn let_statement(parser: Parser&) -> Option<Expr> {
     let span = parser.take_keyword(KeywordKind.Let);
     let pattern = parse_pattern(parser)?;
     let ty = if parser.at_punct(PunctuatorKind.Colon) {

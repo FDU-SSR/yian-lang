@@ -25,7 +25,7 @@ fn main() {
     defer sources.drop();
 
     match sources.owner(std_source.as_str()) {
-        Some(owner) => assert owner.name.as_str() == "std": "the standard-library source belongs to the resource package",
+        Some(owner) => { assert owner.name.as_str() == "std": "the standard-library source belongs to the resource package"; },
         None => @panic("standard-library source has no owning package"),
     }
     assert sources.allows_restricted(std_source.as_str()): "the resource package grants restricted operations";
