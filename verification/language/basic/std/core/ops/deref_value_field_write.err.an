@@ -1,0 +1,14 @@
+from std.core.ops import Deref;
+
+struct Field { value: i32 }
+struct Snapshot { source: Field }
+
+impl Deref for Snapshot {
+    typedef Target = Field;
+    fn deref() -> Field { self.source }
+}
+
+fn main() {
+    let snapshot = Snapshot(Field(7));
+    snapshot.value = 9;
+}

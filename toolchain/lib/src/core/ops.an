@@ -220,6 +220,10 @@ pub trait Callable<Args> {
 // Indexing and dereference
 // =============================================================================
 
+pub trait Contains<T> {
+    fn contains(value: T) -> bool;
+}
+
 pub trait Index<Idx> {
     typedef Target;
     fn index(idx: Idx&) -> Self.Target;

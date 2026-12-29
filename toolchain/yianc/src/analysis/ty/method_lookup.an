@@ -9,13 +9,12 @@ from yianc.diagnostics.model import AnalysisError, AnalysisErrorKind, Diagnostic
 from yianc.analysis.ty.arguments import match_types_with_query;
 from yianc.analysis.ty.trait_solver import conditions_with_query, query_budget, new_query_context,
 enter_query, restore_query_depth, new_deref_scope, trait_description, implements_with_query,
-query_depth, QueryContext, QueryKind, TraitMatch, TraitQuery;
+query_depth, QueryContext, QueryEntry, QueryKind, TraitMatch, TraitQuery;
 from yianc.analysis.ty.impl_check import validate_impl;
 from yianc.analysis.ty.projection import normalize_with_query;
 from yianc.analysis.ty.relations import compatible;
 from yianc.analysis.ty.trait_object import object_methods;
 from std.collections.hash_map import HashMap;
-from std.collections.hash_set import HashSet;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.ops import Index;
 
@@ -495,17 +494,70 @@ pub(package) fn lookup_method_checked(ctx: ResolutionContext&, target: u64, name
     Result<(u64, Vec<DerefStep>), AnalysisError>.Ok((method, steps))
 }
 
+pub(package) struct DerefChain {
+    query: QueryContext&,
+    depth: u64,
+    scope: u64,
+    root: u64,
+    pub current: u64,
+}
+
+impl DerefChain {
+    static pub(package) fn new(query: QueryContext&, target: u64) -> Self {
+        Self(query, query_depth(query), new_deref_scope(query), target, target)
+    }
+
+    pub(package) fn advance(ctx: ResolutionContext&, span: SourceSpan, steps: Vec<DerefStep>&, coercion: bool) -> Result<bool, AnalysisError> {
+        let (next, step) = match ctx.types.require(self.current) {
+            Reference(inner) | Pointer(inner) => (*inner, DerefStep.Load(*inner)),
+            _ => {
+                let method = match deref_method_with_query(ctx, self.current, span, self.query)? {
+                    Some(value) => value,
+                    None => return Result<bool, AnalysisError>.Ok(false),
+                };
+                let signature = store_signature(ctx.types, method)?;
+                defer signature.drop();
+                (signature.result, DerefStep.Call(method))
+            },
+        };
+
+        let entry = if next == self.root {
+            QueryEntry.Cycle
+        } else {
+            enter_query(self.query, QueryKind.Deref(target=next, scope=self.scope))
+        };
+        match entry {
+            Entered => {},
+            Cycle => {
+                let message = if coercion { "Deref coercion cycle detected" } else { "automatic dereference cycle detected" };
+                return Result<bool, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span), message));
+            },
+            Exhausted => {
+                let message = if coercion { "Deref coercion expansion limit exceeded" } else { "automatic dereference expansion limit exceeded" };
+                return Result<bool, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type, Option<SourceSpan>.Some(span), message));
+            },
+        }
+
+        self.current = next;
+        steps.push(step);
+        Result<bool, AnalysisError>.Ok(true)
+    }
+}
+
+impl Drop for DerefChain {
+    fn drop() {
+        restore_query_depth(self.query, self.depth);
+    }
+}
+
 fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
     required: Option<u64>, explicit: Option<Vec<u64>&>, span: SourceSpan,
     allow_receiver_deref: bool, expected: Option<u64>, checker: MethodInputCheck&, steps: Vec<DerefStep>&,
     query: QueryContext&)
 -> Result<u64, AnalysisError> {
-    let base_depth = query_depth(query);
-    defer restore_query_depth(query, base_depth);
+    let chain = DerefChain.new(query, target);
+    defer chain.drop();
     let inputs = MethodInputs.Checked(checker);
-    let deref_scope = new_deref_scope(query);
-    let visited = HashSet<u64>.new();
-    defer visited.drop();
     let candidates = Vec<MethodCandidate>.new();
     defer candidates.drop();
     let root_hidden = Option<AccessMode>.None;
@@ -515,15 +567,10 @@ fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
     defer if let Some(problem) = &root_incomplete { problem.drop(); };
     let failure_target = target;
     let failure_details = false;
-    let current = target;
     let is_root = true;
 
     while true {
-        if !visited.insert(current) {
-            return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
-        }
-
+        let current = chain.current;
         if required.is_none() {
             match dynamic_object_method(ctx, current, name)? {
                 Some(method) => {
@@ -562,49 +609,8 @@ fn select_method_path(ctx: ResolutionContext&, target: u64, name: u64,
             }
         }
 
-        if !allow_receiver_deref {
+        if !allow_receiver_deref || !chain.advance(ctx, span, steps, false)? {
             break;
-        }
-        match ctx.types.require(current) {
-            Reference(inner) | Pointer(inner) => {
-                if visited.contains(inner) {
-                    return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
-                }
-                match enter_query(query, QueryKind.Deref(target=*inner, scope=deref_scope)) {
-                    Entered => {},
-                    Cycle => return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected")),
-                    Exhausted => return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference expansion limit exceeded")),
-                }
-                current = *inner;
-                steps.push(DerefStep.Load(current));
-            },
-            _ => {
-                if ctx.intrinsic("Deref").is_none() {
-                    break;
-                }
-                let method = match deref_method_with_query(ctx, current, span, query)? {
-                    Some(value) => value,
-                    None => { break; },
-                };
-                let deref_signature = store_signature(ctx.types, method)?;
-                defer deref_signature.drop();
-                if visited.contains(&deref_signature.result) {
-                    return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected"));
-                }
-                match enter_query(query, QueryKind.Deref(target=deref_signature.result, scope=deref_scope)) {
-                    Entered => {},
-                    Cycle => return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference cycle detected")),
-                    Exhausted => return Result<u64, AnalysisError>.Err(AnalysisError.user(
-                        DiagnosticCode.Type, Option<SourceSpan>.Some(span), "automatic dereference expansion limit exceeded")),
-                }
-                current = deref_signature.result;
-                steps.push(DerefStep.Call(method));
-            },
         }
     }
 
@@ -812,72 +818,14 @@ pub(package) fn contextual_deref_path_with_query(ctx: ResolutionContext&, actual
             return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
         }
 
-        let deref = ctx.intrinsic("Deref");
-        let base_depth = query_depth(query);
-        defer restore_query_depth(query, base_depth);
-        let deref_scope = new_deref_scope(query);
-        let current = actual;
-        let visited = HashSet<u64>.new();
-        defer visited.drop();
+        let chain = DerefChain.new(query, actual);
+        defer chain.drop();
         let path = Vec<DerefStep>.new();
         rollback path.drop();
-        let candidates = Vec<MethodCandidate>.new();
-        defer candidates.drop();
 
-        while current != expected {
-            if visited.contains(&current) {
-                return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                    Option<SourceSpan>.Some(span), "Deref coercion cycle detected"));
-            }
-            visited.insert(current);
-            match ctx.types.require(current) {
-                Reference(inner) | Pointer(inner) => {
-                    if visited.contains(inner) {
-                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected"));
-                    }
-                    match enter_query(query, QueryKind.Deref(target=*inner, scope=deref_scope)) {
-                        Entered => {},
-                        Cycle => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected")),
-                        Exhausted => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                            Option<SourceSpan>.Some(span), "Deref coercion expansion limit exceeded")),
-                    }
-                    current = *inner;
-                    path.push(DerefStep.Load(current));
-                },
-                _ => {
-                    if deref.is_none() {
-                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
-                    }
-                    candidates.clear();
-                    let name = ctx.names.intern("deref");
-                    let (_, _, incomplete) = collect_methods(ctx, current, name, deref, MethodInputs.Unspecified,
-                        Option<Vec<u64>&>.None, span, &candidates, false, Option<u64>.None, 1u32, query)?;
-                    if let Some(problem) = incomplete { problem.drop(); }
-                    if candidates.is_empty() {
-                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
-                    }
-                    let method = match select_candidate(ctx, &candidates, Option<SourceSpan>.Some(span), "Deref", query)? {
-                        Some(value) => value,
-                        None => @panic("Deref selection returned no candidate"),
-                    };
-                    let signature = store_signature(ctx.types, method)?;
-                    defer signature.drop();
-                    if visited.contains(&signature.result) {
-                        return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected"));
-                    }
-                    match enter_query(query, QueryKind.Deref(target=signature.result, scope=deref_scope)) {
-                        Entered => {},
-                        Cycle => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                            Option<SourceSpan>.Some(span), "Deref coercion cycle detected")),
-                        Exhausted => return Result<Option<Vec<DerefStep>>, AnalysisError>.Err(AnalysisError.user(DiagnosticCode.Type,
-                            Option<SourceSpan>.Some(span), "Deref coercion expansion limit exceeded")),
-                    }
-                    path.push(DerefStep.Call(method));
-                    current = signature.result;
-                },
+        while chain.current != expected {
+            if !chain.advance(ctx, span, &path, true)? {
+                return Result<Option<Vec<DerefStep>>, AnalysisError>.Ok(Option<Vec<DerefStep>>.None);
             }
         }
         commit;

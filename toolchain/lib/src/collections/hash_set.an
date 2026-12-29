@@ -1,4 +1,5 @@
 from std.collections.hash_map import HashMap, HashMapKeyIter;
+from std.core.ops import Contains;
 from std.core.option import Option;
 from std.core.iter import Iterator, IntoIterator, Collect;
 from std.core.hash import Murmur3BuildHasher, Murmur3Hasher;
@@ -34,10 +35,6 @@ impl<T> HashSet<T> {
         }
         self.map.insert(value, ());
         true
-    }
-
-    pub fn contains(value: T&) -> bool {
-        self.map.contains(value)
     }
 
     pub fn remove(value: T&) -> bool {
@@ -115,6 +112,12 @@ impl<T> HashSet<T> {
 impl<T> Drop for HashSet<T> {
     fn drop() {
         self.map.drop();
+    }
+}
+
+impl<T> Contains<T&> for HashSet<T> {
+    fn contains(value: T&) -> bool {
+        self.map.contains(value)
     }
 }
 

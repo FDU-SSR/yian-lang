@@ -2,7 +2,7 @@ from std.core.hash import Hash, Murmur3Hasher;
 from std.core.option import Option;
 from std.core.vec import Vec;
 from std.core.iter import Iterator, IntoIterator;
-from std.core.ops import PartialEq, Index, min;
+from std.core.ops import Contains, PartialEq, Index, min;
 from std.core.range import Range;
 
 // A struct representation of a slice
@@ -225,6 +225,17 @@ impl<T> PartialEq<T[]> for T[] {
             }
         }
         true
+    }
+}
+
+impl<T> Contains<T> for T[] {
+    fn contains(value: T) -> bool {
+        for i in 0..self.len() {
+            if self[i] == value {
+                return true;
+            }
+        }
+        false
     }
 }
 

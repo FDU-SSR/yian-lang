@@ -123,6 +123,9 @@ fn case_sizeof_value_form() {
     assert @sizeof(1) == 4: "default integer literal";
     assert @sizeof(1.5) == 8: "default float literal";
     assert @sizeof(sizeof_never_called()) == 1: "value form does not evaluate";
+    assert @alignof(x) == @alignof<u32>(): "alignof value and type forms agree";
+    assert @alignof(1.5) == @alignof<f64>(): "alignof defaults literal types";
+    assert @alignof(sizeof_never_called()) == 1: "alignof does not evaluate its operand";
 }
 
 // Named scenario: case_alignof_layout
@@ -136,6 +139,7 @@ struct AlignZeroArray { x: u64[0] }
 struct AlignNested { x: (u8, u64) }
 
 const ALIGNOF_I64: u64 = @alignof<i64>();
+const ALIGNOF_I64_VALUE: u64 = @alignof(0i64);
 const ALIGNOF_TUPLE: u64 = @alignof<(u8, u64)>();
 const ALIGNOF_ZERO: u64 = @alignof<u64[0]>();
 
@@ -144,6 +148,7 @@ fn pair_align<A, B>() -> u64 {
 }
 
 fn case_alignof_layout() {
+    assert ALIGNOF_I64_VALUE == ALIGNOF_I64: "alignof value form is constant";
     // ===== scalars =====
     assert @alignof<i8>() == 1: "i8 align";
     assert @alignof<u8>() == 1: "u8 align";

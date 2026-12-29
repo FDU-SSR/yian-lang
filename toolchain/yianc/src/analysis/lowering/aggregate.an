@@ -1,6 +1,8 @@
 from yianc.analysis.lowering.checker import ExprChecker;
 from yianc.analysis.lowering.arguments import SourceArgument, borrow_arguments;
 from yianc.analysis.ty.aggregate import payload_fields;
+from yianc.analysis.ty.method_lookup import DerefChain, DerefStep;
+from yianc.analysis.ty.trait_solver import QueryContext, new_query_context, query_budget;
 from yianc.analysis.ty.arguments import infer_input, finish_numeric_inputs;
 from std.core.convert import From;
 from yianc.types.substitution import substitute, has_generic;
@@ -308,11 +310,7 @@ impl ExprChecker {
 
         while true {
             match self.ctx.types.require(type_id) {
-                Reference(inner) => {
-                    type_id = *inner;
-                    value = self.node(span, type_id, true, HirKind.Unary(Unary(UnaryOperator.Deref, value)));
-                },
-                Pointer(inner) => {
+                Reference(inner) | Pointer(inner) => {
                     type_id = *inner;
                     value = self.node(span, type_id, true, HirKind.Unary(Unary(UnaryOperator.Deref, value)));
                 },
@@ -323,79 +321,127 @@ impl ExprChecker {
         }
 
         let interned = self.ctx.names.intern(name);
+        let empty: DerefStep[0];
+        if let Some(id) = self.direct_field(span, name_span, value, type_id, interned, empty.as_slice())? {
+            return Result<u64, AnalysisError>.Ok(id);
+        }
 
+        let is_type = match &self.ctx.hir.require(receiver).kind { Ty => true, _ => false };
+        if !is_type {
+            let found = match self.active_query() {
+                Some(query) => self.deref_field(span, name_span, value, interned, query)?,
+                None => {
+                    if let Some(trait_id) = self.ctx.intrinsic("Deref") {
+                        let query = new_query_context(query_budget(self.ctx, type_id, trait_id));
+                        defer query.drop();
+                        self.deref_field(span, name_span, value, interned, &query)?
+                    } else {
+                        Option<u64>.None
+                    }
+                },
+            };
+            if let Some(id) = found {
+                return Result<u64, AnalysisError>.Ok(id);
+            }
+        }
+
+        let is_struct = match self.ctx.types.require(type_id) {
+            Nominal(definition, _) => match self.ctx.types.complete_definition(*definition) {
+                Struct(_) => true,
+                _ => false,
+            },
+            _ => false,
+        };
+        if is_struct {
+            let receiver_name = type_text(self.ctx, type_id);
+            defer receiver_name.drop();
+            let message = String.from("Struct '");
+            defer message.drop();
+            message.push_str(receiver_name.as_str());
+            message.push_str("' has no field named '");
+            message.push_str(name);
+            message.push_str("'.");
+            return Result<u64, AnalysisError>.Err(self.ctx.error(self.unit, error_span, DiagnosticCode.NoSuchField, message.as_str()));
+        }
+
+        Result<u64, AnalysisError>.Err(self.error(error_span, "field access is only supported on struct instances and enum types"))
+    }
+
+    fn deref_field(span: Span, name_span: Option<Span>, receiver: u64, name: u64, query: QueryContext&) -> Result<Option<u64>, AnalysisError> {
+        let chain = DerefChain.new(query, self.type_of(receiver));
+        defer chain.drop();
+        let steps = Vec<DerefStep>.new();
+        defer steps.drop();
+
+        while chain.advance(self.ctx, self.ctx.span(self.unit, span), &steps, false)? {
+            if let Some(id) = self.direct_field(span, name_span, receiver, chain.current, name, steps.as_slice())? {
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(id));
+            }
+        }
+        Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None)
+    }
+
+    fn direct_field(span: Span, name_span: Option<Span>, receiver: u64, type_id: u64, interned: u64, steps: DerefStep[]) -> Result<Option<u64>, AnalysisError> {
+        let error_span = match name_span { Some(value) => value, None => span };
         match self.ctx.types.require(type_id) {
             Nominal(definition, _) => {
-                let header = *self.ctx.types.definition(*definition).unwrap();
-
                 match self.ctx.types.complete_definition(*definition) {
                     Struct(body) => {
-                        let substitutions = instance_substitutions(self.ctx, type_id);
-                        defer substitutions.drop();
-
                         for field in body.fields {
                             if field.name == interned {
                                 self.check_field_access(type_id, *field, error_span)?;
+                                let substitutions = instance_substitutions(self.ctx, type_id);
+                                defer substitutions.drop();
                                 let field_type = self.normalize_type(substitute(self.ctx.types, field.type_id, &substitutions)?, self.ctx.span(self.unit, span))?;
 
                                 let copy = StructField(field.name, field_type, field.access, field.index, field.span);
-                                return Result<u64, AnalysisError>.Ok(self.node(span, field_type, self.ctx.hir.require(value).is_place, HirKind.FieldAccess(FieldAccess(value, copy, match name_span { Some(target) => Option<SourceSpan>.Some(self.ctx.span(self.unit, target)), None => Option<SourceSpan>.None }))));
+                                let value = self.apply_deref_path(span, receiver, steps)?;
+                                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(span, field_type, self.ctx.hir.require(value).is_place, HirKind.FieldAccess(FieldAccess(value, copy, match name_span { Some(target) => Option<SourceSpan>.Some(self.ctx.span(self.unit, target)), None => Option<SourceSpan>.None })))));
                             }
                         }
-
-                        let receiver_name = type_text(self.ctx, type_id);
-                        defer receiver_name.drop();
-                        let message = String.from("Struct '");
-                        defer message.drop();
-                        message.push_str(receiver_name.as_str());
-                        message.push_str("' has no field named '");
-                        message.push_str(name);
-                        message.push_str("'.");
-                        return Result<u64, AnalysisError>.Err(self.ctx.error(self.unit, error_span, DiagnosticCode.NoSuchField, message.as_str()));
                     },
-                    Enum(_) => {
+                    Enum(_) if steps.len() == 0 => {
                         let empty: Argument[0];
                         let empty_args: Argument[] = empty.as_slice();
 
-                        match self.variant(span, name_span, type_id, interned, empty_args)? {
-                            Some(id) => return Result<u64, AnalysisError>.Ok(id),
-                            None => {},
-                        }
+                        return self.variant(span, name_span, type_id, interned, empty_args);
                     },
                     _ => {},
                 }
             },
             Tuple(elements) => {
+                let name = self.ctx.names.text(interned);
                 let index = 0u64;
 
                 if name.as_slice().len() == 0 {
-                    return Result<u64, AnalysisError>.Err(self.error(span, "tuple index is empty"));
+                    return Result<Option<u64>, AnalysisError>.Err(self.error(span, "tuple index is empty"));
                 }
 
                 for byte in name.as_slice() {
                     if *byte < b'0' || *byte > b'9' {
-                        return Result<u64, AnalysisError>.Err(self.error(span, "invalid tuple index"));
+                        return Result<Option<u64>, AnalysisError>.Err(self.error(span, "invalid tuple index"));
                     }
 
                     let digit = u64(*byte - b'0');
 
                     if index > (0xFFFFFFFFFFFFFFFFu64 - digit) / 10 {
-                        return Result<u64, AnalysisError>.Err(self.error(span, "tuple index is out of bounds"));
+                        return Result<Option<u64>, AnalysisError>.Err(self.error(span, "tuple index is out of bounds"));
                     }
 
                     index = index * 10 + digit;
                 }
 
                 if index >= elements.len() {
-                    return Result<u64, AnalysisError>.Err(self.error(span, "tuple index is out of bounds"));
+                    return Result<Option<u64>, AnalysisError>.Err(self.error(span, "tuple index is out of bounds"));
                 }
 
-                return Result<u64, AnalysisError>.Ok(self.node(span, elements[index], self.ctx.hir.require(value).is_place, HirKind.TupleAccess(TupleAccess(value, index))));
+                let value = self.apply_deref_path(span, receiver, steps)?;
+                return Result<Option<u64>, AnalysisError>.Ok(Option<u64>.Some(self.node(span, elements[index], self.ctx.hir.require(value).is_place, HirKind.TupleAccess(TupleAccess(value, index)))));
             },
             _ => {},
         }
 
-        Result<u64, AnalysisError>.Err(self.error(error_span, "field access is only supported on struct instances and enum types"))
+        Result<Option<u64>, AnalysisError>.Ok(Option<u64>.None)
     }
 
     pub fn check_field_access(type_id: u64, field: StructField, span: Span) -> Result<(), AnalysisError> {

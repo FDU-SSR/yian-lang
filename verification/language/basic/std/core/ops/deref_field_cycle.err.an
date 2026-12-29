@@ -1,0 +1,13 @@
+from std.core.ops import Deref;
+
+struct Recursive { value: i32 }
+
+impl Deref for Recursive {
+    typedef Target = Recursive&;
+    fn deref() -> Recursive& { self }
+}
+
+fn main() {
+    let receiver = Recursive(1);
+    let missing = receiver.missing;
+}

@@ -3,6 +3,7 @@
 // Expected output: 0
 
 from std.core.hash import Murmur3BuildHasher;
+from std.core.ops import Contains;
 from std.collections.hash_set import HashSet;
 
 fn main() {
@@ -23,6 +24,9 @@ fn main() {
     assert set2.insert(10): "first insert should succeed";
     assert set2.len() == 1: "len should be 1";
     assert set2.contains(&10i64): "contains should find 10";
+    let member: i64 = 10;
+    assert Contains<i64&>.contains<HashSet<i64>>(&set2, &member): "set implements Contains";
+    assert (&member) in set2: "set membership finds an inserted element";
 
     assert set2.insert(20): "insert 20 should succeed";
     assert set2.insert(30): "insert 30 should succeed";

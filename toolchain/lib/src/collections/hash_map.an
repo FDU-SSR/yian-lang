@@ -1,6 +1,6 @@
 from std.core.option import Option;
 from std.core.hash import Murmur3BuildHasher, Murmur3Hasher;
-from std.core.ops import Index;
+from std.core.ops import Contains, Index;
 from std.core.iter import Iterator, IntoIterator, Collect;
 from std.core.range import Range;
 from std.core.drop import Drop;
@@ -121,10 +121,6 @@ impl<K, V> HashMap<K, V> {
             },
             None => false,
         }
-    }
-
-    pub fn contains(key: K&) -> bool {
-        self.get(key).is_some()
     }
 
     // A hit replaces the bucket in place and transfers both old resources.
@@ -276,6 +272,12 @@ impl<K, V> Clone for HashMap<K, V> {
             }
         }
         result
+    }
+}
+
+impl<K, V> Contains<K&> for HashMap<K, V> {
+    fn contains(key: K&) -> bool {
+        self.get(key).is_some()
     }
 }
 

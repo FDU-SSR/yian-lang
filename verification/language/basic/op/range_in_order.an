@@ -1,3 +1,5 @@
+from std.core.ops import Contains;
+
 struct Probe {
     pub calls: i32&,
     pub expected: i32,
@@ -45,5 +47,13 @@ fn main() {
 
     assert "bc" in "abcd": "str contains";
     assert !("x" in "abcd"): "str contains false";
+    assert Contains<str>.contains<str>(&"abcd", "bc"): "str implements Contains";
+
+    let values: i32[3] = [1, 2, 3];
+    let slice: i32[] = &values;
+    assert Contains<i32>.contains<i32[]>(&slice, 2): "slice implements Contains";
+    assert !(4 in slice): "slice does not contain an absent element";
+    assert 3 in values: "array membership uses the slice implementation";
+
     @println(" str=ok;");
 }

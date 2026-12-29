@@ -3,6 +3,7 @@
 // Expected output: 0
 
 from std.core.hash import Murmur3BuildHasher;
+from std.core.ops import Contains;
 from std.collections.hash_map import HashMap;
 
 fn main() {
@@ -24,6 +25,10 @@ fn main() {
     assert map2.len() == 1: "len should be 1";
     assert **map2.get(&1).unwrap() == 100: "get(1) should return 100";
     assert map2.contains(&1): "contains(1) should be true";
+    let key: i64 = 1;
+    assert Contains<i64&>.contains<HashMap<i64, i64>>(&map2, &key): "map implements Contains";
+    let value: i64 = 100;
+    assert !((&value) in map2): "map membership tests keys";
 
     map2.insert(2, 200);
     map2.insert(3, 300);

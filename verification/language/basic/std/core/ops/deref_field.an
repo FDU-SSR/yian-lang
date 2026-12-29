@@ -1,0 +1,52 @@
+from std.core.ops import Deref;
+
+struct Ptr<T> {
+    pub ptr: T*,
+}
+
+impl<T> Deref for Ptr<T> {
+    typedef Target = T*;
+    fn deref() -> T* {
+        self.ptr
+    }
+}
+
+struct Field { value: i32 }
+
+struct View {
+    field: Field&,
+    calls: i32,
+}
+
+impl Deref for View {
+    typedef Target = Field&;
+    fn deref() -> Field& {
+        self.calls += 1;
+        self.field
+    }
+}
+
+struct Snapshot { source: Field }
+
+impl Deref for Snapshot {
+    typedef Target = Field;
+    fn deref() -> Field { self.source }
+}
+
+fn main() {
+    let field = Field(7);
+    let view = View(&field, 0);
+    let wrapper = Ptr<View>(&view);
+    assert wrapper.value == 7: "read through pointer and reference targets";
+    wrapper.value = 11;
+    assert field.value == 11 && view.calls == 2: "each access dereferences once";
+    let address: i32& = &wrapper.value;
+    *address = 13;
+    assert field.value == 13: "borrow the original field";
+
+    let snapshot = Snapshot(field);
+    assert snapshot.value == 13: "read a field from a value target";
+
+    let nested = Ptr<Ptr<View>>(&wrapper);
+    assert nested.ptr == &wrapper: "outer field shadows inner field";
+}

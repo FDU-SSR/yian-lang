@@ -3,7 +3,7 @@ from std.core.slice import SliceIter, RevSliceIter;
 from std.core.option import Option;
 from std.core.iter import Iterator, IntoIterator;
 from std.core.convert import From, Into;
-from std.core.ops import PartialEq, PartialOrd, Ordering, Index, min;
+from std.core.ops import Contains, PartialEq, PartialOrd, Ordering, Index, min;
 from std.core.range import Range;
 
 impl str {
@@ -550,6 +550,12 @@ impl From<u8[]> for str {
 impl Into<u8[]> for str {
     fn into() -> u8[] {
         self.as_slice()
+    }
+}
+
+impl Contains<str> for str {
+    fn contains(needle: str) -> bool {
+        self.contains(needle)
     }
 }
 

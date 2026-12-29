@@ -64,7 +64,7 @@ description: Write, edit, review, explain, or debug YIAN code in .an files. Use 
 - `PathBuf` 实现 `Deref`（`Target = Path`），`String` 实现 `Deref`（`Target = str`）。期望 `Path` 时传 `&pathbuf`，期望 `str` 时传 `&string`：写 `NativeDriver.new(&checkout, …)` 而不是 `NativeDriver.new(checkout.as_path(), …)`，写 `f(&name)` 而不是 `f(name.as_str())`。
 - 同样的转换适用于 `let path: Path = &checkout`、`Holder(path=&checkout)` 和 `Option<Path>.Some(&checkout)`。
 - 值本身不会被自动借用：`PathBuf` 值不能直接当 `Path`（`f(checkout)` 编译报错），必须传 `&pathbuf` 或指针。`&PathBuf` 只解引用到 `Path`，不能继续到 `str`；需要 `str` 时仍写 `path.as_str()`。来源是 `str` 时也仍需 `Path.new(text)`，因为 `str` 没有到 `Path` 的 `Deref`。
-- 方法查找沿接收者的 `Deref` 链搜索（[方法调用与 Deref](../../../docs/grammar/05.methods.md#方法调用与-deref)）。写 `config.root.canonicalize()`、`unresolved.parent()`、`directory.join(&name)`，不写 `Path.new(config.root.as_str()).canonicalize()` 或 `unresolved.as_path().parent()`。
+- 方法查找沿接收者的 `Deref` 链搜索（[方法调用与 Deref](../../../docs/grammar/08.impl.md#方法调用与-deref)）。写 `config.root.canonicalize()`、`unresolved.parent()`、`directory.join(&name)`，不写 `Path.new(config.root.as_str()).canonicalize()` 或 `unresolved.as_path().parent()`。
 - 显式转换只留给没有期望类型的场合：需要把 `Path` 作为独立值保存，或交给无法从上下文确定类型的泛型接口时才写 `as_path()`；实现 `Deref` 本身也要显式转换。不要用 `Path.new(x.as_str())` 重造接收者或实参。
 - 格式化插值不参与这些转换：[f-string](../../../docs/grammar/01.lexicon.md#f-string) 的表达式要求节点自身实现 `Format`，`T&`/`T*` 需要显式 `*`：`f"{*value}"`。
 - 这些转换只产生视图，不改变所有权和清理责任：`&pathbuf` 仍是借用，资源仍由原所有者释放，遵循[复制与资源清理](#复制与资源清理)。
